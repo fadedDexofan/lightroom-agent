@@ -13,7 +13,7 @@ local PathForms = require "PathForms"
 local PhotoBatch = require "PhotoBatch"
 local PhotoLookup = require "PhotoLookup"
 local ProfileLook = require "ProfileLook"
-local SettingsChanges = require "SettingsChanges"
+local SettingsPaste = require "SettingsPaste"
 local DevelopBatch = require "DevelopBatch"
 local DevelopCurves = require "DevelopCurves"
 local DevelopReadBack = require "DevelopReadBack"
@@ -695,20 +695,6 @@ local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks)
     return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}
 end
 
-local function pasteProfile(context, catalog, source, sourceSettings, photo, before, clipboard)
-    if source:copySettings("custom", { look = true }) == false then return "not copied" end
-    clipboard.taken = true
-    local mark = context.ledger:mark()
-    local pasted = CatalogWrite.invoke(context, "pasteSettings", function() return photo:pasteSettings() end)
-    local after = DevelopReadBack.afterWrite(context, catalog, photo)
-    if pasted == false and #SettingsChanges.between(before, JsonValue.of(after)) == 0 then
-        context.ledger:undone(mark)
-        return "not pasted"
-    end
-    ProfileLook.requirePasted(before, after, sourceSettings)
-    return "pasted"
-end
-
 local function maskCountOf(settings)
     local masks = settings.MaskGroupBasedCorrections
     return type(masks) == "table" and #masks or 0
@@ -809,7 +795,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         return preview
     end
     local onlyProfile = next(toApply) == nil and masks == nil
-    local clipboard = {}
+    local paste = SettingsPaste.from(context, catalog, source, sourceSettings)
     if masks then
         rest = {}
         for key, value in pairs(toApply) do
@@ -845,21 +831,13 @@ function DevelopHandler.copyDevelopSettings(args, context)
             if not admitted then Reply.refuse("the masks could not be copied: " .. Reply.messageOf(problem)) end
         end
         local written, decided = DevelopReadBack.attempt(context, photo, {}, before, function(entry)
-            local outcome = "kept"
-            if pastes then
-                local pasted, result =
-                    LrTasks.pcall(pasteProfile, context, catalog, source, sourceSettings, photo, snapshot, clipboard)
-                if not pasted then error("the profile could not be copied: " .. Reply.messageOf(result), 0) end
-                outcome = result
-            end
-            if outcome == "not copied" then
-                return { refused = "Lightroom did not copy the source's profile, so nothing was written to the photo" }
-            end
-            local profileLeft = left or (outcome == "not pasted" and "Lightroom did not paste the profile") or nil
+            local result = pastes and SettingsPaste.onto(paste, photo, snapshot, ProfileLook.UNIT) or {}
+            if result.notCopied then return { refused = result.reason .. ", so nothing was written to the photo" } end
+            local profileLeft = left or result.reason
             if profileLeft then profilesLeft[#profilesLeft + 1] = { photo_id = photoId, reason = profileLeft } end
-            local expected = outcome == "pasted" and sourceSettings or snapshot
+            local expected = result.settings and sourceSettings or snapshot
             if onlyProfile and profileLeft then return { refused = "the profile was left: " .. profileLeft } end
-            if onlyProfile and outcome == "kept" then return { unchanged = true } end
+            if onlyProfile and not pastes then return { unchanged = true } end
             if onlyProfile then
                 entry.compare = function(stored) return ProfileLook.finalProblem(snapshot, stored, expected, requested) end
                 return {}
@@ -915,13 +893,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         each = copyOne,
         confirm = DevelopReadBack.confirm(context, catalog),
     })
-    if clipboard.taken then
-        context:warn(
-            "Lightroom's Develop clipboard now holds the profile of photo "
-                .. tostring(source.localIdentifier)
-                .. ": Paste Settings in Lightroom pastes that profile until the next Copy"
-        )
-    end
+    SettingsPaste.warnOfClipboard(paste)
 
     local copied, unchanged, computed, masksRemoved = 0, {}, {}, {}
     for _, result in ipairs(batch.results) do
@@ -1273,7 +1245,6 @@ local AUTO_TONE_KEYS = {
     "Vibrance",
     "Saturation",
 }
-local AUTO_WHITE_BALANCE_KEYS = { "WhiteBalance", "Temperature", "Tint" }
 local AUTO_PHOTO_AND_RESTORE_SECONDS = 60
 local AUTO_SETTLE_TIMEOUT_SECONDS = Contract.AUTO_CHANGE_WAIT_SECONDS
 
@@ -1325,7 +1296,7 @@ end
 local function autoPhoto(context, catalog, photo, args)
     if args.tone then autoOperation(context, catalog, photo, "Auto Tone", AUTO_TONE_KEYS, "setAutoTone") end
     if args.white_balance then
-        autoOperation(context, catalog, photo, "Auto White Balance", AUTO_WHITE_BALANCE_KEYS, "setAutoWhiteBalance")
+        autoOperation(context, catalog, photo, "Auto White Balance", Contract.WHITE_BALANCE_KEYS, "setAutoWhiteBalance")
     end
     return { status = "applied" }
 end

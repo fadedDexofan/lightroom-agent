@@ -248,6 +248,7 @@ return {
         { name = "CropRight", precision = 0.000001 },
         { name = "CropAngle", precision = 0.0001 },
     },
+    WHITE_BALANCE_KEYS = { "WhiteBalance", "Temperature", "Tint" },
     LOCAL_KEYS = {
         { name = "local_Exposure", stored = "LocalExposure2012", scale = 4 },
         { name = "local_Contrast", stored = "LocalContrast2012", scale = 100 },
@@ -402,5 +403,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.2.1",
-    BUILD = "c647f45ba7de3c48",
+    BUILD = "31f0a4c9ee195712",
 }

@@ -33,6 +33,8 @@ const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "M
 const INCREMENTAL_WHITE_BALANCE = ["IncrementalTemperature", "IncrementalTint"];
 const CURVE_NAME = ["ToneCurveName2012"];
 
+export const WHITE_BALANCE_KEYS = ["WhiteBalance", "Temperature", "Tint"] as const;
+
 export const DEVELOP_KEYS: readonly DevelopKey[] = [
   {
     name: "WhiteBalance",
