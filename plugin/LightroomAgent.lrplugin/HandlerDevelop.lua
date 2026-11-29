@@ -26,6 +26,7 @@ local MaskWriteAdmission = require "MaskWriteAdmission"
 local JSON = require "JSON"
 local JsonValue = require "JsonValue"
 local Reply = require "Reply"
+local WhiteBalance = require "WhiteBalance"
 
 local DevelopHandler = {}
 
@@ -433,13 +434,28 @@ end
 local function appendedBytes(list, item) return #JSON:encode(item) + (#list > 0 and 1 or 0) end
 
 local function listing(result)
-    local used = #"[]"
+    local used = result.profiles_left and #"[]" or 0
+    local balances, groups = {}, {}
     return function(photoId, target)
         local row = target.profileLeft and { photo_id = photoId, reason = target.profileLeft }
+        local balance = target.whiteBalance
+        local groupKey = balance and balance.disposition .. (balance.reason or "")
+        local group = groupKey and groups[groupKey]
+        local opened = balance
+            and not group
+            and { disposition = balance.disposition, reason = balance.reason, photo_ids = { photoId } }
         local bytes = row and appendedBytes(result.profiles_left, row) or 0
+        if group then bytes = bytes + appendedBytes(group.photo_ids, photoId) end
+        if opened then bytes = bytes + appendedBytes(balances, opened) + (#balances == 0 and #"[]" or 0) end
         if used + bytes > DRY_RUN_LISTED_BUDGET then return false end
         used = used + bytes
         if row then result.profiles_left[#result.profiles_left + 1] = row end
+        if group then group.photo_ids[#group.photo_ids + 1] = photoId end
+        if opened then
+            groups[groupKey] = opened
+            balances[#balances + 1] = opened
+            result.white_balance = balances
+        end
         return true
     end
 end
@@ -471,7 +487,7 @@ local function previewDevelopSettings(catalog, entries, resolved, targetOf, list
         result.targets = result.targets + 1
         if plan.masks and current.MaskGroupBasedCorrections == nil then current.MaskGroupBasedCorrections = {} end
         local detail = { id = tostring(entry.id), changes = {} }
-        local changed = false
+        local changed = target.whiteBalance ~= nil and target.whiteBalance.disposition == "pasted"
         for _, key in ipairs(plan.keys) do
             if declaredPresetOnly and current[key] == nil then
                 result.unknown_current_totals[key] = (result.unknown_current_totals[key] or 0) + 1
@@ -722,10 +738,78 @@ local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks)
     return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}
 end
 
-local function maskCountOf(settings)
+local function masksOf(settings)
     local masks = settings.MaskGroupBasedCorrections
-    return type(masks) == "table" and #masks or 0
+    return type(masks) == "table" and masks or {}
 end
+
+local FULL_COPY_SKIPS = { orientation = true, FilterList = true, MaskGroupBasedCorrections = true }
+
+local function copiedSettings(sourceSettings, names, skip)
+    local copied, absent = {}, {}
+    if names then
+        for _, key in ipairs(names) do
+            if key ~= Contract.PROFILE_UNIT and not skip(key) then
+                copied[key] = DevelopCurves.read(sourceSettings, key)
+                if copied[key] == nil then absent[#absent + 1] = key end
+            end
+        end
+    else
+        for key, value in pairs(sourceSettings) do
+            if not FULL_COPY_SKIPS[key] and not ProfileLook.inFamily(key) and not skip(key) then copied[key] = value end
+        end
+    end
+    return DevelopCurves.forWrite(copied), absent
+end
+
+local function copyPayload(sourceSettings, names, masks, skip)
+    local rest, absent = copiedSettings(sourceSettings, names, skip)
+    local requested = { MaskGroupBasedCorrections = masks and true or nil }
+    for key in pairs(rest) do
+        requested[key] = true
+        for _, derived in ipairs(DevelopReadBack.derivedFrom(key)) do
+            requested[derived] = true
+        end
+    end
+    return { rest = rest, absent = absent, requested = requested, empty = masks == nil and next(rest) == nil }
+end
+
+local function maskRefusal(catalog, photo, settings, masks, processVersion)
+    if not masks or (#masks == 0 and #masksOf(settings) == 0) then return nil end
+    local admitted, problem =
+        LrTasks.pcall(GuardedMaskWrite.precheck, catalog, photo, masks, processVersion or settings.ProcessVersion)
+    if admitted then return nil end
+    return "the masks could not be copied: " .. Reply.messageOf(problem)
+end
+
+local function absentText(keys, photoIds)
+    return "the source has no "
+        .. table.concat(keys, ", ")
+        .. ", so it was not copied"
+        .. (photoIds and " to photo " .. table.concat(photoIds, ", ") or "")
+end
+
+local function absentProblemOf(whole, withoutBalance, ordinaryIds, allOrdinary)
+    if allOrdinary then return #whole.absent > 0 and absentText(whole.absent) or nil end
+    local problems, family = {}, {}
+    for _, key in ipairs(whole.absent) do
+        if WhiteBalance.inFamily(key) then family[#family + 1] = key end
+    end
+    if #withoutBalance.absent > 0 then problems[#problems + 1] = absentText(withoutBalance.absent) end
+    if #family > 0 and #ordinaryIds > 0 then problems[#problems + 1] = absentText(family, ordinaryIds) end
+    return #problems > 0 and table.concat(problems, "; ") or nil
+end
+
+local function leftRows(results, unit)
+    local rows = {}
+    for _, result in ipairs(results) do
+        local reason = result.left and result.left[unit]
+        if reason then rows[#rows + 1] = { photo_id = result.photo_id, reason = reason } end
+    end
+    return rows
+end
+
+local COPY_UNITS = { ProfileLook.UNIT, WhiteBalance.UNIT }
 
 function DevelopHandler.copyDevelopSettings(args, context)
     local catalog = LrApplication.activeCatalog()
@@ -735,26 +819,15 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local source = PhotoLookup.requireOne(catalog, args.source_photo_id)
     sourceSettings = savedOf(catalog, source)
 
-    local profileUnit = args.settings == nil
-    local toApply, absent = {}, {}
-    if args.settings then
-        for _, key in ipairs(args.settings) do
-            if key == Contract.PROFILE_UNIT then
-                profileUnit = true
-            else
-                toApply[key] = DevelopCurves.read(sourceSettings, key)
-                if toApply[key] == nil then absent[#absent + 1] = key end
-            end
-        end
-        if #absent > 0 and not profileUnit and next(toApply) == nil then
-            Reply.refuse("The source has no " .. table.concat(absent, ", ") .. ": nothing to copy")
-        end
-    else
-        for key, value in pairs(sourceSettings) do
-            if key ~= "orientation" and key ~= "FilterList" and not ProfileLook.inFamily(key) then
-                toApply[key] = value
-            end
-        end
+    local named = args.settings ~= nil
+    local profileUnit = not named
+    for _, key in ipairs(args.settings or {}) do
+        if key == Contract.PROFILE_UNIT then profileUnit = true end
+    end
+    local masks = not named and masksOf(withoutComputedAIMaskData(sourceSettings)) or nil
+    local whole = copyPayload(sourceSettings, args.settings, masks, function() return false end)
+    local withoutBalance = copyPayload(sourceSettings, args.settings, masks, WhiteBalance.inFamily)
+    if not named then
         local filterNames = {}
         for _, filter in ipairs(filtersOf(sourceSettings)) do
             filterNames[#filterNames + 1] = type(filter) == "table" and tostring(filter.Name) or "unnamed"
@@ -767,7 +840,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
             )
         end
     end
-    if type(toApply.MaskGroupBasedCorrections) == "table" and #toApply.MaskGroupBasedCorrections > 0 then
+    if masks and #masks > 0 then
         local safe, reason = LrTasks.pcall(
             MaskWriteAdmission.requireAdmitted,
             MaskWriteAdmission.status(catalog),
@@ -781,13 +854,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
             )
         end
     end
-    toApply = DevelopCurves.forWrite(withoutComputedAIMaskData(toApply))
 
-    local masks, rest = nil, toApply
-    if not args.settings then
-        masks = type(toApply.MaskGroupBasedCorrections) == "table" and toApply.MaskGroupBasedCorrections or {}
-    end
-    local identityOf, sourceIdentity
+    local identityOf, sourceIdentity, absentProblem
+    local whiteBalance = {}
     local function readIdentities(entries)
         local photos = { source }
         for _, entry in ipairs(entries) do
@@ -796,19 +865,55 @@ function DevelopHandler.copyDevelopSettings(args, context)
         identityOf = identitiesOf(catalog, photos)
         sourceIdentity = identityOf(source, sourceSettings)
     end
-    local function leftReason(photo, settings)
+    local function decideWhiteBalance(entries)
+        if #entries == 0 then return end
+        local ordinary, ordinaryIds = {}, {}
+        for _, entry in ipairs(entries) do
+            local decision = WhiteBalance.decide(sourceIdentity.kind, identityOf(entry.photo).kind, args.settings)
+            whiteBalance[entry.photo] = decision
+            if decision.disposition == "ordinary" then
+                ordinary[#ordinary + 1] = entry.photo
+                ordinaryIds[#ordinaryIds + 1] = tostring(entry.photo.localIdentifier)
+            end
+        end
+        local allOrdinary = #ordinary == #entries
+        if whole.empty and not profileUnit then
+            local nothing = "source has no " .. table.concat(whole.absent, ", ") .. ": nothing to copy"
+            if allOrdinary then Reply.refuse("The " .. nothing) end
+            for _, photo in ipairs(ordinary) do
+                whiteBalance[photo] = { disposition = "refused", reason = "the " .. nothing }
+            end
+            ordinaryIds = {}
+        end
+        absentProblem = absentProblemOf(whole, withoutBalance, ordinaryIds, allOrdinary)
+    end
+    local function prepare(entries)
+        readIdentities(entries)
+        decideWhiteBalance(entries)
+    end
+    local function payloadOf(photo) return whiteBalance[photo].disposition == "ordinary" and whole or withoutBalance end
+    local function profileLeftOf(photo, settings)
         return profileUnit and ProfileLook.leftReason(sourceIdentity, identityOf(photo, settings)) or nil
     end
-    local profilesLeft, leftWithKeys = {}, {}
-    local absentProblem = #absent > 0 and "the source has no " .. table.concat(absent, ", ") .. ", so it was not copied"
-        or nil
     if args.dry_run then
-        if absentProblem then context:warn(absentProblem) end
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
-        readIdentities(entries)
-        local plan = previewPlan(toApply, masks)
+        prepare(entries)
+        if absentProblem then context:warn(absentProblem) end
+        local plans =
+            { [whole] = previewPlan(whole.rest, masks), [withoutBalance] = previewPlan(withoutBalance.rest, masks) }
+        local unwritten = previewPlan({})
         local preview, remaining = previewDevelopSettings(catalog, entries, resolved, function(photo, current)
-            local target = { plan = plan, profileLeft = leftReason(photo, current) }
+            local decision = whiteBalance[photo]
+            local payload = payloadOf(photo)
+            local refusal = decision.disposition == "pasted"
+                and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
+            if refusal then decision = { disposition = "refused", reason = refusal } end
+            if decision.disposition == "refused" then return { plan = unwritten, whiteBalance = decision } end
+            local target = {
+                plan = plans[payload],
+                profileLeft = profileLeftOf(photo, current),
+                whiteBalance = decision.disposition ~= "ordinary" and decision or nil,
+            }
             if profileUnit and not target.profileLeft and not ProfileLook.sameProfile(sourceSettings, current) then
                 target.change = {
                     key = "profile",
@@ -820,74 +925,64 @@ function DevelopHandler.copyDevelopSettings(args, context)
         end, { profiles_left = profileUnit and {} or nil })
         return Reply.parts({ data = preview, remaining = remaining })
     end
-    local onlyProfile = next(toApply) == nil and masks == nil
     local paste = SettingsPaste.from(context, catalog, source, sourceSettings)
-    if masks then
-        rest = {}
-        for key, value in pairs(toApply) do
-            if key ~= "MaskGroupBasedCorrections" then rest[key] = value end
-        end
-    end
-    local requested = {}
-    for key in pairs(toApply) do
-        requested[key] = true
-        for _, derived in ipairs(DevelopReadBack.derivedFrom(key)) do
-            requested[derived] = true
-        end
-    end
-    if masks then requested.MaskGroupBasedCorrections = true end
-
     local aiMasks = masks ~= nil and containsAIMasks({ MaskGroupBasedCorrections = masks })
+    local changedNothing = {}
 
     local function copyOne(photo)
+        local decision = whiteBalance[photo]
+        if decision.disposition == "refused" then Reply.refuse(decision.reason) end
+        local payload = payloadOf(photo)
         local photoId = tostring(photo.localIdentifier)
         local settings = savedOf(catalog, photo)
         local before = DevelopReadBack.before(settings)
         local snapshot = JsonValue.of(settings)
-        local left = leftReason(photo, settings)
-        local pastes = profileUnit and not left and not ProfileLook.sameProfile(sourceSettings, settings)
-        if pastes and masks and (#masks > 0 or maskCountOf(settings) > 0) then
-            local admitted, problem = LrTasks.pcall(
-                GuardedMaskWrite.precheck,
-                catalog,
-                photo,
-                masks,
-                rest.ProcessVersion or settings.ProcessVersion
-            )
-            if not admitted then Reply.refuse("the masks could not be copied: " .. Reply.messageOf(problem)) end
+        local target = identityOf(photo, snapshot)
+        local left = {
+            [ProfileLook.UNIT] = profileLeftOf(photo, settings),
+            [WhiteBalance.UNIT] = decision.reason,
+        }
+        local unit
+        if decision.disposition == "pasted" then
+            unit = WhiteBalance.UNIT
+        elseif profileUnit and not left[ProfileLook.UNIT] and not ProfileLook.sameProfile(sourceSettings, settings) then
+            unit = ProfileLook.UNIT
         end
+        local refusal = unit and maskRefusal(catalog, photo, settings, masks, payload.rest.ProcessVersion)
+        if refusal then Reply.refuse(refusal) end
         local written, decided = DevelopReadBack.attempt(context, photo, {}, before, function(entry)
-            local result = pastes and SettingsPaste.onto(paste, photo, snapshot, ProfileLook.UNIT) or {}
-            if result.notCopied then return { refused = result.reason .. ", so nothing was written to the photo" } end
-            local profileLeft = left or result.reason
-            if profileLeft then profilesLeft[#profilesLeft + 1] = { photo_id = photoId, reason = profileLeft } end
-            local expected = result.settings and sourceSettings or snapshot
-            if onlyProfile and profileLeft then return { refused = "the profile was left: " .. profileLeft } end
-            if onlyProfile and not pastes then return { unchanged = true } end
-            if onlyProfile then
-                entry.compare = function(stored) return ProfileLook.finalProblem(snapshot, stored, expected, requested) end
-                return {}
+            local result = unit and SettingsPaste.onto(paste, photo, target, unit) or {}
+            if result.reason then
+                if unit.refusesUnpasted(result, named) then
+                    return { refused = result.reason .. ", so nothing was written to the photo" }
+                end
+                left[unit] = result.reason
             end
-            if profileLeft and args.settings then
-                leftWithKeys[#leftWithKeys + 1] = "photo " .. photoId .. ": " .. profileLeft
-            elseif profileLeft then
-                context:warn("A full copy left the profile of photo " .. photoId .. ": " .. profileLeft)
+            if result.changedNothing then changedNothing[#changedNothing + 1] = photoId end
+            if payload.empty and not result.settings then
+                local profileLeft = left[ProfileLook.UNIT]
+                if profileLeft then return { refused = "the profile was left: " .. profileLeft } end
+                return { unchanged = true }
             end
-            entry.settings = rest
-            local masksRemoved, changes = copyKeys(context, catalog, photo, settings, rest, masks, aiMasks)
-            entry.masksRemoved = masksRemoved
+            entry.settings = payload.rest
+            entry.unchanged = payload.empty and result.changedNothing
+            local changes = {}
+            if not payload.empty then
+                entry.masksRemoved, changes = copyKeys(context, catalog, photo, settings, payload.rest, masks, aiMasks)
+            end
             local refreshed, skipped = {}, {}
-            for key in pairs(requested) do
+            for key in pairs(payload.requested) do
                 skipped[key] = true
             end
             for _, change in ipairs(changes) do
-                if not requested[change.key] then
+                if not payload.requested[change.key] then
                     refreshed[#refreshed + 1] = change
                     skipped[change.key] = true
                 end
             end
+            local baseline = result.settings or snapshot
             entry.compare = function(stored)
-                local problem = ProfileLook.finalProblem(snapshot, stored, expected, skipped)
+                local problem = ProfileLook.finalProblem(baseline, stored, skipped)
                 if #refreshed == 0 then return problem end
                 local refresh = AIMaskCompute.changedMoreText(refreshed)
                 return problem and problem .. "; " .. refresh or refresh
@@ -896,16 +991,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         end)
         if decided and decided.refused then Reply.refuse(decided.refused) end
         if decided and decided.unchanged then return { unchanged = true } end
-        return { written = written }
-    end
-
-    local function problemText()
-        local problems = {}
-        if #leftWithKeys > 0 then
-            problems[#problems + 1] = "the profile was left on " .. table.concat(leftWithKeys, "; ")
-        end
-        problems[#problems + 1] = absentProblem
-        return #problems > 0 and table.concat(problems, "; ") or nil
+        return { written = written, unchanged = written.unchanged, left = left }
     end
 
     local batch = PhotoBatch.run(context, catalog, {
@@ -913,13 +999,29 @@ function DevelopHandler.copyDevelopSettings(args, context)
         reserveSeconds = batchReserve(masks == nil and 1 or aiMasks and 4 or 3, aiMasks),
         progress = "Copying develop settings",
         around = function(body, entries)
-            readIdentities(entries)
+            prepare(entries)
             return body()
         end,
         each = copyOne,
         confirm = DevelopReadBack.confirm(context, catalog),
     })
+    local leftOn, problems = {}, {}
+    for _, unit in ipairs(COPY_UNITS) do
+        local rows, texts = leftRows(batch.results, unit), {}
+        for index, row in ipairs(rows) do
+            texts[index] = "photo " .. row.photo_id .. ": " .. row.reason
+            if not named then context:warn("A full copy left the " .. unit.name .. " of " .. texts[index]) end
+        end
+        if #rows > 0 then
+            leftOn[unit] = rows
+            if named then
+                problems[#problems + 1] = "the " .. unit.name .. " was left on " .. table.concat(texts, "; ")
+            end
+        end
+    end
+    problems[#problems + 1] = absentProblem
     SettingsPaste.warnOfClipboard(paste)
+    if #changedNothing > 0 then context:warn(WhiteBalance.changedNothingText(changedNothing)) end
 
     local copied, unchanged, computed, masksRemoved = 0, {}, {}, {}
     for _, result in ipairs(batch.results) do
@@ -942,10 +1044,11 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 unchanged = #unchanged > 0 and unchanged or nil,
                 computed = aiMasks and computed or nil,
                 masks_removed = #masksRemoved > 0 and masksRemoved or nil,
-                profiles_left = #profilesLeft > 0 and profilesLeft or nil,
+                profiles_left = leftOn[ProfileLook.UNIT],
+                white_balance_left = leftOn[WhiteBalance.UNIT],
             }
         end,
-        { problem = problemText() }
+        { problem = #problems > 0 and table.concat(problems, "; ") or nil }
     )
 end
 

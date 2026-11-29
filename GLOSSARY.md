@@ -16,6 +16,12 @@ The profile family (camera profile, its digest, the profile Look and its tables,
 
 - Avoid: profile keys, look settings
 
+### White-balance unit
+
+The white-balance family (`WhiteBalance`, `Temperature`, `Tint` and the incremental pair) moved, refused or left as one by `copy_develop_settings` between a raw and a non-raw photo. Lightroom moves it with its own copy and paste of white balance, only between camera raw and JPEG; a target a full copy leaves it on is named in `white_balance_left` with the reason. Between two raw or two non-raw photos it is copied as ordinary develop keys.
+
+- Avoid: converted white balance (the tools convert no values)
+
 ### Profile preset
 
 A Develop preset that holds only a profile reference (`CameraProfile` and a stubbed Look naming the profile's id), with no Baseline. `install-plugin` writes one per offered Adobe Raw profile into Camera Raw's settings folder, in the group "lightroom-agent profiles"; `set_profile` applies it, so Lightroom builds the profile Look for the photo's own camera.

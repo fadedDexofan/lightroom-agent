@@ -214,14 +214,16 @@ end
 ProfileLook.UNIT = {
     name = "profile",
     groups = { look = true },
-    requirePasted = function(before, after, source)
+    refusesUnpasted = function(result) return result.notCopied == true end,
+    requirePasted = function(target, after, source)
+        local before = target.settings
         settle(present(profileProblem(after, source), treatmentProblem(before, after), outsideProblem(before, after)))
     end,
 }
 
-function ProfileLook.finalProblem(before, after, expected, written)
+function ProfileLook.finalProblem(before, after, written)
     local problems = present(
-        profileProblem(after, expected),
+        profileProblem(after, before),
         treatmentProblem(before, after),
         outsideProblem(before, after, written, "settings the copy did not write changed")
     )

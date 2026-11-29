@@ -12,7 +12,7 @@ function SettingsPaste.from(context, catalog, source, sourceSettings)
     return { context = context, catalog = catalog, source = source, sourceSettings = sourceSettings }
 end
 
-local function pasteUnit(paste, photo, before, unit)
+local function pasteUnit(paste, photo, target, unit)
     if paste.source:copySettings("custom", unit.groups) == false then
         return { notCopied = true, reason = "Lightroom did not copy the source's " .. unit.name }
     end
@@ -21,16 +21,17 @@ local function pasteUnit(paste, photo, before, unit)
     local mark = ledger:mark()
     local pasted = CatalogWrite.invoke(paste.context, "pasteSettings", function() return photo:pasteSettings() end)
     local after = JsonValue.of(DevelopReadBack.afterWrite(paste.context, paste.catalog, photo))
-    if pasted == false and #SettingsChanges.between(before, after) == 0 then
+    local changedNothing = #SettingsChanges.between(target.settings, after) == 0
+    if pasted == false and changedNothing then
         ledger:undone(mark)
         return { reason = "Lightroom did not paste the " .. unit.name }
     end
-    unit.requirePasted(before, after, paste.sourceSettings)
-    return { settings = after }
+    unit.requirePasted(target, after, paste.sourceSettings)
+    return { settings = after, changedNothing = changedNothing }
 end
 
-function SettingsPaste.onto(paste, photo, before, unit)
-    local ok, result = LrTasks.pcall(pasteUnit, paste, photo, before, unit)
+function SettingsPaste.onto(paste, photo, target, unit)
+    local ok, result = LrTasks.pcall(pasteUnit, paste, photo, target, unit)
     if not ok then error("the " .. unit.name .. " could not be copied: " .. Reply.messageOf(result), 0) end
     return result
 end
