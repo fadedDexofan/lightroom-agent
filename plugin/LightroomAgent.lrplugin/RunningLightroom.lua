@@ -14,4 +14,9 @@ function RunningLightroom.describe()
     return { version = label, build = build, version_table = JsonValue.of(version) }
 end
 
+function RunningLightroom.versionAndBuild()
+    local running = RunningLightroom.describe()
+    return { version = running.version, build = running.build }
+end
+
 return RunningLightroom

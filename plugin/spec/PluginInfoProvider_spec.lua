@@ -578,12 +578,18 @@ describe("PluginInfoProvider server task", function()
         end)
     end)
 
-    it("commits Develop's pending edit before the handler of every action but ping and the thumbnail reads", function()
+    it("catalog_info_commits_no_pending_edit: nor do ping and the thumbnail reads, while a search commits", function()
         local events = {}
         local binds, _, state = serving({ develop = events })
         package.loaded.HandlerSearch = {
             searchPhotos = function()
                 events[#events + 1] = "search"
+                return {}
+            end,
+        }
+        package.loaded.HandlerCatalogInfo = {
+            get = function()
+                events[#events + 1] = "catalog info"
                 return {}
             end,
         }
@@ -598,7 +604,13 @@ describe("PluginInfoProvider server task", function()
             end,
         }
 
-        for _, action in ipairs({ "search_photos", "ping", "render_preview", "render_duplicate_preview" }) do
+        for _, action in ipairs({
+            "get_catalog_info",
+            "ping",
+            "render_preview",
+            "render_duplicate_preview",
+            "search_photos",
+        }) do
             binds[1].onMessage(
                 nil,
                 '{"budget_ms":30000,"hello":"'
@@ -611,7 +623,7 @@ describe("PluginInfoProvider server task", function()
             )
         end
 
-        assert.are.same({ "commit true", "search", "preview", "duplicate preview" }, events)
+        assert.are.same({ "catalog info", "preview", "duplicate preview", "commit true", "search" }, events)
     end)
 
     describe("progress", function()

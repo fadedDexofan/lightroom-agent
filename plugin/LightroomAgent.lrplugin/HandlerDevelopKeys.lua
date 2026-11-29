@@ -29,11 +29,11 @@ function Handler.ranges(args, context)
     local photoId = tostring(photo.localIdentifier)
     local processVersion
     catalog:withReadAccessDo(function() processVersion = DevelopReadBack.saved(photo).ProcessVersion end)
-    local running = RunningLightroom.describe()
+    local lightroom = RunningLightroom.versionAndBuild()
     return DevelopSession.withPhoto(context, catalog, photo, function()
         local result = {
             photo_id = photoId,
-            lightroom = { version = running.version, build = running.build },
+            lightroom = lightroom,
             process_version = processVersion,
             ranges = rangesOf(args.keys),
         }

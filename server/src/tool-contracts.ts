@@ -1059,6 +1059,20 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_catalog_info",
+    toolset: "core",
+    title: "Get catalog info",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { plugin: "HandlerCatalogInfo.get" },
+    description:
+      "Which catalog Lightroom has open, and which Lightroom runs it: the catalog's absolute path, its name (the file name without its extension), and lightroom, the version with the build when Lightroom reports one. Check it before writing. Commits no slider change pending in Develop.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
+    },
+  },
+  {
     name: "list_folders",
     toolset: "core",
     title: "List folders",

@@ -98,7 +98,6 @@ function FakeExportPresets.defaultFiles()
 end
 
 local function parent(path) return (path:match("^(.*)/[^/]*$")) end
-local function leaf(path) return (path:match("([^/]*)$")) end
 
 -- An in-memory file tree served through LrFileUtils / LrPathUtils.
 function FakeExportPresets.fakeFs(files)
@@ -146,9 +145,9 @@ function FakeExportPresets.fakeFs(files)
         child = function(dir, name) return dir .. "/" .. name end,
         standardizePath = function(path) return path end,
         parent = parent,
-        leafName = leaf,
+        leafName = helper.leafName,
         extension = function(path) return path:match("%.([^./]*)$") or "" end,
-        removeExtension = function(path) return (path:gsub("%.[^./]*$", "")) end,
+        removeExtension = helper.removeExtension,
     }
     return LrFileUtils, LrPathUtils
 end

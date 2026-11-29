@@ -35,6 +35,10 @@ local defaultImports = {
     end,
 }
 
+function M.leafName(path) return (path:match("([^/]*)$")) end
+
+function M.removeExtension(path) return (path:gsub("%.[^./]*$", "")) end
+
 function M.installImport(modules)
     package.loaded.CatalogWrite = nil
     _G.import = function(name)

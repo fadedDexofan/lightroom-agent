@@ -4,6 +4,7 @@ What the tools do, configuration, toolsets, the command line and mask certificat
 
 ## What the tools do
 
+- **Catalog.** `get_catalog_info` names the catalog Lightroom has open by its absolute path and name, with Lightroom's version and, when Lightroom reports one, its build.
 - **Cull.** Search by rating, date, camera, lens, keyword or folder, compare frames on previews, and judge sharpness on 1:1 crops of a full-resolution render rather than on a scaled preview. The photo open in Develop gets no preview; `render_photo` renders it, or any photo, by a short export.
 - **Develop.** Set develop sliders by their Lightroom SDK names; ranges are checked before the write and values are read back after Lightroom normalises them. Crop and straighten in the frame the agent sees, apply presets, match one photo's look on others, and keep the previous edit recoverable with snapshots and named virtual copies.
 - **Mask.** Subject, Sky, Background, People and Landscape masks; linear and radial gradients, brushes, colour, luminance and depth ranges (depth photos only); per-mask sliders, curves and Point Color. If Lightroom finds no sky or subject, the call removes the empty mask and says so. Building a mask needs a [certification](#mask-construction-and-certification) on this machine that covers your Lightroom build and the photo's process version, rerun after each Lightroom update; slider, curve and Point Color edits work without it.
@@ -28,14 +29,14 @@ To change the ports, set both variables and enter the same values in the plug-in
 
 | Toolset | Contents |
 | --- | --- |
-| `core` | Catalog search, metadata (with GPS, location and private AI scores), keywords, collections, ratings, flags and labels, previews, renders and detail crops, import, export, undo and removal from the catalog. Always on. |
+| `core` | The open catalog's path and name, catalog search, metadata (with GPS, location and private AI scores), keywords, collections, ratings, flags and labels, previews, renders and detail crops, import, export, undo and removal from the catalog. Always on. |
 | `develop` | Develop settings, crop, presets, style match, snapshots, virtual copies, treatment, profile, process version, Lens Blur, Denoise, Auto, reset, and editing or deleting existing spot removals. |
 | `masks` | Every mask tool: listing, geometry, AI masks, sliders, curves, Point Color, deletion. |
 | `all` | All of the above. |
 
 ## Read-only mode
 
-`LIGHTROOM_AGENT_READ_ONLY=true` hides every tool that writes and refuses calls to them before they reach Lightroom. A read still commits a slider change pending in Develop, as every call but the previews does.
+`LIGHTROOM_AGENT_READ_ONLY=true` hides every tool that writes and refuses calls to them before they reach Lightroom. A read still commits a slider change pending in Develop, as every call does except `get_photo_preview`, `get_photo_previews`, `get_photo_stats`, `find_duplicate_groups` and `get_catalog_info`.
 
 - Exports count as writes.
 - `get_photo_detail` and `render_photo` count as writes: their renders are exports, which leave an Export step in the photo's history and mark the photo exported.

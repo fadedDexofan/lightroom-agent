@@ -18,9 +18,12 @@ local function load(files, versionTable)
         LrPathUtils = {
             child = function(parent, name) return parent .. "/" .. name end,
             parent = function(path) return path:match("^(.*)/[^/]*$") end,
+            leafName = helper.leafName,
+            removeExtension = helper.removeExtension,
             getStandardFilePath = function() return HOME end,
         },
     })
+    package.loaded.CatalogIdentity = nil
     package.loaded.MaskWriteAdmission = nil
     package.loaded.PluginFiles = nil
     package.loaded.RunningLightroom = nil
@@ -84,6 +87,19 @@ describe("MaskWriteAdmission.status", function()
         assert.is_nil(status.running.build)
         assert.is_truthy(status.reason:find("reports no build number", 1, true))
     end)
+
+    for _, case in ipairs({ { reported = "no path" }, { reported = "an empty path", path = "" } }) do
+        it("takes a catalog with " .. case.reported .. " for neither throwaway nor admitted", function()
+            local markedEverywhere = setmetatable({}, {
+                __index = function(_, path) return path:find("lragent-live-catalog.json", 1, true) and "{}" or nil end,
+            })
+
+            local status = load(markedEverywhere).status({ getPath = function() return case.path end })
+
+            assert.is_false(status.throwaway_catalog)
+            assert.is_false(status.admitted)
+        end)
+    end
 
     it("does not admit on a certification file it cannot read as a record", function()
         for _, content in ipairs({
