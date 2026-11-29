@@ -6,6 +6,7 @@ return {
         apply_denoise = { "HandlerDevelop", "applyDenoise" },
         apply_develop_preset = { "HandlerDevelop", "applyDevelopPreset" },
         apply_develop_snapshot = { "HandlerSnapshots", "apply" },
+        apply_guided_upright = { "HandlerGuidedUpright", "apply" },
         combine_mask = { "HandlerMaskCombine", "combineMask" },
         compare_develop_presets = { "HandlerDevelop", "compareDevelopPresets" },
         copy_develop_settings = { "HandlerDevelop", "copyDevelopSettings" },
@@ -403,5 +404,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.2.1",
-    BUILD = "d760d0119ee2f0a1",
+    BUILD = "f3b9fa0b8e36668f",
 }

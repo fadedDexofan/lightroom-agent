@@ -179,7 +179,7 @@ local function settingsForPhoto(baseSettings, photo, index, total)
     return settings
 end
 
-local EXPORT_PHOTO_RESERVE_SECONDS = 60
+ExportHandler.PHOTO_RESERVE_SECONDS = 60
 
 local function prepareExport(args)
     local preset
@@ -275,12 +275,12 @@ local function prepareDestination(context, catalog, plan, entries)
     plan.destination = destination
 end
 
-local EXPORT_LEAVES = { "one Export history step", "the exported mark" }
+ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
 
 local function renderSession(context, exportSession, plan, photoId, files)
     CatalogWrite.invoke(
         context,
-        "Export photo " .. photoId .. " (" .. table.concat(EXPORT_LEAVES, " and ") .. ")",
+        "Export photo " .. photoId .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")",
         function() exportSession:doExportOnCurrentTask() end
     )
     local outcome = { failures = {} }
@@ -334,7 +334,7 @@ local function runExport(args, context, run)
     local files, skipped, started, total = {}, {}, 0, 0
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
-        reserveSeconds = EXPORT_PHOTO_RESERVE_SECONDS,
+        reserveSeconds = ExportHandler.PHOTO_RESERVE_SECONDS,
         progress = "Exporting photos",
         around = function(body, entries)
             local ready, problem = LrTasks.pcall(prepareDestination, context, catalog, plan, entries)
@@ -389,7 +389,7 @@ local currentRun = nil
 -- that one call would refuse every later export until the plug-in reloads.
 local STALE_PHOTO_SECONDS = 300
 
-local function withExportLock(tool, body)
+function ExportHandler.withExportLock(tool, body)
     local now = LrDate.currentTime()
     if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
         Reply.refuse(currentRun.tool .. " is already running; wait for it to finish, then call again")
@@ -403,7 +403,7 @@ local function withExportLock(tool, body)
 end
 
 function ExportHandler.exportPhotos(args, context)
-    return withExportLock("export_photos", function(run) return runExport(args, context, run) end)
+    return ExportHandler.withExportLock("export_photos", function(run) return runExport(args, context, run) end)
 end
 
 local detailRenders = 0
@@ -459,42 +459,50 @@ local function renditionSettings(directory, edge)
     return settings
 end
 
-local function discardRender(context, render)
+function ExportHandler.discardRender(context, render)
     if LrFileUtils.exists(render.directory) == "directory" then removeDirectory(render.directory) end
     if render.created ~= render.directory and LrFileUtils.exists(render.created) == "directory" then
         LrFileUtils.delete(render.created)
     end
-    if not LrFileUtils.exists(render.created) then context.ledger:undone(render.beforeFolder, render.afterFolder) end
+    local removed = not LrFileUtils.exists(render.created)
+    if removed then context.ledger:undone(render.beforeFolder, render.afterFolder) end
+    return removed
 end
 
-local function renderToFile(context, photo, run, settingsOf)
+function ExportHandler.render(context, photo, run, longEdge)
     local render = { directory = newDetailDirectory(), beforeFolder = context.ledger:mark() }
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
     run.lastPhotoAt = LrDate.currentTime()
-    local plan = { exportSettings = settingsOf(render.directory), collisionHandling = "overwrite" }
+    local exportSettings = longEdge and renditionSettings(render.directory, longEdge)
+        or detailSettings(render.directory)
+    local plan = { exportSettings = exportSettings, collisionHandling = "overwrite" }
     local files = {}
     local rendered, outcome = LrTasks.pcall(exportOne, context, plan, photo, 1, 1, files)
-    if rendered and #files == 1 and #outcome.failures == 0 then return files[1].path end
-    discardRender(context, render)
+    if rendered and #files == 1 and #outcome.failures == 0 then
+        render.path = files[1].path
+        return render
+    end
+    ExportHandler.discardRender(context, render)
     return nil, not rendered and outcome or outcome.failures[1] or "Lightroom rendered no file", render.beforeFolder
 end
 
 function ExportHandler.renderSource(args, context)
-    return withExportLock(args.tool, function(run)
+    return ExportHandler.withExportLock(args.tool, function(run)
         local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), args.photo_id)
         if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
         local photoId = tostring(photo.localIdentifier)
-        local settingsOf = detailSettings
-        if args.long_edge then
-            settingsOf = function(directory) return renditionSettings(directory, args.long_edge) end
-        end
-        local path, problem, mark = renderToFile(context, photo, run, settingsOf)
-        if not path then
+        local render, problem, mark = ExportHandler.render(context, photo, run, args.long_edge)
+        if not render then
             local class, reason = Reply.stopped(problem, context.ledger:since(mark))
             return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })
         end
-        return { photo_id = photoId, path = path, source = "export", left_on_photo = EXPORT_LEAVES }
+        return {
+            photo_id = photoId,
+            path = render.path,
+            source = "export",
+            left_on_photo = ExportHandler.LEFT_BY_EXPORT,
+        }
     end)
 end
 

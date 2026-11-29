@@ -68,16 +68,16 @@ function DevelopSession.readBack(catalog, photo, read, ...)
     return value
 end
 
-local function isSwitch(err) return Reply.causeOf(err) == PHOTO_SWITCHED end
+function DevelopSession.isSwitch(err) return Reply.causeOf(err) == PHOTO_SWITCHED end
 
 function DevelopSession.rethrowSwitch(err)
-    if isSwitch(err) then error(err, 0) end
+    if DevelopSession.isSwitch(err) then error(err, 0) end
 end
 
 function DevelopSession.untilSwitch(fn, ...)
     local ok, value = LrTasks.pcall(fn, ...)
     if ok then return value end
-    if not isSwitch(value) then error(value, 0) end
+    if not DevelopSession.isSwitch(value) then error(value, 0) end
     return nil
 end
 
