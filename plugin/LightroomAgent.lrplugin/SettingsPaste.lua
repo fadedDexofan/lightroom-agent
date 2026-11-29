@@ -21,7 +21,7 @@ local function pasteUnit(paste, photo, target, unit)
     local mark = ledger:mark()
     local pasted = CatalogWrite.invoke(paste.context, "pasteSettings", function() return photo:pasteSettings() end)
     local after = JsonValue.of(DevelopReadBack.afterWrite(paste.context, paste.catalog, photo))
-    local changedNothing = #SettingsChanges.between(target.settings, after) == 0
+    local changedNothing = #SettingsChanges.differences(target.settings, after) == 0
     if pasted == false and changedNothing then
         ledger:undone(mark)
         return { reason = "Lightroom did not paste the " .. unit.name }

@@ -8,10 +8,36 @@ local BOOKKEEPING = {
     Version = true,
 }
 
-local function stored(value)
+local AS_SHOT = "As Shot"
+
+local FILLED_IN = {
+    Temperature = true,
+    Tint = true,
+}
+
+local function allowsFill(settings) return settings.WhiteBalance == nil or settings.WhiteBalance == AS_SHOT end
+
+local function filledIn(key, before, after, read)
+    return FILLED_IN[key] == true and read(before, key) == nil and allowsFill(before) and allowsFill(after)
+end
+
+local function differs(key, before, after, read, same)
+    local was, now = read(before, key), read(after, key)
+    if was == nil then return now ~= nil end
+    return now == nil or not same(key, was, now)
+end
+
+function SettingsChanges.changed(key, before, after, read, same)
+    return differs(key, before, after, read, same) and not filledIn(key, before, after, read)
+end
+
+local function stored(settings, key)
+    local value = settings[key]
     if type(value) == "table" and next(value) == nil then return nil end
     return value
 end
+
+local function sameStored(_, was, now) return JsonValue.equal(JsonValue.of(was), JsonValue.of(now)) end
 
 local function shape(value)
     if value == nil then return "absent" end
@@ -25,15 +51,13 @@ local function shape(value)
     return text
 end
 
-function SettingsChanges.between(before, after, skip)
+function SettingsChanges.differences(before, after, skip)
     local keys, seen = {}, {}
     for _, settings in ipairs({ before, after }) do
         for key in pairs(settings) do
             if not seen[key] and not BOOKKEEPING[key] and not (skip and skip(key)) then
                 seen[key] = true
-                if not JsonValue.equal(JsonValue.of(stored(before[key])), JsonValue.of(stored(after[key]))) then
-                    keys[#keys + 1] = key
-                end
+                if differs(key, before, after, stored, sameStored) then keys[#keys + 1] = key end
             end
         end
     end
@@ -46,6 +70,14 @@ function SettingsChanges.between(before, after, skip)
         }
     end
     return changes
+end
+
+function SettingsChanges.between(before, after, skip)
+    return SettingsChanges.differences(
+        before,
+        after,
+        function(key) return filledIn(key, before, after, stored) or (skip and skip(key)) end
+    )
 end
 
 function SettingsChanges.listed(changes, limit)

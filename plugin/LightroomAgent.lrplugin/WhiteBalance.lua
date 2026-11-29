@@ -76,7 +76,7 @@ WhiteBalance.UNIT = {
         if #outside > 0 then
             Reply.refuse("settings outside the white balance changed: " .. SettingsChanges.listed(outside))
         end
-        local inside = SettingsChanges.between(target.settings, after, outsideFamily)
+        local inside = SettingsChanges.differences(target.settings, after, outsideFamily)
         if #inside > 0 and not storedAsPasted(target.kind, after) then
             Reply.refuse(
                 "the white balance changed, but not as Lightroom's paste stores it on a "

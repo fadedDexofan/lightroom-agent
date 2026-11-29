@@ -83,8 +83,8 @@ function ProfileLook.withAmount(look, amount)
     return written
 end
 
-local function outsideProblem(before, after, written, label)
-    local changed = SettingsChanges.between(
+local function outsideProblem(compare, before, after, written, label)
+    local changed = compare(
         before,
         after,
         function(key) return ProfileLook.inFamily(key) or (written ~= nil and written[key] ~= nil) end
@@ -123,7 +123,7 @@ function ProfileLook.requireNamed(before, after, profile)
         problems[#problems + 1] = "the photo shows the profile " .. tostring(look.Name) .. ", not " .. profile.name
     end
     if after.ConvertToGrayscale ~= before.ConvertToGrayscale then problems[#problems + 1] = "the treatment changed" end
-    problems[#problems + 1] = outsideProblem(before, after)
+    problems[#problems + 1] = outsideProblem(SettingsChanges.between, before, after)
     settle(problems)
 end
 
@@ -217,15 +217,21 @@ ProfileLook.UNIT = {
     refusesUnpasted = function(result) return result.notCopied == true end,
     requirePasted = function(target, after, source)
         local before = target.settings
-        settle(present(profileProblem(after, source), treatmentProblem(before, after), outsideProblem(before, after)))
+        settle(
+            present(
+                profileProblem(after, source),
+                treatmentProblem(before, after),
+                outsideProblem(SettingsChanges.between, before, after)
+            )
+        )
     end,
 }
 
-function ProfileLook.finalProblem(before, after, written)
+function ProfileLook.finalProblem(compare, before, after, written)
     local problems = present(
         profileProblem(after, before),
         treatmentProblem(before, after),
-        outsideProblem(before, after, written, "settings the copy did not write changed")
+        outsideProblem(compare, before, after, written, "settings the copy did not write changed")
     )
     if #problems > 0 then return table.concat(problems, "; ") end
 end
