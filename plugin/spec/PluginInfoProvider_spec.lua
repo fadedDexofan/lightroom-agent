@@ -36,12 +36,14 @@ local function installStubs(prefs, asyncTasks, opts)
                     fn()
                 end
             end,
-            sleep = function()
-                if opts.stopLoopOnSleep and _G.LightroomAgent_State then _G.LightroomAgent_State.running = false end
-                if opts.onSleep then opts.onSleep(_G.LightroomAgent_State) end
-            end,
+            sleep = opts.sleep
+                or function()
+                    if opts.stopLoopOnSleep and _G.LightroomAgent_State then _G.LightroomAgent_State.running = false end
+                    if opts.onSleep then opts.onSleep(_G.LightroomAgent_State) end
+                end,
             pcall = pcall,
         },
+        LrDate = opts.clock and { currentTime = function() return opts.clock.now end },
         LrLogger = helper.defaultLrLogger(),
         LrApplicationView = { getCurrentModuleName = function() return opts.develop and "develop" or "library" end },
         LrDevelopController = {
@@ -58,18 +60,25 @@ local function installStubs(prefs, asyncTasks, opts)
                         if opts.cleanups then table.insert(opts.cleanups, handler) end
                     end,
                 }
-                fn(context)
+                if opts.spawn then
+                    opts.spawn(function() fn(context) end)
+                else
+                    fn(context)
+                end
             end,
         },
         LrSocket = {
             bind = function(bindOpts)
                 if opts.capturedBinds then table.insert(opts.capturedBinds, bindOpts) end
+                if opts.onBind then opts.onBind(bindOpts) end
                 return {
                     close = function()
                         if opts.socketOps then table.insert(opts.socketOps, "close") end
+                        if opts.onClose then opts.onClose(bindOpts) end
                     end,
                     reconnect = function()
                         if opts.socketOps then table.insert(opts.socketOps, "reconnect") end
+                        if opts.onReconnect then opts.onReconnect() end
                         if opts.reconnectError then error(opts.reconnectError) end
                     end,
                     send = function(_, line)
@@ -85,7 +94,7 @@ local function installStubs(prefs, asyncTasks, opts)
             child = function(a, b) return a .. "/" .. b end,
             getStandardFilePath = function() return "/home" end,
         },
-        LrFileUtils = { createAllDirectories = function() end },
+        LrFileUtils = { createAllDirectories = opts.createDirectories or function() end },
     })
     package.loaded.JSON = {}
     package.loaded.HandlerLoads = nil
@@ -1134,6 +1143,694 @@ describe("PluginInfoProvider server task", function()
         assert.is_true(contains(ops, "reconnect"))
     end)
 
+    describe("listener recovery over simulated time", function()
+        local SIDES = { receive = "REQUEST", send = "RESPONSE" }
+        local PORTS = { receive = "58763", send = "58764" }
+        local clock, ops, bound, sends, tasks, asyncTasks, cleanups
+        before_each(function()
+            clock, ops, bound, sends = { now = 1000 }, {}, { receive = {}, send = {} }, {}
+            tasks, asyncTasks, cleanups = {}, {}, {}
+        end)
+
+        local function spawn(task) tasks[#tasks + 1] = { thread = coroutine.create(task), wakeAt = clock.now } end
+
+        local function advance(seconds)
+            local stopAt = clock.now + seconds
+            while true do
+                local due
+                for _, task in ipairs(tasks) do
+                    if
+                        coroutine.status(task.thread) ~= "dead"
+                        and task.wakeAt <= stopAt
+                        and (not due or task.wakeAt < due.wakeAt)
+                    then
+                        due = task
+                    end
+                end
+                if not due then break end
+                clock.now = math.max(clock.now, due.wakeAt)
+                local ok, wait = coroutine.resume(due.thread)
+                assert(ok, wait)
+                due.wakeAt = clock.now + (wait or 0)
+            end
+            clock.now = stopAt
+        end
+
+        local function loadServer(hooks)
+            installStubs(nil, asyncTasks, {
+                runTask = true,
+                spawn = spawn,
+                cleanups = cleanups,
+                clock = clock,
+                socketOps = ops,
+                sends = sends,
+                onClose = hooks.onClose,
+                reconnectError = hooks.reconnectError,
+                onReconnect = hooks.onReconnect,
+                createDirectories = hooks.createDirectories,
+                sleep = function(seconds)
+                    coroutine.yield(seconds)
+                    if hooks.onSleep then hooks.onSleep() end
+                end,
+                onBind = function(listener)
+                    local binds = bound[listener.mode]
+                    binds[#binds + 1] = { at = clock.now, listener = listener }
+                    if hooks.onBind then hooks.onBind(listener, #binds) end
+                end,
+            })
+            package.loaded.JSON, package.loaded.Reply = nil, nil
+            return loadInfoProvider()
+        end
+
+        local function runFor(seconds, onBind, onSleep)
+            loadServer({ onBind = onBind, onSleep = onSleep }).startServer()
+            advance(seconds)
+        end
+
+        local function stop(mod) pressPanelButton(mod, "Stop Server") end
+
+        local function start(mod)
+            spawn(function() pressPanelButton(mod, "Start Server") end)
+        end
+
+        local function pausedInRebind(mode, hooks)
+            local mod = loadServer(hooks)
+            mod.startServer()
+            advance(0.1)
+            bound[mode][1].listener.onClosed()
+            advance(0.15)
+            assert.are.same({ "close" }, ops)
+            assert.are.equal(1, #bound[mode])
+            return mod
+        end
+
+        local function once(action)
+            local ran = false
+            return function()
+                if ran then return end
+                ran = true
+                action()
+            end
+        end
+
+        local function logged(...)
+            local count = 0
+            for _, line in ipairs(_G.LightroomAgent_State.log) do
+                local all = true
+                for _, text in ipairs({ ... }) do
+                    all = all and line:find(text, 1, true) ~= nil
+                end
+                if all then count = count + 1 end
+            end
+            return count
+        end
+
+        local function assertRetryLogged(mode, reason, times)
+            assert.are.equal(times, logged(SIDES[mode], PORTS[mode], reason, " 1 s"))
+        end
+
+        local function assertAboutASecondApart(earlier, later)
+            local elapsed = later.at - earlier.at
+            assert.is_true(elapsed >= 0.8 and elapsed <= 1.5, "bound again after " .. elapsed .. " s")
+        end
+
+        local function assertAtOnce(eventAt, later)
+            local elapsed = later.at - eventAt
+            assert.is_true(elapsed < 0.5, "bound again after " .. elapsed .. " s")
+        end
+
+        it("request_rebinds_after_close_during_rebind: binds a third time about a second later", function()
+            local closedAt
+            runFor(
+                5,
+                function(listener, generation)
+                    if listener.mode == "receive" and generation == 2 then listener.onClosed() end
+                end,
+                once(function()
+                    closedAt = clock.now
+                    bound.receive[1].listener.onClosed()
+                end)
+            )
+
+            assert.are.equal(3, #bound.receive)
+            assertAtOnce(closedAt, bound.receive[2])
+            assertAboutASecondApart(bound.receive[2], bound.receive[3])
+            assert.are.equal(3, _G.LightroomAgent_State.requestGen)
+            assertRetryLogged("receive", "socket closed", 1)
+            assert.are.equal(1, #bound.send)
+        end)
+
+        it("response_rebinds_after_error_during_rebind: binds a third time about a second later", function()
+            local failedAt
+            runFor(
+                5,
+                function(listener, generation)
+                    if listener.mode == "send" and generation == 2 then listener.onError(nil, "connection reset") end
+                end,
+                once(function()
+                    failedAt = clock.now
+                    bound.send[1].listener.onError(nil, "connection reset")
+                end)
+            )
+
+            assert.are.equal(3, #bound.send)
+            assertAtOnce(failedAt, bound.send[2])
+            assertAboutASecondApart(bound.send[2], bound.send[3])
+            assert.are.equal(3, _G.LightroomAgent_State.responseGen)
+            assertRetryLogged("send", "connection reset", 1)
+            assert.are.equal(1, #bound.receive)
+        end)
+
+        for _, mode in ipairs({ "receive", "send" }) do
+            it("first_bind_close_is_retried: rebinds the " .. mode .. " listener about a second later", function()
+                runFor(5, function(listener, generation)
+                    if listener.mode == mode and generation == 1 then listener.onClosed() end
+                end)
+
+                assert.are.equal(2, #bound[mode])
+                assertAboutASecondApart(bound[mode][1], bound[mode][2])
+                assertRetryLogged(mode, "socket closed", 1)
+                assert.are.equal(0, logged(SIDES[mode] .. " bound on "))
+            end)
+        end
+
+        it("new_session_during_response_bind_is_not_a_failure: rebinds the response listener at once", function()
+            runFor(5, function(listener, generation)
+                if listener.mode == "send" and generation == 2 then bound.receive[1].listener.onConnected() end
+            end, once(function() bound.send[1].listener.onClosed() end))
+
+            assert.are.equal(0, logged("RESPONSE", "failed"))
+            assert.are.equal(3, #bound.send)
+            assertAtOnce(bound.send[2].at, bound.send[3])
+            assert.are.equal(1, #bound.receive)
+        end)
+
+        for _, reported in ipairs({ "inside the bind", "repeatedly after the bind" }) do
+            it("held_port_is_rebound_not_reconnected: when the failure is reported " .. reported, function()
+                local function report(listener) listener.onError(nil, "failed to open localhost") end
+                runFor(12, function(listener)
+                    if listener.mode == "send" and reported == "inside the bind" then report(listener) end
+                end, function()
+                    if reported == "repeatedly after the bind" then report(bound.send[#bound.send].listener) end
+                end)
+
+                assert.is_true(#bound.send >= 8, "bound " .. #bound.send .. " times")
+                for index = 2, #bound.send do
+                    assertAboutASecondApart(bound.send[index - 1], bound.send[index])
+                end
+                assert.is_false(contains(ops, "reconnect"))
+                assert.are.equal(1, #bound.receive)
+                assertRetryLogged("send", "failed to open localhost", 2)
+                assert.is_true(logged("RESPONSE") <= 3)
+            end)
+        end
+
+        it("idle_timeout_reconnects: reconnects a listener with no client and does not rebind it", function()
+            runFor(3, nil, once(function() bound.receive[1].listener.onError(nil, "timeout") end))
+
+            assert.are.same({ "reconnect" }, ops)
+            assert.are.equal(1, #bound.receive)
+            assert.are.equal(1, #bound.send)
+        end)
+
+        for _, mode in ipairs({ "receive", "send" }) do
+            it("stale_generation_requests_no_rebind: from the older " .. mode .. " listener", function()
+                local closeFirst = once(function() bound[mode][1].listener.onClosed() end)
+                runFor(5, nil, function()
+                    closeFirst()
+                    if #bound[mode] < 2 then return end
+                    local older = bound[mode][1].listener
+                    older.onClosed()
+                    for _, err in ipairs({ "connection reset", "failed to open localhost", "timeout" }) do
+                        older.onError(nil, err)
+                    end
+                end)
+
+                assert.are.equal(2, #bound[mode])
+                assert.is_false(contains(ops, "reconnect"))
+            end)
+        end
+
+        it("stop_and_start_during_rebind_keeps_the_new_retry: the paused run binds nothing", function()
+            local mod = pausedInRebind("receive", {
+                onBind = function(listener, count)
+                    if listener.mode == "receive" and count == 2 then listener.onClosed() end
+                end,
+            })
+            stop(mod)
+            start(mod)
+            advance(0)
+            assert.are.equal(2, #bound.receive)
+            local replacement = _G.LightroomAgent_State.requestSocket
+
+            advance(0.1)
+            assert.are.equal(2, #bound.receive)
+            assert.are.equal(replacement, _G.LightroomAgent_State.requestSocket)
+
+            advance(2)
+            assert.are.equal(3, #bound.receive)
+            assertAboutASecondApart(bound.receive[2], bound.receive[3])
+        end)
+
+        it("superseded_run_leaves_the_response_listener_alone: after its request rebind wait", function()
+            local mod = pausedInRebind("receive", {})
+            stop(mod)
+            start(mod)
+            advance(0)
+            bound.send[2].listener.onClosed()
+            advance(0.1)
+
+            assert.are.same({ "close" }, ops)
+            assert.are.equal(2, _G.LightroomAgent_State.responseGen)
+        end)
+
+        it("superseded_run_leaves_a_restart_request_alone: after its response rebind wait", function()
+            local mod = pausedInRebind("send", {})
+            stop(mod)
+            start(mod)
+            advance(0)
+            _G.LightroomAgent_State.needsFullRestart = true
+            advance(0.1)
+
+            assert.is_true(_G.LightroomAgent_State.needsFullRestart)
+            assert.are.same({}, asyncTasks)
+        end)
+
+        for _, mode in ipairs({ "receive", "send" }) do
+            it("callback_during_close_is_ignored: from the " .. mode .. " listener being closed", function()
+                loadServer({
+                    onClose = function(listener)
+                        if listener.mode == mode then listener.onClosed() end
+                    end,
+                }).startServer()
+                advance(0.1)
+                bound[mode][1].listener.onClosed()
+                advance(2)
+
+                assert.are.equal(2, #bound[mode])
+                assert.are.equal(1, logged(SIDES[mode] .. " socket closed"))
+            end)
+        end
+
+        it("stopped_run_binds_nothing_after_its_rebind_wait: when no new run starts", function()
+            local mod = pausedInRebind("receive", {})
+            stop(mod)
+            advance(2)
+
+            assert.are.equal(1, #bound.receive)
+        end)
+
+        for _, mode in ipairs({ "receive", "send" }) do
+            it("late_callback_of_a_finished_run_requests_nothing: from its " .. mode .. " listener", function()
+                local mod = loadServer({})
+                mod.startServer()
+                advance(0.1)
+                stop(mod)
+                advance(0.5)
+                cleanups[1]()
+                start(mod)
+                advance(0.1)
+                assert.are.equal(2, #bound[mode])
+
+                local late = bound[mode][1].listener
+                late.onConnected()
+                late.onClosed()
+                for _, err in ipairs({ "connection reset", "failed to open localhost", "timeout" }) do
+                    late.onError(nil, err)
+                end
+                advance(3)
+
+                assert.are.equal(2, #bound.receive)
+                assert.are.equal(2, #bound.send)
+                assert.is_false(contains(ops, "reconnect"))
+                assert.is_false(_G.LightroomAgent_State.receiveConnected)
+                assert.is_false(_G.LightroomAgent_State.sendConnected)
+            end)
+        end
+
+        it("held_port_is_rebound_after_a_connected_run: retries both ports about once a second", function()
+            local held = false
+            local mod = loadServer({
+                onBind = function(listener)
+                    if held then listener.onError(nil, "failed to open localhost") end
+                end,
+            })
+            mod.startServer()
+            advance(0.1)
+            bound.receive[1].listener.onConnected()
+            advance(0.5)
+            bound.send[2].listener.onConnected()
+            local state = _G.LightroomAgent_State
+            assert.are.same({ true, true }, { state.receiveConnected, state.sendConnected })
+            local before = { receive = #bound.receive, send = #bound.send }
+            local boundLines = { receive = logged("REQUEST bound on "), send = logged("RESPONSE bound on ") }
+
+            held = true
+            stop(mod)
+            start(mod)
+            advance(5)
+
+            for mode, count in pairs(before) do
+                assert.is_true(#bound[mode] >= count + 4, mode .. " bound " .. #bound[mode] - count .. " times")
+                for index = count + 2, #bound[mode] do
+                    assertAboutASecondApart(bound[mode][index - 1], bound[mode][index])
+                end
+                assert.are.equal(boundLines[mode], logged(SIDES[mode] .. " bound on "))
+            end
+        end)
+
+        it("new_start_owns_the_state_before_its_token_is_written: the paused run binds nothing", function()
+            local wait = 0
+            local mod = pausedInRebind("receive", {
+                createDirectories = function()
+                    if wait > 0 then coroutine.yield(wait) end
+                end,
+            })
+            wait = 0.3
+            stop(mod)
+            start(mod)
+            advance(0.2)
+            assert.are.equal(1, #bound.receive)
+
+            advance(0.5)
+            assert.are.equal(2, #bound.receive)
+            assert.are.equal(2, #bound.send)
+        end)
+
+        it("new_start_owns_the_state_before_its_token_is_written: a late cleanup leaves it running", function()
+            local wait = 0
+            local mod = loadServer({
+                createDirectories = function()
+                    if wait > 0 then coroutine.yield(wait) end
+                end,
+            })
+            mod.startServer()
+            advance(0.1)
+            stop(mod)
+            advance(0.5)
+            wait = 0.3
+            start(mod)
+            advance(0.1)
+            cleanups[1]()
+            advance(3)
+
+            assert.is_true(_G.LightroomAgent_State.running)
+            assert.is_not_nil(_G.LightroomAgent_State.token)
+        end)
+
+        it("server_task_that_starts_after_a_stop_binds_nothing: its start took the generations", function()
+            local mod = loadServer({})
+            mod.startServer()
+            stop(mod)
+            advance(1)
+
+            assert.are.same({ 0, 0 }, { #bound.receive, #bound.send })
+            assert.are.equal(1, _G.LightroomAgent_State.requestGen)
+            assert.are.equal(1, _G.LightroomAgent_State.responseGen)
+        end)
+
+        it("reply_during_a_new_start_waits_for_its_listener: while its token is being written", function()
+            local wait = 0
+            local mod = loadServer({
+                createDirectories = function()
+                    if wait > 0 then coroutine.yield(wait) end
+                end,
+            })
+            mod.startServer()
+            advance(0.1)
+            bound.receive[1].listener.onConnected()
+            advance(0.5)
+            bound.send[2].listener.onConnected()
+            bound.receive[1].listener.onMessage(
+                nil,
+                '{"budget_ms":30000,"hello":"' .. _G.LightroomAgent_State.token .. '","id":"p1","action":"ping"}'
+            )
+
+            wait = 0.4
+            stop(mod)
+            start(mod)
+            advance(0.3)
+            cleanups[1]()
+            spawn(asyncTasks[1])
+            advance(0.05)
+            assert.are.equal(2, #bound.send)
+            assert.are.same({}, sends)
+
+            advance(0.2)
+            assert.are.equal(3, #bound.send)
+            bound.send[3].listener.onConnected()
+            advance(0.2)
+            assert.are.equal(1, #sends)
+            assert.are.equal("p1", require("JSON"):decode(sends[1]).id)
+        end)
+
+        for _, mode in ipairs({ "receive", "send" }) do
+            it("callback_before_the_first_bind_requests_nothing: from the old " .. mode .. " listener", function()
+                local wait = 0
+                local mod = loadServer({
+                    createDirectories = function()
+                        if wait > 0 then coroutine.yield(wait) end
+                    end,
+                })
+                mod.startServer()
+                advance(0.1)
+                stop(mod)
+                wait = 0.4
+                start(mod)
+                advance(0.1)
+                local state = _G.LightroomAgent_State
+                state.freshRestart = true
+                local function shared()
+                    return {
+                        connected = { state.receiveConnected, state.sendConnected },
+                        rebind = { state.requestNeedsRebind, state.responseNeedsRebind },
+                        reconnect = { state.requestNeedsReconnect, state.responseNeedsReconnect },
+                        freshRestart = state.freshRestart,
+                        connectedAt = state.lastConnectedTime,
+                    }
+                end
+                local before = shared()
+                local late = bound[mode][1].listener
+                for _, callback in ipairs({
+                    late.onConnected,
+                    function() late.onError(nil, "timeout") end,
+                    function() late.onError(nil, "connection reset") end,
+                    late.onClosed,
+                }) do
+                    callback()
+                    assert.are.same(before, shared())
+                end
+
+                advance(2)
+                assert.are.same({ 2, 2 }, { #bound.receive, #bound.send })
+                assert.are.same({}, ops)
+            end)
+        end
+
+        it("restart_request_is_not_carried_into_the_next_run: when Start comes long after Stop", function()
+            local mod = loadServer({})
+            mod.startServer()
+            advance(0.1)
+            _G.LightroomAgent_State.needsFullRestart = true
+            stop(mod)
+            advance(59)
+            cleanups[1]()
+            start(mod)
+            advance(2)
+
+            assert.are.same({}, asyncTasks)
+            assert.is_true(_G.LightroomAgent_State.running)
+            assert.are.equal(2, _G.LightroomAgent_State.instanceId)
+        end)
+
+        it("failed_reconnect_of_a_stopped_run_requests_nothing: after the call returns", function()
+            local mod
+            mod = loadServer({ reconnectError = "socket closed", onReconnect = function() stop(mod) end })
+            mod.startServer()
+            advance(0.1)
+            bound.receive[1].listener.onError(nil, "timeout")
+            advance(1)
+
+            assert.are.same({ "reconnect" }, ops)
+            assert.is_false(_G.LightroomAgent_State.requestNeedsRebind)
+        end)
+
+        for _, case in ipairs({
+            { pressed = "Stop", running = false, instance = 1 },
+            { pressed = "Stop and Start", running = true, instance = 2 },
+        }) do
+            it("restart_task_of_an_older_run_leaves_the_new_run_alone: after " .. case.pressed, function()
+                local mod = loadServer({})
+                mod.startServer()
+                advance(0.1)
+                _G.LightroomAgent_State.needsFullRestart = true
+                advance(0.2)
+                stop(mod)
+                if case.running then start(mod) end
+                advance(0.5)
+                spawn(asyncTasks[1])
+                advance(2)
+
+                assert.are.equal(case.running, _G.LightroomAgent_State.running)
+                assert.are.equal(case.instance, _G.LightroomAgent_State.instanceId)
+            end)
+        end
+
+        it("reply_during_a_rebind_waits_for_the_new_listener: instead of using the closed socket", function()
+            loadServer({}).startServer()
+            advance(0.1)
+            bound.receive[1].listener.onConnected()
+            bound.send[1].listener.onConnected()
+            advance(0.15)
+            assert.are.same({ "close" }, ops)
+            assert.are.equal(1, #bound.send)
+
+            local token = _G.LightroomAgent_State.token
+            bound.receive[1].listener.onMessage(
+                nil,
+                '{"budget_ms":30000,"hello":"' .. token .. '","id":"p1","action":"ping"}'
+            )
+            spawn(asyncTasks[1])
+            advance(0.2)
+            assert.are.equal(2, #bound.send)
+            assert.are.same({}, sends)
+
+            bound.send[2].listener.onConnected()
+            advance(0.2)
+            assert.are.equal(1, #sends)
+            assert.are.equal("p1", require("JSON"):decode(sends[1]).id)
+        end)
+
+        it("token_check_of_an_older_run_leaves_the_new_run_alone: when its read returns late", function()
+            local stubbed, reading = io.open, false
+            io.open = function(path, mode, ...)
+                if path:find("lightroom-agent/token", 1, true) and not mode:find("w", 1, true) then
+                    if reading then return nil end
+                    reading = true
+                    coroutine.yield(0.3)
+                    return { read = function() return "the new run's token" end, close = function() end }
+                end
+                return stubbed(path, mode, ...)
+            end
+            local mod = loadServer({})
+            mod.startServer()
+            advance(0.9)
+            assert.is_true(reading)
+            stop(mod)
+            start(mod)
+            advance(2)
+
+            assert.is_true(_G.LightroomAgent_State.running)
+            assert.are.equal(0, logged("Superseded"))
+        end)
+
+        for _, mode in ipairs({ "receive", "send" }) do
+            local failures = {
+                close = function(listener) listener.onClosed() end,
+                error = function(listener) listener.onError(nil, "connection reset") end,
+            }
+            for kind, fail in pairs(failures) do
+                it(
+                    "persistent_bind_failures_do_not_flood_the_log: a " .. kind .. " in every " .. mode .. " bind",
+                    function()
+                        runFor(36, function(listener)
+                            if listener.mode == mode then fail(listener) end
+                        end)
+
+                        assert.is_true(#bound[mode] >= 24, "bound " .. #bound[mode] .. " times")
+                        assert.are.equal(4, logged(SIDES[mode]))
+                        assertRetryLogged(mode, kind == "close" and "socket closed" or "connection reset", 4)
+                    end
+                )
+            end
+        end
+
+        it("persistent_bind_failures_do_not_flood_the_log: a failure after a healthy period shows at once", function()
+            local failing = { [2] = true, [4] = true }
+            local mod = loadServer({
+                onBind = function(listener, count)
+                    if listener.mode == "send" and failing[count] then listener.onClosed() end
+                end,
+            })
+            mod.startServer()
+            advance(0.1)
+            bound.send[1].listener.onClosed()
+            advance(2.5)
+            assert.are.equal(3, #bound.send)
+            assertRetryLogged("send", "socket closed", 1)
+
+            bound.send[3].listener.onClosed()
+            advance(0.5)
+            assert.are.equal(4, #bound.send)
+            assertRetryLogged("send", "socket closed", 2)
+        end)
+
+        it("persistent_bind_failures_do_not_flood_the_log: a different failure shows at once", function()
+            runFor(3, function(listener, count)
+                if listener.mode ~= "send" then return end
+                if count == 1 then
+                    listener.onClosed()
+                elseif count == 2 then
+                    listener.onError(nil, "connection reset")
+                end
+            end)
+
+            assertRetryLogged("send", "socket closed", 1)
+            assertRetryLogged("send", "connection reset", 1)
+        end)
+
+        for mode, connected in pairs({ receive = "receiveConnected", send = "sendConnected" }) do
+            it("client_connecting_during_the_wait_is_kept: on the " .. mode .. " listener", function()
+                loadServer({}).startServer()
+                advance(0.1)
+                local listener = bound[mode][1].listener
+                listener.onError(nil, "failed to open localhost")
+                listener.onError(nil, "timeout")
+                advance(0.4)
+                listener.onConnected()
+                advance(5)
+
+                assert.are.equal(1, #bound[mode])
+                assert.is_false(contains(ops, "reconnect"))
+                assert.is_true(_G.LightroomAgent_State[connected])
+            end)
+        end
+
+        it("client_connecting_during_the_wait_is_kept: a new session's response rebind survives", function()
+            loadServer({}).startServer()
+            advance(0.1)
+            bound.send[1].listener.onError(nil, "failed to open localhost")
+            advance(0.2)
+            bound.receive[1].listener.onConnected()
+            local connectedAt = clock.now
+            bound.send[1].listener.onConnected()
+            advance(5)
+
+            assert.are.equal(2, #bound.send)
+            assertAtOnce(connectedAt, bound.send[2])
+        end)
+
+        for mode, connected in pairs({ receive = "receiveConnected", send = "sendConnected" }) do
+            for _, err in ipairs({ "failed to open localhost", "timeout" }) do
+                it(
+                    "listener_with_a_client_ignores_listen_errors: " .. err .. " on the " .. mode .. " listener",
+                    function()
+                        loadServer({}).startServer()
+                        advance(0.1)
+                        bound[mode][1].listener.onConnected()
+                        bound[mode][1].listener.onError(nil, err)
+                        advance(3)
+
+                        assert.are.equal(1, #bound[mode])
+                        assert.is_false(contains(ops, "reconnect"))
+                        assert.is_true(_G.LightroomAgent_State[connected])
+                        assert.are.equal(0, logged(SIDES[mode], "failed"))
+                    end
+                )
+            end
+        end
+    end)
+
     it("leaves the running flag alone when a newer instance replaced this loop", function()
         runTicks({}, function(tick)
             if tick == 1 then _G.LightroomAgent_State.instanceId = _G.LightroomAgent_State.instanceId + 1 end
@@ -1315,13 +2012,15 @@ describe("heartbeat / stale-connection blast radius (PR #151 review)", function(
         local function fail(bind) bind.onError(nil, "failed to open localhost") end
 
         it("names the port so a foreign listener is visible in the log", function()
-            local binds = serving()
+            local binds, _, state = serving()
+            state.sendConnected = false
             fail(binds[2])
             assert.truthy(bindFailureLines()[1]:find("RESPONSE port 58764 failed to open", 1, true))
         end)
 
         it("throttles repeats per side within the interval", function()
-            local binds = serving()
+            local binds, _, state = serving()
+            state.sendConnected = false
             fail(binds[2])
             fail(binds[2])
             fail(binds[1])
