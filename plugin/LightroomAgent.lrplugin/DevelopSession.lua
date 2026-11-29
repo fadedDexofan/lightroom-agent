@@ -15,6 +15,12 @@ local RESELECT_SECONDS = 1
 local POLL_SECONDS = 0.1
 local PHOTO_SETTLE_SECONDS = 0.5
 
+DevelopSession.VIEW_RESTORE = {
+    timeoutSeconds = SELECT_TIMEOUT_SECONDS,
+    reselectSeconds = RESELECT_SECONDS,
+    surviving = function(_, photos) return photos end,
+}
+
 local runningTool = nil
 
 function DevelopSession.waitFor(predicate, timeoutSeconds)
@@ -67,18 +73,22 @@ function DevelopSession.selectExactly(catalog, photo, selection, timeoutSeconds,
     )
 end
 
-local function selectNoneAndWait(catalog)
+local function selectNoneAndWait(catalog, timeoutSeconds, intervalSeconds)
     local quietChecks = 0
     return retryUntil(function()
         quietChecks = catalog:getTargetPhoto() == nil and quietChecks + 1 or 0
-        return quietChecks >= RESELECT_SECONDS / POLL_SECONDS + 1
-    end, function() LrSelection.selectNone() end)
+        return quietChecks >= intervalSeconds / POLL_SECONDS + 1
+    end, function() LrSelection.selectNone() end, timeoutSeconds, intervalSeconds)
+end
+
+function DevelopSession.showSources(catalog, state, sources)
+    state.switchedSource = true
+    return PhotoSources.show(catalog, sources)
 end
 
 local function switchTo(catalog, state, step, sources, photo)
-    state.switchedSource = true
     Log.info(string.format("Showing photo %s through %s", tostring(photo.localIdentifier), step))
-    return PhotoSources.show(catalog, sources)
+    return DevelopSession.showSources(catalog, state, sources)
 end
 
 local function withSourceFallback(catalog, photo, state, select)
@@ -113,14 +123,46 @@ local function captureView(catalog)
         module = LrApplicationView.getCurrentModuleName(),
         sources = catalog:getActiveSources(),
         active = active,
-        selection = active and catalog:getTargetPhotos() or nil,
+        selection = active and catalog:getTargetPhotos() or {},
     }
 end
 
-local function restoreView(catalog, view, state)
+local function activeAmong(photos, previous)
+    for _, photo in ipairs(photos) do
+        if photo == previous then return photo end
+    end
+    return photos[1]
+end
+
+local function attemptRestore(part, fn, ...)
+    local ok, result = LrTasks.pcall(fn, ...)
+    if not ok then Log.warn("Restoring the " .. part .. " raised: " .. Reply.messageOf(result)) end
+    return ok and result
+end
+
+local function restoreSelection(catalog, view, restore)
+    local problem = "the previous selection was not restored"
+    local restored = attemptRestore("selection", function()
+        local photos = restore.surviving(catalog, view.selection)
+        if #photos > 0 then
+            return DevelopSession.selectExactly(
+                catalog,
+                activeAmong(photos, view.active),
+                photos,
+                restore.timeoutSeconds,
+                restore.reselectSeconds
+            )
+        end
+        problem = "the selection was not cleared"
+        return selectNoneAndWait(catalog, restore.timeoutSeconds, restore.reselectSeconds)
+    end)
+    if not restored then return problem end
+end
+
+local function restoreView(catalog, view, state, restore)
     local problems = {}
     if view.module ~= LrApplicationView.getCurrentModuleName() then
-        LrTasks.pcall(function() LrApplicationView.switchToModule(view.module) end)
+        attemptRestore("module", LrApplicationView.switchToModule, view.module)
         if view.module ~= LrApplicationView.getCurrentModuleName() then
             problems[#problems + 1] = "the " .. tostring(view.module) .. " module was not reopened"
         end
@@ -128,13 +170,7 @@ local function restoreView(catalog, view, state)
     if state.switchedSource and view.sources and not PhotoSources.show(catalog, view.sources) then
         problems[#problems + 1] = "the previous source was not reopened"
     end
-    if view.active then
-        local ok, restored = LrTasks.pcall(DevelopSession.selectExactly, catalog, view.active, view.selection)
-        if not (ok and restored) then problems[#problems + 1] = "the previous selection was not restored" end
-    else
-        local ok, cleared = LrTasks.pcall(selectNoneAndWait, catalog)
-        if not (ok and cleared) then problems[#problems + 1] = "the selection was not cleared" end
-    end
+    problems[#problems + 1] = restoreSelection(catalog, view, restore)
     return problems
 end
 
@@ -163,7 +199,7 @@ local function runBody(context, catalog, restore, body)
     end)
     if context.ledger:controllerWroteSince(mark) then DevelopSession.commitPendingEdits() end
     if view then
-        local restored, problems = LrTasks.pcall(restoreView, catalog, view, state)
+        local restored, problems = LrTasks.pcall(restoreView, catalog, view, state, restore)
         if not restored then problems = { tostring(problems) } end
         if #problems > 0 then
             local warning = context.title .. " could not restore the view: " .. table.concat(problems, "; ")
@@ -196,7 +232,7 @@ function DevelopSession.openPhoto(catalog, photo, state)
 end
 
 function DevelopSession.withPhoto(context, catalog, photo, fn)
-    return DevelopSession.run(context, catalog, true, function(state)
+    return DevelopSession.run(context, catalog, DevelopSession.VIEW_RESTORE, function(state)
         DevelopSession.openPhoto(catalog, photo, state)
         return fn()
     end)
