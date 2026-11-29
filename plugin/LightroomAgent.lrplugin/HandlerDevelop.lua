@@ -750,12 +750,15 @@ local FULL_COPY_SKIPS = { orientation = true, FilterList = true, MaskGroupBasedC
 local function copiedSettings(sourceSettings, names, skip)
     local copied, absent = {}, {}
     if names then
+        local named = {}
         for _, key in ipairs(names) do
+            named[key] = true
             if key ~= Contract.PROFILE_UNIT and not skip(key) then
                 copied[key] = DevelopCurves.read(sourceSettings, key)
                 if copied[key] == nil then absent[#absent + 1] = key end
             end
         end
+        copied = DevelopReadBack.withLabel(copied, named)
     else
         for key, value in pairs(sourceSettings) do
             if not FULL_COPY_SKIPS[key] and not ProfileLook.inFamily(key) and not skip(key) then copied[key] = value end
@@ -1153,7 +1156,8 @@ end
 
 local READ_BACK_PER_PHOTO_SECONDS = 0.1
 
-local function writeSettings(context, catalog, photo, settings)
+local function writeSettings(context, catalog, photo, requested)
+    local settings = DevelopReadBack.withLabel(requested, requested)
     local before
     local from = context.ledger:mark()
     CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()

@@ -74,6 +74,16 @@ local LISTED_EDITS = {
 
 function DevelopReadBack.derivedFrom(key) return (KEYS[key] or {}).derives or {} end
 
+function DevelopReadBack.withLabel(values, named)
+    local labelled = {}
+    for key, value in pairs(values) do
+        labelled[key] = value
+        local label = (KEYS[key] or {}).writtenWith
+        if label and not named[label.key] then labelled[label.key] = label.value end
+    end
+    return labelled
+end
+
 function DevelopReadBack.changedEdits(before, after)
     local changed = {}
     for _, key in ipairs(Contract.DEVELOP_KEYS) do

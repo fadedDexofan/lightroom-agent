@@ -18,7 +18,7 @@ The profile family (camera profile, its digest, the profile Look and its tables,
 
 ### White-balance unit
 
-The white-balance family (`WhiteBalance`, `Temperature`, `Tint` and the incremental pair) moved, refused or left as one by `copy_develop_settings` between a raw and a non-raw photo. Lightroom moves it with its own copy and paste of white balance, only between camera raw and JPEG; a target a full copy leaves it on is named in `white_balance_left` with the reason. Between two raw or two non-raw photos it is copied as ordinary develop keys.
+The white-balance family (`WhiteBalance`, `Temperature`, `Tint` and the incremental pair) moved, refused or left as one by `copy_develop_settings` between a raw and a non-raw photo. Lightroom moves it with its own copy and paste of white balance, only between camera raw and JPEG; a target a full copy leaves it on is named in `white_balance_left` with the reason. Between two raw or two non-raw photos it is copied as ordinary develop keys, and a named copy of `Temperature` or `Tint` without `WhiteBalance` also writes the label "Custom" when the source stores the value.
 
 - Avoid: converted white balance (the tools convert no values)
 

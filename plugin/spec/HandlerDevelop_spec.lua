@@ -9,6 +9,8 @@ local function deepCopy(value)
     return result
 end
 
+local function namesKey(text, key) return text ~= nil and text:find("%f[%w_]" .. key .. "%f[^%w_]") ~= nil end
+
 local function fakePreset(name, opts)
     opts = opts or {}
     local minted = 0
@@ -2196,7 +2198,7 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
                 absolute,
                 rawBefore,
                 { "Tint" },
-                { WhiteBalance = "As Shot", Temperature = 4950, Tint = 15, Exposure2012 = 0 },
+                { WhiteBalance = "Custom", Temperature = 4950, Tint = 15, Exposure2012 = 0 },
             },
             { "RAW", "RAW", absolute, rawBefore, nil, absolute },
             { "RAW", "DNG", absolute, rawBefore, FAMILY, named },
@@ -2228,6 +2230,115 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
                 helper.failedOf(function() copy(Handler, { "Tint" }, nil, dryRun) end)
             )
             assert.are.same(renderedBefore, target:getDevelopSettings())
+        end
+    end)
+
+    it("named_copy_of_temperature_stores_custom_label: writes the label with the value in one write", function()
+        local source = photo("10", "RAW", { WhiteBalance = "As Shot", Temperature = 6800, Tint = 15 })
+        local target = photo("11", "RAW", { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12 })
+        local _, Handler = setup({ photos = { source, target } })
+
+        local preview = copy(Handler, { "Temperature" }, nil, true)
+        assert.are.same({ Temperature = 1, WhiteBalance = 1 }, preview.data.setting_totals)
+        assert.is_nil(preview.data.white_balance)
+
+        local r = copy(Handler, { "Temperature" })
+
+        assert.are.equal(1, r.data.copied)
+        assert.is_nil(r.problem)
+        assert.is_nil(r.unknown)
+        assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
+        assert.are.same({ WhiteBalance = "Custom", Temperature = 6800 }, target:getRawMetadata("__appliedSettings"))
+        assert.are.same({ WhiteBalance = "Custom", Temperature = 6800, Tint = 12 }, target:getDevelopSettings())
+        assert.are.same({ WhiteBalance = "As Shot", Temperature = 6800, Tint = 15 }, source:getDevelopSettings())
+    end)
+
+    it("writes the label in a named copy only with a value the source stores, and never over a named label", function()
+        local HALF = { WhiteBalance = "As Shot", Temperature = 6800, Exposure2012 = 1 }
+        local UNLABELLED = { Temperature = 6800, Tint = 15 }
+        for _, case in ipairs({
+            { HALF, { "Temperature", "Tint" }, { WhiteBalance = "Custom", Temperature = 6800 }, "Tint" },
+            { HALF, { "Tint", "Exposure2012" }, { Exposure2012 = 1 }, "Tint" },
+            { HALF, { "WhiteBalance", "Temperature" }, { WhiteBalance = "As Shot", Temperature = 6800 } },
+            { HALF, { "WhiteBalance" }, { WhiteBalance = "As Shot" } },
+            { UNLABELLED, { "WhiteBalance", "Temperature" }, { Temperature = 6800 }, "WhiteBalance" },
+            { UNLABELLED, nil, UNLABELLED },
+        }) do
+            local name = table.concat(case[2] or { "full" }, ",")
+            local target = photo("11", "RAW", { WhiteBalance = "Daylight", Temperature = 4950, Tint = 12 })
+            local _, Handler = setup({ photos = { photo("10", "RAW", case[1]), target } })
+
+            local r = copy(Handler, case[2])
+
+            assert.are.same(case[3], target:getRawMetadata("__appliedSettings"), name)
+            assert.are.same({ "apply" }, target:getRawMetadata("__writes"), name)
+            assert.are.equal(1, r.data.copied, name)
+            if case[4] then
+                assert.is_true(namesKey(r.problem, case[4]), name)
+            else
+                assert.is_nil(r.problem, name)
+            end
+        end
+
+        local before = { WhiteBalance = "Daylight", Temperature = 4950, Tint = 12 }
+        local target = photo("11", "RAW", before)
+        local _, Handler = setup({ photos = { photo("10", "RAW", { WhiteBalance = "As Shot" }), target } })
+
+        local failure = helper.failedOf(function() copy(Handler, { "Temperature", "Tint" }) end)
+        assert.is_true(namesKey(failure, "Temperature"), failure)
+        assert.is_true(namesKey(failure, "Tint"), failure)
+        assert.is_nil(target:getRawMetadata("__writes"))
+        assert.are.same(before, target:getDevelopSettings())
+    end)
+
+    local HALVES = {
+        { named = "Temperature", filled = "Tint", value = 12 },
+        { named = "Tint", filled = "Temperature", value = 5750 },
+    }
+
+    it(
+        "named_copy_of_half_the_white_balance_names_the_filled_half: answers unknown when the other key appears",
+        function()
+            local expected, outcomes = {}, {}
+            for _, half in ipairs(HALVES) do
+                local source = photo("10", "RAW", { WhiteBalance = "Custom", Temperature = 6800, Tint = 15 })
+                local target = photo(
+                    "11",
+                    "RAW",
+                    { WhiteBalance = "As Shot" },
+                    { applyAlso = { [half.filled] = half.value } }
+                )
+                local _, Handler = setup({ photos = { source, target } })
+
+                local r = copy(Handler, { half.named })
+
+                local unknown = r.unknown and r.unknown[1] or {}
+                outcomes[half.named] = {
+                    label = target:getDevelopSettings().WhiteBalance,
+                    copied = r.data and r.data.copied or 0,
+                    unknown = unknown.photo_id,
+                    namesFilled = namesKey(unknown.reason, half.filled),
+                    namesCopied = namesKey(unknown.reason, half.named),
+                }
+                expected[half.named] =
+                    { label = "Custom", copied = 0, unknown = "11", namesFilled = true, namesCopied = false }
+            end
+            assert.are.same(expected, outcomes)
+        end
+    )
+
+    it("confirms a named copy of half the white balance when the other key does not appear", function()
+        for _, half in ipairs(HALVES) do
+            local source = photo("10", "RAW", { WhiteBalance = "Custom", Temperature = 6800, Tint = 15 })
+            local target = photo("11", "RAW", { WhiteBalance = "As Shot" })
+            local _, Handler = setup({ photos = { source, target } })
+
+            local r = copy(Handler, { half.named })
+
+            assert.are.equal(1, r.data.copied, half.named)
+            assert.is_nil(r.unknown, half.named)
+            assert.is_nil(r.problem, half.named)
+            assert.is_nil(r.warnings, half.named)
         end
     end)
 
@@ -3590,15 +3701,43 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
                 },
             }, helper.requestContext())
 
-            assert.are.same({ Temperature = 5200 }, two:getRawMetadata("__appliedSettings"))
+            assert.are.same({ WhiteBalance = "Custom", Temperature = 5200 }, two:getRawMetadata("__appliedSettings"))
             assert.are.same({ Exposure2012 = 0.5 }, one:getRawMetadata("__appliedSettings"))
             assert.are.same({
-                { photo_id = "2", settings = { Temperature = 5200 } },
+                { photo_id = "2", settings = { WhiteBalance = "Custom", Temperature = 5200 } },
                 { photo_id = "1", settings = { Exposure2012 = 0.5 } },
             }, reply.data.results)
             assert.are.equal(1, sleeps)
         end
     )
+
+    it("batch_tint_write_stores_custom_label: labels only the photo whose write names Tint", function()
+        local function rawPhoto(id)
+            return helper.fakePhoto({
+                id = id,
+                path = "/" .. id .. ".cr2",
+                fileFormat = "RAW",
+                developSettings = { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12 },
+            })
+        end
+        local tinted, exposed = rawPhoto("1"), rawPhoto("2")
+        local _, Handler = setup({ photos = { tinted, exposed } })
+
+        local reply = Handler.setDevelopSettingsBatch({
+            photos = {
+                { photo_id = "1", settings = { Tint = 9 } },
+                { photo_id = "2", settings = { Exposure2012 = 0.5 } },
+            },
+        }, helper.requestContext())
+
+        assert.are.same({
+            { photo_id = "1", settings = { WhiteBalance = "Custom", Tint = 9 } },
+            { photo_id = "2", settings = { Exposure2012 = 0.5 } },
+        }, reply.data.results)
+        assert.are.same({ "apply" }, tinted:getRawMetadata("__writes"))
+        assert.are.same({ WhiteBalance = "Custom", Tint = 9 }, tinted:getRawMetadata("__appliedSettings"))
+        assert.are.equal("As Shot", exposed:getDevelopSettings().WhiteBalance)
+    end)
 
     it("never writes a photo the server refused, answering it with the server's reason", function()
         local one = helper.fakePhoto({ id = "1", path = "/1.jpg" })
@@ -3741,6 +3880,49 @@ describe("HandlerDevelop.setDevelopSettings", function()
 
         assert.is_nil(r.problem)
         assert.are.same({ Exposure2012 = 0.75, Contrast2012 = 15 }, p.getRawMetadata(p, "__appliedSettings"))
+    end)
+
+    it("temperature_write_stores_custom_label: writes the label with the values in one write", function()
+        local p = helper.fakePhoto({
+            id = "1",
+            path = "/a.cr2",
+            fileFormat = "RAW",
+            developSettings = { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12 },
+        })
+        local _, Handler = setup({ photos = { p } })
+        local requested = { Temperature = 5200, Tint = 9 }
+
+        local r = Handler.setDevelopSettings({ photo_id = "1", settings = requested })
+
+        local labelled = { WhiteBalance = "Custom", Temperature = 5200, Tint = 9 }
+        assert.are.same({ photo_id = "1", settings = labelled }, r.data)
+        assert.is_nil(r.problem)
+        assert.is_nil(r.warnings)
+        assert.is_nil(r.unknown)
+        assert.are.same({ "apply" }, p:getRawMetadata("__writes"))
+        assert.are.same(labelled, p:getRawMetadata("__appliedSettings"))
+        assert.are.same(labelled, p:getDevelopSettings())
+        assert.are.same({ Temperature = 5200, Tint = 9 }, requested)
+    end)
+
+    it("sends a write that names the label, or neither Temperature nor Tint, as given", function()
+        for _, settings in ipairs({
+            { WhiteBalance = "Custom", Temperature = 5200, Tint = 9 },
+            { WhiteBalance = "Daylight" },
+            { Exposure2012 = 0.5 },
+        }) do
+            local p = helper.fakePhoto({
+                id = "1",
+                path = "/a.cr2",
+                fileFormat = "RAW",
+                developSettings = { WhiteBalance = "As Shot" },
+            })
+            local _, Handler = setup({ photos = { p } })
+
+            Handler.setDevelopSettings({ photo_id = "1", settings = deepCopy(settings) })
+
+            assert.are.same(settings, p:getRawMetadata("__appliedSettings"))
+        end
     end)
 
     it("applies HSL settings to the photo", function()
@@ -5381,6 +5563,20 @@ describe("develop writes read back after Lightroom normalises them", function()
         assert.is_nil(r.problem)
         assert.are.same({ { photo_id = "1", keys = { "Temperature", "Tint" } } }, r.data.not_stored)
         assert.are.same({ "Lightroom stores no Temperature, Tint for photo 1" }, r.warnings)
+        assert.are.same({ WhiteBalance = "Custom", Exposure2012 = 0.5 }, r.data.settings)
+    end)
+
+    it("reports the label it wrote with Temperature as adjusted when Lightroom keeps another", function()
+        local photo = storingPhoto("1", { WhiteBalance = "As Shot" }, { WhiteBalance = "As Shot" })
+        local _, Handler = setup({ photos = { photo }, tasks = sleeps() })
+
+        local r = Handler.setDevelopSettings({ photo_id = "1", settings = { Temperature = 20 } })
+
+        assert.are.same(
+            { { photo_id = "1", key = "WhiteBalance", requested = "Custom", stored = "As Shot" } },
+            r.data.adjusted
+        )
+        assert.is_true(namesKey(r.problem, "WhiteBalance"), r.problem)
     end)
 
     it("copies a raw's look onto a JPEG whole and names the white balance the JPEG does not store", function()
@@ -5435,25 +5631,30 @@ describe("develop writes read back after Lightroom normalises them", function()
         assert.truthy(r.unknown[1].reason:find("cannot finish this photo", 1, true))
     end)
 
-    it("answers unknown for a copy target that throws after its requested Temperature landed under As Shot", function()
-        local source = storingPhoto("10", { WhiteBalance = "As Shot", Temperature = 4300 })
-        local broken = storingPhoto(
-            "12",
-            { WhiteBalance = "As Shot" },
-            { throws = "cannot finish this photo", storesFirst = true }
-        )
-        local _, Handler = setup({ photos = { source, broken }, tasks = sleeps() })
+    for _, case in ipairs({
+        { name = "its requested Temperature landed under As Shot", normalise = { WhiteBalance = "As Shot" } },
+        { name = "only the label it wrote with Temperature landed", normalise = { drops = "Temperature" } },
+    }) do
+        it("answers unknown for a copy target that throws after " .. case.name, function()
+            local source = storingPhoto("10", { WhiteBalance = "As Shot", Temperature = 4300 })
+            local normalise = { throws = "cannot finish this photo", storesFirst = true }
+            for key, value in pairs(case.normalise) do
+                normalise[key] = value
+            end
+            local broken = storingPhoto("12", { WhiteBalance = "As Shot" }, normalise)
+            local _, Handler = setup({ photos = { source, broken }, tasks = sleeps() })
 
-        local r = Handler.copyDevelopSettings({
-            source_photo_id = "10",
-            photo_ids = { "12" },
-            settings = { "Temperature" },
-        })
+            local r = Handler.copyDevelopSettings({
+                source_photo_id = "10",
+                photo_ids = { "12" },
+                settings = { "Temperature" },
+            })
 
-        assert.is_nil(r.failed)
-        assert.are.equal("12", r.unknown[1].photo_id)
-        assert.truthy(r.unknown[1].reason:find("cannot finish this photo", 1, true))
-    end)
+            assert.is_nil(r.failed)
+            assert.are.equal("12", r.unknown[1].photo_id)
+            assert.truthy(r.unknown[1].reason:find("cannot finish this photo", 1, true))
+        end)
+    end
 
     it("reads a preset's keys back on every photo it was applied to", function()
         local preset = fakePreset("Bright", { settings = { Exposure2012 = 0.5 } })
