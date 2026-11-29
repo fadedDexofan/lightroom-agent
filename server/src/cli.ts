@@ -15,11 +15,13 @@ USAGE
   lightroom-agent --help | --version
 
 ENV
-  LIGHTROOM_AGENT_REQUEST_PORT   plugin request port  (default ${DEFAULT_REQUEST_PORT})
-  LIGHTROOM_AGENT_RESPONSE_PORT  plugin response port (default ${DEFAULT_RESPONSE_PORT})
-  LIGHTROOM_AGENT_TOOLSETS       core plus develop, masks, or all (default core)
-  LIGHTROOM_AGENT_READ_ONLY      hide and refuse writes: true/1 or false/0 (default false)
-  LIGHTROOM_AGENT_TOKEN_PATH     auth token file      (default ~/.config/lightroom-agent/token)
+  LIGHTROOM_AGENT_REQUEST_PORT      plugin request port  (default ${DEFAULT_REQUEST_PORT})
+  LIGHTROOM_AGENT_RESPONSE_PORT     plugin response port (default ${DEFAULT_RESPONSE_PORT})
+  LIGHTROOM_AGENT_TOOLSETS          core plus develop, masks, or all (default core)
+  LIGHTROOM_AGENT_READ_ONLY         hide and refuse writes: true/1 or false/0 (default false)
+  LIGHTROOM_AGENT_ALLOWED_CATALOGS  refuse writes unless the open catalog is listed:
+                                    JSON array of absolute catalog paths or globs (default empty: off)
+  LIGHTROOM_AGENT_TOKEN_PATH        auth token file      (default ~/.config/lightroom-agent/token)
 `;
 
 export function parseCli(argv: string[]): ParsedCli {

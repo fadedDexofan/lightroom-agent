@@ -1,6 +1,6 @@
 import type { Tool } from "@modelcontextprotocol/server";
 import type { Toolset } from "./toolsets.js";
-import { TOOL_CONTRACTS, type ToolContract } from "./tool-contracts.js";
+import { isReadOnlyContract, TOOL_CONTRACTS, type ToolContract } from "./tool-contracts.js";
 
 const DEVELOP_READ_SENTENCE =
   "Opens the photo in Develop, then restores module, source and selection; runs one at a time" +
@@ -18,7 +18,7 @@ export function publishedDescription({
   const developNote =
     develop === "reads"
       ? ` ${DEVELOP_STATE_READ_SENTENCE}`
-      : develop === "drives" && annotations.readOnlyHint
+      : develop === "drives" && isReadOnlyContract({ annotations })
         ? ` ${DEVELOP_READ_SENTENCE}`
         : "";
   const ruleNote = rules?.length ? ` Rules: ${rules.map((rule) => rule.text).join("; ")}.` : "";
@@ -38,7 +38,7 @@ export function listToolsHandler(toolsets: ReadonlySet<Toolset>, readOnly: boole
   return {
     tools: TOOL_DEFINITIONS.filter((_tool, index) => {
       const contract = TOOL_CONTRACTS[index];
-      return toolsets.has(contract.toolset) && (!readOnly || contract.annotations.readOnlyHint === true);
+      return toolsets.has(contract.toolset) && (!readOnly || isReadOnlyContract(contract));
     }),
   };
 }

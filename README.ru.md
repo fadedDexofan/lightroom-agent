@@ -97,7 +97,7 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 
 ## Настройка и справочник
 
-При запуске сервер читает `LIGHTROOM_AGENT_TOOLSETS`, `LIGHTROOM_AGENT_READ_ONLY`, две переменные портов и `LIGHTROOM_AGENT_TOKEN_PATH`. В [docs/reference.md](docs/reference.md) они перечислены со значениями по умолчанию; там же описаны наборы инструментов, режим только для чтения, командная строка и сертификация масок.
+При запуске сервер читает `LIGHTROOM_AGENT_TOOLSETS`, `LIGHTROOM_AGENT_READ_ONLY`, `LIGHTROOM_AGENT_ALLOWED_CATALOGS`, две переменные портов и `LIGHTROOM_AGENT_TOKEN_PATH`. В [docs/reference.md](docs/reference.md) они перечислены со значениями по умолчанию; там же описаны наборы инструментов, режим только для чтения, разрешённые каталоги, командная строка и сертификация масок.
 
 ## Безопасность
 

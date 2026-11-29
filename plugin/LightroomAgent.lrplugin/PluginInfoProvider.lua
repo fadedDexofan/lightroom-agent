@@ -8,6 +8,7 @@ local LrView = import "LrView"
 local LrUUID = import "LrUUID"
 local LrFileUtils = import "LrFileUtils"
 
+local AllowedCatalogs = require "AllowedCatalogs"
 local JSON = require "JSON"
 local PluginFiles = require "PluginFiles"
 local Contract = require "Contract"
@@ -260,6 +261,7 @@ local function dispatchAction(request)
     -- client. Stick to LrTasks.pcall.
     local context = (id ~= nil and activeRequests[id]) or contextFor(request)
     local execOk, resultOrErr = LrTasks.pcall(function()
+        if request.allowed_catalogs ~= nil then AllowedCatalogs.requireOpenCatalogIn(request.allowed_catalogs) end
         if not WITHOUT_COMMIT[action] then DevelopSession.commitPendingEdits() end
         return handler(params, context)
     end)

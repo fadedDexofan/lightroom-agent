@@ -19,6 +19,7 @@ The server reads these environment variables when it starts:
 | --- | --- | --- |
 | `LIGHTROOM_AGENT_TOOLSETS` | `core` | `core` plus `develop`, `masks`, or `all`, comma-separated |
 | `LIGHTROOM_AGENT_READ_ONLY` | `false` | `true`/`1` hides and refuses every tool that writes |
+| `LIGHTROOM_AGENT_ALLOWED_CATALOGS` | empty (off) | JSON array of absolute catalog paths or globs; a write is refused unless the open catalog is [listed](#allowed-catalogs) |
 | `LIGHTROOM_AGENT_REQUEST_PORT` | `58763` | Must match the plug-in's request port |
 | `LIGHTROOM_AGENT_RESPONSE_PORT` | `58764` | Must match the plug-in's response port |
 | `LIGHTROOM_AGENT_TOKEN_PATH` | `~/.config/lightroom-agent/token` | Where the server reads the token |
@@ -41,6 +42,28 @@ To change the ports, set both variables and enter the same values in the plug-in
 - Exports count as writes.
 - `get_photo_detail` and `render_photo` count as writes: their renders are exports, which leave an Export step in the photo's history and mark the photo exported.
 - Previews come from Lightroom's preview cache and stay available.
+
+## Allowed catalogs
+
+With `LIGHTROOM_AGENT_ALLOWED_CATALOGS` set, the plug-in refuses every request of a write tool, its own reads included, unless the open catalog is in the list or when the catalog's path cannot be read. The refused request does nothing and commits no slider change pending in Develop. For example:
+
+```sh
+LIGHTROOM_AGENT_ALLOWED_CATALOGS='["~/Pictures/Lightroom/Main.lrcat", "/Volumes/Photos/Catalogs/**/*.lrcat"]'
+```
+
+The value is a JSON array of one or more absolute catalog paths or globs; unset or empty turns the check off, and any other value stops the server when it starts. `install-plugin` does not read it. Each client's own setting applies to its calls, also when several clients share one connection to Lightroom.
+
+- **Paths.** `/…` on macOS; a drive or UNC path on Windows, where `\` and `/` both separate names (in JSON, write `\\` for `\`). `~/` expands to the home folder. An entry with a name that no catalog path can have is invalid: an empty, `.` or `..` name (a trailing separator included), or one with a NUL, a lone surrogate or, on macOS, a backslash.
+- **Globs.** `*` matches any run of characters within one name, `?` one character within one name, and `**` as a whole name any number of names, none included. Write a literal `*`, `?` or `[` as `[*]`, `[?]` or `[[]`; any other `[` is invalid.
+- **Matching.** An entry must match the whole path Lightroom reports for the catalog file. The composed and decomposed forms of Latin, Greek, Cyrillic, kana and Hangul letters are equal; not all of Unicode is covered. `?` counts the characters left after that, so a letter with several marks can need more than one `?`. Upper and lower case are equal only on Windows.
+- **Links.** An entry without wildcards that exists when the server starts also counts under its real path, in the spelling on disk; if that path cannot be read, the server says so on stderr and keeps the entry as written. A glob is not resolved. A symbolic link retargeted later is followed under the entry as written: the catalog it then points to is allowed if Lightroom reports it under that path.
+
+Limits:
+
+- The plug-in checks each request when it starts it, not while its handler runs, and it does not tell two listed catalogs apart: a call whose requests run on two of them is not refused.
+- Reads are not checked. On an unlisted catalog they still commit a slider change pending in Develop, except the calls named under [Read-only mode](#read-only-mode) that do not commit.
+- Exports, `get_photo_detail` and `render_photo` are checked as writes, because they add an Export step to the photo's history.
+- The setting does not replace read-only mode: every write tool stays available on the listed catalogs.
 
 ## Command line
 

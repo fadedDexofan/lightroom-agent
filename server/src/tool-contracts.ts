@@ -3090,9 +3090,11 @@ export function developUseOf(action: string): DevelopUse | undefined {
   return DEVELOP_USE.get(action);
 }
 
-const READ_ONLY_TOOLS = new Set(
-  TOOL_CONTRACTS.filter((tool) => tool.annotations.readOnlyHint).map((tool) => tool.name),
-);
+export function isReadOnlyContract({ annotations }: Pick<ToolContract, "annotations">): boolean {
+  return annotations.readOnlyHint === true;
+}
+
+const READ_ONLY_TOOLS = new Set(TOOL_CONTRACTS.filter(isReadOnlyContract).map((tool) => tool.name));
 
 export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY_TOOLS.has(name);

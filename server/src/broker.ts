@@ -14,15 +14,16 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import type { AllowedCatalogs } from "./allowed-catalogs.js";
 import { configDir } from "./config-dir.js";
 import { sameIdentity } from "./build-identity.js";
 import { serverIdentityIn, type ServerIdentity } from "./server-identity.js";
 import { LineBuffer } from "./line-buffer.js";
-import type { CallOptions, ToolProgress } from "./dispatcher.js";
+import type { ToolCallOptions, ToolProgress } from "./dispatcher.js";
 import { isReadOnlyTool } from "./tool-contracts.js";
 import { finishLost, refusedResponse, toolResponse, type ToolResponse } from "./tool-result.js";
 
-export type ToolCaller = (name: string, args: unknown, options?: CallOptions) => Promise<ToolResponse>;
+export type ToolCaller = (name: string, args: unknown, options?: ToolCallOptions) => Promise<ToolResponse>;
 
 interface BrokerRequest {
   id: number;
@@ -30,6 +31,7 @@ interface BrokerRequest {
   name: string;
   args: unknown;
   reportProgress?: boolean;
+  allowedCatalogs?: AllowedCatalogs;
 }
 
 interface BrokerReply {
@@ -90,7 +92,16 @@ function parseRequest(line: string): BrokerRequest | null {
   if (!req) return null;
   if (typeof req.id !== "number" || typeof req.name !== "string") return null;
   if (req.auth !== null && typeof req.auth !== "string") return null;
-  return { id: req.id, auth: req.auth, name: req.name, args: req.args, reportProgress: req.reportProgress === true };
+  const { allowedCatalogs } = req;
+  if (allowedCatalogs !== undefined && !(Array.isArray(allowedCatalogs) && allowedCatalogs.length > 0)) return null;
+  return {
+    id: req.id,
+    auth: req.auth,
+    name: req.name,
+    args: req.args,
+    reportProgress: req.reportProgress === true,
+    allowedCatalogs: allowedCatalogs as AllowedCatalogs | undefined,
+  };
 }
 
 function lostResponse(name: string, text: string): ToolResponse {
@@ -255,6 +266,7 @@ export class BrokerServer {
               if (!sock.destroyed) sock.write(JSON.stringify({ progressFor: req.id, progress }) + "\n");
             }
           : undefined,
+        allowedCatalogs: req.allowedCatalogs,
       });
     } catch (err) {
       calls.delete(req.id);
@@ -355,7 +367,7 @@ export class BrokerClient {
   private nextId = 0;
   private readonly pending = new Map<
     number,
-    { name: string; resolve: (resp: ToolResponse) => void; options?: CallOptions; cleanup: () => void }
+    { name: string; resolve: (resp: ToolResponse) => void; options?: ToolCallOptions; cleanup: () => void }
   >();
 
   constructor(private readonly opts: BrokerClientOptions) {}
@@ -431,7 +443,7 @@ export class BrokerClient {
     pending?.resolve((data as unknown as BrokerReply).result);
   }
 
-  callTool(name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> {
+  callTool(name: string, args: unknown, options?: ToolCallOptions): Promise<ToolResponse> {
     if (options?.signal?.aborted) return Promise.resolve(refusedResponse("Request cancelled"));
     const sock = this.sock;
     if (!sock) return Promise.resolve(refusedResponse(NOT_CONNECTED_TO_OWNER_MESSAGE));
@@ -443,6 +455,7 @@ export class BrokerClient {
       name,
       args,
       reportProgress: Boolean(options?.onProgress),
+      allowedCatalogs: options?.allowedCatalogs,
     };
     return new Promise((resolve) => {
       const cancel = () => {

@@ -1,3 +1,4 @@
+import { ALLOWED_CATALOGS_SETTING } from "./allowed-catalogs.js";
 import { treeDigest } from "./build-identity.js";
 import { DEVELOP_KEYS, LOCAL_KEYS, WHITE_BALANCE_KEYS, transfersStyle } from "./develop-keys.js";
 import { EXPORT_SETTINGS } from "./export-settings.js";
@@ -105,6 +106,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     ),
     PROFILE_PRESET_GROUP,
     PROFILE_UNIT,
+    ALLOWED_CATALOGS_SETTING,
     PREVIEW_REPLY_RESERVE_SECONDS: PREVIEW_REPLY_RESERVE_MS / 1000,
     DETAIL_RENDER_FOLDER,
     RENDITION_JPEG_QUALITY,
