@@ -217,11 +217,12 @@ async function main() {
     // Point the server at a token file that doesn't match
     // what the plugin has. Real token file stays untouched, so a crash
     // can't leave the system in a broken state (TOCTOU-safe).
-    const fakePath = path.join(os.tmpdir(), `lragent_bad_token_${Date.now()}`);
-    fs.writeFileSync(fakePath, "wrong-token-deadbeef");
-    process.env.LIGHTROOM_AGENT_TOKEN_PATH = fakePath;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-bad-token-"));
     let saw = false;
     try {
+      const fakePath = path.join(directory, "token");
+      fs.writeFileSync(fakePath, "wrong-token-deadbeef");
+      process.env.LIGHTROOM_AGENT_TOKEN_PATH = fakePath;
       const c = new McpClient();
       try {
         await c.start();
@@ -232,7 +233,7 @@ async function main() {
       await c.stop();
     } finally {
       delete process.env.LIGHTROOM_AGENT_TOKEN_PATH;
-      fs.rmSync(fakePath, { force: true });
+      fs.rmSync(directory, { recursive: true, force: true });
     }
     if (saw) console.log("wrong-token: plugin correctly rejected (ready-wait timed out)");
     else console.log("wrong-token: UNEXPECTED — plugin accepted bad token!");
