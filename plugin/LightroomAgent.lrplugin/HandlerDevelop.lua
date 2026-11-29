@@ -26,6 +26,7 @@ local MaskWriteAdmission = require "MaskWriteAdmission"
 local JSON = require "JSON"
 local JsonValue = require "JsonValue"
 local Reply = require "Reply"
+local UprightMode = require "UprightMode"
 local WhiteBalance = require "WhiteBalance"
 
 local DevelopHandler = {}
@@ -823,6 +824,16 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local profileUnit = not named
     for _, key in ipairs(args.settings or {}) do
         if key == Contract.PROFILE_UNIT then profileUnit = true end
+        if key == UprightMode.KEY and UprightMode.isGuided(sourceSettings) then
+            Reply.refuse(
+                "The source is in Guided Upright, and a named copy of "
+                    .. UprightMode.KEY
+                    .. " would leave its guides behind, so Lightroom would compute no correction: use"
+                    .. " apply_guided_upright on each photo, or leave "
+                    .. UprightMode.KEY
+                    .. " out"
+            )
+        end
     end
     local masks = not named and masksOf(withoutComputedAIMaskData(sourceSettings)) or nil
     local whole = copyPayload(sourceSettings, args.settings, masks, function() return false end)

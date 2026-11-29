@@ -2764,6 +2764,64 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
         )
     end)
 
+    local function copyUpright(mode, args)
+        local source = helper.fakePhoto({
+            id = "10",
+            path = "/s.jpg",
+            developSettings = { Exposure2012 = 1, PerspectiveUpright = mode, CameraProfile = "Camera Neutral" },
+        })
+        local target = helper.fakePhoto({
+            id = "11",
+            path = "/t.jpg",
+            developSettings = { Exposure2012 = 0, PerspectiveUpright = 0, CameraProfile = "Embedded" },
+        })
+        local Handler = select(2, setup({ photos = { source, target } }))
+        local context = helper.requestContext()
+        helper.clipboard = nil
+        args.source_photo_id, args.photo_ids = "10", { "11" }
+        local class, reply = helper.outcomeOf(function() return Handler.copyDevelopSettings(args, context) end, context)
+        local stored = target:getDevelopSettings()
+        return {
+            class = class,
+            copied = class == "answered" and reply.data and reply.data.copied or nil,
+            mode = stored.PerspectiveUpright,
+            exposure = stored.Exposure2012,
+            copiedSettings = helper.clipboard ~= nil,
+            written = context.ledger:live(),
+        },
+            reply
+    end
+
+    for _, case in ipairs({
+        { "PerspectiveUpright alone", { settings = { "PerspectiveUpright" } } },
+        { "PerspectiveUpright among other keys", { settings = { "Exposure2012", "PerspectiveUpright", "profile" } } },
+        { "PerspectiveUpright in a dry run", { settings = { "PerspectiveUpright" }, dry_run = true } },
+    }) do
+        local what, args = case[1], case[2]
+        it("named_copy_refuses_guided_upright_source: writes nothing for " .. what, function()
+            local result, problem = copyUpright(5, args)
+
+            assert.are.same({ class = "failed", mode = 0, exposure = 0, copiedSettings = false, written = {} }, result)
+            assert.is_truthy(problem:find("apply_guided_upright", 1, true))
+        end)
+    end
+
+    for _, case in ipairs({
+        { "a named copy from a source in another mode", 1, { settings = { "PerspectiveUpright" } }, 1, 0 },
+        { "a named copy without PerspectiveUpright", 5, { settings = { "Exposure2012" } }, 0, 1 },
+        { "a full copy from a Guided source", 5, {}, 5, 1 },
+    }) do
+        local what, sourceMode, args, mode, exposure = case[1], case[2], case[3], case[4], case[5]
+        it("named_copy_keeps_other_upright_copies: still makes " .. what, function()
+            local result = copyUpright(sourceMode, args)
+
+            assert.are.same(
+                { "answered", 1, mode, exposure },
+                { result.class, result.copied, result.mode, result.exposure }
+            )
+        end)
+    end
+
     it("does not preview or copy the source's orientation", function()
         local Handler = select(2, setup({ photos = photos() }))
         local preview =

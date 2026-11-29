@@ -13,11 +13,11 @@ local LensProfile = require "LensProfile"
 local PhotoLookup = require "PhotoLookup"
 local Reply = require "Reply"
 local SettingsChanges = require "SettingsChanges"
+local UprightMode = require "UprightMode"
 
 local Handler = {}
 
-local MODE = "PerspectiveUpright"
-local OFF, GUIDED = 0, 5
+local MODE = UprightMode.KEY
 local GUIDE_COUNT = "UprightFourSegmentsCount"
 local GUIDE_PREFIX = "UprightFourSegments_"
 local GUIDE_PLACES = 9
@@ -141,7 +141,9 @@ local function sameNumbers(left, right, tolerance)
 end
 
 local function requireComputed(settings, guides)
-    if settings[MODE] ~= GUIDED then error("Lightroom stores " .. MODE .. " " .. tostring(settings[MODE]), 0) end
+    if not UprightMode.isGuided(settings) then
+        error("Lightroom stores " .. MODE .. " " .. tostring(settings[MODE]), 0)
+    end
     for key, written in pairs(guides) do
         if not sameNumbers(numbersOf(written), numbersOf(settings[key]), GUIDE_TOLERANCE) then
             error(
@@ -190,7 +192,7 @@ end
 
 local function restoreGeometry(context, catalog, photo, previous)
     if context:timeLeft() < RESTORE_SECONDS then error("too little time is left to restore it", 0) end
-    setMode(context, catalog, photo, previous[MODE] or OFF)
+    setMode(context, catalog, photo, previous[MODE] or UprightMode.OFF)
     readBack(context, catalog, photo)
     DevelopSession.requireActive(catalog, photo, "the previous geometry was written")
     CatalogWrite.developSettings(
@@ -201,7 +203,7 @@ local function restoreGeometry(context, catalog, photo, previous)
         function() return geometryToRestore(previous) end
     )
     local settings = readBack(context, catalog, photo)
-    local inactive = previous[MODE] ~= GUIDED
+    local inactive = not UprightMode.isGuided(previous)
     local changes = SettingsChanges.between(previous, settings, function(key)
         local name = tostring(key)
         if name == TRANSFORM then return inactive end
@@ -287,7 +289,7 @@ local function applyGuides(context, catalog, photo, run, requested, guides)
     end)
     if warning then context:warn(warning) end
     LrTasks.sleep(GUIDES_SETTLE_SECONDS)
-    local set, result = LrTasks.pcall(setMode, context, catalog, photo, GUIDED)
+    local set, result = LrTasks.pcall(setMode, context, catalog, photo, UprightMode.GUIDED)
     if not set and DevelopSession.isSwitch(result) then
         error(Reply.messageOf(result) .. "; the guides stay stored and the Upright mode is unchanged" .. READ_FIRST, 0)
     end
