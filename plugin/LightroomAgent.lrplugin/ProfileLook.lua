@@ -1,4 +1,5 @@
 local Contract = require "Contract"
+local FileKind = require "FileKind"
 local JsonValue = require "JsonValue"
 local Reply = require "Reply"
 local SettingsChanges = require "SettingsChanges"
@@ -152,15 +153,14 @@ local function blank(value)
 end
 
 function ProfileLook.leftReason(source, target)
-    local sourceKind, targetKind = blank(source.kind), blank(target.kind)
-    if sourceKind == nil or targetKind == nil then return "the file kind of one of the photos is unknown" end
-    if sourceKind == "DNG" or targetKind == "DNG" then
+    local relation, unknown = FileKind.relation(source.kind, target.kind)
+    if not relation then return unknown end
+    if source.kind == "DNG" or target.kind == "DNG" then
         return "a DNG's profile is not copied: whether it holds raw data is not established"
     end
-    local sourceRaw, targetRaw = sourceKind == "RAW", targetKind == "RAW"
-    if sourceRaw ~= targetRaw then return "a profile moves only between two raw or two non-raw photos" end
+    if relation == "across" then return "a profile moves only between two raw or two non-raw photos" end
     local sourceModel, targetModel = blank(source.model), blank(target.model)
-    if sourceRaw then
+    if relation == "raw" then
         if sourceModel == nil or targetModel == nil then return "the camera model of one of the photos is unknown" end
         if sourceModel ~= targetModel then
             return "another camera body ("
@@ -211,9 +211,13 @@ local function treatmentProblem(before, after)
     if (before.ConvertToGrayscale == true) ~= (after.ConvertToGrayscale == true) then return "the treatment changed" end
 end
 
-function ProfileLook.requirePasted(before, after, source)
-    settle(present(profileProblem(after, source), treatmentProblem(before, after), outsideProblem(before, after)))
-end
+ProfileLook.UNIT = {
+    name = "profile",
+    groups = { look = true },
+    requirePasted = function(before, after, source)
+        settle(present(profileProblem(after, source), treatmentProblem(before, after), outsideProblem(before, after)))
+    end,
+}
 
 function ProfileLook.finalProblem(before, after, expected, written)
     local problems = present(

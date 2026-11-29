@@ -1,5 +1,5 @@
 import { treeDigest } from "./build-identity.js";
-import { DEVELOP_KEYS, LOCAL_KEYS, transfersStyle } from "./develop-keys.js";
+import { DEVELOP_KEYS, LOCAL_KEYS, WHITE_BALANCE_KEYS, transfersStyle } from "./develop-keys.js";
 import { EXPORT_SETTINGS } from "./export-settings.js";
 import { DETAIL_RENDER_FOLDER } from "./photo-detail.js";
 import { RENDITION_JPEG_QUALITY } from "./photo-render.js";
@@ -79,6 +79,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       ...(key.kind === "curve" ? { extended: key.extended } : {}),
       ...(key.derives ? { derives: [...key.derives] } : {}),
     })),
+    WHITE_BALANCE_KEYS,
     LOCAL_KEYS: LOCAL_KEYS.map(({ range: _range, ...key }): LuaValue => key),
     EXPORT_SETTINGS: EXPORT_SETTINGS.map(({ name, type, values }): LuaValue => ({
       name,

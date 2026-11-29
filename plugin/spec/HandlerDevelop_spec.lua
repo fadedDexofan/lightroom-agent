@@ -176,6 +176,7 @@ local function setup(opts)
     package.loaded.DevelopSession = nil
     package.loaded.DevelopBatch = nil
     package.loaded.DevelopReadBack = nil
+    package.loaded.SettingsPaste = nil
     return catalog,
         require "HandlerDevelop",
         {
@@ -1578,18 +1579,26 @@ describe("HandlerDevelop.setProfile", function()
     end)
 end)
 
+local function copySettings(Handler, settings, ids, dryRun, context)
+    return Handler.copyDevelopSettings(
+        { source_photo_id = "10", photo_ids = ids or { "11" }, settings = settings, dry_run = dryRun },
+        context or helper.requestContext()
+    )
+end
+
+local function copyPhoto(id, settings, meta)
+    local fields = { id = id, path = "/" .. id, fileFormat = "RAW", cameraModel = "Canon EOS 6D" }
+    for key, value in pairs(meta or {}) do
+        fields[key] = value
+    end
+    fields.developSettings = settings
+    return helper.fakePhoto(fields)
+end
+
 describe("HandlerDevelop.copyDevelopSettings profile unit", function()
+    local copy, photo = copySettings, copyPhoto
     local COLOR = { Name = "Adobe Color", UUID = "B952C231111CD8E0ECCF14B86BAA7077", Amount = 1 }
     local LANDSCAPE = { Name = "Adobe Landscape", UUID = "6F9C877E84273F4E8271E6B91BEB36A1", Amount = 1 }
-
-    local function photo(id, settings, meta)
-        local fields = { id = id, path = "/" .. id .. ".cr2", fileFormat = "RAW", cameraModel = "Canon EOS 6D" }
-        for key, value in pairs(meta or {}) do
-            fields[key] = value
-        end
-        fields.developSettings = settings
-        return helper.fakePhoto(fields)
-    end
 
     local function landscapeSource(extra, meta)
         local settings = { CameraProfile = "Adobe Standard", Look = deepCopy(LANDSCAPE), Exposure2012 = 1 }
@@ -1605,13 +1614,6 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
             settings[key] = value
         end
         return photo(id, settings, meta)
-    end
-
-    local function copy(Handler, settings, ids, dryRun, context)
-        return Handler.copyDevelopSettings(
-            { source_photo_id = "10", photo_ids = ids or { "11" }, settings = settings, dry_run = dryRun },
-            context or helper.requestContext()
-        )
     end
 
     it("moves only the profile when the unit is named alone, through Lightroom's own paste", function()
@@ -2005,6 +2007,72 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         assert.are.same({ key = "profile", before = "Adobe Color", after = "Adobe Landscape" }, r.details[1].changes[1])
         assert.are.equal("12", r.profiles_left[1].photo_id)
         assert.is_nil(kept:getRawMetadata("__pastedFrom"))
+    end)
+end)
+
+describe("HandlerDevelop.copyDevelopSettings white balance", function()
+    local copy = copySettings
+    local FAMILY = { "WhiteBalance", "Temperature", "Tint" }
+
+    local function photo(id, kind, settings, meta)
+        local fields = { fileFormat = kind }
+        for key, value in pairs(meta or {}) do
+            fields[key] = value
+        end
+        return copyPhoto(id, deepCopy(settings), fields)
+    end
+
+    it("white_balance_copy_same_kind_unchanged: copies two raws or two non-raws as plain settings", function()
+        local absolute = { WhiteBalance = "Custom", Temperature = 6800, Tint = 15, Exposure2012 = 1 }
+        local incremental =
+            { WhiteBalance = "Custom", IncrementalTemperature = 20, IncrementalTint = 5, Exposure2012 = 1 }
+        local rawBefore = { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12, Exposure2012 = 0 }
+        local renderedBefore =
+            { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0, Exposure2012 = 0 }
+        local named = { WhiteBalance = "Custom", Temperature = 6800, Tint = 15, Exposure2012 = 0 }
+        local label = { WhiteBalance = "Custom", IncrementalTemperature = 0, IncrementalTint = 0, Exposure2012 = 0 }
+        local lacks = "the source has no Temperature, Tint, so it was not copied"
+        for _, case in ipairs({
+            { "RAW", "RAW", absolute, rawBefore, FAMILY, named },
+            {
+                "RAW",
+                "RAW",
+                absolute,
+                rawBefore,
+                { "Tint" },
+                { WhiteBalance = "As Shot", Temperature = 4950, Tint = 15, Exposure2012 = 0 },
+            },
+            { "RAW", "RAW", absolute, rawBefore, nil, absolute },
+            { "RAW", "DNG", absolute, rawBefore, FAMILY, named },
+            { "DNG", "RAW", absolute, rawBefore, FAMILY, named },
+            { "DNG", "DNG", absolute, rawBefore, nil, absolute },
+            { "JPG", "JPG", incremental, renderedBefore, FAMILY, label, lacks },
+            { "JPG", "TIFF", incremental, renderedBefore, FAMILY, label, lacks },
+            { "TIFF", "JPG", incremental, renderedBefore, nil, incremental },
+        }) do
+            local name = case[1] .. " to " .. case[2] .. (case[5] and " " .. table.concat(case[5], ",") or " full")
+            local source, target = photo("10", case[1], case[3]), photo("11", case[2], case[4])
+            local _, Handler = setup({ photos = { source, target } })
+
+            local r = copy(Handler, case[5])
+
+            assert.are.equal(1, r.data.copied, name)
+            assert.are.equal(case[7], r.problem, name)
+            assert.is_nil(r.failed, name)
+            assert.is_nil(r.unknown, name)
+            assert.are.same(case[6], target:getDevelopSettings(), name)
+            assert.is_nil(target:getRawMetadata("__pastedFrom"), name)
+        end
+        for _, dryRun in ipairs({ false, true }) do
+            local source, target = photo("10", "JPG", incremental), photo("11", "JPG", renderedBefore)
+            local _, Handler = setup({ photos = { source, target } })
+
+            assert.are.equal(
+                "The source has no Tint: nothing to copy",
+                helper.failedOf(function() copy(Handler, { "Tint" }, nil, dryRun) end)
+            )
+            assert.are.same(renderedBefore, target:getDevelopSettings())
+        end
     end)
 end)
 
