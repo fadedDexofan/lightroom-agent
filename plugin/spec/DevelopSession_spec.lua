@@ -50,6 +50,52 @@ describe("DevelopSession.openPhoto", function()
     end)
 end)
 
+describe("DevelopSession.readBack", function()
+    local function readWhile(activeBefore, activeAfter, read)
+        local DevelopSession, ctx = setup()
+        ctx.catalog:setSelectedPhotos(ctx[activeBefore], { ctx[activeBefore] })
+        local reads = 0
+        local ok, value = pcall(DevelopSession.readBack, ctx.catalog, ctx.first, function(...)
+            reads = reads + 1
+            ctx.catalog:setSelectedPhotos(ctx[activeAfter], { ctx[activeAfter] })
+            return read(...)
+        end, "shown")
+        return ok, ok and value or require("Reply").messageOf(value), reads
+    end
+
+    it("answers what the read returns while its photo stays active", function()
+        local ok, value, reads = readWhile("first", "first", function(text) return text end)
+
+        assert.is_true(ok)
+        assert.are.equal("shown", value)
+        assert.are.equal(1, reads)
+    end)
+
+    for _, case in ipairs({
+        { when = "before the read, without reading", before = "second", after = "second", reads = 0 },
+        { when = "during the read", before = "first", after = "second", reads = 1 },
+        { when = "during a read that raises", before = "first", after = "second", reads = 1, raises = true },
+    }) do
+        it("stops when another photo became active " .. case.when, function()
+            local ok, message, reads = readWhile(case.before, case.after, function(text)
+                if case.raises then error("no panel", 0) end
+                return text
+            end)
+
+            assert.is_false(ok)
+            assert.truthy(message:find("another photo became active", 1, true), message)
+            assert.are.equal(case.reads, reads)
+        end)
+    end
+
+    it("passes on what the read raises while its photo stays active", function()
+        local ok, message = readWhile("first", "first", function() error("no panel", 0) end)
+
+        assert.is_false(ok)
+        assert.are.equal("no panel", message)
+    end)
+end)
+
 describe("DevelopSession.run", function()
     it("restores a multi-photo selection when the last photo opened is the active one", function()
         local DevelopSession, ctx = setup()
@@ -97,7 +143,7 @@ describe("DevelopSession.run", function()
             pcall(DevelopSession.run, context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
                 DevelopSession.openDevelop()
                 ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
-                ctx.write.develop(context, "setValue", "Exposure", 1)
+                ctx.write.develop(context, ctx.catalog, ctx.second, "setValue", "Exposure", 1)
                 case.body()
             end)
 

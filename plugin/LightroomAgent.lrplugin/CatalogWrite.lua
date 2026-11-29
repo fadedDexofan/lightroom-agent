@@ -98,7 +98,8 @@ function CatalogWrite.copyFile(context, source, target)
     error("could not copy " .. source .. " to " .. target .. (problem and ": " .. tostring(problem) or ""), 0)
 end
 
-function CatalogWrite.develop(context, name, ...)
+function CatalogWrite.develop(context, catalog, photo, name, ...)
+    DevelopSession.requireActive(catalog, photo, name)
     context.ledger:record(name, true)
     return LrDevelopController[name](...)
 end

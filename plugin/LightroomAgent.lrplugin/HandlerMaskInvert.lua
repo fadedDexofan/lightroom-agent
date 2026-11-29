@@ -25,9 +25,10 @@ local function describeMask(mask)
     return { id = mask.ID, name = mask.Name, tools = tools }
 end
 
-local function callInvertFunction(context, name, maskId)
+local function callInvertFunction(context, catalog, photo, name, maskId)
     LrDevelopController.goToMasking()
-    local ok, result = LrTasks.pcall(CatalogWrite.develop, context, name, maskId)
+    local ok, result = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, name, maskId)
+    DevelopSession.rethrowSwitch(result)
     if not ok then error("Lightroom could not run " .. name .. " on mask " .. maskId .. ": " .. tostring(result), 0) end
     if result == false then error("Lightroom refused " .. name .. " on mask " .. maskId, 0) end
 end
@@ -35,11 +36,11 @@ end
 local function invertInPlace(context, catalog, photo, photoId, maskId)
     local before = MaskSelection.requireMask(MaskSelection.readMasks(catalog, photo), maskId, photoId)
 
-    callInvertFunction(context, "invertMask", maskId)
+    callInvertFunction(context, catalog, photo, "invertMask", maskId)
 
     local after
     local changed = DevelopSession.waitFor(function()
-        after = MaskSelection.findMask(MaskSelection.readMasksOrNil(), maskId)
+        after = MaskSelection.findMask(MaskSelection.readMasksBack(catalog, photo), maskId)
         return after ~= nil and not JsonValue.equal(after, before)
     end, INVERSION_VISIBLE_TIMEOUT_SECONDS)
     if not changed then
@@ -60,47 +61,98 @@ local function invertInPlace(context, catalog, photo, photoId, maskId)
     }
 end
 
-local function newMaskIds(knownIds, masksAfter)
-    local fresh = {}
-    for _, mask in ipairs(MaskSelection.masksNotIn(masksAfter, knownIds)) do
-        fresh[#fresh + 1] = mask.ID
+local INCOMPLETE_LIST = "Lightroom's mask list could not be read or did not list every mask on the photo"
+
+local function noteNewMasks(newMasks, masks)
+    local listed = {}
+    for _, mask in ipairs(MaskSelection.masksNotIn(masks, newMasks.knownIds)) do
+        listed[#listed + 1] = mask.ID
+        if not newMasks.isSeen[mask.ID] then
+            newMasks.isSeen[mask.ID] = true
+            newMasks.seen[#newMasks.seen + 1] = mask.ID
+        end
     end
-    return fresh
+    return listed
 end
 
-local function copyValues(context, catalog, photo, maskId, copyId)
-    MaskValues.waitUntilSaved(catalog, photo, copyId, "the inverted copy")
-    MaskValues.copy(context, catalog, photo, maskId, copyId)
+local function readMaskList(catalog, photo, newMasks)
+    local masks = MaskSelection.readMasksBack(catalog, photo)
+    if masks then noteNewMasks(newMasks, masks) end
+    return masks
+end
+
+local function requireOnlyNewMask(photoId, maskId, newMasks)
+    if #newMasks.seen == 1 then return end
+    error(
+        "Lightroom created "
+            .. #newMasks.seen
+            .. " new masks on photo "
+            .. photoId
+            .. " while copying mask "
+            .. maskId
+            .. "; cannot tell which is the copy ("
+            .. table.concat(newMasks.seen, ", ")
+            .. ")",
+        0
+    )
+end
+
+local function waitForNewMasks(catalog, photo, newMasks, enough)
+    local listed
+    DevelopSession.waitFor(function()
+        local masks, complete = MaskSelection.readMasksAndCompleteness(catalog, photo, newMasks.knownIds)
+        local ids = masks and noteNewMasks(newMasks, masks)
+        listed = complete and ids or nil
+        return listed ~= nil and enough(listed)
+    end, INVERSION_VISIBLE_TIMEOUT_SECONDS)
+    return listed
+end
+
+local function requireCopyAlone(catalog, photo, photoId, maskId, newMasks, copyId)
+    local listed = waitForNewMasks(catalog, photo, newMasks, function(ids) return #ids > 0 end)
+    requireOnlyNewMask(photoId, maskId, newMasks)
+    if listed == nil then error(INCOMPLETE_LIST, 0) end
+    if #listed == 0 then error("Lightroom does not list the new mask " .. copyId, 0) end
+end
+
+local function removeCopy(context, catalog, photo, photoId, maskId, newMasks, copyId)
+    requireCopyAlone(catalog, photo, photoId, maskId, newMasks, copyId)
+    local _, problem = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "deleteMask", copyId)
+    DevelopSession.rethrowSwitch(problem)
+    local remaining = waitForNewMasks(catalog, photo, newMasks, function(ids) return #ids == 0 end)
+    if remaining == nil then error(INCOMPLETE_LIST, 0) end
+    if #remaining > 0 then
+        error("after the deletion Lightroom still lists new masks: " .. table.concat(remaining, ", "), 0)
+    end
+end
+
+local function stopWithCopyLeft(failure, problem)
+    error(
+        failure
+            .. "; "
+            .. Reply.messageOf(problem)
+            .. "; the copy may still be on the photo: call list_masks before retrying",
+        0
+    )
 end
 
 local function duplicateInverted(context, catalog, photo, photoId, maskId, masksBefore)
     local original = MaskSelection.findMask(masksBefore, maskId)
-    local idsBefore = MaskSelection.idSet(masksBefore)
+    local newMasks = { knownIds = MaskSelection.idSet(masksBefore), seen = {}, isSeen = {} }
 
-    callInvertFunction(context, "duplicateAndInvertMask", maskId)
+    callInvertFunction(context, catalog, photo, "duplicateAndInvertMask", maskId)
 
     local masksAfter
-    local fresh = {}
     local copyAppeared = DevelopSession.waitFor(function()
-        masksAfter = MaskSelection.readMasksOrNil()
-        fresh = masksAfter and newMaskIds(idsBefore, masksAfter) or {}
-        return #fresh > 0
+        masksAfter = readMaskList(catalog, photo, newMasks)
+        return #newMasks.seen > 0
     end, INVERSION_VISIBLE_TIMEOUT_SECONDS)
     if not copyAppeared then
         error("Lightroom did not create an inverted copy of mask " .. maskId .. " on photo " .. photoId, 0)
     end
-    if #fresh > 1 then
-        error(
-            "Lightroom created "
-                .. #fresh
-                .. " new masks on photo "
-                .. photoId
-                .. " while copying mask "
-                .. maskId
-                .. "; cannot tell which is the copy",
-            0
-        )
-    end
+    local copyId = newMasks.seen[1]
+    local alone, notAlone = LrTasks.pcall(requireOnlyNewMask, photoId, maskId, newMasks)
+    if not alone then stopWithCopyLeft("Nothing more was written", notAlone) end
 
     local originalAfter = MaskSelection.findMask(masksAfter, maskId)
     local sourceChange
@@ -119,17 +171,21 @@ local function duplicateInverted(context, catalog, photo, photoId, maskId, masks
     end
     if sourceChange then context:warn(sourceChange .. "; read the masks with list_masks before editing it") end
 
-    local copyId = fresh[1]
-    local copied, copyError = LrTasks.pcall(copyValues, context, catalog, photo, maskId, copyId)
+    local copied, copyError = LrTasks.pcall(MaskValues.waitUntilSaved, catalog, photo, copyId, "the inverted copy")
+    if copied then
+        alone, notAlone = LrTasks.pcall(requireCopyAlone, catalog, photo, photoId, maskId, newMasks, copyId)
+        if not alone then stopWithCopyLeft("Nothing was written to the new mask " .. copyId, notAlone) end
+        copied, copyError = LrTasks.pcall(MaskValues.copy, context, catalog, photo, maskId, copyId)
+    end
     if not copied then
         local failure = string.format(
-            "The adjustments of mask %s could not be copied to its inverted copy (%s)",
+            "The adjustments of mask %s could not be copied to its inverted copy %s (%s)",
             maskId,
+            copyId,
             Reply.messageOf(copyError)
         )
-        local problem =
-            MaskSelection.problemUnlessAddedRemoved(context, catalog, photo, idsBefore, "the copy " .. copyId)
-        if problem then error(failure .. "; " .. problem, 0) end
+        local removed, problem = LrTasks.pcall(removeCopy, context, catalog, photo, photoId, maskId, newMasks, copyId)
+        if not removed then stopWithCopyLeft(failure, problem) end
         if sourceChange then
             error(
                 failure
@@ -143,7 +199,7 @@ local function duplicateInverted(context, catalog, photo, photoId, maskId, masks
         error(failure .. "; the copy was removed: read the masks with list_masks before retrying", 0)
     end
 
-    local copy = MaskSelection.findMask(MaskSelection.readMasksOrNil(), copyId)
+    local copy = MaskSelection.findMask(DevelopSession.untilSwitch(readMaskList, catalog, photo, newMasks), copyId)
     return {
         mode = MODE_COPY,
         source_mask_id = maskId,

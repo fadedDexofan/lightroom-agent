@@ -49,7 +49,7 @@ end
 local function withPhoto(context, args, body)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local result = DevelopSession.withPhoto(context, catalog, photo, body)
+    local result = DevelopSession.withPhoto(context, catalog, photo, function() return body(catalog, photo) end)
     result.photo_id = tostring(photo.localIdentifier)
     return result
 end
@@ -109,8 +109,8 @@ function HandlerSpots.list(args, context)
     end)
 end
 
-local function problemWithOtherSpots(before, index)
-    local after = readSpots()
+local function problemWithOtherSpots(catalog, photo, before, index)
+    local after = DevelopSession.readBack(catalog, photo, readSpots)
     if #after ~= #before then return "Lightroom changed the spot count" end
     for otherIndex, spot in ipairs(before) do
         if otherIndex ~= index and not JsonValue.equal(spot, after[otherIndex]) then
@@ -122,7 +122,12 @@ end
 
 function HandlerSpots.update(args, context)
     local params = args.params
-    return withPhoto(context, args, function()
+    return withPhoto(context, args, function(catalog, photo)
+        local function readSelected()
+            return DevelopSession.readBack(catalog, photo, LrDevelopController.getSelectedSpotParams)
+        end
+        local function showsOpacity(current) return type(current) == "table" and current.Opacity == params.Opacity end
+
         return withSelected(context, args.index, function(before)
             local original = copy(LrDevelopController.getSelectedSpotParams())
             if type(original) ~= "table" or original.SpotType ~= "heal" or type(original.Opacity) ~= "number" then
@@ -133,72 +138,67 @@ function HandlerSpots.update(args, context)
             end
             local desired = copy(original)
             desired.Opacity = params.Opacity
-            local opacityKept = false
             local ok, err = LrTasks.pcall(function()
-                CatalogWrite.develop(context, "setSelectedSpotParams", desired)
-                if
-                    not DevelopSession.waitFor(function()
-                        local current = LrDevelopController.getSelectedSpotParams()
-                        return type(current) == "table" and current.Opacity == params.Opacity
-                    end, 5)
-                then
+                CatalogWrite.develop(context, catalog, photo, "setSelectedSpotParams", desired)
+                if not DevelopSession.waitFor(function() return showsOpacity(readSelected()) end, 5) then
                     error("Lightroom did not keep Opacity")
                 end
-                opacityKept = true
-                local problem = problemWithOtherSpots(before, args.index)
-                if problem then error(problem) end
             end)
-            if not ok and opacityKept then
+            if ok then
+                local problems = {}
+                local read, last = LrTasks.pcall(function()
+                    problems[1] = problemWithOtherSpots(catalog, photo, before, args.index)
+                    return readSelected()
+                end)
+                if not read then problems[#problems + 1] = Reply.messageOf(last) end
+                if read and not showsOpacity(last) then
+                    problems[#problems + 1] = "Lightroom no longer shows the requested Opacity, so the Opacity write"
+                        .. " was not confirmed and nothing was written back"
+                elseif #problems > 0 then
+                    problems[#problems] = problems[#problems]
+                        .. " after the Opacity write landed, so nothing was written back"
+                end
+                if #problems > 0 then error(table.concat(problems, "; ") .. "; list_spots to inspect", 0) end
+                return { index = args.index, changed = true, params = JsonValue.of(last) }
+            end
+            DevelopSession.rethrowSwitch(err)
+            local problem
+            local rolledBack, confirmed = LrTasks.pcall(function()
+                if LrDevelopController.setSelectedSpotIndex(args.index) ~= true then
+                    error("Original spot is no longer selectable")
+                end
+                CatalogWrite.develop(context, catalog, photo, "setSelectedSpotParams", original)
+                if not DevelopSession.waitFor(function() return JsonValue.equal(readSelected(), original) end, 5) then
+                    return false
+                end
+                problem = problemWithOtherSpots(catalog, photo, before, args.index)
+                return true
+            end)
+            if not (rolledBack and confirmed) then
+                error(Reply.messageOf(err) .. "; rollback not confirmed; list_spots to inspect", 0)
+            end
+            if problem then
                 error(
                     Reply.messageOf(err)
-                        .. " after the Opacity write landed, so nothing was written back;"
-                        .. " list_spots to inspect",
+                        .. "; original parameters restored, but "
+                        .. problem
+                        .. "; list_spots to inspect",
                     0
                 )
             end
-            if not ok then
-                local rolledBack, confirmed = LrTasks.pcall(function()
-                    if LrDevelopController.setSelectedSpotIndex(args.index) ~= true then
-                        error("Original spot is no longer selectable")
-                    end
-                    CatalogWrite.develop(context, "setSelectedSpotParams", original)
-                    return DevelopSession.waitFor(
-                        function() return JsonValue.equal(LrDevelopController.getSelectedSpotParams(), original) end,
-                        5
-                    )
-                end)
-                if rolledBack and confirmed then
-                    local problem = problemWithOtherSpots(before, args.index)
-                    if problem then
-                        error(
-                            Reply.messageOf(err)
-                                .. "; original parameters restored, but "
-                                .. problem
-                                .. "; list_spots to inspect",
-                            0
-                        )
-                    end
-                    error(Reply.messageOf(err) .. "; original parameters restored", 0)
-                end
-                error(Reply.messageOf(err) .. "; rollback not confirmed; list_spots to inspect", 0)
-            end
-            return {
-                index = args.index,
-                changed = true,
-                params = JsonValue.of(LrDevelopController.getSelectedSpotParams()),
-            }
+            error(Reply.messageOf(err) .. "; original parameters restored", 0)
         end)
     end)
 end
 
 function HandlerSpots.delete(args, context)
-    return withPhoto(context, args, function()
+    return withPhoto(context, args, function(catalog, photo)
         return withSelected(context, args.index, function(before)
-            CatalogWrite.develop(context, "deleteSelectedSpot")
+            CatalogWrite.develop(context, catalog, photo, "deleteSelectedSpot")
             local after
             if
                 not DevelopSession.waitFor(function()
-                    after = readSpots()
+                    after = DevelopSession.readBack(catalog, photo, readSpots)
                     return #after == #before - 1
                 end, 5)
             then

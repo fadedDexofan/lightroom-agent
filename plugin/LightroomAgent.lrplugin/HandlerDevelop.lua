@@ -1128,6 +1128,18 @@ local function waitForSavedChange(catalog, photo, before)
     end, DENOISE_SAVE_TIMEOUT_SECONDS)
 end
 
+local function waitForPanel(catalog, photo, shows)
+    return waitFor(function()
+        local now = DevelopSession.readBack(catalog, photo, LrDevelopController.getEnhancePanelState)
+        return now ~= nil and shows(now)
+    end, DENOISE_CONFIRM_TIMEOUT_SECONDS)
+end
+
+local function revertAmount(context, catalog, photo, amount)
+    LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "changeDenoiseAmount", amount)
+    return waitForPanel(catalog, photo, function(now) return now.denoiseAmount == amount end)
+end
+
 local function denoisePhoto(context, catalog, photo, amount)
     LrTasks.sleep(DENOISE_PANEL_SETTLE_SECONDS)
     local panel
@@ -1143,31 +1155,19 @@ local function denoisePhoto(context, catalog, photo, amount)
         Reply.refuse("Denoise is not available for this photo")
     elseif hasDenoise and panel.denoiseState and panel.denoiseAmount == amount then
         return { status = "unchanged" }
-    elseif catalog:getTargetPhoto() ~= photo then
-        Reply.refuse("another photo became active before Denoise was applied")
     end
 
     local change = hasDenoise and panel.denoiseState and true or false
     if change then
-        CatalogWrite.develop(context, "changeDenoiseAmount", amount)
+        CatalogWrite.develop(context, catalog, photo, "changeDenoiseAmount", amount)
     else
-        CatalogWrite.develop(context, "setEnhance", "denoise", true, amount)
+        CatalogWrite.develop(context, catalog, photo, "setEnhance", "denoise", true, amount)
     end
-    local confirmed = waitFor(function()
-        local now = LrDevelopController.getEnhancePanelState()
-        return catalog:getTargetPhoto() == photo and now ~= nil and now.denoiseState and now.denoiseAmount == amount
-    end, DENOISE_CONFIRM_TIMEOUT_SECONDS)
-    if not confirmed then error("the Develop panel did not show the new amount; check this photo", 0) end
+    if not waitForPanel(catalog, photo, function(now) return now.denoiseState and now.denoiseAmount == amount end) then
+        error("the Develop panel did not show the new amount; check this photo", 0)
+    end
     if not waitForSavedChange(catalog, photo, digestBefore) then
-        local reverted = change
-        if change then
-            LrTasks.pcall(CatalogWrite.develop, context, "changeDenoiseAmount", panel.denoiseAmount)
-            reverted = waitFor(function()
-                local now = LrDevelopController.getEnhancePanelState()
-                return now ~= nil and now.denoiseAmount == panel.denoiseAmount
-            end, DENOISE_CONFIRM_TIMEOUT_SECONDS)
-        end
-        if reverted then
+        if change and DevelopSession.untilSwitch(revertAmount, context, catalog, photo, panel.denoiseAmount) then
             error(
                 string.format(
                     "Lightroom did not confirm saving the Denoise change in time; the panel shows the"
@@ -1240,15 +1240,14 @@ local function changeProcessVersion(context, catalog, photo, version, state)
     if not PROCESS_VERSION_RANKS[previous] then Reply.refuse("Lightroom returned an unknown process version") end
     if previous == version then return { status = "unchanged", previous_version = previous, new_version = previous } end
     if PROCESS_VERSION_RANKS[version] < PROCESS_VERSION_RANKS[previous] then refuseMaskedDowngrade(catalog, photo) end
-    if catalog:getTargetPhoto() ~= photo then Reply.refuse("another photo became active before the version change") end
-    CatalogWrite.develop(context, "setProcessVersion", version)
-    local confirmed = DevelopSession.waitFor(
-        function() return catalog:getTargetPhoto() == photo and LrDevelopController.getProcessVersion() == version end,
-        5
-    )
+    CatalogWrite.develop(context, catalog, photo, "setProcessVersion", version)
+    local current
+    local confirmed = DevelopSession.waitFor(function()
+        current = DevelopSession.readBack(catalog, photo, LrDevelopController.getProcessVersion)
+        return current == version
+    end, 5)
     if not confirmed then
-        local current = catalog:getTargetPhoto() == photo and LrDevelopController.getProcessVersion() or "unreadable"
-        error("Lightroom did not confirm " .. version .. "; the photo reads " .. tostring(current), 0)
+        error("Lightroom did not confirm " .. version .. "; the photo reads " .. (current or "unreadable"), 0)
     end
     return { status = "changed", previous_version = previous, new_version = version }
 end
@@ -1298,12 +1297,11 @@ end
 
 local function autoOperation(context, catalog, photo, name, keys, controllerFunction)
     local before = autoValues(catalog, photo, keys)
-    CatalogWrite.develop(context, controllerFunction)
+    CatalogWrite.develop(context, catalog, photo, controllerFunction)
     DevelopSession.commitPendingEdits()
     local previous, stable, elapsed = before, 0, 0
     local settled = waitFor(function()
-        if catalog:getTargetPhoto() ~= photo then error("another photo became active while applying Auto", 0) end
-        local current = autoValues(catalog, photo, keys)
+        local current = DevelopSession.readBack(catalog, photo, autoValues, catalog, photo, keys)
         stable = sameAutoValues(previous, current, keys) and stable + 0.1 or 0
         previous = current
         elapsed = elapsed + 0.1
@@ -1351,10 +1349,7 @@ local RESET_LANDING_WAIT_SECONDS = Contract.RESET_LANDING_WAIT_SECONDS
 
 local function resetPhoto(context, catalog, photo)
     local before = savedOf(catalog, photo)
-    if catalog:getTargetPhoto() ~= photo then
-        Reply.refuse("another photo became active before the reset; nothing was reset")
-    end
-    CatalogWrite.develop(context, "resetAllDevelopAdjustments")
+    CatalogWrite.develop(context, catalog, photo, "resetAllDevelopAdjustments")
     DevelopSession.commitPendingEdits()
     LrTasks.sleep(RESET_LANDING_WAIT_SECONDS)
     if #DevelopReadBack.changedEdits(before, savedOf(catalog, photo)) == 0 then

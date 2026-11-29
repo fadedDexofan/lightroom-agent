@@ -1,7 +1,6 @@
 local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 
-local CatalogWrite = require "CatalogWrite"
 local Reply = require "Reply"
 local DevelopSession = require "DevelopSession"
 local GuardedMaskWrite = require "GuardedMaskWrite"
@@ -57,11 +56,13 @@ function MaskSelection.readMasks(catalog, photo)
     )
 end
 
-function MaskSelection.readMasksOrNil()
+local function readMasksOrNil()
     local ok, result = LrTasks.pcall(LrDevelopController.getAllMasks)
     if not ok then return nil end
     return result or {}
 end
+
+function MaskSelection.readMasksBack(catalog, photo) return DevelopSession.readBack(catalog, photo, readMasksOrNil) end
 
 function MaskSelection.idSet(masks)
     local ids = {}
@@ -79,54 +80,30 @@ function MaskSelection.masksNotIn(masks, knownIds)
     return fresh
 end
 
-local function idsOf(masks)
+local function listsAll(masks, ids)
+    local listed = MaskSelection.idSet(masks)
+    for id in pairs(ids) do
+        if not listed[id] then return false end
+    end
+    return true
+end
+
+local function savedMaskIds(catalog, photo)
     local ids = {}
-    for _, mask in ipairs(masks) do
-        ids[#ids + 1] = tostring(mask.ID)
+    for _, entry in ipairs(GuardedMaskWrite.readEntries(catalog, photo)) do
+        if entry.CorrectionID then ids[entry.CorrectionID] = true end
     end
     return ids
 end
 
-local function readMasksListingAll(knownIds)
-    local masks = MaskSelection.readMasksOrNil()
-    if not masks then return nil end
-    local listed = MaskSelection.idSet(masks)
-    for id in pairs(knownIds) do
-        if not listed[id] then return nil end
-    end
-    return masks
-end
-
-function MaskSelection.problemUnlessAddedRemoved(context, catalog, photo, knownIds, subject)
-    local masks
-    local listed = DevelopSession.waitFor(function()
-        masks = readMasksListingAll(knownIds)
-        return masks ~= nil and holdsSavedMasks(catalog, photo, masks)
-    end, MASK_LIST_TIMEOUT_SECONDS)
-    local leftovers
-    if listed then
-        for _, mask in ipairs(MaskSelection.masksNotIn(masks, knownIds)) do
-            LrTasks.pcall(CatalogWrite.develop, context, "deleteMask", mask.ID)
-        end
-        DevelopSession.waitFor(function()
-            local after = readMasksListingAll(knownIds)
-            leftovers = after and idsOf(MaskSelection.masksNotIn(after, knownIds)) or nil
-            return leftovers ~= nil and #leftovers == 0
-        end, MASK_LIST_TIMEOUT_SECONDS)
-    end
-    if leftovers == nil then
-        return "Lightroom's mask list could not be read or did not list every mask on the photo, so "
-            .. subject
-            .. " may still be on the photo: call list_masks before retrying"
-    end
-    if #leftovers > 0 then
-        return "could not remove "
-            .. subject
-            .. " (still listed: "
-            .. table.concat(leftovers, ", ")
-            .. "): call list_masks before retrying"
-    end
-    return nil
+function MaskSelection.readMasksAndCompleteness(catalog, photo, knownIds)
+    local complete = false
+    local masks = DevelopSession.readBack(catalog, photo, function()
+        local listed = readMasksOrNil()
+        complete = listed ~= nil and listsAll(listed, knownIds) and listsAll(listed, savedMaskIds(catalog, photo))
+        return listed
+    end)
+    return masks, complete
 end
 
 function MaskSelection.requireMask(masks, maskId, photoId)

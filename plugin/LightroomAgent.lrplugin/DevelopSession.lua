@@ -9,6 +9,9 @@ local Reply = require "Reply"
 
 local DevelopSession = {}
 
+local PHOTO_SWITCHED = "photo_switched"
+local READ_BACK = "the result was read back"
+
 local SELECT_TIMEOUT_SECONDS = 10
 local FIRST_TRY_SECONDS = 2
 local RESELECT_SECONDS = 1
@@ -51,8 +54,35 @@ end
 
 local retryUntil = DevelopSession.retryUntil
 
+local function isActive(catalog, photo) return catalog:getTargetPhoto() == photo end
+
+function DevelopSession.requireActive(catalog, photo, step)
+    if not isActive(catalog, photo) then Reply.refuse("another photo became active before " .. step, PHOTO_SWITCHED) end
+end
+
+function DevelopSession.readBack(catalog, photo, read, ...)
+    DevelopSession.requireActive(catalog, photo, READ_BACK)
+    local ok, value = LrTasks.pcall(read, ...)
+    DevelopSession.requireActive(catalog, photo, READ_BACK)
+    if not ok then error(value, 0) end
+    return value
+end
+
+local function isSwitch(err) return Reply.causeOf(err) == PHOTO_SWITCHED end
+
+function DevelopSession.rethrowSwitch(err)
+    if isSwitch(err) then error(err, 0) end
+end
+
+function DevelopSession.untilSwitch(fn, ...)
+    local ok, value = LrTasks.pcall(fn, ...)
+    if ok then return value end
+    if not isSwitch(value) then error(value, 0) end
+    return nil
+end
+
 function DevelopSession.selectionMatches(catalog, photo, selection)
-    if catalog:getTargetPhoto() ~= photo then return false end
+    if not isActive(catalog, photo) then return false end
     local expected = {}
     for _, selected in ipairs(selection or { photo }) do
         expected[selected] = true
@@ -226,7 +256,7 @@ function DevelopSession.openPhoto(catalog, photo, state)
         Reply.refuse("Could not open photo " .. tostring(photo.localIdentifier) .. " in Develop")
     end
     LrTasks.sleep(PHOTO_SETTLE_SECONDS)
-    if catalog:getTargetPhoto() ~= photo then
+    if not isActive(catalog, photo) then
         Reply.refuse("Another photo became active in Develop while opening photo " .. tostring(photo.localIdentifier))
     end
 end

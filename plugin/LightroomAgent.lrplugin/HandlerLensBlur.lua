@@ -38,10 +38,6 @@ local function target(args)
     return catalog, photo
 end
 
-local function assertActive(catalog, photo)
-    if catalog:getTargetPhoto() ~= photo then error("Another photo became active; Lens Blur stopped") end
-end
-
 local function focalRange(value)
     if type(value) ~= "string" then return nil end
     local points = {}
@@ -54,18 +50,19 @@ local function focalRange(value)
     return { near = points[2], far = points[3] }
 end
 
-local function read(catalog, photo)
-    assertActive(catalog, photo)
-    local active = sdk(LrDevelopController.getValue, "LensBlurActive")
+local function readBack(catalog, photo, read, ...) return DevelopSession.readBack(catalog, photo, sdk, read, ...) end
+
+local function readPanel(catalog, photo)
+    local active = readBack(catalog, photo, LrDevelopController.getValue, "LensBlurActive")
     if active ~= nil and type(active) ~= "boolean" then error("Lightroom returned an invalid Lens Blur state") end
     local result = { active = active == true, unavailable = {} }
     for _, slider in ipairs(SLIDERS) do
-        result[slider.key] = sdk(LrDevelopController.getValue, slider.parameter)
+        result[slider.key] = readBack(catalog, photo, LrDevelopController.getValue, slider.parameter)
         if result[slider.key] == nil then result.unavailable[#result.unavailable + 1] = slider.key end
     end
-    result.focal_range_raw = sdk(LrDevelopController.getValue, "LensBlurFocalRange")
+    result.focal_range_raw = readBack(catalog, photo, LrDevelopController.getValue, "LensBlurFocalRange")
     result.focal_range = focalRange(result.focal_range_raw)
-    result.bokeh = sdk(LrDevelopController.getSelectedLensBlurBokeh)
+    result.bokeh = readBack(catalog, photo, LrDevelopController.getSelectedLensBlurBokeh)
     if not result.focal_range then result.unavailable[#result.unavailable + 1] = "focal_range" end
     if not result.bokeh then result.unavailable[#result.unavailable + 1] = "bokeh" end
     return result
@@ -76,21 +73,19 @@ local function stored(photo)
 end
 
 local function flush(catalog, photo)
-    assertActive(catalog, photo)
+    DevelopSession.requireActive(catalog, photo, "Lens Blur was saved")
     sdk(DevelopSession.releaseTracking)
     LrTasks.sleep(5)
-    assertActive(catalog, photo)
 end
 
 local function write(context, catalog, photo, parameter, value, matches)
-    assertActive(catalog, photo)
-    sdk(CatalogWrite.develop, context, "setValue", parameter, value)
+    sdk(CatalogWrite.develop, context, catalog, photo, "setValue", parameter, value)
     if
         parameter == "LensBlurActive"
-        and not DevelopSession.waitFor(function()
-            assertActive(catalog, photo)
-            return sdk(LrDevelopController.getValue, parameter) == value
-        end, 20)
+        and not DevelopSession.waitFor(
+            function() return readBack(catalog, photo, LrDevelopController.getValue, parameter) == value end,
+            20
+        )
     then
         error("Lightroom did not finish changing LensBlurActive; Lens Blur stopped; earlier changes may remain")
     end
@@ -98,8 +93,8 @@ local function write(context, catalog, photo, parameter, value, matches)
     local controllerValue, savedSettings
     if
         not DevelopSession.waitFor(function()
-            assertActive(catalog, photo)
-            controllerValue, savedSettings = sdk(LrDevelopController.getValue, parameter), stored(photo)
+            controllerValue = readBack(catalog, photo, LrDevelopController.getValue, parameter)
+            savedSettings = stored(photo)
             return matches(controllerValue, savedSettings)
         end, 10)
     then
@@ -134,7 +129,7 @@ end
 function Handler.get(args, context)
     local catalog, photo = target(args)
     return DevelopSession.withPhoto(context, catalog, photo, function()
-        local result = read(catalog, photo)
+        local result = readPanel(catalog, photo)
         result.photo_id = tostring(photo.localIdentifier)
         return result
     end)
@@ -180,14 +175,13 @@ function Handler.set(args, context)
             end)
         end
         if args.bokeh then
-            assertActive(catalog, photo)
             local previous = sdk(LrDevelopController.getSelectedLensBlurBokeh)
             local before = stored(photo)
-            sdk(CatalogWrite.develop, context, "setLensBlurBokeh", args.bokeh)
+            sdk(CatalogWrite.develop, context, catalog, photo, "setLensBlurBokeh", args.bokeh)
             flush(catalog, photo)
             local saved = DevelopSession.waitFor(function()
-                assertActive(catalog, photo)
-                if sdk(LrDevelopController.getSelectedLensBlurBokeh) ~= args.bokeh then return false end
+                local shown = readBack(catalog, photo, LrDevelopController.getSelectedLensBlurBokeh)
+                if shown ~= args.bokeh then return false end
                 if previous == args.bokeh then return true end
                 local current = stored(photo)
                 for _, key in ipairs({
@@ -204,7 +198,7 @@ function Handler.set(args, context)
             if not saved then error("Lightroom did not save Lens Blur bokeh; earlier changes may remain") end
         end
         if args.active == false then setActive(context, catalog, photo, false) end
-        local result = read(catalog, photo)
+        local result = readPanel(catalog, photo)
         result.photo_id = tostring(photo.localIdentifier)
         return result
     end)
