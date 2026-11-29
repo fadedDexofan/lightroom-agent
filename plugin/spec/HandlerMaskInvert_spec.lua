@@ -57,9 +57,13 @@ local function setup(opts)
         selectMask = function(id) selected = id end,
         getSelectedMask = function() return selected end,
         selectMaskTool = function() end,
-        goToMasking = function() calls.goToMasking = calls.goToMasking + 1 end,
+        goToMasking = function()
+            calls.goToMasking = calls.goToMasking + 1
+            if opts.switchOnMasking then active = photos[2] end
+        end,
         invertMask = function(id)
             calls.invert[#calls.invert + 1] = id
+            if opts.switchAfterInvert then active = photos[2] end
             if opts.invertReturns ~= nil then return opts.invertReturns end
             if opts.invertThrows then error(opts.invertThrows) end
             if opts.invertIsIgnored then return true end
@@ -236,6 +240,37 @@ describe("HandlerMaskInvert.invertMask in place", function()
         assert.are.same({}, calls.invert)
     end)
 
+    it("invert_refuses_after_photo_switch: inverts nothing once another photo is active", function()
+        local Handler, calls = setup({
+            photos = { { id = "1", masks = subjectMasks() }, { id = "2", masks = subjectMasks() } },
+            switchOnMasking = true,
+        })
+
+        local class, err = helper.outcomeOf(function(context) return Handler.invertMask(args(), context) end)
+
+        assert.are.same({}, calls.invert)
+        assert.are.equal("failed", class)
+        assert.are.equal("another photo became active before invertMask", err)
+    end)
+
+    it("confirms_only_on_its_own_photo: an in-place invert is never read from another photo", function()
+        local inverted = subjectMasks()
+        inverted[1].Tools[1].Inverted = true
+        local Handler, calls = setup({
+            photos = { { id = "1", masks = subjectMasks() }, { id = "2", masks = inverted } },
+            invertIsIgnored = true,
+            switchAfterInvert = true,
+        })
+
+        local context = helper.requestContext()
+        local class, err = helper.outcomeOf(function() return Handler.invertMask(args(), context) end, context)
+
+        assert.are.equal("unknown", class)
+        assert.truthy(err:find("another photo became active", 1, true), err)
+        assert.are.same({ "invertMask" }, context.ledger:live())
+        assert.are.same({ "m-1" }, calls.invert)
+    end)
+
     it("errors when Lightroom says the inversion failed", function()
         local Handler = setup({ photos = { { id = "1", masks = subjectMasks() } }, invertReturns = false })
 
@@ -358,14 +393,22 @@ local function copySetup(opts)
     local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
     local store =
         Store.attach(photo, { entries = opts.entries or sourceEntries(), transformWrite = opts.transformWrite })
-    local catalog = helper.fakeCatalog({ photos = { photo } })
+    local virtualCopy = helper.fakePhoto({ id = "2", path = "/1.jpg" })
+    local active, listsAfterCopy, switched, completeReadEnding = photo, 0, false, false
+    local catalog = helper.fakeCatalog({ photos = { photo, virtualCopy } })
     Store.trackGates(store, catalog)
     local module, selectedTool, selected = "library", opts.tool or "loupe", "m-2"
     local calls = { duplicate = {}, deleted = {}, modules = {}, tools = {} }
     local unsaved, readsUntilSaved = nil, opts.copySavedAfterReads or 0
-    local listedOnly, duplicated = {}, false
+    local listedOnly, duplicated, unlisted = {}, false, false
     local getDevelopSettings = photo.getDevelopSettings
     photo.getDevelopSettings = function(self)
+        if opts.savedUnreadableAfterLists and listsAfterCopy == opts.savedUnreadableAfterLists then return nil end
+        if listsAfterCopy == opts.switchAfterLists and not switched then
+            active, switched = virtualCopy, true
+        end
+        if opts.switchAtDeletion and listsAfterCopy == 2 and not switched then completeReadEnding = true end
+        if opts.switchAfterValues and store.attempts > 0 then active = virtualCopy end
         if unsaved then
             if readsUntilSaved <= 0 then
                 store.entries[#store.entries + 1] = unsaved
@@ -378,13 +421,36 @@ local function copySetup(opts)
     local controller = {
         getAllMasks = function()
             if module ~= "develop" then error("Develop module is not active") end
+            if opts.switchDuringLastRead and store.attempts > 0 then active = virtualCopy end
+            if active == virtualCopy then
+                local shown = Store.clone(store.entries)
+                if opts.otherMask then shown[3] = nativeCopy(store.entries[2], opts.otherMask) end
+                return Store.maskListOf(shown)
+            end
+            if duplicated then listsAfterCopy = listsAfterCopy + 1 end
+            local valuesFailed = opts.changesAfterValues and store.attempts > 0
+            if
+                duplicated and listsAfterCopy == opts.userMaskAtList
+                or valuesFailed and opts.changesAfterValues == "user mask" and #store.entries == 3
+            then
+                store.entries[#store.entries + 1] = nativeCopy(store.entries[2], "user-mask")
+            end
+            local hidden = {
+                ["m-1"] = duplicated and opts.sourceUnlistedAfterCopy,
+                ["copy-1"] = unlisted or valuesFailed and opts.changesAfterValues == "copy replaced",
+            }
+            if duplicated and opts.hides then hidden[opts.hides(listsAfterCopy) or ""] = true end
             local listed = {}
             for _, entry in ipairs(store.entries) do
-                if not (duplicated and opts.sourceUnlistedAfterCopy and entry.CorrectionID == "m-1") then
-                    listed[#listed + 1] = entry
-                end
+                if not hidden[entry.CorrectionID] then listed[#listed + 1] = entry end
             end
-            if unsaved then listed[#listed + 1] = unsaved end
+            if unsaved and not hidden["copy-1"] then listed[#listed + 1] = unsaved end
+            if
+                valuesFailed and opts.changesAfterValues == "copy replaced"
+                or duplicated and opts.unsavedMaskUntilList and listsAfterCopy <= opts.unsavedMaskUntilList
+            then
+                listed[#listed + 1] = nativeCopy(store.entries[2], "user-mask")
+            end
             for _, entry in ipairs(listedOnly) do
                 listed[#listed + 1] = entry
             end
@@ -403,6 +469,10 @@ local function copySetup(opts)
         deleteMask = function(id)
             calls.deleted[#calls.deleted + 1] = id
             if opts.deleteIgnored then return end
+            if opts.deleteOnlyUnlists then
+                unlisted = true
+                return
+            end
             if unsaved and unsaved.CorrectionID == id then unsaved = nil end
             for index = #store.entries, 1, -1 do
                 if store.entries[index].CorrectionID == id then table.remove(store.entries, index) end
@@ -410,6 +480,7 @@ local function copySetup(opts)
         end,
         duplicateAndInvertMask = function(id)
             calls.duplicate[#calls.duplicate + 1] = id
+            if opts.switchAfterDuplicate then active = virtualCopy end
             if opts.duplicateReturns ~= nil then return opts.duplicateReturns end
             if opts.duplicateIgnored then return true end
             for _, entry in ipairs(store.entries) do
@@ -425,7 +496,20 @@ local function copySetup(opts)
             return true
         end,
     }
-    catalog.getTargetPhoto = function() return photo end
+    local recordSelection = catalog.setSelectedPhotos
+    catalog.setSelectedPhotos = function(self, selectedPhoto, selection)
+        recordSelection(self, selectedPhoto, selection)
+        active = selectedPhoto
+    end
+    catalog.getTargetPhoto = function()
+        local target = active
+        if opts.photoReturns and switched then active = photo end
+        if completeReadEnding then
+            active, switched, completeReadEnding = virtualCopy, true, false
+        end
+        return target
+    end
+    catalog.getTargetPhotos = function() return { active } end
     catalog.kAllPhotos = "all photographs"
     catalog.getActiveSources = function() return { "folder" } end
     catalog.setActiveSources = function() end
@@ -631,15 +715,240 @@ describe("HandlerMaskInvert.invertMask as a copy", function()
         end)
     end
 
-    it("returns the copy and warns when Lightroom no longer lists the source after copying", function()
-        local Handler = copySetup({ sourceUnlistedAfterCopy = true })
+    it(
+        "leftover_delete_refuses_after_photo_switch: deletes nothing while a virtual copy with the same masks is"
+            .. " active",
+        function()
+            local Handler, _, calls = copySetup({ neverSaved = true, switchAtDeletion = true })
+
+            local class, message = helper.outcomeOf(
+                function(context) Handler.invertMask(args({ mode = "copy" }), context) end
+            )
+
+            assert.are.same({}, calls.deleted)
+            assert.are.equal("unknown", class)
+            assert.matches("copy-1", message, 1, true)
+            assert.matches("the copy may still be on the photo", message, 1, true)
+            assert.matches("written before this stopped: duplicateAndInvertMask", message, 1, true)
+            assert.is_nil(message:find("was removed", 1, true), message)
+        end
+    )
+
+    it("confirms_only_on_its_own_photo: the new copy is never read from another photo", function()
+        local Handler, store, calls =
+            copySetup({ duplicateIgnored = true, switchAfterDuplicate = true, otherMask = "other-1" })
         local context = helper.requestContext()
 
-        local r = Handler.invertMask(args({ mode = "copy" }), context)
+        local class, message = helper.outcomeOf(
+            function() return Handler.invertMask(args({ mode = "copy" }), context) end,
+            context
+        )
 
-        assert.are.equal("copy-1", r.mask_id)
-        assert.are.equal(1, #context.warnings)
-        assert.truthy(context.warnings[1]:find("no longer lists the source mask m-1", 1, true))
+        assert.are.equal("unknown", class)
+        assert.truthy(message:find("another photo became active", 1, true), message)
+        assert.is_nil(message:find("other-1", 1, true), message)
+        assert.are.same({ "duplicateAndInvertMask" }, context.ledger:live())
+        assert.are.equal(0, store.attempts)
+        assert.are.same({}, calls.deleted)
+    end)
+
+    for _, case in ipairs({
+        { when = "before it", opts = { switchAfterValues = true } },
+        { when = "during it", opts = { switchDuringLastRead = true } },
+    }) do
+        it("switch_at_the_last_read_still_answers_done: without `mask` when the photo changes " .. case.when, function()
+            case.opts.otherMask = "copy-1"
+            local Handler, store, calls = copySetup(case.opts)
+
+            local class, answer = helper.outcomeOf(
+                function(context) return Handler.invertMask(args({ mode = "copy" }), context) end
+            )
+
+            assert.are.equal("answered", class, answer)
+            assert.are.equal("copy-1", answer.data.mask_id)
+            assert.are.equal("m-1", answer.data.source_mask_id)
+            assert.is_nil(answer.data.mask)
+            assert.is_nil(answer.unknown)
+            assert.are.equal(1, store.attempts)
+            assert.are.same({}, calls.deleted)
+        end)
+    end
+
+    local function copyOutcome(opts)
+        local Handler, store, calls = copySetup(opts)
+        local context = helper.requestContext()
+        local class, answer = helper.outcomeOf(
+            function() return Handler.invertMask(args({ mode = "copy" }), context) end,
+            context
+        )
+        return class, answer, store, calls, context
+    end
+
+    for _, case in ipairs({
+        {
+            when = "deletes the copy when it is the only new mask",
+            opts = { neverSaved = true },
+            deleted = { "copy-1" },
+            removed = true,
+        },
+        {
+            when = "deletes nothing when the user added a mask after the values step failed",
+            opts = { transformWrite = droppedExposure, changesAfterValues = "user mask" },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "deletes nothing when the list omits the saved copy and shows another new mask",
+            opts = { transformWrite = droppedExposure, changesAfterValues = "copy replaced" },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "does not call the copy removed while another new mask is listed",
+            opts = { neverSaved = true, userMaskAtList = 3 },
+            deleted = { "copy-1" },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "does not call the copy removed while it is still saved",
+            opts = { transformWrite = droppedExposure, deleteOnlyUnlists = true },
+            deleted = { "copy-1" },
+        },
+        {
+            when = "deletes nothing when the saved copy is never listed and another new mask hides it from the count",
+            opts = { hides = function() return "copy-1" end, unsavedMaskUntilList = math.huge },
+            names = { "user-mask" },
+        },
+        {
+            when = "waits for an unsaved copy to be listed before it deletes it",
+            opts = {
+                neverSaved = true,
+                hides = function(list) return list == 2 and "copy-1" or nil end,
+            },
+            deleted = { "copy-1" },
+            removed = true,
+        },
+        {
+            when = "deletes nothing while the list lacks an earlier mask, even when its count matches",
+            opts = { neverSaved = true, sourceUnlistedAfterCopy = true },
+        },
+        {
+            when = "stops on a switch at its first read",
+            opts = { neverSaved = true, switchAfterLists = 1 },
+            states = "another photo became active",
+        },
+        {
+            when = "stops on a switch at its first read, even once the photo is back",
+            opts = { neverSaved = true, switchAfterLists = 1, photoReturns = true },
+            states = "another photo became active",
+        },
+        {
+            when = "stops on a switch at the deletion",
+            opts = { neverSaved = true, switchAtDeletion = true },
+            states = "another photo became active before deleteMask",
+        },
+        {
+            when = "stops on a switch at the deletion, even once the photo is back",
+            opts = { neverSaved = true, switchAtDeletion = true, photoReturns = true },
+            states = "another photo became active before deleteMask",
+        },
+    }) do
+        it("cleanup_deletes_only_its_own_copy: " .. case.when, function()
+            local class, message, _, calls = copyOutcome(case.opts)
+
+            assert.are.same(case.deleted or {}, calls.deleted)
+            assert.are.equal("unknown", class)
+            assert.are.equal(case.removed == true, message:find("the copy was removed", 1, true) ~= nil, message)
+            assert.are.equal(case.removed ~= true, message:find("may still be on the photo", 1, true) ~= nil, message)
+            for _, id in ipairs(case.names or { "copy-1" }) do
+                assert.truthy(message:find(id, 1, true), message)
+            end
+            assert.truthy(message:find("list_masks", 1, true), message)
+            assert.truthy(message:find(case.states or "could not be copied", 1, true), message)
+        end)
+    end
+
+    it("keeps the original failure and the copy's id when a read in the cleanup raises", function()
+        local class, message, _, calls = copyOutcome({ neverSaved = true, savedUnreadableAfterLists = 2 })
+
+        assert.are.same({}, calls.deleted)
+        assert.are.equal("unknown", class)
+        for _, text in ipairs({
+            "could not be copied",
+            "Lightroom did not save the inverted copy",
+            "Lightroom returned no saved settings",
+            "copy-1",
+            "list_masks",
+        }) do
+            assert.truthy(message:find(text, 1, true), message)
+        end
+    end)
+
+    for _, case in ipairs({
+        {
+            when = "the first list shows only a mask the user added",
+            opts = { userMaskAtList = 1, hides = function(list) return list == 1 and "copy-1" or nil end },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "only an incomplete list shows the copy next to a mask the user added",
+            opts = {
+                neverSaved = true,
+                userMaskAtList = 1,
+                hides = function(list) return list == 2 and "m-2" or "copy-1" end,
+                transformWrite = droppedExposure,
+            },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "another photo becomes active while the saved masks are read",
+            opts = { switchAfterLists = 2 },
+            names = { "copy-1" },
+        },
+        {
+            when = "the first list shows two new masks, even when only one is left later",
+            opts = { unsavedMaskUntilList = 1 },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "the user adds a mask before the values step",
+            opts = { userMaskAtList = 2 },
+            names = { "copy-1", "user-mask" },
+        },
+        {
+            when = "another photo is active before the values step and the photo is back afterwards",
+            opts = { switchAfterLists = 1, photoReturns = true },
+            names = { "copy-1" },
+        },
+        {
+            when = "Lightroom no longer lists the source",
+            opts = { sourceUnlistedAfterCopy = true },
+            names = { "copy-1" },
+            warning = "no longer lists the source mask m-1",
+        },
+    }) do
+        it("copy_is_the_only_new_mask: writes and deletes nothing when " .. case.when, function()
+            local class, message, store, calls, context = copyOutcome(case.opts)
+
+            assert.are.equal(0, store.attempts)
+            assert.are.same({}, calls.deleted)
+            assert.are.equal("unknown", class)
+            for _, id in ipairs(case.names) do
+                assert.truthy(message:find(id, 1, true), message)
+            end
+            assert.truthy(message:find("may still be on the photo", 1, true), message)
+            assert.truthy(message:find("list_masks", 1, true), message)
+            assert.are.same({ "duplicateAndInvertMask" }, context.ledger:live())
+            if case.warning then assert.truthy(context.warnings[1]:find(case.warning, 1, true), context.warnings[1]) end
+        end)
+    end
+
+    it("copy_is_the_only_new_mask: waits for the saved copy to be listed, then writes its values", function()
+        local class, answer, store = copyOutcome({
+            hides = function(list) return list == 2 and "copy-1" or nil end,
+        })
+
+        assert.are.equal("answered", class, answer)
+        assert.are.equal("copy-1", answer.data.mask_id)
+        assert.are.equal(1, store.attempts)
     end)
 
     it("refuses a source that is not in the saved settings without duplicating anything", function()

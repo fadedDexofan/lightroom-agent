@@ -2981,14 +2981,16 @@ local function denoiseSetup(opts)
             calls.enhance[#calls.enhance + 1] = { id = active.localIdentifier, name = name, on = on, amount = amount }
             if opts.onEnhance then opts.onEnhance(Handler, clock) end
             if opts.enhanceIgnored then return end
-            panels[active].denoiseState, panels[active].denoiseAmount = on, amount
+            panels[active].denoiseState, panels[active].denoiseAmount = on and not opts.enhanceShowsOff, amount
             saveDenoise(active, amount)
         end,
         changeDenoiseAmount = function(amount)
             calls.amounts[#calls.amounts + 1] = { id = active.localIdentifier, amount = amount }
             if opts.revertIgnored and #calls.amounts > 1 then return end
             panels[active].denoiseAmount = amount
+            if opts.revertShowsOff and #calls.amounts > 1 then panels[active].denoiseState = false end
             saveDenoise(active, amount)
+            if opts.switchAfterAmount then active = photos[2] end
         end,
     }
     controller.setAutoTone = function()
@@ -3194,23 +3196,6 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
         )
     end)
 
-    it("resets no photo when another photo becomes active while it reads the photo before the reset", function()
-        local Handler, calls = denoiseSetup({
-            photos = { { id = "1", settings = EDITED }, { id = "2", settings = EDITED } },
-            onRead = function(id, photos)
-                if id == "1" then return photos[2] end
-            end,
-        })
-        local reply = Handler.resetDevelopAdjustments({ photo_ids = { "1" } })
-        assert.is_nil(calls.resets)
-        assert.is_nil(reply.data)
-        assert.is_nil(reply.unknown)
-        assert.are.same(
-            { "1:another photo became active before the reset; nothing was reset" },
-            reasonsOf(reply.failed)
-        )
-    end)
-
     it("resets each photo once, whether named by id or path, and lists unknown inputs as not_found", function()
         local Handler, calls =
             denoiseSetup({ photos = { { id = "1", settings = EDITED }, { id = "2", settings = EDITED } } })
@@ -3373,29 +3358,20 @@ describe("HandlerDevelop.applyDenoise", function()
         assert.are.same({ "2:applied" }, statuses(Handler.applyDenoise({ photo_ids = { "2" }, amount = 70 })))
     end)
 
-    it("does not apply Denoise when another photo became active while the panel settled", function()
-        local Handler, calls = denoiseSetup({
-            photos = { { id = "1" }, { id = "2" } },
-            onSleep = function(seconds, photos)
-                if seconds == 0.5 then return photos[2] end
-            end,
-        })
+    for _, case in ipairs({
+        { panel = "never shows", opts = { enhanceIgnored = true } },
+        { panel = "shows with Denoise off", opts = { enhanceShowsOff = true } },
+    }) do
+        it("reports an apply the panel " .. case.panel .. " as an unknown outcome", function()
+            case.opts.photos = { { id = "1" } }
+            local Handler = denoiseSetup(case.opts)
 
-        local r = Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 })
+            local r = Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 })
 
-        assert.is_nil(r.data)
-        assert.truthy(r.failed[1].reason:find("another photo became active", 1, true))
-        assert.are.same({}, calls.enhance)
-    end)
-
-    it("reports an apply the panel never shows as an unknown outcome", function()
-        local Handler = denoiseSetup({ photos = { { id = "1" } }, enhanceIgnored = true })
-
-        local r = Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 })
-
-        assert.is_nil(r.data)
-        assert.truthy(r.unknown[1].reason:find("did not show the new amount", 1, true))
-    end)
+            assert.is_nil(r.data)
+            assert.truthy(r.unknown[1].reason:find("did not show the new amount", 1, true))
+        end)
+    end
 
     it(
         "answers unknown for a change Lightroom shows but never saves, naming the amount writes even once the panel"
@@ -3577,15 +3553,26 @@ local function processVersionSetup(opts)
             switchToModule = function(name) module = name end,
         },
         developController = {
-            getProcessVersion = not opts.withoutSetter and function() return versions[active] end or nil,
+            getProcessVersion = not opts.withoutSetter and function()
+                local version = versions[active]
+                if opts.switchAfterVersionRead then active = photos[2] end
+                return version
+            end or nil,
             setProcessVersion = not opts.withoutSetter and function(version)
                 calls[#calls + 1] = active.localIdentifier
                 if not opts.ignored then versions[active] = version end
+                if opts.switchAfterWrite then active = photos[2] end
                 now = now + (opts.cost or 0)
             end or nil,
         },
         date = { currentTime = function() return now end },
-        tasks = { pcall = pcall, sleep = function(seconds) now = now + seconds end },
+        tasks = {
+            pcall = pcall,
+            sleep = function(seconds)
+                now = now + seconds
+                if opts.switchAfterWrite then active = photos[1] end
+            end,
+        },
     })
     catalog.getTargetPhoto = function() return active end
     catalog.getTargetPhotos = function() return selected end
@@ -3596,6 +3583,137 @@ local function processVersionSetup(opts)
     end
     return Handler, calls, function() return module, active.localIdentifier, sources[1] end
 end
+
+describe("HandlerDevelop's controller writes", function()
+    local function switchWhilePanelSettles(seconds, photos)
+        if seconds == 0.5 then return photos[2] end
+    end
+
+    for _, case in ipairs({
+        {
+            refused = "setEnhance",
+            run = function()
+                local Handler, calls =
+                    denoiseSetup({ photos = { { id = "1" }, { id = "2" } }, onSleep = switchWhilePanelSettles })
+                return Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }), calls.enhance
+            end,
+        },
+        {
+            refused = "changeDenoiseAmount",
+            run = function()
+                local Handler, calls = denoiseSetup({
+                    photos = { { id = "1", denoise = 40 }, { id = "2", denoise = 40 } },
+                    onSleep = switchWhilePanelSettles,
+                })
+                return Handler.applyDenoise({ photo_ids = { "1" }, amount = 60 }), calls.amounts
+            end,
+        },
+        {
+            refused = "setProcessVersion",
+            run = function()
+                local Handler, calls = processVersionSetup({ switchAfterVersionRead = true })
+                return Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6" }), calls
+            end,
+        },
+        {
+            refused = "resetAllDevelopAdjustments",
+            run = function()
+                local edited = { Exposure2012 = 0.5 }
+                local Handler, calls = denoiseSetup({
+                    photos = { { id = "1", settings = edited }, { id = "2", settings = edited } },
+                    onRead = function(id, photos)
+                        if id == "1" then return photos[2] end
+                    end,
+                })
+                return Handler.resetDevelopAdjustments({ photo_ids = { "1" } }), calls.resets or {}
+            end,
+        },
+    }) do
+        it(
+            "controller_writes_share_one_refusal: "
+                .. case.refused
+                .. " is refused and nothing is written once another photo is active",
+            function()
+                local reply, written = case.run()
+
+                assert.are.same({}, written)
+                assert.is_nil(reply.data)
+                assert.is_nil(reply.unknown)
+                assert.are.same({ "1:another photo became active before " .. case.refused }, reasonsOf(reply.failed))
+            end
+        )
+    end
+
+    it("leaves an unsaved Denoise change alone, without calling it reverted, once another photo is active", function()
+        local Handler, calls
+        Handler, calls = denoiseSetup({
+            photos = { { id = "1", denoise = 40 }, { id = "2", denoise = 40 } },
+            notSaved = true,
+            onSleep = function(_, photos)
+                if #calls.amounts > 0 then return photos[2] end
+            end,
+        })
+
+        local reply = Handler.applyDenoise({ photo_ids = { "1" }, amount = 60 })
+
+        assert.are.same({ { id = "1", amount = 60 } }, calls.amounts)
+        local reason = reply.unknown[1].reason
+        assert.are.equal("1", reply.unknown[1].photo_id)
+        for _, text in ipairs({
+            "did not confirm saving the Denoise change",
+            "read this photo's Denoise state",
+            "written before this stopped: changeDenoiseAmount",
+        }) do
+            assert.truthy(reason:find(text, 1, true), reason)
+        end
+        assert.is_nil(reason:find("previous amount", 1, true), reason)
+    end)
+
+    it("denoise_switch_during_confirmation_starts_no_recovery: not even once its own photo is active again", function()
+        local Handler, calls
+        Handler, calls = denoiseSetup({
+            photos = { { id = "1", denoise = 40 }, { id = "2", denoise = 40 } },
+            notSaved = true,
+            switchAfterAmount = true,
+            onSleep = function(_, photos)
+                if #calls.amounts > 0 then return photos[1] end
+            end,
+        })
+
+        local reply = Handler.applyDenoise({ photo_ids = { "1" }, amount = 60 })
+
+        assert.are.same({ { id = "1", amount = 60 } }, calls.amounts)
+        assert.is_nil(reply.data)
+        assert.is_nil(reply.failed)
+        local reason = reply.unknown[1].reason
+        assert.truthy(reason:find("another photo became active", 1, true), reason)
+        assert.truthy(reason:find("written before this stopped: changeDenoiseAmount", 1, true), reason)
+    end)
+
+    it("reports the previous amount a revert shows even while the panel shows Denoise off", function()
+        local Handler, calls =
+            denoiseSetup({ photos = { { id = "1", denoise = 40 } }, notSaved = true, revertShowsOff = true })
+
+        local reply = Handler.applyDenoise({ photo_ids = { "1" }, amount = 60 })
+
+        assert.are.same({ { id = "1", amount = 60 }, { id = "1", amount = 40 } }, calls.amounts)
+        local reason = reply.unknown[1].reason
+        assert.truthy(reason:find("previous amount 40", 1, true), reason)
+    end)
+
+    it("does not confirm a process version after a switch, even once its own photo is active again", function()
+        local Handler, calls = processVersionSetup({ switchAfterWrite = true })
+
+        local reply = Handler.setProcessVersion({ photo_ids = { "1" }, version = "Version 6" })
+
+        assert.are.same({ "1" }, calls)
+        assert.is_nil(reply.data)
+        assert.is_nil(reply.failed)
+        local reason = reply.unknown[1].reason
+        assert.truthy(reason:find("another photo became active", 1, true), reason)
+        assert.truthy(reason:find("written before this stopped: setProcessVersion", 1, true), reason)
+    end)
+end)
 
 describe("HandlerDevelop.applyDenoise on a Lightroom without the Denoise functions", function()
     it("refuses, naming the missing function as outside the SDK", function()
@@ -3828,6 +3946,56 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
         assert.are.same({ "1:applied" }, statuses(reply))
         assert.are.same({ "2", "3" }, reply.remaining)
         assert.are.equal(1, calls.autoTone)
+    end)
+
+    it(
+        "auto_white_balance_refuses_after_photo_switch: keeps Auto Tone's write and never balances the other photo",
+        function()
+            local clock, toneAt, readAt
+            local Handler, calls, photos
+            Handler, calls, photos, clock = denoiseSetup({
+                photos = { { id = "1" }, { id = "2" } },
+                onAuto = function() toneAt = clock.now end,
+                onRead = function(id, all)
+                    if id ~= "1" or not toneAt or clock.now == toneAt then return end
+                    local settled = readAt == clock.now
+                    readAt = clock.now
+                    if settled then return all[2] end
+                end,
+            })
+
+            local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true, white_balance = true })
+
+            assert.is_nil(calls.autoWhiteBalance)
+            assert.is_nil(photos[2]:getDevelopSettings().Temperature)
+            assert.is_nil(reply.failed)
+            assert.are.same({
+                "1:another photo became active before setAutoWhiteBalance;"
+                    .. " written before this stopped: setAutoTone",
+            }, reasonsOf(reply.unknown))
+        end
+    )
+
+    it("stops Auto on a photo switch while it settles, even once its own photo is active again", function()
+        local Handler, calls
+        local away = false
+        Handler, calls = denoiseSetup({
+            photos = { { id = "1" }, { id = "2" } },
+            onSleep = function(_, photos)
+                if not calls.autoTone then return end
+                if away then return photos[1] end
+                away = true
+                return photos[2]
+            end,
+        })
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+
+        assert.is_nil(reply.data)
+        assert.is_nil(reply.failed)
+        local reason = reply.unknown[1].reason
+        assert.truthy(reason:find("another photo became active", 1, true), reason)
+        assert.truthy(reason:find("written before this stopped: setAutoTone", 1, true), reason)
     end)
 
     it("rejects overlap through the shared Develop session lock", function()

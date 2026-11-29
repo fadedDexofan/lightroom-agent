@@ -20,9 +20,16 @@ local function setup(options)
             { SpotType = "heal", Opacity = 1, opacity = 1, Masks = { { MaskID = "first" } } },
             { SpotType = "heal", Opacity = 0.7, opacity = 0.7, Masks = { { MaskID = "second" } } },
         }
-    local calls = { writes = 0, deletes = 0, opens = 0, tools = {} }
+    local calls = { writes = 0, deletes = 0, deletedOn = {}, opens = 0, tools = {}, readsAfterWrite = 0 }
+    local function shownSpots() return active == photos[2] and options.otherSpots or spots end
     local controller = {
-        getAllSpots = function() return clone(spots) end,
+        getAllSpots = function()
+            if options.unreadableAtWrites == calls.writes then return nil end
+            if options.opacityOnceListed and calls.writes == 1 then
+                spots[selected].Opacity = options.opacityOnceListed
+            end
+            return clone(shownSpots())
+        end,
         getSelectedTool = function()
             if options.pointColorSubtool and tool == "masking" then return "local_point_color" end
             return tool
@@ -41,7 +48,11 @@ local function setup(options)
             return true
         end,
         getSelectedSpotIndex = function() return selected end,
-        getSelectedSpotParams = function() return clone(spots[selected]) end,
+        getSelectedSpotParams = function()
+            if calls.writes == 1 then calls.readsAfterWrite = calls.readsAfterWrite + 1 end
+            if options.lastReadRaises and calls.readsAfterWrite == 2 then error(options.lastReadMessage, 0) end
+            return clone(shownSpots()[selected])
+        end,
         setSelectedSpotParams = function(params)
             calls.writes = calls.writes + 1
             assert.are.same(spots[selected].Masks, params.Masks)
@@ -55,18 +66,38 @@ local function setup(options)
         end,
         deleteSelectedSpot = function()
             calls.deletes = calls.deletes + 1
+            calls.deletedOn[#calls.deletedOn + 1] = active.localIdentifier
             if not options.ignore then table.remove(spots, selected) end
         end,
     }
     for _, name in ipairs(options.without or {}) do
         controller[name] = nil
     end
+    local switching = options.switchAfter or options.switchDuring
+    if switching then
+        local call, matching = controller[switching], 0
+        local function switchWhenDue()
+            if calls.writes ~= (options.switchAtWrites or 0) then return end
+            matching = matching + 1
+            if matching == (options.switchAtCall or 1) then active = photos[2] end
+        end
+        controller[switching] = function(...)
+            if options.switchDuring then switchWhenDue() end
+            local value = call(...)
+            if options.switchAfter then switchWhenDue() end
+            return value
+        end
+    end
     local originalSelect = catalog.setSelectedPhotos
     catalog.setSelectedPhotos = function(self, photo, selection)
         originalSelect(self, photo, selection)
         active = photo
     end
-    catalog.getTargetPhoto = function() return active end
+    catalog.getTargetPhoto = function()
+        local target = active
+        if options.switchBack and calls.writes > 0 and active == photos[2] then active = photos[1] end
+        return target
+    end
     catalog.getTargetPhotos = function() return { active } end
     catalog.getActiveSources = function() return { "source" } end
     catalog.setActiveSources = function() end
@@ -80,7 +111,12 @@ local function setup(options)
             switchToModule = function(value) module = value end,
         },
         LrDevelopController = controller,
-        LrTasks = { pcall = pcall, sleep = function() end },
+        LrTasks = {
+            pcall = pcall,
+            sleep = function()
+                if options.switchBackOnSleep and calls.writes > 0 then active = photos[1] end
+            end,
+        },
         LrSelection = { selectNone = function() active = nil end },
         LrLogger = helper.defaultLrLogger(),
     })
@@ -149,6 +185,221 @@ describe("Remove spots", function()
         assert.are.same({ { index = 1, params = expected } }, result.spots)
         assert.are.equal(1, calls.deletes)
     end)
+
+    it("delete_refuses_after_photo_switch: deletes no spot once another photo is active", function()
+        local handler, calls, spots = setup({ switchAfter = "getSelectedSpotIndex" })
+        local before = clone(spots())
+        local class, message = helper.outcomeOf(
+            function(context) return handler.delete({ photo_ids = { "1" }, index = 1 }, context) end
+        )
+        assert.are.same({}, calls.deletedOn)
+        assert.are.equal("failed", class)
+        assert.are.equal("another photo became active before deleteSelectedSpot", message)
+        assert.are.same(before, spots())
+    end)
+
+    it(
+        "update_refuses_after_photo_switch: neither writes nor restores the spot once another photo is active",
+        function()
+            local handler, calls, spots = setup({ switchAfter = "getSelectedSpotParams" })
+            local before = clone(spots())
+            local class, message = helper.outcomeOf(
+                function(context)
+                    return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+                end
+            )
+            assert.are.equal(0, calls.writes)
+            assert.are.equal("failed", class)
+            assert.are.equal("another photo became active before setSelectedSpotParams", message)
+            assert.are.same(before, spots())
+        end
+    )
+
+    local function healSpots(first, second)
+        return {
+            { SpotType = "heal", Opacity = first, opacity = 1, Masks = { { MaskID = "first" } } },
+            { SpotType = "heal", Opacity = second, opacity = 0.7, Masks = { { MaskID = "second" } } },
+        }
+    end
+
+    local function updateOutcome(options)
+        local handler, calls = setup(options)
+        local context = helper.requestContext()
+        local class, answer = helper.outcomeOf(
+            function() return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context) end,
+            context
+        )
+        return class, answer, calls, context.ledger:live()
+    end
+
+    for _, case in ipairs({
+        {
+            site = "the update's Opacity",
+            options = {
+                ignore = true,
+                switchAfter = "setSelectedSpotParams",
+                switchAtWrites = 1,
+                otherSpots = healSpots(0.4, 0.7),
+            },
+            states = "another photo became active",
+            never = "landed",
+            writes = 1,
+        },
+        {
+            site = "the update's Opacity, with no recovery once its own photo is active again,",
+            options = {
+                ignore = true,
+                switchAfter = "setSelectedSpotParams",
+                switchAtWrites = 1,
+                switchBack = true,
+                otherSpots = healSpots(0.4, 0.7),
+            },
+            states = "another photo became active",
+            never = "landed",
+            writes = 1,
+        },
+        {
+            site = "the other spots after an update",
+            options = {
+                changeOther = true,
+                switchDuring = "getAllSpots",
+                switchAtWrites = 1,
+                otherSpots = healSpots(0.4, 0.7),
+            },
+            states = "nothing was written back",
+            writes = 1,
+        },
+        {
+            site = "the update's last read",
+            options = {
+                switchDuring = "getSelectedSpotParams",
+                switchAtWrites = 1,
+                switchAtCall = 2,
+                otherSpots = healSpots(0.4, 0.7),
+            },
+            states = "nothing was written back",
+            writes = 1,
+        },
+        {
+            site = "the rollback's parameters",
+            options = {
+                keepsOpacity = 0.5,
+                ignoreAfterFirst = true,
+                switchAfter = "setSelectedSpotParams",
+                switchAtWrites = 2,
+                otherSpots = healSpots(1, 0.7),
+            },
+            states = "rollback not confirmed",
+            writes = 2,
+        },
+        {
+            site = "the rollback's parameters, even once its own photo is active again,",
+            options = {
+                keepsOpacity = 0.5,
+                switchAfter = "setSelectedSpotParams",
+                switchAtWrites = 2,
+                switchBackOnSleep = true,
+                otherSpots = healSpots(0.9, 0.7),
+            },
+            states = "rollback not confirmed",
+            writes = 2,
+        },
+    }) do
+        it("confirms_only_on_its_own_photo: " .. case.site .. " is never read from another photo", function()
+            local class, message, calls, written = updateOutcome(case.options)
+            assert.are.equal("unknown", class)
+            assert.are.equal(case.writes, calls.writes)
+            assert.are.same({ "setSelectedSpotParams" }, written)
+            assert.truthy(message:find(case.states, 1, true), message)
+            assert.is_nil(message:find("restored", 1, true), message)
+            if case.never then assert.is_nil(message:find(case.never, 1, true), message) end
+        end)
+    end
+
+    it("confirms_only_on_its_own_photo: a deletion is never read from another photo", function()
+        local handler, calls, spots = setup({
+            ignore = true,
+            switchAfter = "deleteSelectedSpot",
+            otherSpots = { healSpots(1, 0.7)[2] },
+        })
+        local context = helper.requestContext()
+        local class, message = helper.outcomeOf(
+            function() return handler.delete({ photo_ids = { "1" }, index = 1 }, context) end,
+            context
+        )
+        assert.are.equal("unknown", class)
+        assert.truthy(message:find("another photo became active", 1, true), message)
+        assert.are.same({ "deleteSelectedSpot" }, context.ledger:live())
+        assert.are.same({ "1" }, calls.deletedOn)
+        assert.are.equal(2, #spots())
+    end)
+
+    for _, case in ipairs({
+        {
+            what = "an Opacity that changed again",
+            options = { opacityOnceListed = 0.65 },
+            states = { "Opacity write was not confirmed" },
+        },
+        {
+            what = "an Opacity that changed again next to another changed spot",
+            options = { opacityOnceListed = 0.65, changeOther = true },
+            states = { "Opacity write was not confirmed", "changed another spot" },
+        },
+        {
+            what = "a last read that raises without a message",
+            options = { lastReadRaises = true },
+            states = { "nothing was written back" },
+        },
+        {
+            what = "a last read that raises without a message next to another changed spot",
+            options = { lastReadRaises = true, changeOther = true },
+            states = { "nothing was written back", "changed another spot" },
+        },
+    }) do
+        it("success_agrees_with_the_last_read: " .. case.what .. " is not a success", function()
+            local class, message, calls, written = updateOutcome(case.options)
+            assert.are.equal("unknown", class)
+            for _, text in ipairs(case.states) do
+                assert.truthy(message:find(text, 1, true), message)
+            end
+            assert.truthy(message:find("list_spots", 1, true), message)
+            assert.are.same({ "setSelectedSpotParams" }, written)
+            assert.are.equal(1, calls.writes)
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            cause = "another photo is active after the rollback was read",
+            options = { keepsOpacity = 0.5, switchAfter = "getSelectedSpotParams", switchAtWrites = 2 },
+            original = "did not keep Opacity",
+        },
+        {
+            cause = "another photo becomes active while the other spots are read",
+            options = { keepsOpacity = 0.5, switchDuring = "getAllSpots", switchAtWrites = 2 },
+            original = "did not keep Opacity",
+        },
+        {
+            cause = "another photo becomes active after a write that raised",
+            options = { throwAfterWrite = true, switchDuring = "getAllSpots", switchAtWrites = 2 },
+            original = "SDK failure",
+        },
+        {
+            cause = "the other spots cannot be read",
+            options = { throwAfterWrite = true, unreadableAtWrites = 2 },
+            original = "SDK failure",
+        },
+    }) do
+        it("rollback_keeps_the_original_error: when " .. case.cause, function()
+            local class, message, calls, written = updateOutcome(case.options)
+            assert.are.equal("unknown", class)
+            assert.truthy(message:find(case.original, 1, true), message)
+            assert.truthy(message:find("rollback not confirmed", 1, true), message)
+            assert.is_nil(message:find("restored", 1, true), message)
+            assert.are.same({ "setSelectedSpotParams" }, written)
+            assert.are.equal(2, calls.writes)
+        end)
+    end
 
     it("refuses an out-of-range index without a write", function()
         local handler, calls = setup()

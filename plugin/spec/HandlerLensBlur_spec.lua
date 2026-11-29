@@ -26,7 +26,19 @@ local function setup(opts)
     local writes = 0
     local pendingActive, activationWait, prematureFlush = nil, 0, false
     local colorGradeBlending
-    catalog.getTargetPhoto = function() return active end
+    local away, lastWritten, inFinalRead = false, nil, false
+    local visitPending, visited = false, false
+    local function show(photo)
+        active, selection, away = photo, { photo }, photo == photos[2]
+    end
+    catalog.getTargetPhoto = function()
+        local target = active
+        if visitPending then
+            visitPending = false
+            show(photos[2])
+        end
+        return target
+    end
     catalog.getTargetPhotos = function() return selection end
     catalog.setSelectedPhotos = function(_, photo, selected)
         active, selection = photo, selected
@@ -35,16 +47,42 @@ local function setup(opts)
     catalog.setActiveSources = function(_, nextSources) sources = nextSources end
     photos[1].getDevelopSettings = function()
         if opts.nilRead then return nil end
+        if opts.visitUntilRead == "LensBlurActive" and saved.BlurAmount == 50 and not visited then
+            visited = true
+            show(photos[2])
+        end
+        if opts.switchOnceAmountIs and saved.BlurAmount == opts.switchOnceAmountIs then
+            active, selection = photos[2], { photos[2] }
+        end
         return { LensBlur = saved, ProcessVersion = opts.storedProcess, ColorGradeBlending = colorGradeBlending }
     end
     local controller = {
-        getValue = function(name) return values[name] end,
+        getValue = function(name)
+            if name == "LensBlurActive" and saved.BlurAmount == 50 then inFinalRead = true end
+            if opts.visitDuringFinal and inFinalRead then
+                show(name == opts.visitDuringFinal and photos[2] or photos[1])
+            end
+            if opts.visitUntilRead == name and active == photos[2] then
+                show(photos[1])
+                return opts.otherValues[name]
+            end
+            if opts.visitUntilRead == "LensBlurFocalRange" and inFinalRead and name == "LensBlurHighlightsBoost" then
+                visitPending = true
+            end
+            if active == photos[2] and opts.otherValues then return opts.otherValues[name] end
+            if opts.switchAfterFinal == name and saved.BlurAmount == 50 then
+                active, selection = photos[2], { photos[2] }
+            end
+            return values[name]
+        end,
         getRange = function(name)
             if name == "LensBlurAmount" then return 0, opts.amountMax or 100 end
             return -100, 100
         end,
         setValue = function(name, value)
             writes = writes + 1
+            lastWritten = name
+            if opts.switchAfterWrite == name then show(photos[2]) end
             if name == "LensBlurActive" and opts.activationDelay then
                 pendingActive, activationWait = value, opts.activationDelay
                 return
@@ -52,10 +90,15 @@ local function setup(opts)
             if name == "LensBlurActive" or values.LensBlurActive then values[name] = value end
         end,
         getSelectedLensBlurBokeh = function()
+            if opts.switchDuringFinalBokeh and saved.BlurAmount == 50 then
+                active, selection = photos[2], { photos[2] }
+            end
+            if active == photos[2] and opts.otherValues then return opts.otherValues.bokeh end
             if values.LensBlurActive then return bokeh end
         end,
         setLensBlurBokeh = function(value)
             writes = writes + 1
+            lastWritten = "bokeh"
             bokeh = value
         end,
         stopTracking = function(localParam)
@@ -95,6 +138,11 @@ local function setup(opts)
         LrTasks = {
             pcall = pcall,
             sleep = function(seconds)
+                if away then
+                    show(photos[1])
+                elseif opts.switchInSaveOf ~= nil and opts.switchInSaveOf == lastWritten and seconds == 5 then
+                    show(photos[2])
+                end
                 if pendingActive ~= nil then
                     activationWait = activationWait - seconds
                     if activationWait <= 0 then
@@ -112,6 +160,7 @@ local function setup(opts)
         Handler = require "HandlerLensBlur",
         values = values,
         saved = function() return saved end,
+        bokeh = function() return bokeh end,
         writes = function() return writes end,
         settings = function() return photos[1]:getDevelopSettings() end,
         view = function() return { active = active.localIdentifier, module = module, sources = sources } end,
@@ -289,6 +338,87 @@ describe("HandlerLensBlur", function()
         assert.are.equal(35, ctx.saved().BlurAmount)
         assert.are.equal(0, ctx.values.LensBlurCatEye)
     end)
+
+    for _, case in ipairs({
+        { args = { cat_eye = 20 }, refused = "setValue" },
+        { args = { bokeh = "Ring" }, refused = "setLensBlurBokeh" },
+    }) do
+        it(
+            "later_write_refuses_after_photo_switch: stops before "
+                .. case.refused
+                .. " and names the slider already written",
+            function()
+                local ctx = setup({ switchOnceAmountIs = 50 })
+                local args = { photo_ids = { "1" }, amount = 50 }
+                for key, value in pairs(case.args) do
+                    args[key] = value
+                end
+
+                local class, err = helper.outcomeOf(function(context) ctx.Handler.set(args, context) end)
+
+                assert.are.equal("unknown", class)
+                assert.are.equal(
+                    "another photo became active before " .. case.refused .. "; written before this stopped: setValue",
+                    err
+                )
+                assert.are.equal(2, ctx.writes())
+                assert.are.equal(50, ctx.values.LensBlurAmount)
+                assert.are.equal(0, ctx.values.LensBlurCatEye)
+                assert.are.equal("Circle", ctx.bokeh())
+            end
+        )
+    end
+
+    for _, case in ipairs({
+        { when = "after its first read", opts = { switchAfterFinal = "LensBlurActive" } },
+        { when = "during its last read", opts = { switchDuringFinalBokeh = true } },
+        { when = "during one read and is back for the next", opts = { visitDuringFinal = "LensBlurAmount" } },
+        { when = "only for the LensBlurActive read", opts = { visitUntilRead = "LensBlurActive" } },
+        { when = "only for the focal range read", opts = { visitUntilRead = "LensBlurFocalRange" } },
+    }) do
+        it("final_reply_never_mixes_photos: answers unknown when the photo changes " .. case.when, function()
+            case.opts.otherValues = { LensBlurActive = true, LensBlurAmount = 91, bokeh = "Ring" }
+            local ctx = setup(case.opts)
+            local context = helper.requestContext()
+
+            local class, err = helper.outcomeOf(
+                function() return ctx.Handler.set({ photo_ids = { "1" }, amount = 50 }, context) end,
+                context
+            )
+
+            assert.are.equal("unknown", class)
+            assert.truthy(err:find("another photo became active", 1, true), err)
+            assert.is_nil(err:find("91", 1, true), err)
+            assert.is_nil(err:find("Ring", 1, true), err)
+            assert.are.same({ "setValue" }, context.ledger:live())
+            assert.are.equal(2, ctx.writes())
+        end)
+    end
+
+    for _, case in ipairs({
+        { site = "while waiting for activation", opts = { switchAfterWrite = "LensBlurActive" }, saved = 35 },
+        { site = "before it saves a slider", opts = { switchAfterWrite = "LensBlurAmount" }, saved = 35 },
+        { site = "while checking a saved slider", opts = { switchInSaveOf = "LensBlurAmount" }, saved = 50 },
+        {
+            site = "while checking the saved bokeh",
+            opts = { switchInSaveOf = "bokeh" },
+            args = { bokeh = "Ring" },
+            saved = 35,
+        },
+    }) do
+        it("stops on a photo switch " .. case.site .. ", even once its own photo is active again", function()
+            case.opts.otherValues = {}
+            local ctx = setup(case.opts)
+            local args = case.args or { amount = 50 }
+            args.photo_ids = { "1" }
+
+            local class, err = helper.outcomeOf(function(context) return ctx.Handler.set(args, context) end)
+
+            assert.are.equal("unknown", class)
+            assert.truthy(err:find("another photo became active", 1, true), err)
+            assert.are.equal(case.saved, ctx.saved().BlurAmount)
+        end)
+    end
 
     it("leaves an uninitialized disabled photo unchanged when disabling it", function()
         local ctx = setup({ values = {} })

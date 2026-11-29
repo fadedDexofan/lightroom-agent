@@ -255,7 +255,8 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
     end)
 
     it("records a controller write as one before calling Develop's controller", function()
-        local calls = {}
+        local calls, photo = {}, {}
+        local catalog = { getTargetPhoto = function() return photo end }
         local CatalogWrite, context = load({
             LrDevelopController = {
                 setValue = function(key, value)
@@ -266,11 +267,29 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
         })
         local mark = context.ledger:mark()
 
-        assert.are.equal("set", CatalogWrite.develop(context, "setValue", "Exposure", 1))
+        assert.are.equal("set", CatalogWrite.develop(context, catalog, photo, "setValue", "Exposure", 1))
 
         assert.are.same({ { "Exposure", 1 } }, calls)
         assert.are.same({ "setValue" }, context.ledger:live())
         assert.is_true(context.ledger:controllerWroteSince(mark))
+    end)
+
+    it("develop_refuses_inactive_photo: names the function, records nothing and calls nothing", function()
+        local photoA, photoB, calls = {}, {}, 0
+        local CatalogWrite, context = load({
+            LrDevelopController = { setValue = function() calls = calls + 1 end },
+        })
+        local catalog = { getTargetPhoto = function() return photoB end }
+
+        local class, message = helper.outcomeOf(
+            function() CatalogWrite.develop(context, catalog, photoA, "setValue", "Exposure", 1) end,
+            context
+        )
+
+        assert.are.equal(0, calls)
+        assert.are.same({}, context.ledger:live())
+        assert.are.equal("failed", class)
+        assert.are.equal("another photo became active before setValue", message)
     end)
 end)
 
