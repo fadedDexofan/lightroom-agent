@@ -132,8 +132,14 @@ One of `red`, `yellow`, `green`, `blue`, `purple` or `none`. A photo without a l
 
 The photo as a preview shows it: after orientation, crop and straighten. It is the frame an agent reads coordinates from.
 
+### Upright guide
+
+A line along an edge that should be vertical or horizontal. `apply_guided_upright` takes two to four in the displayed frame and Lightroom stores them in the stored frame; they correct the photo only once Lightroom computes Guided Upright (mode 5) from them.
+
+- Avoid: segment (Lightroom's key name), guideline
+
 ### Stored frame
 
-The unrotated, uncropped frame in which Lightroom stores mask geometry.
+The unrotated, uncropped frame in which Lightroom stores mask geometry and Upright guides.
 
 - Avoid: base coordinates, raw frame

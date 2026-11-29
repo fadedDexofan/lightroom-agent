@@ -62,6 +62,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_crop: 'destructive',
   describe_develop_keys: 'read-only',
   get_crop: 'read-only',
+  apply_guided_upright: 'destructive',
   get_lens_blur: 'read-only',
   get_develop_settings: 'read-only',
   get_mask_write_admission: 'read-only',

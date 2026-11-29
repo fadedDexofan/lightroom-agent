@@ -180,6 +180,27 @@ describe('develop setting schema', () => {
     ).toBeNull();
   });
 
+  it('generic_setters_refuse_guided_upright: take modes 0 to 4 and no guide key', () => {
+    const refusals = (settings: Record<string, unknown>) => [
+      validateToolArgs('set_develop_settings', { photo_ids: [914], settings }),
+      validateToolArgs('set_develop_settings_batch', { photos: [{ photo_id: 914, settings }] }),
+    ];
+    for (const mode of [0, 1, 2, 3, 4]) {
+      expect(refusals({ PerspectiveUpright: mode })).toEqual([null, null]);
+    }
+    for (const settings of [
+      { PerspectiveUpright: 5 },
+      { UprightFourSegmentsCount: 2 },
+      { UprightFourSegments_0: '0.26,0.12,0.22,0.88' },
+    ]) {
+      for (const refusal of refusals(settings)) expect(refusal).toContain('settings');
+    }
+    const copy = TOOL_CONTRACTS.find((contract) => contract.name === 'copy_develop_settings')!;
+    const { settings } = copy.inputSchema.properties as { settings: { items: { enum: string[] } } };
+    expect(settings.items.enum).toContain('PerspectiveUpright');
+    expect(settings.items.enum.filter((name) => name.startsWith('UprightFourSegments'))).toEqual([]);
+  });
+
   it.each([
     ['number', 'Exposure2012', 0.5, '0.5'],
     ['enum', 'WhiteBalance', 'As Shot', 'Sunny'],

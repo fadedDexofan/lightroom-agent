@@ -741,6 +741,7 @@ function M.fakeCatalog(opts)
             insideReadAccess = false
             if not ok then error(err, 0) end
         end,
+        markQuery = markQuery,
         getQueriedInsideReadAccess = function() return queriedInsideReadAccess end,
         -- For queries that live off the catalog (a smart collection's
         -- getPhotos) and so cannot call markQuery themselves.

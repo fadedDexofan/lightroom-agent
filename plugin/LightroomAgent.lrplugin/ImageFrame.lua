@@ -38,7 +38,7 @@ local function orientationMapOf(orientation)
     if not map then
         Reply.refuse(
             string.format(
-                "The photo reports the orientation %s, which this tool cannot map to the stored" .. " mask frame",
+                "The photo reports the orientation %s, which this tool cannot map to the stored" .. " frame",
                 tostring(orientation)
             )
         )
@@ -64,7 +64,7 @@ local function pixelSizeOf(dimensions)
     if width == nil or height == nil or width <= 0 or height <= 0 then
         Reply.refuse(
             "Lightroom reports no pixel size for this photo, so positions in its displayed frame cannot"
-                .. " be mapped to the stored mask frame"
+                .. " be mapped to the stored frame"
         )
     end
     return width, height
@@ -76,17 +76,33 @@ local function settingOf(settings, key)
     return value
 end
 
-local function warningOf(settings)
+function ImageFrame.storedCrop(settings)
+    local crop = {}
+    for key in pairs(CROP_DEFAULTS) do
+        crop[key] = settings[key]
+    end
+    return crop
+end
+
+function ImageFrame.activeWarps(settings)
     local active = {}
     for _, warp in ipairs(WARPS) do
         local value = tonumber(settings[warp.key])
-        if value ~= nil and value ~= warp.neutral then active[#active + 1] = warp.key .. " " .. tostring(value) end
+        if value ~= nil and value ~= warp.neutral then active[#active + 1] = { key = warp.key, value = value } end
+    end
+    return active
+end
+
+local function warningOf(settings)
+    local active = {}
+    for index, warp in ipairs(ImageFrame.activeWarps(settings)) do
+        active[index] = warp.key .. " " .. tostring(warp.value)
     end
     if #active == 0 then return nil end
     return "Upright, Transform or manual distortion is active ("
         .. table.concat(active, ", ")
         .. "): Lightroom"
-        .. " renders masks through those corrections and exposes no inverse for them, so a position read off a"
+        .. " shows the photo through those corrections and exposes no inverse for them, so a position read off a"
         .. " preview can land up to about 0.05 of the frame away near the edges (none at the centre); check the render"
 end
 
@@ -286,13 +302,17 @@ function ImageFrame.withinCrop(photo, current, inner)
     }
 end
 
+function ImageFrame.readInGate(photo)
+    return {
+        orientation = photo:getRawMetadata("orientation"),
+        dimensions = photo:getRawMetadata("dimensions"),
+        settings = DevelopReadBack.saved(photo),
+    }
+end
+
 function ImageFrame.read(catalog, photo)
-    local read = {}
-    catalog:withReadAccessDo(function()
-        read.orientation = photo:getRawMetadata("orientation")
-        read.dimensions = photo:getRawMetadata("dimensions")
-        read.settings = DevelopReadBack.saved(photo)
-    end)
+    local read
+    catalog:withReadAccessDo(function() read = ImageFrame.readInGate(photo) end)
     Log.info("Photo " .. tostring(photo.localIdentifier) .. " reports orientation " .. tostring(read.orientation))
     return read
 end

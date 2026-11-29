@@ -106,7 +106,7 @@ describe("Committing Develop's pending edits", function()
     end
 
     it(
-        "happens at its named homes only: dispatch, CatalogWrite's two writes, Auto and reset, and a session's end",
+        "happens at its named homes only: dispatch, CatalogWrite's two writes, Auto, reset and Guided Upright, and a session's end",
         function()
             local directory = "plugin/LightroomAgent.lrplugin/"
             local found = { commit = {}, stopTracking = {}, releaseTracking = {} }
@@ -127,7 +127,13 @@ describe("Committing Develop's pending edits", function()
                 end
             end
             assert.are.same({
-                commit = { PluginInfoProvider = 1, CatalogWrite = 2, HandlerDevelop = 2, DevelopSession = 1 },
+                commit = {
+                    PluginInfoProvider = 1,
+                    CatalogWrite = 2,
+                    HandlerDevelop = 2,
+                    HandlerGuidedUpright = 1,
+                    DevelopSession = 1,
+                },
                 stopTracking = { DevelopSession = 2 },
                 releaseTracking = { HandlerLensBlur = 1 },
             }, found)

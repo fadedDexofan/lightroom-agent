@@ -90,7 +90,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(33);
+    expect(single.length).toBe(34);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -136,6 +136,25 @@ describe('set_profile', () => {
     );
     expect(validateToolArgs('set_profile', { photo_ids: [1], amount: 50.5 })).toContain('amount must be integer');
     expect(validateToolArgs('set_profile', { photo_ids: [1], amount: 201 })).toContain('amount must be <= 200');
+  });
+});
+
+describe('apply_guided_upright', () => {
+  const guide = { start: { x: 0.26, y: 0.12 }, end: { x: 0.22, y: 0.88 } };
+  const problemOf = (guides: unknown[]) => validateToolArgs('apply_guided_upright', { photo_ids: [914], guides });
+
+  it('guided_upright_refuses_bad_guides: takes two to four guides inside the displayed frame', () => {
+    for (const count of [2, 3, 4]) expect(problemOf(Array(count).fill(guide))).toBeNull();
+    for (const count of [1, 5]) expect(problemOf(Array(count).fill(guide))).toContain('guides');
+    for (const outside of [
+      { ...guide, start: { x: -0.01, y: 0.12 } },
+      { ...guide, start: { x: 0.26, y: 1.01 } },
+      { ...guide, end: { x: 1.01, y: 0.88 } },
+      { ...guide, end: { x: 0.22, y: -0.01 } },
+    ]) {
+      expect(problemOf([guide, outside])).toContain('guides');
+    }
+    expect(problemOf([guide, { start: guide.start }])).toContain('guides');
   });
 });
 
