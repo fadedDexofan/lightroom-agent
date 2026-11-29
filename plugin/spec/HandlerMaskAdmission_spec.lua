@@ -35,6 +35,8 @@ local function setup(opts)
         LrPathUtils = {
             child = function(parent, name) return parent .. "/" .. name end,
             parent = function(path) return path:match("^(.*)/[^/]*$") end,
+            leafName = helper.leafName,
+            removeExtension = helper.removeExtension,
             getStandardFilePath = function() return HOME end,
         },
         LrTasks = { pcall = pcall, sleep = function() end },
@@ -43,6 +45,7 @@ local function setup(opts)
     for _, name in ipairs({
         "HandlerMaskAdmission",
         "GuardedMaskWrite",
+        "CatalogIdentity",
         "MaskWriteAdmission",
         "RunningLightroom",
         "PluginFiles",

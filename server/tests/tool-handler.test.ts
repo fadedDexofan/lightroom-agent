@@ -397,6 +397,7 @@ describe('Develop call queue', () => {
 
   it.each([
     ['list_collections', {}, 'list_collections'],
+    ['get_catalog_info', {}, 'get_catalog_info'],
     ['set_rating_and_flag', { photo_ids: [2], rating: 3 }, 'set_rating_and_flag'],
     ['get_photo_preview', { photo_ids: [2] }, 'render_preview'],
   ] as const)(

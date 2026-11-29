@@ -135,7 +135,12 @@ local SUPERSEDED_CHECK_TICKS = 5
 
 local function ping(_params) return { pong = true, version = Contract.VERSION, build = Contract.BUILD } end
 
-local WITHOUT_COMMIT = { ping = true, render_preview = true, render_duplicate_preview = true }
+local WITHOUT_COMMIT = {
+    get_catalog_info = true,
+    ping = true,
+    render_duplicate_preview = true,
+    render_preview = true,
+}
 
 local function handlerFor(action)
     if action == "ping" then return ping end

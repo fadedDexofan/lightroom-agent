@@ -18,7 +18,7 @@ Use a mask when a global change cannot do the job: a subject that needs light th
 - **A value write turns the mask on**, as Lightroom's own sliders do: a mask `list_masks` shows as `hidden` is shown again, with a warning. Check before writing to a mask the person switched off.
 - Mask curves take at most 16 points; a straight `[0,0,255,255]` is stored as no curve, and a written channel replaces that channel's extended (HDR) curve.
 - Point Color: `add` needs `SrcHue`, `SrcSat`, `SrcLum`; like Lightroom's own add it stores the source rounded to two decimals and gives the other fields Lightroom's defaults. A mask holds at most eight swatches, with no repeated source colour; `delete` moves later swatches up. Each range's edges must be ordered (LowerNone ≤ LowerFull ≤ UpperFull ≤ UpperNone), because Lightroom drops every swatch of the mask otherwise.
-- Slider changes the person has pending in Develop are committed before a call reads or writes anything, so a read shows them and a write builds on them.
+- Slider changes the person has pending in Develop are committed before a mask tool reads or writes anything, so a read shows them and a write builds on them.
 - `delete_masks` removes masks or top-level components from the saved settings in one history step; `delete_empty_masks` removes masks with no tools over many photos, and keeps every mask that has a component, adjusted or not.
 
 These value edits construct nothing, so they need no certification.

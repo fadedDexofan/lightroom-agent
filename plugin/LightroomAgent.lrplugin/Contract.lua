@@ -29,6 +29,7 @@ return {
         export_photo_metadata = { "HandlerExport", "exportPhotoMetadata" },
         export_photos = { "HandlerExport", "exportPhotos" },
         get_ai_metadata = { "HandlerAiMetadata", "getAiMetadata" },
+        get_catalog_info = { "HandlerCatalogInfo", "get" },
         get_collection_photos = { "HandlerCollections", "getCollectionPhotos" },
         get_crop = { "HandlerCrop", "read" },
         get_develop_preset = { "HandlerDevelop", "getDevelopPreset" },
@@ -401,5 +402,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.2.1",
-    BUILD = "820812963dae30f2",
+    BUILD = "c647f45ba7de3c48",
 }

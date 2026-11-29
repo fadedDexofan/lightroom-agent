@@ -27,6 +27,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   set_metadata: 'destructive',
   set_ai_metadata: 'destructive',
   get_ai_metadata: 'read-only',
+  get_catalog_info: 'read-only',
   list_folders: 'read-only',
   get_folder_photos: 'read-only',
   list_collections: 'read-only',
@@ -365,14 +366,14 @@ describe('createMcpServer', () => {
       set_mask_adjustments: [
         'saved settings by mask_id',
         'six decimal places',
-        'pending in Develop are committed before a call reads or writes',
+        'pending in Develop are committed before a mask tool reads or writes',
         'one history step',
         'naming what Lightroom stored',
       ],
       set_mask_curves: [
         'saved settings by mask_id',
         'at most 16 points',
-        'pending in Develop are committed before a call reads or writes',
+        'pending in Develop are committed before a mask tool reads or writes',
         'naming what Lightroom stored',
       ],
       edit_mask_point_colors: [
@@ -444,6 +445,7 @@ describe('createMcpServer', () => {
       'set_metadata',
       'set_ai_metadata',
       'get_ai_metadata',
+      'get_catalog_info',
       'list_folders',
       'get_folder_photos',
       'list_collections',

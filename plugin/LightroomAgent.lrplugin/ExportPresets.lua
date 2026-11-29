@@ -3,6 +3,7 @@ local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
 local LrStringUtils = import "LrStringUtils"
 
+local CatalogIdentity = require "CatalogIdentity"
 local Contract = require "Contract"
 local DecimalText = require "DecimalText"
 local PathForms = require "PathForms"
@@ -269,9 +270,9 @@ local function presetRoots()
         table.insert(roots, { scope = "user", path = LrPathUtils.child(lightroomDir, "Export Presets") })
     end
     -- "Store presets with this catalog" keeps them beside the catalog file.
-    local catalogOk, catalogPath = pcall(function() return LrApplication.activeCatalog():getPath() end)
-    if catalogOk and type(catalogPath) == "string" and catalogPath ~= "" then
-        local settingsDir = LrPathUtils.child(LrPathUtils.parent(catalogPath), "Lightroom Settings")
+    local catalogOk, identity = pcall(function() return CatalogIdentity.of(LrApplication.activeCatalog()) end)
+    if catalogOk and identity then
+        local settingsDir = LrPathUtils.child(LrPathUtils.parent(identity.path), "Lightroom Settings")
         table.insert(roots, { scope = "catalog", path = LrPathUtils.child(settingsDir, "Export Presets") })
     end
     return roots

@@ -50,6 +50,12 @@ A passed run of the live kit's mask suite on the throwaway catalog of this machi
 
 The file a certification leaves on this machine, naming the Lightroom version and build, the process versions exercised and the checks that passed. Admission reads it; nothing else writes it.
 
+### Catalog identity
+
+The open catalog's absolute path and name (its file name without the extension), as `get_catalog_info` returns them. Lightroom's version and build are not part of it.
+
+- Avoid: catalog id, catalog info
+
 ### Throwaway catalog
 
 A catalog the live kit creates from its own fixtures and marks with its marker file. Anything may be written to it and it may be deleted at any time. Use only the kit's fixtures in it.

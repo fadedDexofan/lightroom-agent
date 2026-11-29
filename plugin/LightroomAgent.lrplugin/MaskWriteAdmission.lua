@@ -1,6 +1,7 @@
 local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
 
+local CatalogIdentity = require "CatalogIdentity"
 local Reply = require "Reply"
 local JSON = require "JSON"
 local PluginFiles = require "PluginFiles"
@@ -12,9 +13,9 @@ local THROWAWAY_MARKER_FILE = "lragent-live-catalog.json"
 local CERTIFY_COMMAND = "node tests/e2e/live/certify-mask-writes.mjs"
 
 local function isThrowaway(catalog)
-    local path = catalog:getPath()
-    if type(path) ~= "string" then return false end
-    return LrFileUtils.exists(LrPathUtils.child(LrPathUtils.parent(path), THROWAWAY_MARKER_FILE)) == "file"
+    local identity = CatalogIdentity.of(catalog)
+    if not identity then return false end
+    return LrFileUtils.exists(LrPathUtils.child(LrPathUtils.parent(identity.path), THROWAWAY_MARKER_FILE)) == "file"
 end
 
 local function stringList(value)

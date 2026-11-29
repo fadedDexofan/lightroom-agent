@@ -2,10 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { Ajv } from 'ajv';
 import fs from 'node:fs';
 import path from 'node:path';
+import { envelopeOf } from './helpers/envelope.js';
 import { validateToolArgs } from './helpers/validate.js';
 import { TOOL_DEFINITIONS, listToolsHandler } from '../src/list-tools-handler.js';
 import { manifestTools } from '../src/manifest-tools.js';
+import { createToolAccess } from '../src/tool-access.js';
+import { createCallToolHandler } from '../src/tool-handler.js';
 import { PLUGIN_ACTIONS, TOOL_CONTRACTS } from '../src/tool-contracts.js';
+import { parseToolsets } from '../src/toolsets.js';
 import { MASK_CURVE_CHANNEL_NAMES, MASK_TYPE_NAMES } from '../src/lightroom-tables.js';
 import {
   DEVELOP_KEYS,
@@ -91,6 +95,31 @@ describe('listToolsHandler', () => {
   it('returns { tools: TOOL_DEFINITIONS }', () => {
     const result = listToolsHandler(new Set(['core', 'develop', 'masks']), false);
     expect(result.tools).toEqual(TOOL_DEFINITIONS);
+  });
+
+  it('catalog_info_in_core_and_read_only: lists get_catalog_info and answers with the open catalog', async () => {
+    const identity = {
+      path: '/Users/tester/Pictures/Iceland.lrcat',
+      name: 'Iceland',
+      lightroom: { version: '16.0', build: '16.0.1 build 1234567' },
+    };
+    const sent: string[] = [];
+    const access = createToolAccess({ toolsets: parseToolsets(undefined), readOnly: true });
+    const call = access.restrict(
+      createCallToolHandler({
+        dispatcher: {
+          call: async (action) => {
+            sent.push(action);
+            return { id: '1', result: { data: identity } };
+          },
+        },
+        admitted: () => 1,
+      }),
+    );
+
+    expect(access.tools.tools.map((tool) => tool.name)).toContain('get_catalog_info');
+    expect(envelopeOf(await call('get_catalog_info', {}))).toEqual({ outcome: 'done', data: identity });
+    expect(sent).toEqual(['get_catalog_info']);
   });
 
   it.each(
