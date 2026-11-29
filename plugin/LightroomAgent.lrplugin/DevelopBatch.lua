@@ -14,7 +14,8 @@ function DevelopBatch.run(context, catalog, operation)
         prepare = operation.prepare and function(photo) operation.prepare(photo, state) end,
         each = function(photo, entry) return operation.each(photo, state, entry) end,
         around = function(loop)
-            DevelopSession.run(context, catalog, operation.restoreView, function(sessionState)
+            local restore = operation.restoreView and DevelopSession.VIEW_RESTORE or nil
+            DevelopSession.run(context, catalog, restore, function(sessionState)
                 state = sessionState
                 loop()
             end)

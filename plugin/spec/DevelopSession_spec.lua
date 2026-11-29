@@ -40,7 +40,7 @@ describe("DevelopSession.openPhoto", function()
     it("leaves the photo alone selected before Develop acts on it", function()
         local DevelopSession, ctx = setup()
         local selection
-        DevelopSession.run(helper.requestContext(nil, { title = "tool" }), ctx.catalog, false, function(state)
+        DevelopSession.run(helper.requestContext(nil, { title = "tool" }), ctx.catalog, nil, function(state)
             DevelopSession.openPhoto(ctx.catalog, ctx.first, state)
             local _, selected = ctx.state()
             selection = selected
@@ -54,13 +54,35 @@ describe("DevelopSession.run", function()
     it("restores a multi-photo selection when the last photo opened is the active one", function()
         local DevelopSession, ctx = setup()
 
-        DevelopSession.run(helper.requestContext(nil, { title = "tool" }), ctx.catalog, true, function()
-            ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
-            ctx.catalog:setSelectedPhotos(ctx.first, { ctx.first })
-        end)
+        DevelopSession.run(
+            helper.requestContext(nil, { title = "tool" }),
+            ctx.catalog,
+            DevelopSession.VIEW_RESTORE,
+            function()
+                ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
+                ctx.catalog:setSelectedPhotos(ctx.first, { ctx.first })
+            end
+        )
 
         local active, selected = ctx.state()
         assert.are.equal(ctx.first, active)
+        assert.are.same({ ctx.first, ctx.second }, selected)
+    end)
+
+    it("makes the previous active photo active again when it is not the first one selected", function()
+        local DevelopSession, ctx = setup()
+        ctx.catalog:setSelectedPhotos(ctx.second, { ctx.first, ctx.second })
+        local context = helper.requestContext(nil, { title = "tool" })
+
+        DevelopSession.run(
+            context,
+            ctx.catalog,
+            DevelopSession.VIEW_RESTORE,
+            function() ctx.catalog:setSelectedPhotos(ctx.first, { ctx.first }) end
+        )
+
+        local active, selected = ctx.state()
+        assert.are.equal(ctx.second, active)
         assert.are.same({ ctx.first, ctx.second }, selected)
     end)
 
@@ -72,7 +94,7 @@ describe("DevelopSession.run", function()
             local DevelopSession, ctx = setup()
             local context = helper.requestContext(nil, { title = "tool" })
 
-            pcall(DevelopSession.run, context, ctx.catalog, true, function()
+            pcall(DevelopSession.run, context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
                 DevelopSession.openDevelop()
                 ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
                 ctx.write.develop(context, "setValue", "Exposure", 1)
@@ -91,7 +113,7 @@ describe("DevelopSession.run", function()
         local context = helper.requestContext(nil, { title = "tool" })
         context.ledger:record("Apply Develop Snapshot")
 
-        DevelopSession.run(context, ctx.catalog, true, function()
+        DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
             DevelopSession.openDevelop()
             ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
             context.ledger:record("Delete Develop Snapshot")
@@ -103,7 +125,12 @@ describe("DevelopSession.run", function()
     it("commits nothing when the session never opened Develop", function()
         local DevelopSession, ctx = setup()
 
-        DevelopSession.run(helper.requestContext(nil, { title = "tool" }), ctx.catalog, true, function() end)
+        DevelopSession.run(
+            helper.requestContext(nil, { title = "tool" }),
+            ctx.catalog,
+            DevelopSession.VIEW_RESTORE,
+            function() end
+        )
 
         assert.are.same({}, ctx.events)
     end)
@@ -112,9 +139,9 @@ describe("DevelopSession.run", function()
         local DevelopSession, ctx = setup()
         local blocked
 
-        DevelopSession.run(helper.requestContext(nil, { title = "outer" }), ctx.catalog, false, function()
+        DevelopSession.run(helper.requestContext(nil, { title = "outer" }), ctx.catalog, nil, function()
             blocked = helper.failedOf(function()
-                DevelopSession.run(helper.requestContext(nil, { title = "inner" }), ctx.catalog, false, function() end)
+                DevelopSession.run(helper.requestContext(nil, { title = "inner" }), ctx.catalog, nil, function() end)
             end)
         end)
 
@@ -123,7 +150,7 @@ describe("DevelopSession.run", function()
             DevelopSession.run(
                 helper.requestContext(nil, { title = "after" }),
                 ctx.catalog,
-                false,
+                nil,
                 function() return true end
             )
         )
@@ -205,7 +232,7 @@ describe("DevelopSession source steps", function()
         local context = helper.requestContext(nil, { title = "tool" })
         local function open(list)
             local opened = {}
-            DevelopSession.run(context, catalog, true, function(state)
+            DevelopSession.run(context, catalog, DevelopSession.VIEW_RESTORE, function(state)
                 for _, photo in ipairs(list) do
                     local started = now.t
                     opened[#opened + 1] = { DevelopSession.selectAlone(catalog, photo, state), now.t - started }

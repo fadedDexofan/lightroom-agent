@@ -1,7 +1,6 @@
 local LrApplication = import "LrApplication"
 local LrApplicationView = import "LrApplicationView"
 local LrSelection = import "LrSelection"
-local LrTasks = import "LrTasks"
 
 local CatalogWrite = require "CatalogWrite"
 local DevelopSession = require "DevelopSession"
@@ -17,10 +16,6 @@ local Handler = {}
 local SELECT_TIMEOUT_SECONDS = 30
 local RESELECT_SECONDS = 2
 
-local function selectExactly(catalog, photos)
-    return DevelopSession.selectExactly(catalog, photos[1], photos, SELECT_TIMEOUT_SECONDS, RESELECT_SECONDS)
-end
-
 local function surviving(catalog, photos)
     local raw = catalog:batchGetRawMetadata(photos, { "uuid" }) or {}
     local result = {}
@@ -30,34 +25,11 @@ local function surviving(catalog, photos)
     return result
 end
 
-local function restore(catalog, view)
-    local problems = {}
-    if not PhotoSources.show(catalog, view.sources) then
-        problems[#problems + 1] = "Lightroom did not reopen the previous source"
-    end
-    local ok, result = LrTasks.pcall(function()
-        local photos = surviving(catalog, view.selection)
-        if #photos > 0 then
-            local active = photos[1]
-            for _, photo in ipairs(photos) do
-                if photo == view.active then active = photo end
-            end
-            local ordered = { active }
-            for _, photo in ipairs(photos) do
-                if photo ~= active then ordered[#ordered + 1] = photo end
-            end
-            if not selectExactly(catalog, ordered) then error("Lightroom did not restore the surviving selection") end
-        else
-            LrSelection.selectNone()
-            if not DevelopSession.waitFor(function() return catalog:getTargetPhoto() == nil end, 10) then
-                error("Lightroom did not restore the empty selection")
-            end
-        end
-    end)
-    LrApplicationView.switchToModule(view.module)
-    if not ok then problems[#problems + 1] = Reply.messageOf(result) end
-    if #problems > 0 then error(table.concat(problems, "; "), 0) end
-end
+local VIEW_RESTORE = {
+    timeoutSeconds = SELECT_TIMEOUT_SECONDS,
+    reselectSeconds = RESELECT_SECONDS,
+    surviving = surviving,
+}
 
 function Handler.removePhotos(args, context)
     local catalog = LrApplication.activeCatalog()
@@ -108,55 +80,35 @@ function Handler.removePhotos(args, context)
             end
         end
     end)
-    return DevelopSession.run(context, catalog, false, function()
-        local active = catalog:getTargetPhoto()
-        local view = {
-            module = LrApplicationView.getCurrentModuleName(),
-            sources = catalog:getActiveSources(),
-            active = active,
-            selection = active and catalog:getTargetPhotos() or {},
-        }
-        local ok, result = LrTasks.pcall(function()
-            LrApplicationView.switchToModule("library")
-            LrApplicationView.gridView()
-            local folders = PhotoSources.foldersOf(catalog, photos)
-            local inFolders = folders ~= nil and PhotoSources.show(catalog, folders)
-            if not inFolders and not PhotoSources.show(catalog, { catalog.kAllPhotos }) then
-                Reply.refuse("Lightroom did not show the photos' folders or All Photographs; nothing was removed")
-            end
-            Log.info(
-                string.format(
-                    "remove_photos_from_catalog: selecting %d photo(s) in %s",
-                    #photos,
-                    inFolders and (#folders .. " folder(s)") or "All Photographs"
-                )
-            )
-            if not selectExactly(catalog, photos) then
-                Reply.refuse("Lightroom did not select exactly the requested photos; nothing was removed")
-            end
-            if
-                LrApplicationView.getCurrentModuleName() ~= "library"
-                or not DevelopSession.selectionMatches(catalog, photos[1], photos)
-            then
-                Reply.refuse("The selection changed; nothing was removed")
-            end
-            CatalogWrite.invoke(context, "Remove from Catalog", LrSelection.removeFromCatalog)
-            if not DevelopSession.waitFor(function() return #surviving(catalog, photos) == 0 end, 10) then
-                error("Lightroom did not remove every requested photo; check the catalog before retrying")
-            end
-            return Reply.parts({ data = { removed = #photos }, not_found = notFound })
-        end)
-        local restored, restoreError = LrTasks.pcall(restore, catalog, view)
-        if not restored then
-            error(
-                (ok and "Photos removed" or Reply.messageOf(result))
-                    .. "; could not restore selection: "
-                    .. Reply.messageOf(restoreError),
-                0
-            )
+    return DevelopSession.run(context, catalog, VIEW_RESTORE, function(state)
+        LrApplicationView.switchToModule("library")
+        LrApplicationView.gridView()
+        local folders = PhotoSources.foldersOf(catalog, photos)
+        local inFolders = folders ~= nil and DevelopSession.showSources(catalog, state, folders)
+        if not inFolders and not DevelopSession.showSources(catalog, state, { catalog.kAllPhotos }) then
+            Reply.refuse("Lightroom did not show the photos' folders or All Photographs; nothing was removed")
         end
-        if not ok then error(result, 0) end
-        return result
+        Log.info(
+            string.format(
+                "remove_photos_from_catalog: selecting %d photo(s) in %s",
+                #photos,
+                inFolders and (#folders .. " folder(s)") or "All Photographs"
+            )
+        )
+        if not DevelopSession.selectExactly(catalog, photos[1], photos, SELECT_TIMEOUT_SECONDS, RESELECT_SECONDS) then
+            Reply.refuse("Lightroom did not select exactly the requested photos; nothing was removed")
+        end
+        if
+            LrApplicationView.getCurrentModuleName() ~= "library"
+            or not DevelopSession.selectionMatches(catalog, photos[1], photos)
+        then
+            Reply.refuse("The selection changed; nothing was removed")
+        end
+        CatalogWrite.invoke(context, "Remove from Catalog", LrSelection.removeFromCatalog)
+        if not DevelopSession.waitFor(function() return #surviving(catalog, photos) == 0 end, 10) then
+            error("Lightroom did not remove every requested photo; check the catalog before retrying")
+        end
+        return Reply.parts({ data = { removed = #photos }, not_found = notFound })
     end)
 end
 

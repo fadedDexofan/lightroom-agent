@@ -15,7 +15,14 @@ local function setup(opts)
     for _, p in ipairs(photos) do
         alive[p] = true
     end
-    local calls = { selections = {}, removes = 0, sources = {}, grids = 0 }
+    local calls = { selections = {}, removes = 0, sources = {}, grids = 0, restores = {}, logged = {} }
+    local now, autoSelectAt = 0, nil
+    local function advance(seconds)
+        now = now + seconds
+        if autoSelectAt and now >= autoSelectAt then
+            active, selected, autoSelectAt = photos[3], { photos[3] }, nil
+        end
+    end
     catalog.getTargetPhoto = function() return active end
     catalog.getTargetPhotos = function() return selected end
     catalog.getActiveSources = function() return sources end
@@ -34,10 +41,15 @@ local function setup(opts)
     end
     catalog.setSelectedPhotos = function(_, p, value)
         calls.selections[#calls.selections + 1] = value
+        if calls.removes > 0 then
+            calls.restores[#calls.restores + 1] = now
+            if opts.restoreRaises then error("selection failed") end
+            if #calls.restores <= (opts.ignoreRestores or 0) then return end
+        end
         if opts.ignoreSelection then return end
         if opts.ignoreSelections and #calls.selections <= opts.ignoreSelections then return end
         active, selected = p, value
-        if opts.extraSelection then selected = { p, photos[4] } end
+        if opts.extraSelection and p ~= photos[4] then selected = { p, photos[4] } end
     end
     local batch = catalog.batchGetRawMetadata
     catalog.batchGetRawMetadata = function(self, list, keys)
@@ -57,6 +69,7 @@ local function setup(opts)
     end
     local selection = {
         selectNone = function()
+            if opts.ignoreClears then return end
             active, selected = nil, {}
         end,
         removeFromCatalog = function()
@@ -70,6 +83,7 @@ local function setup(opts)
                 alive[p] = nil
             end
             active, selected = nil, {}
+            if opts.autoSelectAfter then autoSelectAt = now + opts.autoSelectAfter end
         end,
     }
     if opts.withoutApi then selection.removeFromCatalog = nil end
@@ -77,23 +91,49 @@ local function setup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {
             getCurrentModuleName = function() return module end,
-            switchToModule = function(value) module = value end,
+            switchToModule = function(value)
+                if value == "develop" and opts.developSwitch == "raises" then error("switch failed") end
+                if value == "develop" and opts.developSwitch == "ignored" then return end
+                module = value
+            end,
             gridView = function() calls.grids = calls.grids + 1 end,
         },
         LrPathUtils = { parent = function(path) return (path:gsub("/[^/]*$", "")) end },
         LrFileUtils = { exists = function() return not opts.missingFolder and "directory" or false end },
         LrSelection = selection,
         LrDevelopController = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
+        LrTasks = { pcall = pcall, sleep = advance },
         LrLogger = helper.defaultLrLogger(),
     })
+    package.loaded.Log = {
+        info = function() end,
+        warn = function(message) calls.logged[#calls.logged + 1] = message end,
+    }
     package.loaded.DevelopSession = nil
     package.loaded.PhotoSources = nil
     package.loaded.HandlerRemoveFromCatalog = nil
     local handler = require "HandlerRemoveFromCatalog"
     calls.state = function() return selected, active, module, sources end
+    calls.advance = advance
+    calls.elapsed = function() return now end
     return handler, calls, photos, alive, catalog
 end
+
+local function removeWithWarning(handler, ids, expected, named)
+    local class, reply = helper.outcomeOf(
+        function(context) return handler.removePhotos({ photo_ids = ids }, context) end
+    )
+    assert.are.equal("answered", class, reply)
+    local warnings = reply.warnings or {}
+    reply.warnings = nil
+    assert.are.same(expected, reply)
+    assert.are.equal(1, #warnings)
+    for _, part in ipairs({ "module", "source", "selection" }) do
+        assert.are.equal(part == named, warnings[1]:find(part, 1, true) ~= nil, warnings[1])
+    end
+end
+
+local function assertLogged(calls, cause) assert.matches(cause, table.concat(calls.logged, "\n"), 1, true) end
 
 describe("remove_photos_from_catalog by path", function()
     it("refuses a path shared with a virtual copy and removes nothing", function()
@@ -150,16 +190,72 @@ describe("HandlerRemoveFromCatalog.removePhotos", function()
         assert.are.equal(0, calls.removes)
     end)
 
-    it("still restores the surviving selection when Lightroom refuses the previous source, and says so", function()
+    for _, case in ipairs({
+        { "restore", ids = { "1" }, ignoreRestores = math.huge },
+        { "clear", ids = { "1", "4" }, ignoreClears = true, autoSelectAfter = 0 },
+    }) do
+        it("restore_failure_is_a_warning: Lightroom refuses to " .. case[1] .. " the selection for 30 s", function()
+            local handler, calls = setup(case)
+            removeWithWarning(handler, case.ids, { data = { removed = #case.ids } }, "selection")
+            assert.is_true(math.abs(calls.elapsed() - 30) < 0.15)
+        end)
+    end
+
+    it("restore_failure_is_a_warning: selecting raises, and the log names the cause", function()
+        local handler, calls = setup({ restoreRaises = true })
+        removeWithWarning(handler, { "1" }, { data = { removed = 1 } }, "selection")
+        assertLogged(calls, "selection failed")
+    end)
+
+    it("source_restore_failure_is_a_warning: the surviving selection is still restored", function()
         local handler, calls, photos = setup({ refuseSources = { original = true } })
-        local class, message = helper.outcomeOf(
-            function(context) handler.removePhotos({ photo_ids = { "1" } }, context) end
-        )
-        assert.are.equal("unknown", class)
-        assert.matches("Lightroom did not reopen the previous source", message, 1, true)
+        removeWithWarning(handler, { "1" }, { data = { removed = 1 } }, "source")
         local selected, active = calls.state()
         assert.are.same({ photos[4] }, selected)
         assert.are.equal(photos[4], active)
+    end)
+
+    for _, developSwitch in ipairs({ "raises", "ignored" }) do
+        it("module_restore_failure_is_a_warning: the switch back is " .. developSwitch, function()
+            local handler, calls, photos = setup({ developSwitch = developSwitch })
+            removeWithWarning(handler, { "1" }, { data = { removed = 1 } }, "module")
+            local selected, _, _, sources = calls.state()
+            assert.are.same({ photos[4] }, selected)
+            assert.are.same({ "original source" }, sources)
+            if developSwitch == "raises" then assertLogged(calls, "switch failed") end
+        end)
+    end
+
+    it(
+        "partial_removal_keeps_not_found_with_warning: the missing input stays beside the removal",
+        function()
+            removeWithWarning(
+                setup({ ignoreRestores = math.huge }),
+                { "1", "999" },
+                { data = { removed = 1 }, not_found = { "999" } },
+                "selection"
+            )
+        end
+    )
+
+    it("keeps the class of a removal that stopped when the view is not restored", function()
+        for _, case in ipairs({
+            { "failed", "nothing was removed", ignoreSelection = true },
+            { "unknown", "did not remove every requested photo", ignoreRemoval = true },
+        }) do
+            case.refuseSources = { original = true }
+            local handler = setup(case)
+            local context = helper.requestContext()
+            local class, message = helper.outcomeOf(
+                function() handler.removePhotos({ photo_ids = { "1" } }, context) end,
+                context
+            )
+            assert.are.equal(case[1], class)
+            assert.matches(case[2], message, 1, true)
+            assert.are.equal(1, #context.warnings)
+            assert.matches("source", context.warnings[1], 1, true)
+            assert.matches(context.warnings[1], message, 1, true)
+        end
     end)
 
     it("falls back to All Photographs when a folder is not found", function()
@@ -205,12 +301,40 @@ describe("HandlerRemoveFromCatalog.removePhotos", function()
         assert.are.same({ photos[1] }, calls.removed)
     end)
 
-    it("makes a surviving photo active when the original active photo was removed", function()
+    it("restores_surviving_selection: the survivor becomes active when the active photo was removed", function()
         local handler, calls, photos = setup()
         handler.removePhotos({ photo_ids = { "4" } })
-        local selected, active = calls.state()
+        local selected, active, module, sources = calls.state()
         assert.are.same({ photos[1] }, selected)
         assert.are.equal(photos[1], active)
+        assert.are.equal("develop", module)
+        assert.are.same({ "original source" }, sources)
+    end)
+
+    for _, dropped in ipairs({ 2, 14 }) do
+        it("restore_retries_within_its_timeouts: Lightroom drops " .. dropped .. " selections", function()
+            local handler, calls, photos = setup({ ignoreRestores = dropped })
+            assert.are.same({ data = { removed = 1 } }, handler.removePhotos({ photo_ids = { "1" } }))
+            assert.are.equal(dropped + 1, #calls.restores)
+            for i = 2, #calls.restores do
+                assert.is_true(math.abs(calls.restores[i] - calls.restores[i - 1] - 2) < 0.15)
+            end
+            local selected, active = calls.state()
+            assert.are.same({ photos[4] }, selected)
+            assert.are.equal(photos[4], active)
+        end)
+    end
+
+    it("clears_selection_when_all_removed: Lightroom selects another photo after the removal", function()
+        local handler, calls = setup({ autoSelectAfter = 1.5 })
+        local class, reply = helper.outcomeOf(
+            function(context) return handler.removePhotos({ photo_ids = { "1", "4" } }, context) end
+        )
+        assert.are.same({ "answered", { data = { removed = 2 } } }, { class, reply })
+        calls.advance(2)
+        local selected, active = calls.state()
+        assert.are.same({}, selected)
+        assert.is_nil(active)
     end)
 
     it("restores an empty selection", function()
@@ -230,16 +354,18 @@ describe("HandlerRemoveFromCatalog.removePhotos", function()
         assert.are.equal(0, calls.removes)
     end)
 
-    it("fails on both a rejected selection and one containing extra photos", function()
+    it("refuses_when_selection_not_exact: a rejected selection and one containing extra photos", function()
         for _, opts in ipairs({ { ignoreSelection = true }, { extraSelection = true } }) do
-            local handler, calls = setup(opts)
+            local handler, calls, photos = setup(opts)
             local class, message = helper.outcomeOf(
                 function(context) handler.removePhotos({ photo_ids = { "1", "2" } }, context) end
             )
             assert.are.equal("failed", class)
             assert.matches("did not select exactly", message, 1, true)
             assert.are.equal(0, calls.removes)
-            local _, _, module, sources = calls.state()
+            local selected, active, module, sources = calls.state()
+            assert.are.same({ photos[4], photos[1] }, selected)
+            assert.are.equal(photos[4], active)
             assert.are.equal("develop", module)
             assert.are.same({ "original source" }, sources)
         end
