@@ -17,6 +17,7 @@ import {
   pointCurveSchema,
   writtenElsewhereText,
 } from "./develop-keys.js";
+import { exportSettingsSchema } from "./export-settings.js";
 import { setCrop } from "./crop.js";
 import { describeDevelopKeys } from "./describe-develop-keys.js";
 import { setDevelopSettings, setDevelopSettingsBatch } from "./develop-write.js";
@@ -1481,7 +1482,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     duration: "long",
     run: { plugin: "HandlerExport.exportPhotos" },
     description:
-      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings. Skips the preset's collision prompt and after-export action. While get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started (Cancel in \"AI Updates Recommended\" included) is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.",
+      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. While get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started (Cancel in \"AI Updates Recommended\" included) is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.",
     rules: [
       { text: "give destination or export_preset", holds: anyGiven("destination", "export_preset") },
       {
@@ -1523,6 +1524,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
         width: { type: "integer", minimum: 1, description: "Max width in pixels (optional)" },
         height: { type: "integer", minimum: 1, description: "Max height in pixels (optional)" },
+        settings: {
+          ...exportSettingsSchema(),
+          description:
+            "Export-dialog settings under the names export presets store (list_export_presets returns a preset's), layered over the preset or the tool's defaults (sRGB for JPEG)",
+        },
         on_existing: {
           type: "string",
           description:
@@ -1540,7 +1546,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { plugin: "HandlerExport.listExportPresets" },
     description:
-      "List saved export presets (not Lightroom's built-ins) with folder, file, id, format, quality, size, file_naming and destination. Only usable: true (Hard Drive) presets work with export_photos; others give unusable_reason.",
+      "List saved export presets (not Lightroom's built-ins) with folder, file, id, format, quality, size, file_naming and destination. Only usable: true (Hard Drive) presets work with export_photos; others give unusable_reason. For a usable preset, settings holds its values of the settings export_photos takes, and settings_left_out names, as {setting, reason}, each of those settings whose stored value export_photos would refuse. Its other stored settings are in neither. Except where export_photos overrides them, an export with the preset uses them and the left-out values.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

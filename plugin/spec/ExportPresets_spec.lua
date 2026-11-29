@@ -1,188 +1,10 @@
 local helper = require "spec_helper"
+local Fake = require "fake_export_presets"
 
--- Trimmed from a real Hard Drive preset (destination anonymised).
-local BLUESKY = [[
-s = {
-	id = "98B51E14-B94C-45A7-894A-341998926014",
-	internalName = "BlueSky",
-	title = "BlueSky",
-	type = "Export",
-	value = {
-		collisionHandling = "ask",
-		exportServiceProvider = "com.adobe.ag.export.file",
-		exportServiceProviderTitle = "Hard Drive",
-		export_colorSpace = "sRGB",
-		export_destinationPathPrefix = "/Users/someone/Desktop",
-		export_destinationType = "desktop",
-		export_postProcessing = "doNothing",
-		export_useSubfolder = false,
-		format = "JPEG",
-		jpeg_quality = 0.80121527777778,
-		markedPresets = {
-		},
-		outputSharpeningOn = true,
-		removeLocationMetadata = true,
-		renamingTokensOn = true,
-		size_doConstrain = true,
-		size_megapixels = 1,
-		size_resizeType = "megapixels",
-		tokens = "Bsky - {{com.adobe.title}} {{image_originalName}}",
-		useWatermark = false,
-	},
-	version = 0,
-}
-]]
-
-local CHOOSE_LATER = [[
-s = {
-	id = "C0FFEE00-0000-0000-0000-000000000001",
-	title = "For Editing",
-	type = "Export",
-	value = {
-		export_destinationType = "chooseLater",
-		export_postProcessing = "openInOtherApp",
-		format = "TIFF",
-		size_doConstrain = false,
-	},
-	version = 0,
-}
-]]
-
-local SPECIFIC_FOLDER = [[
-s = {
-	title = "To Prints",
-	type = "Export",
-	value = {
-		exportServiceProvider = "com.adobe.ag.export.file",
-		export_destinationPathPrefix = "/prints",
-		export_destinationType = "specificFolder",
-		export_useSubfolder = true,
-		export_destinationPathSuffix = "Batch",
-		format = "JPEG",
-		jpeg_quality = 1.0,
-	},
-	version = 0,
-}
-]]
-
--- A third-party service preset with a LOC title.
-local DXO = [[
-s = {
-	internalName = "DxO PureRAW 6",
-	title = LOC "$$$/DxOPureRaw/ExportPreset/ProcessWith=Process instantly with DxO PureRAW 6",
-	type = "Export",
-	value = {
-		exportServiceProvider = "com.dxo-labs.PureRAWv6.lightroom",
-		exportServiceProviderTitle = "DxO PureRAW 6",
-		["com.dxo-labs.PureRAWv6.lightroom_exportAppType"] = "exportInstantly",
-		export_destinationType = "tempFolder",
-		format = "ORIGINAL",
-	},
-	version = 0,
-}
-]]
-
-local ROOT = "/appdata/Adobe/Lightroom/Export Presets"
+local BLUESKY, SPECIFIC_FOLDER = Fake.BLUESKY, Fake.SPECIFIC_FOLDER
+local ROOT = Fake.ROOT
 local CATALOG_ROOT = "/cat/Lightroom Settings/Export Presets"
-
-local function defaultFiles()
-    return {
-        [ROOT .. "/User Presets/BlueSky.lrtemplate"] = BLUESKY,
-        [ROOT .. "/User Presets/For Editing.lrtemplate"] = CHOOSE_LATER,
-        [ROOT .. "/User Presets/To Prints.lrtemplate"] = SPECIFIC_FOLDER,
-        [ROOT .. "/User Presets/notes.txt"] = "not a preset",
-        [ROOT .. "/DxO PureRAW 6/DxOPureRAWv6_proc_inst.lrtemplate"] = DXO,
-        [ROOT .. "/Broken/Broken.lrtemplate"] = "s = {",
-    }
-end
-
-local function parent(path) return (path:match("^(.*)/[^/]*$")) end
-local function leaf(path) return (path:match("([^/]*)$")) end
-
--- An in-memory file tree served through LrFileUtils / LrPathUtils.
-local function fakeFs(files)
-    local dirs = {}
-    for path in pairs(files) do
-        local dir = parent(path)
-        while dir and dir ~= "" do
-            dirs[dir] = true
-            dir = parent(dir)
-        end
-    end
-    local function children(dir, wantDirs)
-        local list = {}
-        local seen = {}
-        local source = wantDirs and dirs or files
-        for path in pairs(source) do
-            if parent(path) == dir and not seen[path] then
-                seen[path] = true
-                table.insert(list, path)
-            end
-        end
-        table.sort(list)
-        local i = 0
-        return function()
-            i = i + 1
-            return list[i]
-        end
-    end
-    local LrFileUtils = {
-        exists = function(path)
-            if files[path] then return "file" end
-            if dirs[path] then return "directory" end
-            return false
-        end,
-        readFile = function(path) return files[path] end,
-        directoryEntries = function(dir) return children(dir, true) end,
-        files = function(dir) return children(dir, false) end,
-        createAllDirectories = function(path) dirs[path] = true end,
-    }
-    local LrPathUtils = {
-        getStandardFilePath = function(name)
-            assert(name == "appData")
-            return "/appdata"
-        end,
-        child = function(dir, name) return dir .. "/" .. name end,
-        standardizePath = function(path) return path end,
-        parent = parent,
-        leafName = leaf,
-        extension = function(path) return path:match("%.([^./]*)$") or "" end,
-        removeExtension = function(path) return (path:gsub("%.[^./]*$", "")) end,
-    }
-    return LrFileUtils, LrPathUtils
-end
-
-local function setup(opts)
-    opts = opts or {}
-    local files = opts.files or defaultFiles()
-    local LrFileUtils, LrPathUtils = fakeFs(files)
-    local catalog = helper.fakeCatalog({ photos = opts.photos or {}, folders = opts.folders })
-    catalog.getPath = function() return "/cat/Main.lrcat" end
-    local exportSessionCalls = {}
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
-        LrFileUtils = LrFileUtils,
-        LrPathUtils = LrPathUtils,
-        LrExportSession = function(args)
-            table.insert(exportSessionCalls, args)
-            return {
-                doExportOnCurrentTask = function() end,
-                renditions = function()
-                    local next = helper.fakeRenditions(args)
-                    return function()
-                        local index, rendition = next()
-                        if rendition then files[rendition.destinationPath] = "rendered" end
-                        return index, rendition
-                    end
-                end,
-            }
-        end,
-    })
-    package.loaded.ExportPresets = nil
-    package.loaded.HandlerExport = nil
-    return require "ExportPresets", require "HandlerExport", exportSessionCalls
-end
+local defaultFiles, fakeFs, setup = Fake.defaultFiles, Fake.fakeFs, Fake.setup
 
 local function byName(presets, name)
     for _, preset in ipairs(presets) do
@@ -210,8 +32,35 @@ describe("ExportPresets.list", function()
         assert.are.equal("desktop", bluesky.destination_type)
         assert.is_true(bluesky.has_fixed_destination)
         assert.is_nil(bluesky.value)
-        assert.is_nil(bluesky.settings)
+        assert.are.same({
+            export_colorSpace = "sRGB",
+            outputSharpeningOn = true,
+            removeLocationMetadata = true,
+            renamingTokensOn = true,
+            tokens = "Bsky - {{com.adobe.title}} {{image_originalName}}",
+        }, bluesky.settings)
+        assert.is_nil(bluesky.settings_left_out)
+        assert.is_nil(byName(r.presets, "To Prints").settings)
     end)
+
+    for _, case in ipairs({
+        { name = "another export service", value = 'exportServiceProvider = "com.example.upload"' },
+        { name = "a setting that would hang the export", value = "jpeg_quality = 90" },
+    }) do
+        it("lists no settings for a preset unusable because of " .. case.name, function()
+            local value = case.value .. ', outputSharpeningOn = true, extensionCase = "Title"'
+            local files = {
+                [ROOT .. "/F/Unusable.lrtemplate"] = 's = { title = "Unusable", type = "Export", value = { '
+                    .. value
+                    .. " } }",
+            }
+            local Presets = setup({ files = files })
+            local listed = Presets.list()[1]
+            assert.is_false(listed.usable)
+            assert.is_nil(listed.settings)
+            assert.is_nil(listed.settings_left_out)
+        end)
+    end
 
     it("treats a preset without a service as Hard Drive", function()
         local _, Handler = setup()
@@ -763,6 +612,61 @@ s = {
         )
         assert.are.equal(0, #calls)
     end)
+
+    it("listed_values_round_trip: exports as the preset alone does when its listed settings are passed back", function()
+        local _, Handler, calls = setup({ photos = { photo() } })
+        local request = { photo_ids = { "1" }, destination = "/out", export_preset = "BlueSky" }
+        Handler.exportPhotos(request)
+        request.settings = byName(Handler.listExportPresets({}).presets, "BlueSky").settings
+        assert.is_table(request.settings)
+        Handler.exportPhotos(request)
+        assert.are.same(calls[1].exportSettings, calls[2].exportSettings)
+    end)
+
+    it(
+        "value_outside_domain_left_out_of_listing: names a stored value it does not offer, and still exports it",
+        function()
+            local files = defaultFiles()
+            files[ROOT .. "/User Presets/BlueSky.lrtemplate"] =
+                BLUESKY:gsub("removeLocationMetadata = true", 'removeLocationMetadata = "yes"')
+                    :gsub('export_colorSpace = "sRGB"', 'export_colorSpace = "Rec2020"')
+            files[ROOT .. "/User Presets/Canvas.lrtemplate"] =
+                's = { title = "Canvas", type = "Export", value = { outputSharpeningMedia = "canvas" } }'
+            files[ROOT .. "/User Presets/Five.lrtemplate"] =
+                's = { title = "Five", type = "Export", value = { outputSharpeningMedia = 5 } }'
+            local _, Handler, calls = setup({ files = files, photos = { photo() } })
+            local presets = Handler.listExportPresets({}).presets
+            local function reasonsOf(name)
+                local reasons = {}
+                for _, left in ipairs(byName(presets, name).settings_left_out) do
+                    assert.is_string(left.reason)
+                    reasons[left.setting] = left.reason
+                end
+                return reasons
+            end
+
+            local listed = byName(presets, "BlueSky")
+            assert.is_true(listed.usable)
+            assert.are.same({
+                outputSharpeningOn = true,
+                renamingTokensOn = true,
+                tokens = "Bsky - {{com.adobe.title}} {{image_originalName}}",
+            }, listed.settings)
+            local reasons = reasonsOf("BlueSky")
+            assert.are.equal(2, #listed.settings_left_out)
+            assert.truthy(reasons.export_colorSpace:find("DisplayP3", 1, true))
+            assert.is_string(reasons.removeLocationMetadata)
+            local outsideList, wrongType =
+                reasonsOf("Canvas").outputSharpeningMedia, reasonsOf("Five").outputSharpeningMedia
+            assert.truthy(outsideList:find("glossy", 1, true))
+            assert.is_string(wrongType)
+            assert.are_not.equal(outsideList, wrongType)
+
+            Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", export_preset = "BlueSky" })
+            assert.are.equal("yes", calls[1].exportSettings.LR_removeLocationMetadata)
+            assert.are.equal("Rec2020", calls[1].exportSettings.LR_export_colorSpace)
+        end
+    )
 
     it("does not leak one export's overrides into the next", function()
         local _, Handler, calls = setup({ photos = { photo() } })

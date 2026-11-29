@@ -1,4 +1,5 @@
 local helper = require "spec_helper"
+local FakeExportPresets = require "fake_export_presets"
 
 local function setup(opts)
     opts = opts or {}
@@ -690,6 +691,151 @@ describe("HandlerExport.exportPhotos", function()
 
         assert.are.equal(1, #r.data.files)
         assert.is_false(exportRanInsideReadAccess)
+    end)
+end)
+
+describe("HandlerExport.exportPhotos session settings", function()
+    local function sessionSettingsOf(args)
+        local photos = {
+            helper.fakePhoto({ id = "1", path = "/a.jpg" }),
+            helper.fakePhoto({ id = "2", path = "/b.jpg" }),
+        }
+        local _, Handler, calls = FakeExportPresets.setup({ photos = photos })
+        local request = { photo_ids = { "1", "2" }, destination = "/out" }
+        for key, value in pairs(args) do
+            request[key] = value
+        end
+        Handler.exportPhotos(request)
+        return calls[1].exportSettings, calls[2].exportSettings
+    end
+
+    local function with(base, changes)
+        local settings = {}
+        for _, layer in ipairs({ base, changes }) do
+            for key, value in pairs(layer) do
+                settings[key] = value
+            end
+        end
+        return settings
+    end
+
+    local DEFAULT_JPEG = {
+        LR_format = "JPEG",
+        LR_jpeg_quality = 0.9,
+        LR_export_colorSpace = "sRGB",
+        LR_collisionHandling = "rename",
+        LR_export_destinationType = "specificFolder",
+        LR_export_destinationPathPrefix = "/out",
+        LR_export_useSubfolder = false,
+        LR_export_postProcessing = "doNothing",
+        LR_reimportExportedPhoto = false,
+    }
+
+    local BLUESKY = {
+        LR_collisionHandling = "rename",
+        LR_exportServiceProvider = "com.adobe.ag.export.file",
+        LR_exportServiceProviderTitle = "Hard Drive",
+        LR_export_colorSpace = "sRGB",
+        LR_export_destinationPathPrefix = "/out",
+        LR_export_destinationType = "specificFolder",
+        LR_export_postProcessing = "doNothing",
+        LR_export_useSubfolder = false,
+        LR_format = "JPEG",
+        LR_initialSequenceNumber = 1,
+        LR_jpeg_quality = 0.80121527777778,
+        LR_markedPresets = {},
+        LR_outputSharpeningOn = true,
+        LR_reimportExportedPhoto = false,
+        LR_removeLocationMetadata = true,
+        LR_renamingTokensOn = true,
+        LR_size_doConstrain = true,
+        LR_size_megapixels = 1,
+        LR_size_resizeType = "megapixels",
+        LR_tokens = "Bsky - {{com.adobe.title}} {{image_originalName}}",
+        LR_useWatermark = false,
+    }
+
+    it("no_settings_object_unchanged: builds the defaults or the preset's settings under the arguments", function()
+        local first, second = sessionSettingsOf({})
+        assert.are.same(DEFAULT_JPEG, first)
+        assert.are.same(DEFAULT_JPEG, second)
+
+        assert.are.same(
+            with(DEFAULT_JPEG, {
+                LR_jpeg_quality = 0.5,
+                LR_size_doConstrain = true,
+                LR_size_doNotEnlarge = true,
+                LR_size_maxHeight = 65000,
+                LR_size_maxWidth = 2000,
+                LR_size_resizeType = "wh",
+                LR_size_units = "pixels",
+            }),
+            (sessionSettingsOf({ quality = 50, width = 2000 }))
+        )
+
+        local tiff = with(DEFAULT_JPEG, {
+            LR_format = "TIFF",
+            LR_tiff_compressionMethod = "compressionMethod_LZW",
+        })
+        tiff.LR_export_colorSpace = nil
+        assert.are.same(tiff, (sessionSettingsOf({ format = "tiff" })))
+
+        first, second = sessionSettingsOf({ export_preset = "BlueSky" })
+        assert.are.same(BLUESKY, first)
+        assert.are.same(with(BLUESKY, { LR_initialSequenceNumber = 2 }), second)
+
+        assert.are.same(
+            with(BLUESKY, { LR_format = "PNG", LR_jpeg_quality = 0.5, LR_jpeg_useLimitSize = false }),
+            (sessionSettingsOf({ export_preset = "BlueSky", format = "png", quality = 50 }))
+        )
+    end)
+
+    it("settings_layer_over_preset: replaces only the given keys of the preset's settings", function()
+        assert.are.same(
+            with(BLUESKY, { LR_outputSharpeningLevel = 3 }),
+            (sessionSettingsOf({ export_preset = "BlueSky", settings = { outputSharpeningLevel = 3 } }))
+        )
+        assert.are.same(
+            with(BLUESKY, { LR_outputSharpeningOn = false }),
+            (sessionSettingsOf({ export_preset = "BlueSky", settings = { outputSharpeningOn = false } }))
+        )
+    end)
+
+    it(
+        "settings_layer_over_defaults: replaces the given keys of the tool's defaults",
+        function()
+            assert.are.same(
+                with(DEFAULT_JPEG, {
+                    LR_export_colorSpace = "DisplayP3",
+                    LR_outputSharpeningOn = true,
+                    LR_outputSharpeningMedia = "screen",
+                    LR_outputSharpeningLevel = 2,
+                    LR_removeLocationMetadata = true,
+                }),
+                (
+                    sessionSettingsOf({
+                        format = "jpeg",
+                        settings = {
+                            export_colorSpace = "DisplayP3",
+                            outputSharpeningOn = true,
+                            outputSharpeningMedia = "screen",
+                            outputSharpeningLevel = 2,
+                            removeLocationMetadata = true,
+                        },
+                    })
+                )
+            )
+        end
+    )
+
+    it("settings_template_numbers_photos: numbers a naming template from settings across the photos", function()
+        local naming = {
+            renamingTokensOn = true,
+            tokens = "web_{{naming_sequenceNumber_3Digits}}_of_{{naming_sequenceTotal_2Digits}}",
+        }
+        local first, second = sessionSettingsOf({ settings = naming })
+        assert.are.same({ 1, 2 }, { first.LR_initialSequenceNumber, second.LR_initialSequenceNumber })
+        assert.are.equal("web_{{naming_sequenceNumber_3Digits}}_of_02", second.LR_tokens)
     end)
 end)
 

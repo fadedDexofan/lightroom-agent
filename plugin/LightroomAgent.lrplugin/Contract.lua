@@ -280,6 +280,39 @@ return {
         { name = "local_colorgradeBalance", stored = "LocalColorGradeBalance", scale = 1, storedDecimals = 0 },
         { name = "local_glow", stored = "LocalGlow", scale = 100 },
     },
+    EXPORT_SETTINGS = {
+        { name = "outputSharpeningOn", type = "boolean" },
+        {
+            name = "outputSharpeningMedia",
+            type = "string",
+            values = { "screen", "matte", "glossy" },
+        },
+        {
+            name = "outputSharpeningLevel",
+            type = "number",
+            values = { 1, 2, 3 },
+        },
+        {
+            name = "export_colorSpace",
+            type = "string",
+            values = { "sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3" },
+        },
+        {
+            name = "embeddedMetadataOption",
+            type = "string",
+            values = { "copyrightOnly", "copyrightAndContactOnly", "allExceptCameraRawInfo", "allExceptCameraInfo", "all" },
+        },
+        { name = "removeLocationMetadata", type = "boolean" },
+        { name = "removeFaceMetadata", type = "boolean" },
+        { name = "renamingTokensOn", type = "boolean" },
+        { name = "tokens", type = "string" },
+        { name = "tokenCustomString", type = "string" },
+        {
+            name = "extensionCase",
+            type = "string",
+            values = { "lowercase", "uppercase" },
+        },
+    },
     MASK_TYPES = {
         {
             name = "subject",
@@ -368,5 +401,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.2.1",
-    BUILD = "e0b3d5a1b3e5eeb5",
+    BUILD = "eb4624eae8b2929a",
 }

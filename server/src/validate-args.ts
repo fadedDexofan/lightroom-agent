@@ -1,4 +1,5 @@
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
+import { DEVELOP_KEYS } from "./develop-keys.js";
 import { PROFILE_UNIT } from "./lightroom-tables.js";
 import { PHOTO_ID_PATTERN, TOOL_CONTRACTS, type ToolArgs, type ToolContract } from "./tool-contracts.js";
 
@@ -37,8 +38,8 @@ const PLURAL_SIBLING: Readonly<Record<string, { name: string; takes: (args: Tool
 const PROFILE_KEYS = new Set(["CameraProfile", "CameraProfileDigest", "Look", "ProfileAmount"]);
 
 function renameHint(field: string, property: string, offered: Record<string, unknown>): string {
+  if (PROFILE_KEYS.has(property) && DEVELOP_KEYS.some((key) => key.name in offered)) return ": use set_profile";
   const parents = field.split(".").filter((part) => part !== "" && !/^\d+$/.test(part));
-  if (parents.at(-1) === "settings" && PROFILE_KEYS.has(property)) return ": use set_profile";
   const renamed = RENAMED[[...parents, property].join(".")]?.find((name) => name in offered);
   return renamed ? `: use ${renamed}` : "";
 }
@@ -65,10 +66,12 @@ function alternative(schema: unknown): string {
 function describe(tool: string, args: ToolArgs, error: ErrorObject): string {
   const field = error.instancePath ? error.instancePath.replace(/^\//, "").replace(/\//g, ".") : "";
   const params = error.params as { additionalProperty?: string; type?: string[]; allowedValues?: unknown[] };
-  if (params.additionalProperty) {
+  const property = params.additionalProperty;
+  if (property !== undefined) {
     const offered = (error.parentSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
-    const unknown = `unknown property "${params.additionalProperty}"${renameHint(field, params.additionalProperty, offered)}`;
-    return field ? `${field} ${unknown}` : unknown;
+    const path = field ? `${field}.${property}` : property;
+    const empty = property === "" ? " (an empty name)" : "";
+    return `unknown property "${path}"${empty}${renameHint(field, property, offered)}`;
   }
   let what: string;
   if ((error.parentSchema as { pattern?: string } | undefined)?.pattern === PHOTO_ID_PATTERN) {
