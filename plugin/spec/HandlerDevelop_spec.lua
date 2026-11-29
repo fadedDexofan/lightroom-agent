@@ -1429,6 +1429,104 @@ describe("HandlerDevelop.setProfile", function()
         assert.are.same({ photo_id = "1", profile = "Adobe Landscape", amount = 100 }, named(Handler))
     end)
 
+    it("set_profile_ignores_as_shot_materialisation: confirms Adobe Color on an untouched raw", function()
+        for _, label in ipairs({ { WhiteBalance = "As Shot" }, {} }) do
+            local settings = { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) }
+            settings.WhiteBalance = label.WhiteBalance
+            local preset = fakePreset("lightroom-agent Adobe Color", {
+                settings = { Look = deepCopy(COLOR) },
+                file = PRESET_FILE,
+            })
+            preset.stores = { Look = deepCopy(COLOR), Temperature = 5750, Tint = 12 }
+            local photo = rawPhoto(settings)
+            local _, Handler = setupProfile(
+                photo,
+                { preset },
+                { [PRESET_FILE] = 'crs:UUID="6C1F3E0A9B2D4E7F8A5C0B1D2E3F4A51"' }
+            )
+
+            local reply = Handler.setProfile({ photo_ids = { "1" }, profile = "Adobe Color" }, helper.requestContext())
+
+            assert.are.same({ photo_id = "1", profile = "Adobe Color", amount = 100 }, reply)
+            assert.are.equal(5750, photo:getDevelopSettings().Temperature)
+            assert.are.equal(12, photo:getDevelopSettings().Tint)
+        end
+    end)
+
+    it("names only the label when it appears or disappears as Lightroom fills in Temperature and Tint", function()
+        for _, case in ipairs({
+            { after = "As Shot", text = "WhiteBalance (was absent, now As Shot)" },
+            { before = "As Shot", clears = { "WhiteBalance" }, text = "WhiteBalance (was As Shot, now absent)" },
+        }) do
+            local photo = helper.fakePhoto({
+                id = "1",
+                path = "/a.cr2",
+                fileFormat = "RAW",
+                applyAlso = { WhiteBalance = case.after, Temperature = 5750, Tint = 12 },
+                applyClears = case.clears,
+                developSettings = {
+                    CameraProfile = "Adobe Standard",
+                    Look = { Name = "Artistic 03", UUID = "A3", Amount = 0.5, Parameters = { Saturation = 20 } },
+                    WhiteBalance = case.before,
+                },
+            })
+            local _, Handler = setup({ photos = { photo } })
+
+            local reason = helper.unknownOf(
+                function() Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()) end
+            )
+
+            assert.truthy(reason:find(case.text, 1, true), reason)
+            assert.is_nil(reason:find("Temperature", 1, true), reason)
+            assert.is_nil(reason:find("Tint", 1, true), reason)
+        end
+    end)
+
+    it("outside_check_keeps_real_white_balance_changes: names a Temperature Lightroom did not fill in", function()
+        for _, case in ipairs({
+            {
+                { WhiteBalance = "As Shot" },
+                { WhiteBalance = "Custom", Temperature = 5750 },
+                "Temperature (was absent, now 5750)",
+            },
+            {
+                { WhiteBalance = "Custom" },
+                { WhiteBalance = "As Shot", Temperature = 5750 },
+                "Temperature (was absent, now 5750)",
+            },
+            {
+                { WhiteBalance = "As Shot", Temperature = 5200 },
+                { Temperature = 5750 },
+                "Temperature (was 5200, now 5750)",
+            },
+        }) do
+            local _, Handler = setupProfile(colorRaw(case[1]), { landscapePreset(case[2]) })
+
+            local reason = helper.unknownOf(function() named(Handler) end)
+
+            assert.truthy(reason:find(case[3], 1, true), reason)
+        end
+        local cleared = helper.fakePhoto({
+            id = "1",
+            path = "/a.cr2",
+            fileFormat = "RAW",
+            applyClears = { "Temperature" },
+            developSettings = {
+                CameraProfile = "Adobe Standard",
+                Look = { Name = "Artistic 03", UUID = "A3", Amount = 0.5, Parameters = { Saturation = 20 } },
+                WhiteBalance = "As Shot",
+                Temperature = 5200,
+            },
+        })
+        local _, Handler = setup({ photos = { cleared } })
+
+        local reason = helper.unknownOf(
+            function() Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()) end
+        )
+
+        assert.truthy(reason:find("Temperature (was 5200, now absent)", 1, true), reason)
+    end)
+
     it("refuses before writing a black and white raw, a photo that is not raw and an Adaptive profile", function()
         for _, case in ipairs({
             { colorRaw({ ConvertToGrayscale = true }), "set_treatment" },
@@ -1883,6 +1981,59 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         assert.is_falsy(r.unknown[1].reason:find("did not write", 1, true))
     end)
 
+    it("copy_and_ai_compute_ignore_as_shot_materialisation: confirms a full copy onto an untouched raw", function()
+        local filled, outcomes = { Temperature = 5750, Tint = 12 }, {}
+        for _, case in ipairs({
+            { name = "paste", meta = { pasteAlso = filled } },
+            { name = "final read", meta = { applyAlso = filled } },
+            {
+                name = "AI compute",
+                meta = { aiUpdate = "ok", aiAlso = filled },
+                source = { MaskGroupBasedCorrections = AI_MASK_SETTINGS.MaskGroupBasedCorrections },
+            },
+        }) do
+            local target = colorTarget("11", case.meta, { WhiteBalance = "As Shot" })
+            local _, Handler = setup({ photos = { landscapeSource(case.source), target } })
+
+            local r = copy(Handler)
+
+            assert.are.equal(5750, target:getDevelopSettings().Temperature, case.name)
+            outcomes[case.name] = {
+                copied = r.data and r.data.copied,
+                computed = r.data and r.data.computed,
+                failed = r.failed,
+                unknown = r.unknown,
+            }
+        end
+        assert.are.same({
+            paste = { copied = 1 },
+            ["final read"] = { copied = 1 },
+            ["AI compute"] = { copied = 1, computed = { "11" } },
+        }, outcomes)
+    end)
+
+    for _, case in ipairs({
+        { name = "a profile-only copy", settings = { "profile" } },
+        { name = "a full copy" },
+    }) do
+        it("keeps a paste that returned false in " .. case.name .. " when Temperature and Tint appeared", function()
+            local target = colorTarget(
+                "11",
+                { pasteRefuses = true, pasteAlso = { Temperature = 5750, Tint = 12 } },
+                { WhiteBalance = "As Shot" }
+            )
+            local _, Handler = setup({ photos = { landscapeSource(), target } })
+
+            local r = copy(Handler, case.settings)
+
+            assert.is_nil(r.data)
+            assert.is_nil(r.failed)
+            assert.are.equal("11", r.unknown[1].photo_id)
+            assert.truthy(r.unknown[1].reason:find("pasteSettings", 1, true), r.unknown[1].reason)
+            assert.is_nil(target:getRawMetadata("__appliedSettings"))
+        end)
+    end
+
     it("expects the keys Lightroom derives from a copied key and flags any other", function()
         local CURVES = { "ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue" }
         for _, case in ipairs({
@@ -2193,6 +2344,36 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
         end
     end)
 
+    for _, case in ipairs({
+        { name = "a named paste", names = FAMILY },
+        { name = "a full copy's paste" },
+        { name = "a named paste that returned false", names = FAMILY, refuses = true },
+        { name = "a full copy's paste that returned false", refuses = true },
+    }) do
+        it("stops after " .. case.name .. " stored Temperature and Tint under As Shot on a raw", function()
+            local source = jpgSource({ whiteBalancePasted = {} })
+            local target = photo(
+                "11",
+                "RAW",
+                { WhiteBalance = "As Shot", Exposure2012 = 0 },
+                { pasteAlso = { Temperature = 5750, Tint = 12 }, pasteRefuses = case.refuses }
+            )
+            local _, Handler = setup({ photos = { source, target } })
+            local context = helper.requestContext()
+
+            local r = copy(Handler, case.names, nil, nil, context)
+
+            assert.is_nil(r.data)
+            assert.is_nil(r.failed)
+            assert.are.equal("11", r.unknown[1].photo_id)
+            for _, text in ipairs({ "pasteSettings", "Temperature", "Tint" }) do
+                assert.truthy(r.unknown[1].reason:find(text, 1, true), r.unknown[1].reason)
+            end
+            assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+            assert.is_nil(table.concat(context.warnings, " "):find("changed nothing", 1, true))
+        end)
+    end
+
     it("white_balance_paste_that_changes_nothing_warns: copies everything else and warns", function()
         for _, case in ipairs({
             { FAMILY, {}, { copied = 0, unchanged = { "11", "12" } }, ONTO_JPG },
@@ -2230,6 +2411,58 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
             assert.is_nil(reply.result.written)
             assert.matches("pasteSettings", table.concat(context.ledger:live(), ","))
         end
+    end)
+
+    it("answers unknown when only the final read shows a fill after a paste that changed nothing", function()
+        local target = photo("11", "RAW", { WhiteBalance = "As Shot", Exposure2012 = 0 })
+        local paste, read, readsAfterPaste = target.pasteSettings, target.getDevelopSettings, nil
+        target.pasteSettings = function(...)
+            readsAfterPaste = 0
+            return paste(...)
+        end
+        target.getDevelopSettings = function(...)
+            local settings = read(...)
+            if readsAfterPaste then
+                readsAfterPaste = readsAfterPaste + 1
+                if readsAfterPaste == 2 then
+                    settings.Temperature, settings.Tint = 5750, 12
+                end
+            end
+            return settings
+        end
+        local _, Handler = setup({ photos = { jpgSource({ whiteBalancePasted = {} }), target } })
+        local context = helper.requestContext()
+
+        local r = copy(Handler, FAMILY, nil, nil, context)
+
+        assert.matches("changed nothing", table.concat(context.warnings, "\n"))
+        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        assert.is_nil(r.data)
+        assert.is_nil(r.failed)
+        assert.are.equal("11", r.unknown[1].photo_id)
+        for _, text in ipairs({ "pasteSettings", "Temperature", "Tint" }) do
+            assert.truthy(r.unknown[1].reason:find(text, 1, true), r.unknown[1].reason)
+        end
+    end)
+
+    it("confirms a copy whose later write shows a fill after a paste that changed nothing", function()
+        local target = photo(
+            "11",
+            "RAW",
+            { WhiteBalance = "As Shot", Exposure2012 = 0 },
+            { applyAlso = { Temperature = 5750, Tint = 12 } }
+        )
+        local _, Handler = setup({ photos = { jpgSource({ whiteBalancePasted = {} }), target } })
+        local context = helper.requestContext()
+
+        local r = copy(Handler, FAMILY_AND_EXPOSURE, nil, nil, context)
+
+        assert.matches("changed nothing", table.concat(context.warnings, "\n"))
+        assert.are.equal(5750, target:getDevelopSettings().Temperature)
+        assert.are.equal(12, target:getDevelopSettings().Tint)
+        assert.is_nil(r.unknown)
+        assert.is_nil(r.failed)
+        assert.are.equal(1, r.data.copied)
     end)
 
     it("white_balance_unchanged_paste_stays_written: names the paste when a later step stops", function()
@@ -3624,6 +3857,12 @@ local function denoiseSetup(opts)
     local active, calls
     local function landReset(photo)
         local settings = settingsOf[photo]
+        if opts.resetStores then
+            for key, value in pairs(opts.resetStores) do
+                settings[key] = value
+            end
+            return
+        end
         if opts.reset == "voided" then return end
         if opts.reset == "derived" then
             settings.UprightCenterNormX, settings.UprightPreview = 0.4813, true
@@ -3924,6 +4163,43 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
             assert.are.equal(1, #readsAfterReset(calls, "1"))
         end)
     end
+
+    it("reset_ignores_as_shot_materialisation: answers unknown when only Temperature and Tint appeared", function()
+        local Handler = denoiseSetup({
+            photos = { { id = "1", settings = { WhiteBalance = "As Shot" } } },
+            resetStores = { Temperature = 5750, Tint = 12 },
+        })
+
+        local reply = Handler.resetDevelopAdjustments({ photo_ids = { "1" } })
+
+        assert.are.same({}, statuses(reply))
+        assert.are.equal("1", reply.unknown[1].photo_id)
+    end)
+
+    it("materialised_value_from_develop_key_entry: counts any other key that appears as a change", function()
+        local ResetHandler = denoiseSetup({
+            photos = { { id = "1", settings = { WhiteBalance = "As Shot" } } },
+            resetStores = { Sharpness = 40 },
+        })
+        assert.are.same({ "1:reset" }, statuses(ResetHandler.resetDevelopAdjustments({ photo_ids = { "1" } })))
+
+        local source = helper.fakePhoto({ id = "10", path = "/10.cr2", developSettings = { Exposure2012 = 1 } })
+        local target = helper.fakePhoto({
+            id = "11",
+            path = "/11.cr2",
+            developSettings = { WhiteBalance = "As Shot" },
+            applyAlso = { Sharpness = 40 },
+        })
+        local _, CopyHandler = setup({ photos = { source, target } })
+
+        local r = CopyHandler.copyDevelopSettings({
+            source_photo_id = "10",
+            photo_ids = { "11" },
+            settings = { "Exposure2012" },
+        })
+
+        assert.truthy(r.unknown[1].reason:find("Sharpness (was absent, now 40)", 1, true), r.unknown[1].reason)
+    end)
 
     it("answers unknown when Lightroom returns no saved settings after the reset", function()
         local Handler =
@@ -5159,6 +5435,26 @@ describe("develop writes read back after Lightroom normalises them", function()
         assert.truthy(r.unknown[1].reason:find("cannot finish this photo", 1, true))
     end)
 
+    it("answers unknown for a copy target that throws after its requested Temperature landed under As Shot", function()
+        local source = storingPhoto("10", { WhiteBalance = "As Shot", Temperature = 4300 })
+        local broken = storingPhoto(
+            "12",
+            { WhiteBalance = "As Shot" },
+            { throws = "cannot finish this photo", storesFirst = true }
+        )
+        local _, Handler = setup({ photos = { source, broken }, tasks = sleeps() })
+
+        local r = Handler.copyDevelopSettings({
+            source_photo_id = "10",
+            photo_ids = { "12" },
+            settings = { "Temperature" },
+        })
+
+        assert.is_nil(r.failed)
+        assert.are.equal("12", r.unknown[1].photo_id)
+        assert.truthy(r.unknown[1].reason:find("cannot finish this photo", 1, true))
+    end)
+
     it("reads a preset's keys back on every photo it was applied to", function()
         local preset = fakePreset("Bright", { settings = { Exposure2012 = 0.5 } })
         local photo = storingPhoto("1", {}, { Exposure2012 = 0.4 })
@@ -5580,6 +5876,40 @@ describe("a full copy writes masks only through the guarded mask write", functio
         assert.are.equal("12", r.failed[1].photo_id)
         assert.truthy(r.failed[1].reason:find("not certified for process version 11.0", 1, true), r.failed[1].reason)
         assert.are.equal(1, r.data.copied)
+    end)
+
+    it("fails a target whose refused and restored mask write left only Temperature and Tint", function()
+        local source = helper.fakePhoto({
+            id = "10",
+            path = "/s.cr2",
+            developSettings = {
+                WhiteBalance = "As Shot",
+                Temperature = 5200,
+                Tint = 8,
+                MaskGroupBasedCorrections = { { What = "Correction", CorrectionID = "C1", CorrectionMasks = {} } },
+            },
+        })
+        local stored = { WhiteBalance = "As Shot" }
+        local target = helper.fakePhoto({ id = "11", path = "/t.cr2", developSettings = stored })
+        local Reply = require "Reply"
+        local _, Handler = setup({
+            photos = { source, target },
+            guardedMaskWrite = {
+                apply = function(context, _, _, spec)
+                    local mark = context.ledger:mark()
+                    context.ledger:record(spec.description)
+                    stored.Temperature, stored.Tint = 5750, 12
+                    context.ledger:undone(mark)
+                    Reply.refuse("the photo's previous masks were restored")
+                end,
+            },
+        })
+
+        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+
+        assert.is_nil(r.unknown)
+        assert.are.equal("11", r.failed[1].photo_id)
+        assert.truthy(r.failed[1].reason:find("previous masks were restored", 1, true), r.failed[1].reason)
     end)
 
     it("answers unknown, without the rest, for a target whose guarded mask write raised a plain error", function()

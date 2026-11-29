@@ -26,6 +26,7 @@ local MaskWriteAdmission = require "MaskWriteAdmission"
 local JSON = require "JSON"
 local JsonValue = require "JsonValue"
 local Reply = require "Reply"
+local SettingsChanges = require "SettingsChanges"
 local UprightMode = require "UprightMode"
 local WhiteBalance = require "WhiteBalance"
 
@@ -992,8 +993,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 end
             end
             local baseline = result.settings or snapshot
+            local compare = entry.unchanged and SettingsChanges.differences or SettingsChanges.between
             entry.compare = function(stored)
-                local problem = ProfileLook.finalProblem(baseline, stored, skipped)
+                local problem = ProfileLook.finalProblem(compare, baseline, stored, skipped)
                 if #refreshed == 0 then return problem end
                 local refresh = AIMaskCompute.changedMoreText(refreshed)
                 return problem and problem .. "; " .. refresh or refresh

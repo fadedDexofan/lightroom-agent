@@ -33,4 +33,5 @@ When a call stops, `failed` or `unknown` is decided by one rule over a per-call 
 - A partial batch sets `isError`. Clients that stop on `isError` must read `outcome` and `remaining` instead of treating the call as lost.
 - A `failed` call can still leave its write and its restore as two steps in Lightroom's undo history.
 - Every new SDK write goes through the wrapper that records it; a test scans the plug-in for Develop controller writes made outside it. A call whose rollback was never observed answers `unknown` on an error until it is observed.
-- When Lightroom's AI compute runs during a call, the call is voided only if the photo's whole develop settings read back as they were, because the compute is photo-wide.
+- Lightroom's AI compute is photo-wide, so a call it ran in is voided only if, after the masks are restored, the rest of the photo's saved settings shows no change under the project's rule (`SettingsChanges`), which counts neither Lightroom's bookkeeping nor the white balance it fills in.
+- A Lightroom paste that returned false is voided only if no setting but Lightroom's bookkeeping differs after it (`SettingsChanges.differences`). A filled-in `Temperature` or `Tint` counts here, because it may be the trace of the paste.

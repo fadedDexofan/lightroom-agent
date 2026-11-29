@@ -5,6 +5,7 @@ local DevelopCurves = require "DevelopCurves"
 local JSON = require "JSON"
 local Reply = require "Reply"
 local ProfileLook = require "ProfileLook"
+local SettingsChanges = require "SettingsChanges"
 
 local DevelopReadBack = {}
 
@@ -47,13 +48,17 @@ local function sortedKeys(settings)
 end
 
 local function keyChanged(key, before, stored)
-    local was, now = DevelopCurves.read(before, key), DevelopCurves.read(stored, key)
-    return (was == nil) ~= (now == nil) or (was ~= nil and not same(key, was, now))
+    return SettingsChanges.changed(key, before, stored, DevelopCurves.read, same)
+end
+
+local function landed(key, requested, before, stored)
+    return same(key, requested, DevelopCurves.read(stored, key))
+        and not same(key, requested, DevelopCurves.read(before, key))
 end
 
 local function unchanged(settings, before, stored)
     for _, key in ipairs(sortedKeys(settings)) do
-        if keyChanged(key, before, stored) then return false end
+        if keyChanged(key, before, stored) or landed(key, settings[key], before, stored) then return false end
     end
     return true
 end
