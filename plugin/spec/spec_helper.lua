@@ -336,19 +336,35 @@ function M.fakePhoto(meta)
         end,
         copySettings = function(_, kind, groups)
             if meta.copyFails then return false end
-            M.clipboard = { from = copiedValue(meta.developSettings or {}), kind = kind, groups = groups }
+            meta.__copies = meta.__copies or {}
+            table.insert(meta.__copies, { kind = kind, groups = groups })
+            M.clipboard = {
+                from = copiedValue(meta.developSettings or {}),
+                kind = kind,
+                groups = groups,
+                whiteBalance = meta.whiteBalancePasted,
+            }
             return true
         end,
         pasteSettings = function()
             local clipboard = M.clipboard
             if clipboard == nil then error("nothing to paste", 0) end
             meta.developSettings = meta.developSettings or {}
+            meta.__writes = meta.__writes or {}
+            table.insert(meta.__writes, "paste")
             for key, value in pairs(meta.pasteAlso or {}) do
                 meta.developSettings[key] = value
             end
             if meta.pasteRefuses then return false end
-            for _, key in ipairs({ "CameraProfile", "Look" }) do
-                meta.developSettings[key] = copiedValue(clipboard.from[key])
+            if clipboard.groups.look then
+                for _, key in ipairs({ "CameraProfile", "Look" }) do
+                    meta.developSettings[key] = copiedValue(clipboard.from[key])
+                end
+            end
+            if clipboard.groups.whiteBalance then
+                for key, value in pairs(clipboard.whiteBalance or {}) do
+                    meta.developSettings[key] = value
+                end
             end
             meta.__pastedFrom = clipboard
             return true
@@ -364,6 +380,8 @@ function M.fakePhoto(meta)
             for _, key in ipairs(meta.applyClears or {}) do
                 meta.developSettings[key] = nil
             end
+            meta.__writes = meta.__writes or {}
+            table.insert(meta.__writes, "apply")
             meta.__appliedSettings = settings
             meta.__appliedHistoryName = historyName
             meta.__appliedFlattenAutoNow = flattenAutoNow

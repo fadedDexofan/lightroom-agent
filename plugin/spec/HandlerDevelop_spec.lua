@@ -177,6 +177,7 @@ local function setup(opts)
     package.loaded.DevelopBatch = nil
     package.loaded.DevelopReadBack = nil
     package.loaded.SettingsPaste = nil
+    package.loaded.WhiteBalance = nil
     return catalog,
         require "HandlerDevelop",
         {
@@ -1708,7 +1709,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
     end)
 
     it("keeps a full copy done when it leaves the profile, warning and listing why", function()
-        local source, target = landscapeSource(), colorTarget("11", { fileFormat = "JPG" })
+        local source, target = landscapeSource(), colorTarget("11", { fileFormat = "TIFF" })
         local _, Handler = setup({ photos = { source, target } })
 
         local r = copy(Handler)
@@ -1889,6 +1890,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
                 { "WhiteBalance", "Temperature", "Tint" },
                 { fileFormat = "JPG", applyAlso = { IncrementalTemperature = 23, IncrementalTint = 7 } },
                 nil,
+                "JPG",
             },
             { CURVES, { applyAlso = { ToneCurveName2012 = "Custom" } }, nil },
             { CURVES, { fileFormat = "JPG", applyAlso = { ToneCurveName2012 = "Custom" } }, nil },
@@ -1908,7 +1910,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
                 ToneCurvePV2012Green = { 0, 0, 255, 255 },
                 ToneCurvePV2012Blue = { 0, 0, 128, 118, 255, 255 },
                 ToneCurveName2012 = "Medium Contrast",
-            })
+            }, { fileFormat = case[4] or "RAW" })
             local target = colorTarget("11", case[2], {
                 WhiteBalance = "As Shot",
                 IncrementalTemperature = 0,
@@ -1952,7 +1954,10 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
                 "CameraModelNote %(was absent, now a string%)",
             },
         }) do
-            local source = landscapeSource({ WhiteBalance = "Custom", Temperature = 6800, Tint = 15 })
+            local source = landscapeSource(
+                { WhiteBalance = "Custom", Temperature = 6800, Tint = 15 },
+                { fileFormat = "JPG" }
+            )
             local meta = { fileFormat = "JPG" }
             for key, value in pairs(case[2]) do
                 meta[key] = value
@@ -2075,9 +2080,475 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
         end
     end)
 
-    it("copy_dry_run_counts_each_photo_once: counts a photo listed by id and by path once", function()
-        local source, target = photo("10", "RAW", { Exposure2012 = 1 }), photo("11", "JPG", { Exposure2012 = 0 })
+    local MASK = { { CorrectionID = "M1", CorrectionMasks = {} } }
+    local OWN_MASKS = { { CorrectionID = "T1", CorrectionMasks = {} }, { CorrectionID = "T2", CorrectionMasks = {} } }
+    local RAW_CUSTOM = { WhiteBalance = "Custom", Temperature = 3500, Tint = 10, Exposure2012 = 1 }
+    local JPG_AS_SHOT = { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0, Exposure2012 = 0 }
+    local JPG_CUSTOM = { WhiteBalance = "Custom", IncrementalTemperature = 40, IncrementalTint = 10, Exposure2012 = 1 }
+    local RAW_AS_SHOT = { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12, Exposure2012 = 0 }
+    local ONTO_JPG = { WhiteBalance = "Custom", IncrementalTemperature = -26, IncrementalTint = -7 }
+    local ONTO_RAW = { WhiteBalance = "Custom", Temperature = 8100, Tint = 25 }
+    local FAMILY_AND_EXPOSURE = { "WhiteBalance", "Temperature", "Tint", "Exposure2012" }
+
+    local function merged(settings, extra)
+        local result = deepCopy(settings)
+        for key, value in pairs(extra) do
+            result[key] = value
+        end
+        return result
+    end
+
+    local function rawSource(extra, meta)
+        return photo(
+            "10",
+            "RAW",
+            merged(RAW_CUSTOM, extra or {}),
+            merged({ whiteBalancePasted = ONTO_JPG }, meta or {})
+        )
+    end
+
+    local function jpgSource(meta)
+        return photo("10", "JPG", JPG_CUSTOM, merged({ whiteBalancePasted = ONTO_RAW }, meta or {}))
+    end
+
+    local function jpgTarget(id, extra, meta) return photo(id, "JPG", merged(JPG_AS_SHOT, extra or {}), meta) end
+
+    it("white_balance_copy_raw_to_non_raw: pastes the family onto a JPEG as Lightroom maps it", function()
+        local source, target = rawSource(), jpgTarget("11")
+        local catalog, Handler = setup({ photos = { source, target } })
+        local inGate, pastedInGate = false, nil
+        local gate, paste = catalog.withWriteAccessDo, target.pasteSettings
+        catalog.withWriteAccessDo = function(...)
+            inGate = true
+            local outcome = gate(...)
+            inGate = false
+            return outcome
+        end
+        target.pasteSettings = function(...)
+            pastedInGate = inGate
+            return paste(...)
+        end
+        local context = helper.requestContext()
+
+        local r = copy(Handler, FAMILY, nil, nil, context)
+
+        assert.are.same(merged(JPG_AS_SHOT, ONTO_JPG), target:getDevelopSettings())
+        assert.are.equal(1, r.data.copied)
+        assert.is_nil(r.problem)
+        assert.are.same({ { kind = "custom", groups = { whiteBalance = true } } }, source:getRawMetadata("__copies"))
+        assert.is_nil(target:getRawMetadata("__copies"))
+        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        assert.is_nil(source:getRawMetadata("__writes"))
+        assert.is_false(pastedInGate)
+        assert.are.equal(1, #context.warnings)
+        assert.matches("clipboard now holds the white balance of photo 10", context.warnings[1])
+    end)
+
+    it("white_balance_copy_non_raw_to_raw: pastes the family onto a raw and answers done", function()
+        local source = jpgSource()
+        local target = photo("11", "RAW", RAW_AS_SHOT)
         local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, FAMILY)
+
+        assert.is_nil(r.problem)
+        assert.are.equal(1, r.data.copied)
+        assert.are.same(merged(RAW_AS_SHOT, ONTO_RAW), target:getDevelopSettings())
+        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        assert.are.same({ { kind = "custom", groups = { whiteBalance = true } } }, source:getRawMetadata("__copies"))
+    end)
+
+    it("white_balance_paste_read_back_judges_target: stops at a change a white-balance paste does not make", function()
+        local saturation = "Saturation %(was 0, now 20%)"
+        for _, case in ipairs({
+            { "JPG", ONTO_JPG, { pasteAlso = { Saturation = 20 } }, saturation },
+            { "JPG", {}, { pasteAlso = { Saturation = 20 } }, saturation },
+            { "JPG", ONTO_JPG, { pasteAlso = { Saturation = 20 }, pasteRefuses = true }, saturation },
+            {
+                "JPG",
+                { WhiteBalance = "Custom", Temperature = 3500, Tint = 10 },
+                {},
+                "Temperature %(was absent, now 3500%), Tint %(was absent, now 10%), WhiteBalance",
+            },
+            {
+                "JPG",
+                { IncrementalTemperature = -26, IncrementalTint = -7 },
+                {},
+                "IncrementalTemperature %(was 0, now %-26%), IncrementalTint",
+            },
+            { "RAW", ONTO_JPG, {}, "IncrementalTemperature %(was absent, now %-26%)" },
+        }) do
+            local ontoJpg = case[1] == "JPG"
+            local source = photo("10", ontoJpg and "RAW" or "JPG", RAW_CUSTOM, { whiteBalancePasted = case[2] })
+            local before = merged(ontoJpg and JPG_AS_SHOT or RAW_AS_SHOT, { Saturation = 0 })
+            local target = photo("11", case[1], before, case[3])
+            local _, Handler = setup({ photos = { source, target } })
+
+            local r = copy(Handler, FAMILY_AND_EXPOSURE)
+
+            assert.are.equal("11", r.unknown[1].photo_id)
+            assert.matches(case[4], r.unknown[1].reason)
+            assert.matches("pasteSettings", r.unknown[1].reason)
+            assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        end
+    end)
+
+    it("white_balance_paste_that_changes_nothing_warns: copies everything else and warns", function()
+        for _, case in ipairs({
+            { FAMILY, {}, { copied = 0, unchanged = { "11", "12" } }, ONTO_JPG },
+            { FAMILY, {}, { copied = 0, unchanged = { "11", "12" } }, {} },
+            { FAMILY_AND_EXPOSURE, { Exposure2012 = 1 }, { copied = 2 }, ONTO_JPG },
+            { nil, { Exposure2012 = 1, MaskGroupBasedCorrections = MASK }, { copied = 2 }, ONTO_JPG },
+        }) do
+            local pasted = merged(JPG_AS_SHOT, case[4])
+            local source = rawSource({ MaskGroupBasedCorrections = MASK }, { whiteBalancePasted = case[4] })
+            local first = jpgTarget("11", case[4], { pasteAlso = { Version = "19.0.1" } })
+            local second = jpgTarget("12", case[4])
+            local _, Handler = setup({ photos = { source, first, second } })
+            local context = helper.requestContext()
+
+            local r = copy(Handler, case[1], { "11", "12" }, nil, context)
+
+            assert.is_nil(r.problem)
+            assert.is_nil(r.failed)
+            assert.is_nil(r.unknown)
+            assert.are.equal(case[3].copied, r.data.copied)
+            assert.are.same(case[3].unchanged, r.data.unchanged)
+            assert.is_nil(r.data.white_balance_left)
+            assert.are.same(merged(pasted, case[2]), second:getDevelopSettings())
+            local warnings = {}
+            for _, warning in ipairs(context.warnings) do
+                if warning:find("clipboard now holds the white balance", 1, true) then warnings.clipboard = true end
+                if warning:find("changed nothing", 1, true) then warnings[#warnings + 1] = warning end
+            end
+            assert.is_true(warnings.clipboard)
+            assert.are.equal(1, #warnings)
+            assert.matches("photo 11, 12", warnings[1])
+            assert.matches("already matched or Lightroom did not apply the paste", warnings[1])
+            local reply = require("Reply").outcome(true, r, context)
+            assert.is_nil(reply.error)
+            assert.is_nil(reply.result.written)
+            assert.matches("pasteSettings", table.concat(context.ledger:live(), ","))
+        end
+    end)
+
+    it("white_balance_unchanged_paste_stays_written: names the paste when a later step stops", function()
+        local source = rawSource()
+        local target = jpgTarget("11", ONTO_JPG)
+        target.applyDevelopSettings = function() error("the settings write failed", 0) end
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, FAMILY_AND_EXPOSURE)
+
+        assert.matches("the settings write failed", r.unknown[1].reason)
+        assert.matches("pasteSettings", r.unknown[1].reason)
+    end)
+
+    it("white_balance_changed_after_paste: answers unknown when a later write moves the pasted values", function()
+        local source = rawSource()
+        local target = jpgTarget("11", nil, { applyAlso = { IncrementalTemperature = 5 } })
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, FAMILY_AND_EXPOSURE)
+
+        assert.matches("IncrementalTemperature %(was %-26, now 5%)", r.unknown[1].reason)
+    end)
+
+    it("uncovered_kind_white_balance_writes_nothing: fails a named copy before any write", function()
+        for _, kinds in ipairs({ { "RAW", "TIFF" }, { "DNG", "JPG" }, { "PNG", "RAW" }, { "RAW", "" } }) do
+            local name = kinds[1] .. " to " .. kinds[2]
+            local source, target = photo("10", kinds[1], RAW_CUSTOM), photo("11", kinds[2], JPG_AS_SHOT)
+            local _, Handler = setup({ photos = { source, target } })
+
+            local r = copy(Handler, { "profile", "WhiteBalance", "Temperature", "Tint", "Exposure2012" })
+
+            assert.are.equal("11", r.failed[1].photo_id, name)
+            assert.matches(kinds[2] == "" and "file kind" or "camera raw and JPEG", r.failed[1].reason, nil, true)
+            assert.is_nil(r.data, name)
+            assert.is_nil(target:getRawMetadata("__writes"), name)
+            assert.are.same(JPG_AS_SHOT, target:getDevelopSettings(), name)
+        end
+    end)
+
+    it("white_balance_subset_refused_across_kinds: fails a target for a part of the family, naming it", function()
+        for _, case in ipairs({
+            { rawSource(), jpgTarget("11"), { "Tint" } },
+            { rawSource(), jpgTarget("11"), { "WhiteBalance", "Temperature", "Exposure2012" } },
+            { jpgSource(), photo("11", "RAW", RAW_AS_SHOT), { "Temperature", "Tint" } },
+        }) do
+            local source, target = case[1], case[2]
+            local before = deepCopy(target:getDevelopSettings())
+            local _, Handler = setup({ photos = { source, target } })
+
+            local r = copy(Handler, case[3])
+
+            assert.are.equal("11", r.failed[1].photo_id)
+            assert.matches("WhiteBalance, Temperature, Tint", r.failed[1].reason)
+            assert.is_nil(target:getRawMetadata("__writes"))
+            assert.are.same(before, target:getDevelopSettings())
+        end
+    end)
+
+    it("white_balance_family_with_other_keys: pastes the family, then writes the other keys", function()
+        local source, target = rawSource(), jpgTarget("11")
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, FAMILY_AND_EXPOSURE)
+
+        assert.is_nil(r.problem)
+        assert.are.equal(1, r.data.copied)
+        assert.are.same({ "paste", "apply" }, target:getRawMetadata("__writes"))
+        assert.are.same({ Exposure2012 = 1 }, target:getRawMetadata("__appliedSettings"))
+        assert.are.same(merged(merged(JPG_AS_SHOT, ONTO_JPG), { Exposure2012 = 1 }), target:getDevelopSettings())
+    end)
+
+    it("full_copy_pastes_or_leaves_white_balance: copies every other key and the masks either way", function()
+        local source = rawSource({ MaskGroupBasedCorrections = MASK })
+        local jpg = jpgTarget("11", { MaskGroupBasedCorrections = OWN_MASKS })
+        local tiff = photo("12", "TIFF", merged(JPG_AS_SHOT, { MaskGroupBasedCorrections = OWN_MASKS }))
+        local _, Handler = setup({ photos = { source, jpg, tiff } })
+        local context = helper.requestContext()
+
+        local r = copy(Handler, nil, { "11", "12" }, nil, context)
+
+        local landed = { Exposure2012 = 1, MaskGroupBasedCorrections = MASK }
+        assert.is_nil(r.problem)
+        assert.are.equal(2, r.data.copied)
+        assert.are.same(merged(merged(JPG_AS_SHOT, ONTO_JPG), landed), jpg:getDevelopSettings())
+        assert.are.equal("paste", jpg:getRawMetadata("__writes")[1])
+        assert.are.same(merged(JPG_AS_SHOT, landed), tiff:getDevelopSettings())
+        assert.is_nil(tiff:getRawMetadata("__pastedFrom"))
+        assert.are.equal(1, #r.data.white_balance_left)
+        assert.are.equal("12", r.data.white_balance_left[1].photo_id)
+        assert.matches("TIFF", r.data.white_balance_left[1].reason)
+        assert.is_truthy(
+            table
+                .concat(context.warnings, "\n")
+                :find(
+                    "A full copy left the white balance of photo 12: " .. r.data.white_balance_left[1].reason,
+                    1,
+                    true
+                )
+        )
+    end)
+
+    it(
+        "white_balance_refused_by_lightroom: fails a named copy with nothing written, leaves it in a full one",
+        function()
+            for _, case in ipairs({
+                { {}, { pasteRefuses = true }, "did not paste the white balance" },
+                { { copyFails = true }, {}, "did not copy the source's white balance" },
+            }) do
+                local function photos() return rawSource(nil, case[1]), jpgTarget("11", nil, case[2]) end
+                local source, named = photos()
+                local r = copy(select(2, setup({ photos = { source, named } })), FAMILY_AND_EXPOSURE)
+                assert.matches(case[3], r.failed[1].reason)
+                assert.is_nil(r.unknown)
+                assert.are.same(JPG_AS_SHOT, named:getDevelopSettings())
+
+                local fullSource, full = photos()
+                local whole = copy((select(2, setup({ photos = { fullSource, full } }))))
+                assert.are.equal(1, whole.data.copied)
+                assert.matches(case[3], whole.data.white_balance_left[1].reason)
+                assert.are.same(merged(JPG_AS_SHOT, { Exposure2012 = 1 }), full:getDevelopSettings())
+            end
+        end
+    )
+
+    it("copy_units_paste_their_own_settings: pastes each target's own unit in one mixed batch", function()
+        local look = { Name = "Adobe Landscape", UUID = "L", Amount = 1 }
+        local source = rawSource({ CameraProfile = "Adobe Standard", Look = look })
+        local before = merged(RAW_AS_SHOT, { CameraProfile = "Adobe Standard" })
+        local GROUPS = { RAW = { look = true }, JPG = { whiteBalance = true } }
+        for _, case in ipairs({
+            { { "RAW", "JPG", "RAW" }, "profile" },
+            { { "RAW", "JPG", "RAW", "JPG" }, "white balance" },
+        }) do
+            local kinds, lastUnit = case[1], case[2]
+            local photos, ids = { source }, {}
+            for index, kind in ipairs(kinds) do
+                ids[index] = tostring(10 + index)
+                photos[index + 1] = kind == "RAW" and photo(ids[index], "RAW", before) or jpgTarget(ids[index])
+            end
+            local _, Handler = setup({ photos = photos })
+            local context = helper.requestContext()
+
+            local r = copy(Handler, nil, ids, nil, context)
+
+            assert.are.equal(#kinds, r.data.copied)
+            for index, kind in ipairs(kinds) do
+                assert.are.same(GROUPS[kind], photos[index + 1]:getRawMetadata("__pastedFrom").groups)
+            end
+            assert.is_nil(photos[3]:getDevelopSettings().Look)
+            assert.matches(
+                "clipboard now holds the " .. lastUnit .. " of photo 10",
+                context.warnings[#context.warnings]
+            )
+        end
+    end)
+
+    it("white_balance_copied_for_each_target: copies again before each paste and pastes nothing it did not", function()
+        local source, first, second = rawSource(), jpgTarget("11"), jpgTarget("12")
+        local _, Handler = setup({ photos = { source, first, second } })
+        local copyFrom = source.copySettings
+
+        assert.are.equal(2, copy(Handler, FAMILY, { "11", "12" }).data.copied)
+        assert.are.equal(2, #source:getRawMetadata("__copies"))
+
+        local calls = 0
+        source.copySettings = function(...)
+            calls = calls + 1
+            return calls == 1 and copyFrom(...)
+        end
+        local third, fourth = jpgTarget("13"), jpgTarget("14")
+        local _, Again = setup({ photos = { source, third, fourth } })
+
+        local r = copy(Again, FAMILY, { "13", "14" })
+
+        assert.are.equal(1, r.data.copied)
+        assert.are.equal("14", r.failed[1].photo_id)
+        assert.matches("did not copy the source's white balance", r.failed[1].reason)
+        assert.is_nil(fourth:getRawMetadata("__writes"))
+    end)
+
+    it("copy_left_lists_confirmed_targets: says a unit was left only on a target the final read confirmed", function()
+        local moved = { applyAlso = { IncrementalTint = 8 } }
+        local source, jpg = rawSource(), jpgTarget("11")
+        local changed, kept = photo("12", "TIFF", JPG_AS_SHOT, moved), photo("13", "TIFF", JPG_AS_SHOT)
+        local _, Handler = setup({ photos = { source, jpg, changed, kept } })
+        local context = helper.requestContext()
+
+        local r = copy(Handler, nil, { "11", "12", "13" }, nil, context)
+
+        assert.are.equal("12", r.unknown[1].photo_id)
+        assert.matches("IncrementalTint %(was 0, now 8%)", r.unknown[1].reason)
+        assert.are.equal(1, #r.data.white_balance_left)
+        assert.are.equal("13", r.data.white_balance_left[1].photo_id)
+        assert.are.same({ "11", "13" }, {
+            r.data.profiles_left[1].photo_id,
+            r.data.profiles_left[2].photo_id,
+        })
+        assert.is_nil(r.data.profiles_left[3])
+        local warnings = table.concat(context.warnings, "\n")
+        assert.is_nil(warnings:find("of photo 12", 1, true))
+        assert.is_truthy(warnings:find("left the white balance of photo 13", 1, true))
+        assert.is_truthy(warnings:find("left the profile of photo 13", 1, true))
+
+        local namedChanged = photo("12", "TIFF", JPG_AS_SHOT, moved)
+        local _, Again = setup({ photos = { rawSource(), jpgTarget("11"), namedChanged } })
+        local named = copy(Again, { "profile", "Exposure2012" }, { "11", "12" })
+        assert.are.equal("12", named.unknown[1].photo_id)
+        assert.matches("the profile was left on photo 11: ", named.problem)
+        assert.is_nil(named.problem:find("photo 12", 1, true))
+    end)
+
+    it("white_balance_masks_refused_before_paste: refuses the target in the copy and the dry run alike", function()
+        local function refusing(kind)
+            local look = { Name = "Adobe Landscape", UUID = "L", Amount = 1 }
+            local source = rawSource({ MaskGroupBasedCorrections = MASK, Look = look })
+            local before = kind == "RAW" and RAW_AS_SHOT or JPG_AS_SHOT
+            local target = photo("11", kind, merged(before, { MaskGroupBasedCorrections = OWN_MASKS }))
+            local _, Handler = setup({
+                photos = { source, target },
+                guardedMaskWrite = {
+                    precheck = function() error("mask 1 has no id yet", 0) end,
+                    readEntries = function() return {} end,
+                    deepClone = deepCopy,
+                },
+            })
+            return Handler, target
+        end
+        local Handler, target = refusing("JPG")
+
+        local r = copy(Handler)
+
+        assert.matches("mask 1 has no id yet", r.failed[1].reason)
+        assert.is_nil(r.data)
+        assert.is_nil(target:getRawMetadata("__writes"))
+
+        local preview = copy((refusing("JPG")), nil, nil, true).data
+        assert.are.same(
+            { { disposition = "refused", reason = r.failed[1].reason, photo_ids = { "11" } } },
+            preview.white_balance
+        )
+        assert.are.equal(0, preview.changed_targets)
+        assert.are.same({}, preview.details[1].changes)
+        assert.are.same({}, preview.setting_totals)
+        assert.are.same({}, preview.profiles_left)
+
+        for kind, disposition in pairs({ RAW = false, TIFF = "left" }) do
+            local unasked = copy((refusing(kind)), nil, nil, true).data
+            local group = (unasked.white_balance or {})[1]
+            assert.are.equal(disposition, group and group.disposition or false, kind)
+            assert.are.equal(1, unasked.changed_targets, kind)
+            assert.are.equal(1, unasked.setting_totals.MaskGroupBasedCorrections, kind)
+            assert.are.equal(kind == "RAW" and 1 or nil, unasked.setting_totals.profile, kind)
+        end
+    end)
+
+    it("copy_profile_paste_that_changes_nothing: answers a profile target unknown", function()
+        local source = photo("10", "RAW", merged(RAW_CUSTOM, { Look = { Name = "Adobe Landscape", UUID = "L" } }))
+        local target = photo("11", "RAW", RAW_AS_SHOT)
+        target.pasteSettings = function() return true end
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, { "profile", "Exposure2012" })
+
+        assert.matches("not Adobe Landscape", r.unknown[1].reason)
+        assert.is_nil(target:getRawMetadata("__appliedSettings"))
+    end)
+
+    it("white_balance_absent_keys_by_target: names the photos an absent family key was not copied to", function()
+        local MIXED = { "WhiteBalance", "Temperature", "Tint", "GrayMixerRed" }
+        local toJpg = "the source has no Temperature, Tint, so it was not copied to photo 12, 13"
+        for _, case in ipairs({
+            { FAMILY, { "11", "12", "13" }, toJpg },
+            { MIXED, { "11", "12", "13" }, "the source has no GrayMixerRed, so it was not copied; " .. toJpg },
+            { MIXED, { "11" }, "the source has no GrayMixerRed, so it was not copied" },
+            { MIXED, { "12", "13" }, "the source has no Temperature, Tint, GrayMixerRed, so it was not copied" },
+        }) do
+            local function photos()
+                return {
+                    jpgSource(),
+                    photo("11", "RAW", RAW_AS_SHOT),
+                    photo("12", "JPG", JPG_AS_SHOT),
+                    photo("13", "TIFF", JPG_AS_SHOT),
+                }
+            end
+            local _, Previewed = setup({ photos = photos() })
+            local context = helper.requestContext()
+            copy(Previewed, case[1], case[2], true, context)
+            assert.are.equal(case[3], context.warnings[1])
+
+            local r = copy((select(2, setup({ photos = photos() }))), case[1], case[2])
+            assert.are.equal(#case[2], r.data.copied)
+            assert.are.equal(case[3], r.problem)
+        end
+
+        local raw, jpg = photo("11", "RAW", RAW_AS_SHOT), photo("12", "JPG", JPG_AS_SHOT)
+        local _, Handler = setup({ photos = { jpgSource(), raw, jpg } })
+        local subset = copy(Handler, { "Tint" }, { "11", "12" })
+
+        assert.matches("WhiteBalance, Temperature, Tint", subset.failed[1].reason)
+        assert.matches("source has no Tint: nothing to copy", subset.failed[2].reason)
+        assert.is_nil(subset.problem)
+        assert.is_nil(subset.data)
+    end)
+
+    it("copy_no_photo_found: answers with the inputs not found in the copy and the dry run", function()
+        local _, Handler = setup({ photos = { jpgSource() } })
+
+        local r = copy(Handler, { "Tint" }, { "998", "999" })
+        local preview = copy(Handler, { "Tint" }, { "998", "999" }, true)
+
+        assert.are.same({ "998", "999" }, r.not_found)
+        assert.is_nil(r.data)
+        assert.are.same({ "998", "999" }, preview.data.missing)
+        assert.are.equal(0, preview.data.targets)
+    end)
+
+    it("copy_dry_run_counts_each_photo_once: counts a photo listed by id and by path once", function()
+        local _, Handler = setup({ photos = { rawSource(), jpgTarget("11") } })
 
         local r = copy(Handler, nil, { "11", "ghost", "/11", "ghost" }, true)
 
@@ -2086,15 +2557,136 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
         assert.are.equal(1, #r.data.details)
         assert.are.equal(1, r.data.setting_totals.Exposure2012)
         assert.are.equal(1, #r.data.profiles_left)
+        assert.are.same({ { disposition = "pasted", photo_ids = { "11" } } }, r.data.white_balance)
         assert.are.same({ 2, 4 }, r.data.missing_indices)
         assert.is_nil(r.remaining)
 
         local preset = fakePreset("Bright", { settings = { Exposure2012 = 1 } })
-        local _, Presets = setup({ photos = { target }, folders = { fakeFolder("User", { preset }) } })
+        local _, Presets = setup({ photos = { jpgTarget("11") }, folders = { fakeFolder("User", { preset }) } })
         local applied =
             Presets.applyDevelopPreset({ photo_ids = { "11", "/11" }, preset_name = "Bright", dry_run = true })
         assert.are.equal(1, applied.targets)
         assert.are.equal(1, applied.changed_targets)
+    end)
+
+    it("white_balance_dry_run_matches_copy: lists what the copy then does to each target", function()
+        local function disposition(r, id)
+            for _, group in ipairs(r.data.white_balance or {}) do
+                for _, listed in ipairs(group.photo_ids) do
+                    if listed == id then return group.disposition, group.reason end
+                end
+            end
+        end
+        for _, case in ipairs({
+            { "RAW", "JPG", FAMILY, "pasted" },
+            { "JPG", "RAW", FAMILY, "pasted" },
+            { "RAW", "JPG", FAMILY_AND_EXPOSURE, "pasted" },
+            { "RAW", "JPG", { "Tint" }, "refused" },
+            { "RAW", "TIFF", FAMILY_AND_EXPOSURE, "refused" },
+            { "DNG", "JPG", FAMILY_AND_EXPOSURE, "refused" },
+            { "RAW", "JPG", nil, "pasted" },
+            { "RAW", "TIFF", nil, "left" },
+            { "RAW", "RAW", nil, nil },
+        }) do
+            local name = case[1] .. " to " .. case[2] .. " " .. table.concat(case[3] or { "full" }, ",")
+            local source = photo(
+                "10",
+                case[1],
+                case[1] == "JPG" and JPG_CUSTOM or RAW_CUSTOM,
+                { whiteBalancePasted = case[2] == "RAW" and ONTO_RAW or ONTO_JPG }
+            )
+            local before = case[2] == "RAW" and RAW_AS_SHOT or JPG_AS_SHOT
+            local target = photo("11", case[2], before)
+            local _, Handler = setup({ photos = { source, target } })
+            local copyFrom = source.copySettings
+            source.copySettings = function() error("dry run copied") end
+
+            local preview = copy(Handler, case[3], nil, true)
+
+            assert.is_nil(target:getRawMetadata("__writes"), name)
+            assert.are.same(before, target:getDevelopSettings(), name)
+            local planned, reason = disposition(preview, "11")
+            assert.are.equal(case[4], planned, name)
+            assert.are.equal(case[4] == "refused" and 0 or 1, preview.data.changed_targets, name)
+            for _, change in ipairs(preview.data.details[1].changes) do
+                if case[4] then assert.are.equal("Exposure2012", change.key, name) end
+            end
+
+            source.copySettings = copyFrom
+            local r = copy(Handler, case[3])
+
+            local pasted = target:getRawMetadata("__pastedFrom")
+            assert.are.equal(planned == "pasted", pasted ~= nil and pasted.groups.whiteBalance == true, name)
+            assert.are.equal(planned == "refused" and reason or nil, r.failed and r.failed[1].reason, name)
+            local left = r.data and r.data.white_balance_left
+            assert.are.equal(planned == "left" and reason or nil, left and left[1].reason, name)
+        end
+
+        local source = rawSource()
+        local photos, ids = { source }, {}
+        for i = 1, 1000 do
+            ids[i] = tostring(100000 + i)
+            photos[#photos + 1] = jpgTarget(ids[i])
+        end
+        local encode = function(value) return require("JSON"):encode(value) end
+        local function previewOnto(settings, ranges)
+            local targets, targetIds = { rawSource() }, {}
+            for _, range in ipairs(ranges) do
+                for id = range[1], range[2] do
+                    targetIds[#targetIds + 1] = tostring(id)
+                    targets[#targets + 1] = jpgTarget(tostring(id))
+                end
+            end
+            return copy((select(2, setup({ photos = targets }))), settings, targetIds, true), targetIds
+        end
+        local limited = previewOnto(nil, { { 11, 70 }, { 101, 104 } })
+        assert.is_true(#encode(limited.data.profiles_left) + #encode(limited.data.white_balance) <= 6000)
+        assert.are.equal(1, #limited.remaining)
+        for _, case in ipairs({
+            { { "profile" }, "profiles_left", { { 11, 63 }, { 101, 115 } }, 6000 },
+            { { "profile" }, "profiles_left", { { 11, 62 }, { 101, 116 } }, 6001 },
+            { FAMILY, "white_balance", { { 100001, 100660 }, { 1000001, 1000002 } }, 6000 },
+            { FAMILY, "white_balance", { { 100001, 100659 }, { 1000001, 1000003 } }, 6001 },
+        }) do
+            local settings, field, ranges, whole = unpack(case)
+            local name = field .. " " .. whole
+            local r, targetIds = previewOnto(settings, ranges)
+            local last = targetIds[#targetIds]
+            local listed = deepCopy(r.data[field])
+            assert.are.equal(whole == 6000 and #targetIds or #targetIds - 1, r.data.targets, name)
+            assert.are.same(whole == 6001 and { last } or nil, r.remaining, name)
+            assert.is_nil(r.data[field == "profiles_left" and "white_balance" or "profiles_left"], name)
+            if whole == 6001 and field == "profiles_left" then
+                listed[#listed + 1] = { photo_id = last, reason = listed[1].reason }
+            elseif whole == 6001 then
+                table.insert(listed[1].photo_ids, last)
+            end
+            assert.are.equal(whole, #encode(listed), name)
+        end
+
+        local kinds = { rawSource(), photo("11", "TIFF", JPG_AS_SHOT), photo("12", "", JPG_AS_SHOT) }
+        local reasons = copy((select(2, setup({ photos = kinds }))), nil, { "11", "12" }, true).data.white_balance
+        assert.are.same({ { "11" }, { "12" } }, { reasons[1].photo_ids, reasons[2].photo_ids })
+        assert.matches("TIFF", reasons[1].reason)
+        assert.matches("file kind", reasons[2].reason)
+
+        local _, Handler = setup({ photos = photos })
+        local six = copy(Handler, nil, { unpack(ids, 1, 6) }, true)
+        assert.are.equal(5, #six.data.details)
+        assert.are.equal("pasted", (disposition(six, ids[6])))
+        assert.is_nil(six.remaining)
+
+        for _, settings in ipairs({ false, FAMILY }) do
+            local r = copy(Handler, settings or nil, ids, true)
+            local listed = #r.data.white_balance[1].photo_ids
+            assert.is_true(#encode(r.data) <= 20000)
+            assert.are.equal(1, #r.data.white_balance)
+            assert.are.equal(5, #r.data.details)
+            assert.are.equal(listed, r.data.targets)
+            assert.are.equal(1000, listed + #r.remaining)
+            assert.are.equal(ids[listed + 1], r.remaining[1])
+            assert.are.equal(listed, r.data.changed_targets)
+        end
     end)
 end)
 

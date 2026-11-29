@@ -9,7 +9,7 @@ local ProfileLook = require "ProfileLook"
 local DevelopReadBack = {}
 
 local NORMALISE_SECONDS = 1
-local PROFILE_SETTLE_SECONDS = 2
+local WRITE_SETTLE_SECONDS = 2
 DevelopReadBack.REPLY_SECONDS = 2
 local NAMED_IN_PROBLEM = 10
 
@@ -91,7 +91,7 @@ function DevelopReadBack.saved(photo)
 end
 
 function DevelopReadBack.afterWrite(context, catalog, photo)
-    LrTasks.sleep(PROFILE_SETTLE_SECONDS)
+    LrTasks.sleep(WRITE_SETTLE_SECONDS)
     if context:timeLeft() < DevelopReadBack.REPLY_SECONDS then
         error("written; not read back within the time budget", 0)
     end
