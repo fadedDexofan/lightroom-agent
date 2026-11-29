@@ -1,5 +1,6 @@
 import { treeDigest } from "./build-identity.js";
 import { DEVELOP_KEYS, LOCAL_KEYS, transfersStyle } from "./develop-keys.js";
+import { EXPORT_SETTINGS } from "./export-settings.js";
 import { DETAIL_RENDER_FOLDER } from "./photo-detail.js";
 import { RENDITION_JPEG_QUALITY } from "./photo-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
@@ -79,6 +80,11 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       ...(key.derives ? { derives: [...key.derives] } : {}),
     })),
     LOCAL_KEYS: LOCAL_KEYS.map(({ range: _range, ...key }): LuaValue => key),
+    EXPORT_SETTINGS: EXPORT_SETTINGS.map(({ name, type, values }): LuaValue => ({
+      name,
+      type,
+      ...(values ? { values } : {}),
+    })),
     MASK_TYPES,
     PEOPLE_MASK_PARTS,
     LANDSCAPE_MASK_CATEGORIES,

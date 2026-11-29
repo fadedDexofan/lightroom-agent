@@ -153,7 +153,7 @@ describe('old photo names', () => {
     [
       'create_range_mask',
       { photo_ids: [1], type: 'color', copy_sample_from: { mask_id: '1', tool_id: '2', photo_id: 3 } },
-      'copy_sample_from unknown property "photo_id": use source_photo_id',
+      'unknown property "copy_sample_from.photo_id": use source_photo_id',
     ],
   ])('%s refuses %j naming the new name', (name, args, hint) => {
     expect(validateToolArgs(name, args)).toContain(hint);
@@ -179,7 +179,7 @@ describe('old photo names', () => {
     [
       'set_develop_settings_batch',
       { photos: [{ photo_ids: [1], settings: { Exposure2012: 1 } }] },
-      'photos.0 unknown property "photo_ids": use photo_id',
+      'unknown property "photos.0.photo_ids": use photo_id',
     ],
   ])('%s names the role id it takes for %j', (name, args, hint) => {
     expect(validateToolArgs(name, args)).toContain(hint);
@@ -189,17 +189,17 @@ describe('old photo names', () => {
     [
       'set_develop_settings',
       { photo_ids: [1], settings: { CameraProfile: 'Adobe Standard' } },
-      'settings unknown property "CameraProfile": use set_profile',
+      'unknown property "settings.CameraProfile": use set_profile',
     ],
     [
       'set_develop_settings',
       { photo_ids: [1], settings: { Look: {} } },
-      'settings unknown property "Look": use set_profile',
+      'unknown property "settings.Look": use set_profile',
     ],
     [
       'set_develop_settings_batch',
       { photos: [{ photo_id: 1, settings: { ProfileAmount: 50 } }] },
-      'photos.0.settings unknown property "ProfileAmount": use set_profile',
+      'unknown property "photos.0.settings.ProfileAmount": use set_profile',
     ],
   ])('%s points a profile key under settings to set_profile', (name, args, hint) => {
     expect(validateToolArgs(name, args)).toContain(hint);
@@ -819,7 +819,7 @@ describe('validateToolArgs', () => {
 
     it('has no size option and no whole-brush mode', () => {
       expect(validateToolArgs('create_brush_mask', { ...create, strokes: [{ ...stroke, size: 0.1 }] })).toContain(
-        'unknown property "size"',
+        'unknown property "strokes.0.size"',
       );
       expect(validateToolArgs('create_brush_mask', { ...create, mode: 'subtract' })).toContain(
         'unknown property "mode"',
@@ -885,7 +885,7 @@ describe('validateToolArgs', () => {
         'depth.falloff',
       );
       expect(validateToolArgs('create_range_mask', { ...depth, depth: { min: 0.1, max: 0.5, x: 0.5 } })).toContain(
-        'unknown property "x"',
+        'unknown property "depth.x"',
       );
     });
 
@@ -894,7 +894,7 @@ describe('validateToolArgs', () => {
         'color.sample',
       );
       expect(validateToolArgs('create_range_mask', { ...color, color: { samples: [sample] } })).toContain(
-        'unknown property "samples"',
+        'unknown property "color.samples"',
       );
     });
 
@@ -918,7 +918,7 @@ describe('validateToolArgs', () => {
       );
       expect(
         validateToolArgs('create_range_mask', { ...copy, copy_sample_from: { mask_id: 'C1', tool_id: 'T', x: 1 } }),
-      ).toContain('unknown property "x"');
+      ).toContain('unknown property "copy_sample_from.x"');
       expect(validateToolArgs('create_range_mask', { ...copy, color: { amount: 0 } })).toContain('color.amount');
     });
 
@@ -926,7 +926,7 @@ describe('validateToolArgs', () => {
       const { l: _l, a: _a, b: _b, ...position } = sample;
       expect(validateToolArgs('create_range_mask', { ...color, color: { sample: position } })).toContain("'l'");
       expect(validateToolArgs('create_range_mask', { ...color, color: { sample: { ...sample, red: 0.5 } } })).toContain(
-        'unknown property "red"',
+        'unknown property "color.sample.red"',
       );
       expect(validateToolArgs('create_range_mask', { ...color, color: { sample: { ...sample, a: 1.5 } } })).toContain(
         'color.sample.a',
@@ -957,7 +957,7 @@ describe('validateToolArgs', () => {
       expect(validateToolArgs('create_range_mask', { ...luminance, hue: {} })).toContain('unknown property "hue"');
       expect(
         validateToolArgs('create_range_mask', { ...luminance, luminance: { min: 0, max: 1, extra: 1 } }),
-      ).toContain('unknown property "extra"');
+      ).toContain('unknown property "luminance.extra"');
     });
   });
 
@@ -973,6 +973,59 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('export_photos', { photo_ids: [1], export_preset_folder: 'User Presets' })).toContain(
       'give destination or export_preset',
     );
+  });
+
+  it('export_settings_refuses_keys_outside_allowlist: names settings.<key>', () => {
+    const problemOf = (settings: unknown) =>
+      validateToolArgs('export_photos', { photo_ids: [1], destination: '/out', settings });
+
+    for (const key of [
+      'export_destinationType',
+      'export_destinationPathPrefix',
+      'collisionHandling',
+      'export_postProcessing',
+      'reimportExportedPhoto',
+      'exportServiceProvider',
+      'LR_outputSharpeningOn',
+      'CameraProfile',
+      'bogus',
+      '',
+    ]) {
+      const problem = problemOf({ [key]: 'x' });
+      expect(problem).toContain(`settings.${key}`);
+      expect(problem).not.toContain('set_profile');
+    }
+    for (const [key, value] of [
+      ['outputSharpeningOn', 'yes'],
+      ['outputSharpeningMedia', 'canvas'],
+      ['outputSharpeningLevel', 4],
+      ['outputSharpeningLevel', '2'],
+      ['export_colorSpace', 'Rec2020'],
+      ['embeddedMetadataOption', 'allExceptCameraAndCameraRawInfo'],
+      ['removeLocationMetadata', 'yes'],
+      ['removeFaceMetadata', 1],
+      ['renamingTokensOn', 'true'],
+      ['tokens', ['{{image_name}}']],
+      ['tokenCustomString', 7],
+      ['extensionCase', 'Lowercase'],
+    ] as const) {
+      expect(problemOf({ [key]: value })).toContain(`settings.${key}`);
+    }
+    expect(
+      problemOf({
+        outputSharpeningOn: true,
+        outputSharpeningMedia: 'matte',
+        outputSharpeningLevel: 1,
+        export_colorSpace: 'ProPhotoRGB',
+        embeddedMetadataOption: 'allExceptCameraRawInfo',
+        removeLocationMetadata: true,
+        removeFaceMetadata: false,
+        renamingTokensOn: true,
+        tokens: '{{image_name}}',
+        tokenCustomString: '',
+        extensionCase: 'uppercase',
+      }),
+    ).toBeNull();
   });
 
   it('rejects a blank folder for list_export_presets', () => {
@@ -1072,7 +1125,7 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: undefined })).toContain('adjustments');
     expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: {} })).toContain('adjustments');
     expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: { local_Bogus: 1 } })).toContain(
-      'unknown property "local_Bogus"',
+      'unknown property "adjustments.local_Bogus"',
     );
     expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: { local_Exposure: '1' } })).toContain(
       'adjustments.local_Exposure',
@@ -1147,7 +1200,7 @@ describe('validateToolArgs', () => {
         type: 'sky',
         adjustments: { vibrance: 1 },
       }),
-    ).toContain('unknown property "vibrance"');
+    ).toContain('unknown property "adjustments.vibrance"');
   });
 
   it('validates create_mask_batch photo ids, type and adjustment ranges', () => {
@@ -1189,7 +1242,7 @@ describe('validateToolArgs', () => {
         type: 'sky',
         adjustments: { vibrance: 1 },
       }),
-    ).toContain('unknown property "vibrance"');
+    ).toContain('unknown property "adjustments.vibrance"');
     expect(
       validateToolArgs('create_mask_batch', {
         photo_ids: [914],
@@ -1211,7 +1264,7 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('set_mask_curves', base)).toContain('curves');
     expect(validateToolArgs('set_mask_curves', { ...base, curves: {} })).toContain('curves');
     expect(validateToolArgs('set_mask_curves', { ...base, curves: { alpha: [0, 0, 255, 255] } })).toContain(
-      'unknown property "alpha"',
+      'unknown property "curves.alpha"',
     );
     expect(validateToolArgs('set_mask_curves', { ...base, curves: { main: [0, 0] } })).toContain('curves.main');
     expect(validateToolArgs('set_mask_curves', { ...base, curves: { main: [0, 0, 256, 255] } })).toContain(
@@ -1390,7 +1443,7 @@ describe('validateToolArgs', () => {
         action: 'add',
         swatch: { ...swatch, Brightness: 1 },
       }),
-    ).toContain('unknown property "Brightness"');
+    ).toContain('unknown property "swatch.Brightness"');
     expect(
       validateToolArgs('edit_mask_point_colors', {
         ...base,
@@ -1421,6 +1474,16 @@ describe('validateToolArgs', () => {
     const msg = validateToolArgs('search_photos', { not_a_real_filter: 1 });
 
     expect(msg).toContain('unknown property "not_a_real_filter"');
+  });
+
+  it.each([
+    ['search_photos', { '': 1 }, '""'],
+    ['set_develop_settings', { photo_ids: [1], settings: { '': 1 } }, '"settings."'],
+    ['set_develop_settings_batch', { photos: [{ photo_id: 1, settings: { '': 1 } }] }, '"photos.0.settings."'],
+  ])('%s names an empty unknown key in %j and says it is empty', (name, args, path) => {
+    const message = validateToolArgs(name, args);
+    expect(message).toContain(path);
+    expect(message).toContain('empty');
   });
 
   it('enforces documented ranges and types', () => {

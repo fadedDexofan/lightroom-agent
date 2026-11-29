@@ -3,6 +3,7 @@ local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
 local LrStringUtils = import "LrStringUtils"
 
+local Contract = require "Contract"
 local DecimalText = require "DecimalText"
 local PathForms = require "PathForms"
 
@@ -310,48 +311,88 @@ end
 
 -- Lightroom hangs the export, with no error or dialog, on a setting of the wrong
 -- type, so such a preset is refused before it reaches an export session.
-local NUMBER_SETTINGS = {
-    "jpeg_quality",
-    "jpeg_limitSize",
-    "size_maxWidth",
-    "size_maxHeight",
-    "size_megapixels",
-    "size_percentage",
-    "size_resolution",
-    "initialSequenceNumber",
-}
-local TEXT_SETTINGS = {
-    "format",
-    "tokens",
-    "size_resizeType",
-    "size_units",
-    "export_colorSpace",
-    "export_destinationType",
+local TYPED_SETTINGS = {
+    {
+        type = "number",
+        keys = {
+            "jpeg_quality",
+            "jpeg_limitSize",
+            "size_maxWidth",
+            "size_maxHeight",
+            "size_megapixels",
+            "size_percentage",
+            "size_resolution",
+            "initialSequenceNumber",
+        },
+    },
+    {
+        type = "string",
+        keys = {
+            "format",
+            "tokens",
+            "size_resizeType",
+            "size_units",
+            "export_colorSpace",
+            "export_destinationType",
+        },
+    },
+    {
+        type = "boolean",
+        keys = {
+            "size_doConstrain",
+            "size_userWantsConstrain",
+            "size_doNotEnlarge",
+            "jpeg_useLimitSize",
+            "renamingTokensOn",
+            "export_useSubfolder",
+            "outputSharpeningOn",
+            "useWatermark",
+        },
+    },
 }
 
-local BOOLEAN_SETTINGS = {
-    "size_doConstrain",
-    "size_userWantsConstrain",
-    "size_doNotEnlarge",
-    "jpeg_useLimitSize",
-    "renamingTokensOn",
-    "export_useSubfolder",
-    "outputSharpeningOn",
-    "useWatermark",
+local TYPE_PROBLEMS = {
+    number = "must be a number",
+    string = "must be a string",
+    boolean = "must be true or false",
 }
 
-local function invalidSetting(value)
-    for _, key in ipairs(NUMBER_SETTINGS) do
-        local setting = value[key]
-        if setting ~= nil and (type(setting) ~= "number" or setting ~= setting) then
-            return key .. " must be a number"
+local function typeProblem(setting, expected)
+    if type(setting) ~= expected or setting ~= setting then return TYPE_PROBLEMS[expected] end
+    return nil
+end
+
+local function domainProblem(setting, domain)
+    local problem = typeProblem(setting, domain.type)
+    if problem or not domain.values then return problem end
+    for _, allowed in ipairs(domain.values) do
+        if setting == allowed then return nil end
+    end
+    return "must be one of " .. table.concat(domain.values, ", ")
+end
+
+local function offeredSettings(value)
+    local settings, leftOut = {}, {}
+    for _, domain in ipairs(Contract.EXPORT_SETTINGS) do
+        local setting = value[domain.name]
+        if setting ~= nil then
+            local problem = domainProblem(setting, domain)
+            if problem then
+                leftOut[#leftOut + 1] = { setting = domain.name, reason = problem }
+            else
+                settings[domain.name] = setting
+            end
         end
     end
-    for _, key in ipairs(TEXT_SETTINGS) do
-        if value[key] ~= nil and type(value[key]) ~= "string" then return key .. " must be a string" end
-    end
-    for _, key in ipairs(BOOLEAN_SETTINGS) do
-        if value[key] ~= nil and type(value[key]) ~= "boolean" then return key .. " must be true or false" end
+    return next(settings) and settings or nil, leftOut[1] and leftOut or nil
+end
+
+local function invalidSetting(value)
+    for _, typed in ipairs(TYPED_SETTINGS) do
+        for _, key in ipairs(typed.keys) do
+            local problem = value[key] ~= nil and typeProblem(value[key], typed.type)
+            if problem then return key .. " " .. problem end
+        end
     end
     if value.jpeg_quality and (value.jpeg_quality < 0 or value.jpeg_quality > 1) then
         return "jpeg_quality must be between 0 and 1"
@@ -472,9 +513,23 @@ end
 function ExportPresets.list(folder)
     local result = {}
     for _, entry in ipairs(allEntries()) do
-        if folder == nil or entry.folder == folder then table.insert(result, summary(entry)) end
+        if folder == nil or entry.folder == folder then
+            local listed = summary(entry)
+            if entry.usable then
+                listed.settings, listed.settings_left_out = offeredSettings(entry.value)
+            end
+            table.insert(result, listed)
+        end
     end
     return result
+end
+
+function ExportPresets.sessionSettings(value)
+    local settings = {}
+    for key, setting in pairs(value) do
+        if type(key) == "string" then settings["LR_" .. key] = setting end
+    end
+    return settings
 end
 
 -- string.lower leaves non-ASCII letters alone, and macOS can hand back a file
@@ -538,12 +593,8 @@ function ExportPresets.resolve(name, folder)
     end
     local entry = matches[1]
     if not entry.usable then error("Export preset '" .. entry.name .. "' cannot be used: " .. entry.unusable_reason) end
-    local settings = {}
-    for key, v in pairs(entry.value) do
-        if type(key) == "string" then settings["LR_" .. key] = v end
-    end
     local result = summary(entry)
-    result.settings = settings
+    result.settings = ExportPresets.sessionSettings(entry.value)
     return result
 end
 

@@ -38,9 +38,9 @@ A format fits when a box of its ratio inside the final crop (full height for a n
 
 ## 5. Export and verify
 
-Call `export_photos` with the master's or the copy's id, `format: "jpeg"`, an explicit `quality` (90–95 for web), the delivery `width`/`height` as maxima, `on_existing: "skip"` and a new destination folder. Without an export preset the plug-in exports sRGB and never enlarges, and it sets no output sharpening: state sharpening as unknown unless a preset sets it. Export a few photos per call, one call at a time; after an error inspect the folder before retrying.
+Call `export_photos` with the master's or the copy's id, `format: "jpeg"`, an explicit `quality` (90–95 for web), the delivery `width`/`height` as maxima, `on_existing: "skip"` and a new destination folder. Without an export preset the export never enlarges, a JPEG is sRGB unless `settings` sets another colour space, and output sharpening is set only by `settings`. Use `settings` for the sharpening, colour space, metadata and file names the destination needs ([exports](../tools/tools.md#exports)). State sharpening as unknown unless the preset or `settings` sets it. Export a few photos per call, one call at a time; after an error inspect the folder before retrying.
 
-Check every written file: one per photo, JPEG, the expected pixel size and an embedded sRGB profile. Report per photo the format chosen and, for a new crop, the copy id and what was given up; frames that do not suit the destination and why; the folder and file sizes; and what was not verified (full-resolution mask edges, output sharpening, how the platform renders the upload).
+Check every written file: one per photo, JPEG, the expected pixel size and the embedded profile of the colour space the preset or `settings` sets (sRGB for a JPEG exported with no preset and no `export_colorSpace`). Report per photo the format chosen and, for a new crop, the copy id and what was given up; frames that do not suit the destination and why; the folder and file sizes; and what was not verified (full-resolution mask edges, output sharpening, how the platform renders the upload).
 
 ## Sources
 

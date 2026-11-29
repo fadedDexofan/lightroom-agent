@@ -115,9 +115,6 @@ local function presetSettings(preset, args)
         -- Lightroom ignores the quality while a file size limit is on.
         settings.LR_jpeg_useLimitSize = false
     end
-    -- Opening another application would leave it waiting for a user.
-    settings.LR_export_postProcessing = "doNothing"
-    settings.LR_reimportExportedPhoto = false
     return settings
 end
 
@@ -212,9 +209,14 @@ local function prepareExport(args)
     local collisionHandling = args.on_existing or DEFAULT_COLLISION_HANDLING
 
     local exportSettings = preset and presetSettings(preset, args) or defaultSettings(args)
-    exportSettings.LR_collisionHandling = COLLISION_HANDLING[collisionHandling]
-
     applySizeLimit(exportSettings, args)
+    for key, value in pairs(ExportPresets.sessionSettings(args.settings or {})) do
+        exportSettings[key] = value
+    end
+    exportSettings.LR_collisionHandling = COLLISION_HANDLING[collisionHandling]
+    -- Opening another application would leave it waiting for a user.
+    exportSettings.LR_export_postProcessing = "doNothing"
+    exportSettings.LR_reimportExportedPhoto = false
 
     return {
         requestedDestination = destination,
@@ -308,7 +310,7 @@ end
 local function exportOne(context, plan, photo, index, total, files)
     local photoId = tostring(photo.localIdentifier)
     local photoSettings, settingsError = plan.exportSettings, nil
-    if plan.preset then
+    if plan.preset or plan.exportSettings.LR_renamingTokensOn then
         photoSettings, settingsError = settingsForPhoto(plan.exportSettings, photo, index, total)
     end
     if not photoSettings then error(settingsError, 0) end
