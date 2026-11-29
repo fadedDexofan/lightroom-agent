@@ -401,6 +401,7 @@ end
 local DRY_RUN_DETAIL_LIMIT = 5
 local DRY_RUN_DETAIL_BUDGET = 12000
 local DRY_RUN_MISSING_BUDGET = 4000
+local DRY_RUN_LISTED_BUDGET = 6000
 
 local function previewValue(value)
     if type(value) == "table" then
@@ -416,14 +417,34 @@ local function previewValue(value)
     return value
 end
 
-local function previewDevelopSettings(catalog, resolved, settings, declaredPresetOnly, masks, extraChange)
-    if masks then
-        local planned = { MaskGroupBasedCorrections = masks }
-        for key, value in pairs(settings) do
-            if key ~= "MaskGroupBasedCorrections" then planned[key] = value end
-        end
-        settings = planned
+local function previewPlan(settings, masks)
+    local planned = {}
+    for key, value in pairs(settings) do
+        planned[key] = value
     end
+    if masks then planned.MaskGroupBasedCorrections = masks end
+    return {
+        keys = JsonValue.sortedKeys(planned),
+        values = withoutVolatileIds(withoutComputedAIMaskData(planned)),
+        masks = masks ~= nil,
+    }
+end
+
+local function appendedBytes(list, item) return #JSON:encode(item) + (#list > 0 and 1 or 0) end
+
+local function listing(result)
+    local used = #"[]"
+    return function(photoId, target)
+        local row = target.profileLeft and { photo_id = photoId, reason = target.profileLeft }
+        local bytes = row and appendedBytes(result.profiles_left, row) or 0
+        if used + bytes > DRY_RUN_LISTED_BUDGET then return false end
+        used = used + bytes
+        if row then result.profiles_left[#result.profiles_left + 1] = row end
+        return true
+    end
+end
+
+local function previewDevelopSettings(catalog, entries, resolved, targetOf, lists, declaredPresetOnly)
     local result = {
         dry_run = true,
         targets = 0,
@@ -436,15 +457,50 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
         detail_limit = DRY_RUN_DETAIL_LIMIT,
         detail_truncated = false,
         setting_totals = {},
+        profiles_left = lists.profiles_left,
     }
     if declaredPresetOnly then
         result.preview_scope = "readable_declared_preset_settings"
         result.unknown_current_totals = {}
         result.unknown_effects = { "SDK-generated values, including GrainSeed", "Preset bookkeeping" }
     end
-    local keys = JsonValue.sortedKeys(settings)
-    local normalized = withoutVolatileIds(withoutComputedAIMaskData(settings))
+    local remaining, list = {}, listing(result)
     local detailBytes, missingBytes = 0, 0
+    local function countTarget(entry, current, target)
+        local plan = target.plan
+        result.targets = result.targets + 1
+        if plan.masks and current.MaskGroupBasedCorrections == nil then current.MaskGroupBasedCorrections = {} end
+        local detail = { id = tostring(entry.id), changes = {} }
+        local changed = false
+        for _, key in ipairs(plan.keys) do
+            if declaredPresetOnly and current[key] == nil then
+                result.unknown_current_totals[key] = (result.unknown_current_totals[key] or 0) + 1
+            elseif not JsonValue.equal(current[key], plan.values[key]) then
+                changed = true
+                result.setting_totals[key] = (result.setting_totals[key] or 0) + 1
+                detail.changes[#detail.changes + 1] = {
+                    key = key,
+                    before_present = current[key] ~= nil,
+                    after_present = plan.values[key] ~= nil,
+                    before = previewValue(current[key]),
+                    after = previewValue(plan.values[key]),
+                }
+            end
+        end
+        if target.change then
+            changed = true
+            result.setting_totals[target.change.key] = (result.setting_totals[target.change.key] or 0) + 1
+            detail.changes[#detail.changes + 1] = target.change
+        end
+        if changed then result.changed_targets = result.changed_targets + 1 end
+        local bytes = #result.details < DRY_RUN_DETAIL_LIMIT and #JSON:encode(detail)
+        if bytes and detailBytes + bytes <= DRY_RUN_DETAIL_BUDGET then
+            result.details[#result.details + 1] = detail
+            detailBytes = detailBytes + bytes
+        else
+            result.detail_truncated = true
+        end
+    end
     for index, entry in ipairs(resolved) do
         if not entry.photo then
             result.missing_count = result.missing_count + 1
@@ -457,45 +513,15 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
             else
                 result.missing_truncated = true
             end
+        end
+    end
+    for _, entry in ipairs(entries) do
+        local current = withoutVolatileIds(withoutComputedAIMaskData(savedOf(catalog, entry.photo)))
+        local target = targetOf(entry.photo, current)
+        if list(tostring(entry.photo.localIdentifier), target) then
+            countTarget(entry, current, target)
         else
-            result.targets = result.targets + 1
-            local current = withoutVolatileIds(withoutComputedAIMaskData(savedOf(catalog, entry.photo)))
-            if masks and current.MaskGroupBasedCorrections == nil then current.MaskGroupBasedCorrections = {} end
-            local detail = { id = tostring(entry.id), changes = {} }
-            local changed = false
-            for _, key in ipairs(keys) do
-                if declaredPresetOnly and current[key] == nil then
-                    result.unknown_current_totals[key] = (result.unknown_current_totals[key] or 0) + 1
-                elseif not JsonValue.equal(current[key], normalized[key]) then
-                    changed = true
-                    result.setting_totals[key] = (result.setting_totals[key] or 0) + 1
-                    detail.changes[#detail.changes + 1] = {
-                        key = key,
-                        before_present = current[key] ~= nil,
-                        after_present = normalized[key] ~= nil,
-                        before = previewValue(current[key]),
-                        after = previewValue(normalized[key]),
-                    }
-                end
-            end
-            local extra = extraChange and extraChange(entry.photo, current)
-            if extra then
-                changed = true
-                result.setting_totals[extra.key] = (result.setting_totals[extra.key] or 0) + 1
-                detail.changes[#detail.changes + 1] = extra
-            end
-            if changed then result.changed_targets = result.changed_targets + 1 end
-            if #result.details < DRY_RUN_DETAIL_LIMIT then
-                local bytes = #JSON:encode(detail)
-                if detailBytes + bytes <= DRY_RUN_DETAIL_BUDGET then
-                    result.details[#result.details + 1] = detail
-                    detailBytes = detailBytes + bytes
-                else
-                    result.detail_truncated = true
-                end
-            else
-                result.detail_truncated = true
-            end
+            remaining[#remaining + 1] = entry.id
         end
     end
     while #result.details > 0 and #JSON:encode(result) > 20000 do
@@ -506,7 +532,7 @@ local function previewDevelopSettings(catalog, resolved, settings, declaredPrese
         table.remove(result.missing)
         result.missing_truncated = true
     end
-    return result
+    return result, remaining
 end
 
 function DevelopHandler.applyDevelopPreset(args, context)
@@ -514,8 +540,9 @@ function DevelopHandler.applyDevelopPreset(args, context)
     local catalog = LrApplication.activeCatalog()
     local presetSettings = normalizedPresetSettings(selectedPreset.preset)
     if args.dry_run then
-        local _, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
-        return previewDevelopSettings(catalog, resolved, presetSettings, true)
+        local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
+        local target = { plan = previewPlan(presetSettings) }
+        return (previewDevelopSettings(catalog, entries, resolved, function() return target end, {}, true))
     end
     local aiPreset = presetContainsAIMasks(selectedPreset.preset)
 
@@ -779,20 +806,19 @@ function DevelopHandler.copyDevelopSettings(args, context)
         if absentProblem then context:warn(absentProblem) end
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
         readIdentities(entries)
-        local preview = previewDevelopSettings(catalog, resolved, toApply, false, masks, function(photo, current)
-            local reason = leftReason(photo, current)
-            if reason then
-                profilesLeft[#profilesLeft + 1] = { photo_id = tostring(photo.localIdentifier), reason = reason }
-            elseif profileUnit and not ProfileLook.sameProfile(sourceSettings, current) then
-                return {
+        local plan = previewPlan(toApply, masks)
+        local preview, remaining = previewDevelopSettings(catalog, entries, resolved, function(photo, current)
+            local target = { plan = plan, profileLeft = leftReason(photo, current) }
+            if profileUnit and not target.profileLeft and not ProfileLook.sameProfile(sourceSettings, current) then
+                target.change = {
                     key = "profile",
                     before = ProfileLook.nameOf(current),
                     after = ProfileLook.nameOf(sourceSettings),
                 }
             end
-        end)
-        if profileUnit then preview.profiles_left = profilesLeft end
-        return preview
+            return target
+        end, { profiles_left = profileUnit and {} or nil })
+        return Reply.parts({ data = preview, remaining = remaining })
     end
     local onlyProfile = next(toApply) == nil and masks == nil
     local paste = SettingsPaste.from(context, catalog, source, sourceSettings)

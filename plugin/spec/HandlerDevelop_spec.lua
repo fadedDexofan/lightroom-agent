@@ -2001,7 +2001,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         local kept, left = colorTarget("11"), colorTarget("12", { cameraModel = "NIKON Z 6" })
         local _, Handler = setup({ photos = { source, kept, left } })
 
-        local r = copy(Handler, { "profile" }, { "11", "12" }, true)
+        local r = copy(Handler, { "profile" }, { "11", "12" }, true).data
 
         assert.are.equal(1, r.changed_targets)
         assert.are.same({ key = "profile", before = "Adobe Color", after = "Adobe Landscape" }, r.details[1].changes[1])
@@ -2073,6 +2073,28 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
             )
             assert.are.same(renderedBefore, target:getDevelopSettings())
         end
+    end)
+
+    it("copy_dry_run_counts_each_photo_once: counts a photo listed by id and by path once", function()
+        local source, target = photo("10", "RAW", { Exposure2012 = 1 }), photo("11", "JPG", { Exposure2012 = 0 })
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, nil, { "11", "ghost", "/11", "ghost" }, true)
+
+        assert.are.equal(1, r.data.targets)
+        assert.are.equal(1, r.data.changed_targets)
+        assert.are.equal(1, #r.data.details)
+        assert.are.equal(1, r.data.setting_totals.Exposure2012)
+        assert.are.equal(1, #r.data.profiles_left)
+        assert.are.same({ 2, 4 }, r.data.missing_indices)
+        assert.is_nil(r.remaining)
+
+        local preset = fakePreset("Bright", { settings = { Exposure2012 = 1 } })
+        local _, Presets = setup({ photos = { target }, folders = { fakeFolder("User", { preset }) } })
+        local applied =
+            Presets.applyDevelopPreset({ photo_ids = { "11", "/11" }, preset_name = "Bright", dry_run = true })
+        assert.are.equal(1, applied.targets)
+        assert.are.equal(1, applied.changed_targets)
     end)
 end)
 
@@ -2152,7 +2174,8 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
 
     it("does not preview or copy the source's orientation", function()
         local Handler = select(2, setup({ photos = photos() }))
-        local preview = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" }, dry_run = true })
+        local preview =
+            Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" }, dry_run = true }).data
         assert.is_nil(preview.setting_totals.orientation)
     end)
 
@@ -2184,7 +2207,7 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
         local preview = Handler.copyDevelopSettings(
             { source_photo_id = "10", photo_ids = { "11" }, dry_run = true },
             previewContext
-        )
+        ).data
         local context = helper.requestContext()
         local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } }, context)
 
@@ -4106,7 +4129,7 @@ describe("HandlerDevelop batch dry runs", function()
             photo_ids = { "1002", "1003", "missing" },
             settings = { "Exposure2012" },
             dry_run = true,
-        })
+        }).data
         assert.are.same(
             { { key = "Exposure2012", before = 0, after = 0.5, before_present = true, after_present = true } },
             r.details[1].changes
@@ -4201,7 +4224,7 @@ describe("HandlerDevelop batch dry runs", function()
         local source = helper.fakePhoto({ id = "1001", developSettings = { Exposure2012 = 0.5 } })
         local target = helper.fakePhoto({ id = "1002" })
         local _, Handler = setup({ photos = { source, target } })
-        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true })
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true }).data
         assert.are.equal(1, r.setting_totals.Exposure2012)
         assert.is_false(r.details[1].changes[1].before_present)
         assert.is_nil(r.preview_scope)
@@ -4216,7 +4239,7 @@ describe("HandlerDevelop batch dry runs", function()
             helper.fakePhoto({ id = "1002", developSettings = { ProcessVersion = "11.0", Exposure2012 = 0.5 } })
         local _, Handler = setup({ photos = { source, target } })
 
-        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true })
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true }).data
 
         assert.are.same({ ProcessVersion = 1 }, r.setting_totals)
         assert.are.same(
@@ -4231,7 +4254,7 @@ describe("HandlerDevelop batch dry runs", function()
         local catalog, Handler = setup({ photos = { source, target } })
         catalog.withWriteAccessDo = function() error("dry run wrote") end
         target.updateAISettings = function() error("dry run recomputed") end
-        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true })
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true }).data
         assert.are.equal(1, r.setting_totals.MaskGroupBasedCorrections)
     end)
 
@@ -4247,7 +4270,8 @@ describe("HandlerDevelop batch dry runs", function()
             local target = helper.fakePhoto({ id = "1002", developSettings = case.target })
             local _, Handler = setup({ photos = { source, target } })
 
-            local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true })
+            local r =
+                Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true }).data
 
             local change = r.details[1].changes[1]
             if case.before then
@@ -4284,7 +4308,7 @@ describe("HandlerDevelop batch dry runs", function()
         for i = 1, 200 do
             ids[i] = "/missing/" .. string.rep("a", 200) .. tostring(i) .. ".jpg"
         end
-        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true })
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true }).data
         assert.is_true(#require("JSON"):encode(r) <= 20000)
         assert.are.equal(200, r.missing_count)
         assert.are.equal(200, #r.missing_indices)
@@ -4298,6 +4322,32 @@ describe("HandlerDevelop batch dry runs", function()
         end
     end)
 
+    it("copy_dry_run_bounds_profiles_left: names the targets its lists cannot fit in remaining", function()
+        local settings = {}
+        for i = 1, 200 do
+            settings["DevelopSettingNumber" .. i] = i
+        end
+        local source = helper.fakePhoto({ id = "1001", fileFormat = "RAW", developSettings = settings })
+        local photos, ids = { source }, {}
+        for i = 1, 1000 do
+            ids[i] = tostring(100000 + i)
+            if i % 2 == 0 then photos[#photos + 1] = helper.fakePhoto({ id = ids[i], developSettings = {} }) end
+        end
+        local _, Handler = setup({ photos = photos })
+
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true })
+
+        assert.is_true(#require("JSON"):encode(r.data) <= 20000)
+        assert.are.equal(500, r.data.missing_count)
+        assert.is_true(r.data.targets > 5)
+        assert.are.equal(r.data.targets, #r.data.profiles_left)
+        assert.are.equal(r.data.targets, r.data.changed_targets)
+        assert.are.equal(r.data.targets, r.data.setting_totals.DevelopSettingNumber1)
+        assert.are.equal(500, r.data.targets + #r.remaining)
+        assert.are.equal(r.data.profiles_left[r.data.targets].photo_id, ids[2 * r.data.targets])
+        assert.are.equal(ids[2 * r.data.targets + 2], r.remaining[1])
+    end)
+
     it("bounds 200-target detail and totals every target", function()
         local settings = { Exposure2012 = 0.5, ToneCurvePV2012 = { 0, 0, 255, 255 } }
         local source = helper.fakePhoto({ id = "1001", developSettings = settings })
@@ -4307,7 +4357,7 @@ describe("HandlerDevelop batch dry runs", function()
             photos[#photos + 1] = helper.fakePhoto({ id = ids[i], developSettings = { Exposure2012 = 0 } })
         end
         local _, Handler = setup({ photos = photos })
-        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true })
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true }).data
         assert.is_true(#require("JSON"):encode(r) <= 20000)
         assert.are.equal(5, #r.details)
         assert.is_true(r.detail_truncated)
