@@ -36,6 +36,7 @@ local function savedSetup()
     })
     for _, name in ipairs({
         "HandlerMaskPointColors",
+        "HandlerMaskRead",
         "MaskPointColors",
         "MaskValues",
         "GuardedMaskWrite",
@@ -134,9 +135,10 @@ describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings",
             message = "Mask mask-a already has a swatch with that source color at index 1; nothing was added",
         },
         {
-            what = "a source colour equal to a held one at the six stored decimals",
+            what = "a source colour that equals a held one only at the six stored decimals",
             count = 2,
-            swatch = { SrcHue = 3, SrcSat = 0.5000001, SrcLum = 0.5 },
+            held = LIGHTROOM_SWATCH:gsub("0%.500000", "0.350000", 1),
+            swatch = { SrcHue = 3, SrcSat = 0.35, SrcLum = 0.5 },
             message = "Mask mask-a already has a swatch with that source color at index 1; nothing was added",
         },
         {
@@ -156,7 +158,7 @@ describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings",
             local colors, variances = {}, {}
             for index = 1, case.count do
                 colors[index] = index == 2 and SECOND_SWATCH
-                    or LIGHTROOM_SWATCH:gsub("^3", tostring(index == 1 and 3 or index + 2))
+                    or (case.held or LIGHTROOM_SWATCH):gsub("^3", tostring(index == 1 and 3 or index + 2))
                 variances[index] = "0.000000"
             end
             store.entries[1].LocalPointColors, store.entries[1].LocalColorVariance = colors, variances
@@ -450,5 +452,148 @@ describe("HandlerMaskPointColors.editMaskPointColors update on a hidden mask", f
             "mask mask-a was hidden (CorrectionActive false); this write showed it again, as Lightroom's own"
                 .. " sliders do",
         }, context.warnings)
+    end)
+end)
+
+describe("HandlerMaskPointColors.editMaskPointColors stored number text", function()
+    after_each(function() os.setlocale("C", "numeric") end)
+
+    local function edit(Handler, maskId, action, swatch, index)
+        return Handler.editMaskPointColors({
+            photo_ids = { "1" },
+            mask_id = maskId,
+            action = action,
+            index = index,
+            swatch = swatch,
+        })
+    end
+
+    local function readSwatches()
+        return require("HandlerMaskRead").getMask({
+            photo_ids = { "1" },
+            mask_id = "mask-a",
+            kinds = { "point_colors" },
+        }).swatches
+    end
+
+    local function assertWithinStoredDecimals(expected, actual)
+        for key, value in pairs(expected) do
+            if type(value) == "table" then
+                assertWithinStoredDecimals(value, actual[key])
+            else
+                assert.is_true(math.abs(value - actual[key]) < 5e-7, key .. " reads " .. tostring(actual[key]))
+            end
+        end
+    end
+
+    local LIGHTROOM_VALUES = {
+        index = 1,
+        SrcHue = 3,
+        SrcSat = 0.5,
+        SrcLum = 0.5,
+        HueShift = 0,
+        SatScale = 0,
+        LumScale = 0,
+        RangeAmount = 0.5,
+        Variance = 0,
+        HueRange = { LowerNone = 0, LowerFull = 0.333333, UpperFull = 0.666667, UpperNone = 1 },
+        SatRange = { LowerNone = 0, LowerFull = 0.32, UpperFull = 0.68, UpperNone = 1 },
+        LumRange = { LowerNone = 0.005357, LowerFull = 0.555357, UpperFull = 0.915357, UpperNone = 1 },
+    }
+    local SECOND_VALUES = {
+        index = 2,
+        SrcHue = 1,
+        SrcSat = 0.9,
+        SrcLum = 0.4,
+        HueShift = 0.1,
+        SatScale = 0,
+        LumScale = 0,
+        RangeAmount = 0.5,
+        Variance = 0.25,
+        HueRange = { LowerNone = 0, LowerFull = 0.2, UpperFull = 0.8, UpperNone = 1 },
+        SatRange = { LowerNone = 0, LowerFull = 0.2, UpperFull = 0.8, UpperNone = 1 },
+        LumRange = { LowerNone = 0, LowerFull = 0.2, UpperFull = 0.8, UpperNone = 1 },
+    }
+
+    it("reads_swatches_under_comma_locale: reads every value Lightroom stored with a decimal point", function()
+        savedSetup()
+        assert.truthy(os.setlocale("ru_RU.UTF-8", "numeric"))
+
+        assert.are.same({ LIGHTROOM_VALUES, SECOND_VALUES }, readSwatches())
+    end)
+
+    it("writes_swatches_under_comma_locale: stores and reads back an added and an updated swatch", function()
+        local Handler, store = savedSetup()
+        assert.truthy(os.setlocale("ru_RU.UTF-8", "numeric"))
+
+        edit(Handler, "mask-b", "add", { SrcHue = 3, SrcSat = 0.5, SrcLum = 0.5 })
+
+        assert.are.same({ LIGHTROOM_SWATCH }, store.entries[2].LocalPointColors)
+        assert.are.same({ "0.000000" }, store.entries[2].LocalColorVariance)
+
+        local r = edit(Handler, "mask-b", "update", { HueShift = -0.25, Variance = 0.3 }, 1)
+
+        assert.are.same({
+            "3.000000, 0.500000, 0.500000, -0.250000, 0.000000, 0.000000, 0.500000, 0.000000, 0.333333, 0.666667,"
+                .. " 1.000000, 0.000000, 0.320000, 0.680000, 1.000000, 0.005357, 0.555357, 0.915357, 1.000000",
+        }, store.entries[2].LocalPointColors)
+        assert.are.same({ "0.300000" }, store.entries[2].LocalColorVariance)
+        assert.is_true(r.changed)
+        assert.are.equal(-0.25, r.swatches[1].HueShift)
+        assert.are.equal(0.3, r.swatches[1].Variance)
+        assert.are.equal(0.555357, r.swatches[1].LumRange.LowerFull)
+    end)
+
+    it("fills_missing_variance_under_comma_locale: stores the default variance with a decimal point", function()
+        local Handler, store = savedSetup()
+        store.entries[1].LocalColorVariance = nil
+        assert.truthy(os.setlocale("ru_RU.UTF-8", "numeric"))
+
+        edit(Handler, "mask-a", "delete", nil, 1)
+
+        assert.are.same({ "0.000000" }, store.entries[1].LocalColorVariance)
+    end)
+
+    it("stored_values_unchanged_under_c_locale: an add and an update decode to the same six decimals", function()
+        local Handler = savedSetup()
+
+        edit(Handler, "mask-a", "add", {
+            SrcHue = 3.021347,
+            SrcSat = 0.537218,
+            SrcLum = 0.512694,
+            HueShift = -0.1234567,
+            Variance = 2 / 3,
+        })
+        edit(Handler, "mask-a", "update", { SatScale = -1 / 3, Variance = 1 / 3 }, 1)
+
+        local updated = Store.clone(LIGHTROOM_VALUES)
+        updated.SatScale, updated.Variance = -0.333333, 0.333333
+        local added = {
+            index = 3,
+            SrcHue = 3.02,
+            SrcSat = 0.54,
+            SrcLum = 0.51,
+            HueShift = -0.123457,
+            SatScale = 0,
+            LumScale = 0,
+            RangeAmount = 0.5,
+            Variance = 0.666667,
+            HueRange = { LowerNone = 0, LowerFull = 0.333333, UpperFull = 0.666667, UpperNone = 1 },
+            SatRange = { LowerNone = 0, LowerFull = 0.36, UpperFull = 0.72, UpperNone = 1 },
+            LumRange = { LowerNone = 0.011905, LowerFull = 0.561905, UpperFull = 0.921905, UpperNone = 1 },
+        }
+        local swatches = readSwatches()
+        assert.are.equal(3, #swatches)
+        assertWithinStoredDecimals({ updated, SECOND_VALUES, added }, swatches)
+    end)
+
+    it("stored_text_rounds_through_decimaltext: rounds a tie away from zero and drops a rounded zero's sign", function()
+        local Handler, store = savedSetup()
+
+        edit(Handler, "mask-b", "add", { SrcHue = 3, SrcSat = 0.5, SrcLum = 0.5, Variance = 1 / 128 })
+        edit(Handler, "mask-b", "add", { SrcHue = 4, SrcSat = 0.5, SrcLum = 0.5, HueShift = -0.0000001 })
+
+        local hueShift = store.entries[2].LocalPointColors[2]:match("^[^,]+, [^,]+, [^,]+, ([^,]+), ")
+        assert.are.same({ "0.007813", "0.000000" }, { store.entries[2].LocalColorVariance[1], hueShift })
     end)
 end)

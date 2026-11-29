@@ -1,4 +1,5 @@
 local Contract = require "Contract"
+local DecimalText = require "DecimalText"
 local Reply = require "Reply"
 
 local MaskPointColors = {}
@@ -19,7 +20,7 @@ local SCALARS = {
 local RANGES = Contract.POINT_COLOR.ranges
 local RANGE_EDGES = Contract.POINT_COLOR.range_edges
 
-local STORED_FORMAT = "%f"
+local STORED_PLACES = Contract.STORED_MASK_DECIMAL_PLACES
 local STORED_SEPARATOR = ", "
 local DEFAULT_VARIANCE = 0
 
@@ -27,7 +28,7 @@ local function storedNumbers(text)
     local numbers = {}
     if type(text) ~= "string" then return numbers end
     for item in text:gmatch("[^,]+") do
-        numbers[#numbers + 1] = tonumber(item) or false
+        numbers[#numbers + 1] = DecimalText.parse(item) or false
     end
     return numbers
 end
@@ -68,7 +69,7 @@ function MaskPointColors.fromStored(colors, variances)
                 swatch[range][edge] = numbers[position]
             end
         end
-        swatch[VARIANCE] = type(variances) == "table" and tonumber(variances[index]) or DEFAULT_VARIANCE
+        swatch[VARIANCE] = type(variances) == "table" and DecimalText.parse(variances[index]) or DEFAULT_VARIANCE
         swatches[index] = swatch
     end
     return swatches
@@ -77,14 +78,14 @@ end
 function MaskPointColors.toStored(swatch)
     local texts = {}
     for _, name in ipairs(STORED_SCALARS) do
-        texts[#texts + 1] = string.format(STORED_FORMAT, swatch[name])
+        texts[#texts + 1] = DecimalText.fixed(swatch[name], STORED_PLACES)
     end
     for _, range in ipairs(RANGES) do
         for _, edge in ipairs(RANGE_EDGES) do
-            texts[#texts + 1] = string.format(STORED_FORMAT, swatch[range][edge])
+            texts[#texts + 1] = DecimalText.fixed(swatch[range][edge], STORED_PLACES)
         end
     end
-    return table.concat(texts, STORED_SEPARATOR), string.format(STORED_FORMAT, swatch[VARIANCE] or DEFAULT_VARIANCE)
+    return table.concat(texts, STORED_SEPARATOR), DecimalText.fixed(swatch[VARIANCE] or DEFAULT_VARIANCE, STORED_PLACES)
 end
 
 function MaskPointColors.requireOrderedRanges(swatch, index)
@@ -113,7 +114,7 @@ end
 
 function MaskPointColors.storedVariance(variances, index)
     if type(variances) == "table" and variances[index] ~= nil then return variances[index] end
-    return string.format(STORED_FORMAT, DEFAULT_VARIANCE)
+    return DecimalText.fixed(DEFAULT_VARIANCE, STORED_PLACES)
 end
 
 local function copyRange(range)
@@ -146,11 +147,11 @@ function MaskPointColors.merge(current, patch)
     return merged
 end
 
-local function storedText(value) return string.format(STORED_FORMAT, value) end
-
 function MaskPointColors.sameSource(left, right)
     for _, name in ipairs({ "SrcHue", "SrcSat", "SrcLum" }) do
-        if storedText(left[name]) ~= storedText(right[name]) then return false end
+        if DecimalText.fixed(left[name], STORED_PLACES) ~= DecimalText.fixed(right[name], STORED_PLACES) then
+            return false
+        end
     end
     return true
 end
