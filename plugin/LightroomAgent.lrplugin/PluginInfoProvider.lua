@@ -1,4 +1,5 @@
 local LrTasks = import "LrTasks"
+local LrDate = import "LrDate"
 local LrDialogs = import "LrDialogs"
 local LrFunctionContext = import "LrFunctionContext"
 local LrSocket = import "LrSocket"
@@ -16,14 +17,6 @@ local RequestContext = require "RequestContext"
 local Log = require "Log"
 local HandlerLoads = require "HandlerLoads"
 local PluginServerPolicy = require "PluginServerPolicy"
-
--- LrSocket fires these on its accept-loop when no client is attached yet.
--- Both are benign listen-side states, not real failures.
-local function isNoClientError(errStr)
-    if errStr == "timeout" then return true end
-    if errStr:find("failed to open", 1, true) then return true end
-    return false
-end
 
 local function validPort(n) return type(n) == "number" and n == math.floor(n) and n >= 1 and n <= 65535 end
 
@@ -70,15 +63,13 @@ local pluginState = _G.LightroomAgent_State
 
 local function shutdownRequested() return pluginState.shuttingDown == true end
 
--- "failed to open" is also what LrSocket reports when something else already
+-- "failed to open" is what LrSocket reports when something else already
 -- listens on the port: another process, or a pre-reload instance of this
--- plugin that Reload Plug-in left running. Recovery stays the same
--- (reconnect), but a persistent one must be visible: otherwise the bridge
--- connects to that listener, requests or responses vanish, and the log shows
--- nothing (issue #225). Both instances share the log file, so each line
--- carries its instance's load time.
+-- plugin that Reload Plug-in left running. A persistent one must be
+-- visible: otherwise the bridge connects to that listener, requests or
+-- responses vanish, and the log shows nothing (issue #225). Both instances
+-- share the log file, so each line carries its instance's load time.
 local LOADED_AT = os.date("%H:%M:%S")
-local lastBindFailureLog = {}
 
 local function isBindFailure(errStr) return errStr:find("failed to open", 1, true) ~= nil end
 
@@ -88,20 +79,22 @@ local function addLog(msg)
     Log.info(msg)
 end
 
-local function logBindFailure(side, port, errStr)
-    local now = os.time()
-    if not PluginServerPolicy.bindFailureLogDue(lastBindFailureLog[side], now) then return end
-    lastBindFailureLog[side] = now
+local function logBindFailure(listener, reason)
+    local now = LrDate.currentTime()
+    if not PluginServerPolicy.bindFailureLogDue(listener.failureLoggedAt[reason], now) then return end
+    listener.failureLoggedAt[reason] = now
     addLog(
-        side
+        listener.name
             .. " port "
-            .. tostring(port)
+            .. tostring(listener.port)
             .. " failed to open ("
-            .. errStr
+            .. reason
             .. ", instance loaded "
             .. LOADED_AT
-            .. "); if this repeats, another process"
-            .. " or a leftover pre-reload instance holds it"
+            .. "), binding again in "
+            .. PluginServerPolicy.BIND_RETRY_SECONDS
+            .. " s; if this repeats, another process"
+            .. " or a leftover pre-reload instance may hold it"
     )
 end
 
@@ -319,7 +312,20 @@ local function consumeMessage(message)
     return request
 end
 
+-- Each start and each rebind takes a generation, and they keep counting
+-- across starts. onConnected, onClosed and onError compare their captured
+-- gen to the live one and ignore themselves if stale. Without this, an
+-- onError/onClosed from the just-closed listener can flag rebind AGAIN
+-- immediately after we just finished rebinding, looping us out of the new
+-- client.
+local function takeGeneration(listener)
+    pluginState[listener.gen] = (pluginState[listener.gen] or 0) + 1
+    pluginState[listener.connected] = false
+    return pluginState[listener.gen]
+end
+
 local function startServer()
+    local requestPort, responsePort = readPortPrefs()
     if shutdownRequested() then
         addLog("Start ignored (shutting down)")
         return
@@ -328,31 +334,96 @@ local function startServer()
         addLog("Already running")
         return
     end
-    -- Set running immediately after the guard so check-and-set is atomic.
-    -- generateToken/writeTokenFile/readPortPrefs below can yield the
-    -- cooperative LrTasks scheduler (token file I/O), and a second caller
-    -- waking in that window would otherwise pass the guard too and bind a
-    -- second pair of LrSocket listeners on the same ports.
+
+    local requestListener = {
+        name = "REQUEST",
+        port = requestPort,
+        mode = "receive",
+        socket = "requestSocket",
+        connected = "receiveConnected",
+        gen = "requestGen",
+        needsRebind = "requestNeedsRebind",
+        needsReconnect = "requestNeedsReconnect",
+        onConnected = function()
+            pluginState.lastConnectedTime = os.time()
+            -- A stale lastRequestTime from a prior session (e.g. user
+            -- Stop/Start after the connection sat idle >90s) must not
+            -- leak into this connection's idle clock, or the monitor
+            -- loop sees a huge idle value on the very first tick and
+            -- restarts immediately. Idle now starts from
+            -- lastConnectedTime until the first real message arrives.
+            pluginState.lastRequestTime = nil
+            if pluginState.freshRestart then
+                -- Sockets were fully closed and rebound by the stale-detection
+                -- restart (issue #134 Windows workaround). The response listener
+                -- belongs to the new run too, so there is no stale send-side
+                -- connection to flush. Skipping the rebind prevents the
+                -- request->response->request cycling that delays the first
+                -- post-restart response past the 30 s MCP timeout.
+                pluginState.freshRestart = false
+                addLog("REQUEST socket connected (post-restart)")
+            else
+                -- New request client on a live server = new MCP session. Force
+                -- a response-side rebind: LrSocket send-mode does not reliably
+                -- notice client disconnect on Windows, so sendConnected can stay
+                -- true pointing at a dead socket and :send() writes to the void.
+                pluginState.sendConnected = false
+                pluginState.responseNeedsRebind = true
+                addLog("REQUEST socket connected")
+            end
+        end,
+        onMessage = function(_, message)
+            if shutdownRequested() then return end
+            local request = consumeMessage(message)
+            if request then
+                LrTasks.startAsyncTask(function()
+                    dispatchAction(request)
+                    if request.id ~= nil then activeRequests[request.id] = nil end
+                end)
+            end
+        end,
+    }
+    local responseListener = {
+        name = "RESPONSE",
+        port = responsePort,
+        mode = "send",
+        socket = "responseSocket",
+        connected = "sendConnected",
+        gen = "responseGen",
+        needsRebind = "responseNeedsRebind",
+        needsReconnect = "responseNeedsReconnect",
+        onConnected = function() addLog("RESPONSE socket connected") end,
+    }
+
+    -- Set running after the guard with nothing in between that can yield,
+    -- so check-and-set is atomic. generateToken/writeTokenFile below can
+    -- yield the cooperative LrTasks scheduler (token file I/O), and a second
+    -- caller waking in that window would otherwise pass the guard too and
+    -- bind a second pair of LrSocket listeners on the same ports.
     pluginState.running = true
-
-    pluginState.token = generateToken()
-    local tokenWritten = writeTokenFile(pluginState.token)
-    if tokenWritten then addLog("Token written to " .. PluginFiles.token()) end
-
-    local requestPort, responsePort = readPortPrefs()
-    pluginState.requestPort = requestPort
-    pluginState.responsePort = responsePort
-
     -- Tag this invocation. resetForReload reuses the same _G state table in
     -- place, so a prior instance's async context-cleanup handler (registered
     -- below) and this fresh start share one table. If that old cleanup fires
     -- AFTER we rebind here it would close the new sockets and wipe the new
     -- token, leaving a dead-but-running server (issues #121, #137). The
     -- handler captures this id and skips teardown once superseded (mirrors
-    -- responseGen). Bumped in the synchronous prologue so the id is live
-    -- before the old cleanup can interleave with the new binds.
+    -- responseGen). Bumped together with running, before the token file I/O
+    -- can yield, so the old instance never takes this start for its own.
     pluginState.instanceId = (pluginState.instanceId or 0) + 1
     local instanceId = pluginState.instanceId
+    local requestGen, responseGen = takeGeneration(requestListener), takeGeneration(responseListener)
+    pluginState.needsFullRestart = false
+    local function ownsState()
+        return pluginState.running and pluginState.instanceId == instanceId and not shutdownRequested()
+    end
+
+    pluginState.token = generateToken()
+    local tokenWritten = writeTokenFile(pluginState.token)
+    if tokenWritten then addLog("Token written to " .. PluginFiles.token()) end
+
+    pluginState.requestPort = requestPort
+    pluginState.responsePort = responsePort
+
     addLog("Starting LrSocket servers")
 
     LrFunctionContext.postAsyncTaskWithContext("LightroomAgentServer", function(context)
@@ -375,205 +446,125 @@ local function startServer()
             pluginState.token = nil
         end)
 
-        local function bindRequest(myGen)
-            local function isLive() return pluginState.requestGen == myGen end
-            return LrSocket.bind {
+        local function bindListener(listener, myGen, done)
+            local retrying = listener.bindFailedAt ~= nil
+            local function isLive() return pluginState[listener.gen] == myGen end
+            -- Clear loop-control flags so a reused state table (in-place
+            -- resetForReload, or a panel Stop->Start) doesn't enter the monitor
+            -- loop with a stale reconnect/rebind pending and churn the sockets we
+            -- just bound on the first tick.
+            pluginState[listener.needsRebind] = false
+            pluginState[listener.needsReconnect] = false
+            listener.bindFailedAt = nil
+            if not retrying then listener.failureLoggedAt = {} end
+            local binding = true
+            local function bindFailed(reason)
+                listener.bindFailedAt = listener.bindFailedAt or LrDate.currentTime()
+                logBindFailure(listener, reason)
+            end
+            local function socketLost(reason, event)
+                pluginState[listener.connected] = false
+                if binding then
+                    bindFailed(reason)
+                else
+                    pluginState[listener.needsRebind] = true
+                    addLog(listener.name .. " socket " .. event)
+                end
+            end
+            pluginState[listener.socket] = LrSocket.bind {
                 functionContext = context,
                 plugin = _PLUGIN,
-                port = requestPort,
-                mode = "receive",
+                port = listener.port,
+                mode = listener.mode,
                 onConnected = function()
                     if not isLive() then return end
-                    pluginState.receiveConnected = true
-                    pluginState.lastConnectedTime = os.time()
-                    -- A stale lastRequestTime from a prior session (e.g. user
-                    -- Stop/Start after the connection sat idle >90s) must not
-                    -- leak into this connection's idle clock, or the monitor
-                    -- loop sees a huge idle value on the very first tick and
-                    -- restarts immediately. Idle now starts from
-                    -- lastConnectedTime until the first real message arrives.
-                    pluginState.lastRequestTime = nil
-                    if pluginState.freshRestart then
-                        -- Sockets were fully closed and rebound by the stale-detection
-                        -- restart (issue #134 Windows workaround). The response listener
-                        -- already accepted a fresh MCP client; no stale send-side
-                        -- connection to flush. Skipping the rebind prevents the
-                        -- request->response->request cycling that delays the first
-                        -- post-restart response past the 30 s MCP timeout.
-                        pluginState.freshRestart = false
-                        addLog("REQUEST socket connected (post-restart)")
-                    else
-                        -- New request client on a live server = new MCP session. Force
-                        -- a response-side rebind: LrSocket send-mode does not reliably
-                        -- notice client disconnect on Windows, so sendConnected can stay
-                        -- true pointing at a dead socket and :send() writes to the void.
-                        pluginState.sendConnected = false
-                        pluginState.responseNeedsRebind = true
-                        addLog("REQUEST socket connected")
-                    end
+                    pluginState[listener.connected] = true
+                    pluginState[listener.needsReconnect] = false
+                    listener.bindFailedAt = nil
+                    listener.onConnected()
                 end,
-                onMessage = function(_, message)
-                    if shutdownRequested() then return end
-                    local request = consumeMessage(message)
-                    if request then
-                        LrTasks.startAsyncTask(function()
-                            dispatchAction(request)
-                            if request.id ~= nil then activeRequests[request.id] = nil end
-                        end)
-                    end
-                end,
+                onMessage = listener.onMessage,
                 onClosed = function()
                     if not isLive() then return end
-                    pluginState.receiveConnected = false
-                    pluginState.requestNeedsRebind = true
-                    addLog("REQUEST socket closed (gen=" .. myGen .. ")")
+                    socketLost("socket closed", "closed (gen=" .. myGen .. ")")
                 end,
                 onError = function(_, err)
                     if not isLive() then return end
                     local errStr = tostring(err)
-                    if isBindFailure(errStr) then logBindFailure("REQUEST", requestPort, errStr) end
-                    if isNoClientError(errStr) then
-                        if not pluginState.receiveConnected then pluginState.requestNeedsReconnect = true end
+                    if isBindFailure(errStr) then
+                        if not pluginState[listener.connected] then bindFailed(errStr) end
+                    elseif errStr == "timeout" then
+                        if not pluginState[listener.connected] then pluginState[listener.needsReconnect] = true end
                     else
-                        pluginState.receiveConnected = false
-                        pluginState.requestNeedsRebind = true
-                        addLog("REQUEST socket error: " .. errStr)
+                        socketLost(errStr, "error: " .. errStr)
                     end
                 end,
             }
+            binding = false
+            if not retrying and not listener.bindFailedAt then
+                addLog(listener.name .. " " .. done .. " on " .. listener.port .. " gen=" .. myGen)
+            end
         end
 
-        -- Each rebind bumps a generation. Old-listener callbacks compare
-        -- their captured gen to the live one and ignore themselves if
-        -- stale. Without this, an onError/onClosed from the just-closed
-        -- listener can flag rebind AGAIN immediately after we just
-        -- finished rebinding, looping us out of the new client.
-        pluginState.responseGen = 0
-        -- Clear loop-control flags so a reused state table (in-place
-        -- resetForReload, or a panel Stop->Start) doesn't enter the monitor
-        -- loop with a stale reconnect/rebind pending and churn the sockets we
-        -- just bound on the first tick.
-        pluginState.requestGen = 0
-        pluginState.requestNeedsReconnect = false
-        pluginState.requestNeedsRebind = false
-        pluginState.responseNeedsRebind = false
-        pluginState.responseNeedsReconnect = false
-
-        -- bindResponse takes myGen explicitly so callers can pre-bump the
-        -- generation BEFORE calling :close() on the prior listener. On
-        -- platforms where LrSocket invokes onClosed synchronously during
-        -- close (suspected on Windows, per issue #110), a stale callback
-        -- would otherwise see isLive()==true and re-set responseNeedsRebind
-        -- after we just cleared it.
-        local function bindResponse(myGen)
-            local function isLive() return pluginState.responseGen == myGen end
-            return LrSocket.bind {
-                functionContext = context,
-                plugin = _PLUGIN,
-                port = responsePort,
-                mode = "send",
-                onConnected = function()
-                    if not isLive() then return end
-                    pluginState.sendConnected = true
-                    addLog("RESPONSE socket connected")
-                end,
-                onClosed = function()
-                    if not isLive() then return end
-                    pluginState.sendConnected = false
-                    pluginState.responseNeedsRebind = true
-                    addLog("RESPONSE socket closed (gen=" .. myGen .. ")")
-                end,
-                onError = function(_, err)
-                    if not isLive() then return end
-                    local errStr = tostring(err)
-                    if isBindFailure(errStr) then logBindFailure("RESPONSE", responsePort, errStr) end
-                    if isNoClientError(errStr) then
-                        if not pluginState.sendConnected then pluginState.responseNeedsReconnect = true end
-                    else
-                        pluginState.sendConnected = false
-                        pluginState.responseNeedsRebind = true
-                        addLog("RESPONSE socket error: " .. errStr)
-                    end
-                end,
-            }
+        local function rebind(listener)
+            -- Take the generation BEFORE close so an onConnected, onClosed
+            -- or onError the old listener fires during close() sees
+            -- isLive()==false and ignores itself (issue #110).
+            local myGen = takeGeneration(listener)
+            if pluginState[listener.socket] then pcall(function() pluginState[listener.socket]:close() end) end
+            -- Brief yield so any kernel cleanup of the just-closed
+            -- listener completes before we try to bind the same port
+            -- again. The actual server-side reconnect takes ~1s, so
+            -- 100ms here doesn't meaningfully delay recovery.
+            LrTasks.sleep(0.1)
+            if not ownsState() then return end
+            bindListener(listener, myGen, "rebound")
         end
 
-        -- Bump first, then bind, so the initial listener owns gen=1 (any
-        -- pre-existing stale callbacks from a Reload Plug-in cycle were
-        -- bound against gen=0 and stay ignored).
-        pluginState.responseGen = pluginState.responseGen + 1
-        pluginState.requestGen = pluginState.requestGen + 1
-        pluginState.requestSocket = bindRequest(pluginState.requestGen)
-        addLog("REQUEST bound on " .. requestPort .. " gen=" .. pluginState.requestGen)
-        pluginState.responseSocket = bindResponse(pluginState.responseGen)
-        addLog("RESPONSE bound on " .. responsePort .. " gen=" .. pluginState.responseGen)
+        -- A listener has two recovery paths:
+        -- - rebind: full close+rebind, at once for a lost connection or a
+        --   new session, after a wait for a failed bind
+        -- - reconnect: cheap reconnect for listen-side timeouts
+        local function recover(listener)
+            if pluginState[listener.needsRebind] or listener.bindFailedAt then
+                if PluginServerPolicy.rebindDue(listener.bindFailedAt, LrDate.currentTime()) then rebind(listener) end
+            elseif pluginState[listener.needsReconnect] and pluginState[listener.socket] then
+                pluginState[listener.needsReconnect] = false
+                local reconnected, reconnectErr = LrTasks.pcall(function() pluginState[listener.socket]:reconnect() end)
+                if not reconnected and ownsState() then
+                    addLog(listener.name .. " reconnect failed, rebinding: " .. tostring(reconnectErr))
+                    pluginState[listener.needsRebind] = true
+                end
+            end
+        end
+
+        if not ownsState() then return end
+        bindListener(requestListener, requestGen, "bound")
+        bindListener(responseListener, responseGen, "bound")
 
         -- Without our own token on disk the file still holds a predecessor's,
         -- which would read as "superseded" and stop this live server.
         local myToken = tokenWritten and pluginState.token or nil
         local ticks = 0
-        while pluginState.running and pluginState.instanceId == instanceId and not shutdownRequested() do
+        while ownsState() do
             ticks = ticks + 1
-            if ticks % SUPERSEDED_CHECK_TICKS == 0 and PluginServerPolicy.isSuperseded(myToken, readTokenFile()) then
+            local superseded = ticks % SUPERSEDED_CHECK_TICKS == 0
+                and PluginServerPolicy.isSuperseded(myToken, readTokenFile())
+            if not ownsState() then break end
+            if superseded then
                 addLog("Superseded by a newer plugin instance (token file changed), releasing ports")
                 pluginState.running = false
                 break
             end
-            if pluginState.requestNeedsRebind then
-                pluginState.requestGen = pluginState.requestGen + 1
-                local newGen = pluginState.requestGen
-                if pluginState.requestSocket then pcall(function() pluginState.requestSocket:close() end) end
-                pluginState.receiveConnected = false
-                LrTasks.sleep(0.1)
-                if shutdownRequested() then break end
-                pluginState.requestSocket = bindRequest(newGen)
-                pluginState.requestNeedsRebind = false
-                pluginState.requestNeedsReconnect = false
-                addLog("REQUEST rebound on " .. requestPort .. " gen=" .. newGen)
-            elseif pluginState.requestNeedsReconnect and pluginState.requestSocket then
-                pluginState.requestNeedsReconnect = false
-                local reconnected, reconnectErr = LrTasks.pcall(function() pluginState.requestSocket:reconnect() end)
-                if not reconnected then
-                    addLog("REQUEST reconnect failed, rebinding: " .. tostring(reconnectErr))
-                    pluginState.requestNeedsRebind = true
-                end
-            end
-            -- Response socket has two recovery paths:
-            -- - rebind: full close+rebind for true client disconnect
-            -- - reconnect: cheap reconnect for listen-side timeouts
-            if pluginState.responseNeedsRebind then
-                -- Pre-bump gen BEFORE close so any synchronous onClosed
-                -- callback fired during close() sees isLive()==false and
-                -- ignores itself. Without this, the OLD listener's close
-                -- callback re-sets responseNeedsRebind after we clear it
-                -- below, looping the rebind on the next tick. Issue #110
-                -- suspected Windows trigger.
-                pluginState.responseGen = pluginState.responseGen + 1
-                local newGen = pluginState.responseGen
-                if pluginState.responseSocket then pcall(function() pluginState.responseSocket:close() end) end
-                pluginState.sendConnected = false
-                -- Brief yield so any kernel cleanup of the just-closed
-                -- listener completes before we try to bind the same port
-                -- again. The actual server-side reconnect takes ~1s, so
-                -- 100ms here doesn't meaningfully delay recovery.
-                LrTasks.sleep(0.1)
-                if shutdownRequested() then break end
-                pluginState.responseSocket = bindResponse(newGen)
-                pluginState.responseNeedsRebind = false
-                pluginState.responseNeedsReconnect = false
-                addLog("RESPONSE rebound on " .. responsePort .. " gen=" .. newGen)
-            elseif pluginState.responseNeedsReconnect and pluginState.responseSocket then
-                pluginState.responseNeedsReconnect = false
-                local reconnected, reconnectErr = LrTasks.pcall(function() pluginState.responseSocket:reconnect() end)
-                if not reconnected then
-                    addLog("RESPONSE reconnect failed, rebinding: " .. tostring(reconnectErr))
-                    pluginState.responseNeedsRebind = true
-                end
-            end
+            recover(requestListener)
+            if not ownsState() then break end
+            recover(responseListener)
+            if not ownsState() then break end
             -- Full restart requested by stale detection
             if pluginState.needsFullRestart then
                 pluginState.needsFullRestart = false
                 LrTasks.startAsyncTask(function()
+                    if not ownsState() then return end
                     addLog("Restarting server (stale connection recovery)")
                     -- stopServer() is declared after startServer() in this file
                     -- and is not an upvalue here; inline its effect directly.

@@ -19,7 +19,7 @@ local STALE_RECONNECT_SECONDS = Contract.HEARTBEAT_INTERVAL_SECONDS * 3
 -- PR #151: "a tool call landing in the restart window loses its response").
 local STALE_RESTART_HARD_CAP_SECONDS = STALE_RECONNECT_SECONDS + 30
 
-local PluginServerPolicy = {}
+local PluginServerPolicy = { BIND_RETRY_SECONDS = 1 }
 
 -- Reload Plug-in loads a fresh Lua state and does NOT reliably cancel the
 -- previous instance's server task (observed on LrC 15.5.1 macOS: the old
@@ -38,6 +38,10 @@ function PluginServerPolicy.staleRestart(idleSeconds, inFlightRequests)
     local restart = pastSoft and (not inFlight or pastHard)
     local suffix = (inFlight and pastHard) and " [hard cap, request still in flight]" or ""
     return restart, suffix
+end
+
+function PluginServerPolicy.rebindDue(bindFailedAt, now)
+    return bindFailedAt == nil or now - bindFailedAt >= PluginServerPolicy.BIND_RETRY_SECONDS
 end
 
 function PluginServerPolicy.bindFailureLogDue(lastLoggedAt, now)
