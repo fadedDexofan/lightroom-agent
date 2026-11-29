@@ -43,6 +43,13 @@
           "isRequired": false,
           "format": "boolean",
           "default": "false"
+        },
+        {
+          "name": "LIGHTROOM_AGENT_ALLOWED_CATALOGS",
+          "description": "Refuse writes unless the open catalog is listed: JSON array of absolute catalog paths or globs. Empty: off.",
+          "isRequired": false,
+          "format": "string",
+          "default": ""
         }
       ]
     }

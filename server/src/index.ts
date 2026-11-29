@@ -10,6 +10,7 @@ import { requestPort, responsePort } from "./ports.js";
 import { parseToolsets, type Toolset } from "./toolsets.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
 import { parseReadOnly } from "./read-only.js";
+import { ALLOWED_CATALOGS_SETTING, parseAllowedCatalogs, type AllowedCatalogs } from "./allowed-catalogs.js";
 import { createMcpServer } from "./create-server.js";
 import { createToolAccess } from "./tool-access.js";
 import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tool-handler.js";
@@ -89,17 +90,19 @@ async function main() {
 
   let toolsets: readonly Toolset[];
   let readOnly: boolean;
+  let allowedCatalogs: AllowedCatalogs | undefined;
   let REQUEST_PORT: number;
   let RESPONSE_PORT: number;
   try {
     toolsets = parseToolsets(process.env.LIGHTROOM_AGENT_TOOLSETS);
     readOnly = parseReadOnly(process.env.LIGHTROOM_AGENT_READ_ONLY);
+    allowedCatalogs = parseAllowedCatalogs(process.env[ALLOWED_CATALOGS_SETTING]);
   } catch (err) {
     console.error((err as Error).message);
     process.exit(1);
   }
 
-  const access = createToolAccess({ toolsets, readOnly });
+  const access = createToolAccess({ toolsets, readOnly, allowedCatalogs });
   if (cli.command === "tools") {
     const { tools } = access;
     if (cli.name === undefined) {

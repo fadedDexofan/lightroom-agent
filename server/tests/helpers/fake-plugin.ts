@@ -13,11 +13,19 @@
 
 import net from 'node:net';
 
+interface PluginRequest {
+  hello?: string;
+  id?: string;
+  action?: string;
+  params?: unknown;
+  allowed_catalogs?: unknown;
+}
+
 export interface FakePluginOptions {
   requestPort?: number;
   responsePort?: number;
   token: string;
-  handler: (action: string, params: unknown) => unknown;
+  handler: (action: string, params: unknown, request: PluginRequest) => unknown;
   // Sleep between close and re-listen. The real plugin runs the close+bind
   // back-to-back in the monitor loop tick. Configurable so we can stress
   // the kernel port-reuse window.
@@ -215,9 +223,9 @@ export class FakePlugin {
   }
 
   private async handleMessage(line: string): Promise<void> {
-    let req: { hello?: string; id?: string; action?: string; params?: unknown };
+    let req: PluginRequest;
     try {
-      req = JSON.parse(line) as { hello?: string; id?: string; action?: string; params?: unknown };
+      req = JSON.parse(line) as PluginRequest;
     } catch {
       this.event('bad_json');
       return;
@@ -232,7 +240,7 @@ export class FakePlugin {
 
     let reply: object;
     try {
-      reply = { id: req.id, result: { data: await this.opts.handler(req.action, req.params) } };
+      reply = { id: req.id, result: { data: await this.opts.handler(req.action, req.params, req) } };
     } catch (e) {
       reply = { id: req.id, error: e instanceof Error ? e.message : String(e), effect: 'unknown' };
     }

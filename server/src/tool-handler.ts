@@ -1,6 +1,6 @@
-import { PluginNotSentError, PluginTimeoutError, type CallOptions, type Dispatcher } from "./dispatcher.js";
+import { PluginNotSentError, PluginTimeoutError, type Dispatcher, type ToolCallOptions } from "./dispatcher.js";
 import { DevelopQueue, type DevelopTurn } from "./develop-queue.js";
-import { developUseOf, type ToolArgs } from "./tool-contracts.js";
+import { developUseOf, isReadOnlyContract, type ToolArgs } from "./tool-contracts.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
 import {
   finishLost,
@@ -34,7 +34,7 @@ const CONNECTION_CHANGED_MESSAGE =
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
   const queue = new DevelopQueue();
-  return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
+  return async (name: string, args: unknown, options?: ToolCallOptions): Promise<ToolResponse> => {
     const checked = CHECKED_CONTRACTS.get(name);
     if (!checked) return unknownToolResponse(name);
     const { contract } = checked;
@@ -47,47 +47,41 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     const generation = deps.admitted();
     if (generation === null) return refusedResponse(notReady());
     const withdrawn = (): string | null => (deps.admitted() === generation ? null : CONNECTION_CHANGED_MESSAGE);
+    const readOnly = isReadOnlyContract(contract);
+    const allowedCatalogs = readOnly ? undefined : options?.allowedCatalogs;
     let held: DevelopTurn | null = null;
-    const sendWithin = (
-      turn: DevelopTurn,
-      action: string,
-      params: unknown,
-      timeoutMs: number,
-      callOptions?: CallOptions,
-    ) =>
-      deps.dispatcher.call(action, params, timeoutMs, callOptions).catch((error: unknown) => {
-        if (error instanceof PluginTimeoutError) turn.outlive(error.settled);
-        throw error;
-      });
-    const fenced: Pick<Dispatcher, "call"> = {
-      call: async (action, params, timeoutMs, callOptions) => {
-        const reason = withdrawn();
-        if (reason !== null) throw new PluginNotSentError(reason);
-        if (held) return sendWithin(held, action, params, timeoutMs, callOptions);
-        if (!developUseOf(action)) return deps.dispatcher.call(action, params, timeoutMs, callOptions);
-        const turn = await queue.run(name, timeoutMs, callOptions?.signal, (own) => {
-          const late = withdrawn();
-          if (late !== null) throw new PluginNotSentError(late);
-          return sendWithin(own, action, params, own.remainingMs, callOptions);
+    const send: Dispatcher["call"] = async (action, params, timeoutMs, callOptions) => {
+      const reason = withdrawn();
+      if (reason !== null) throw new PluginNotSentError(reason);
+      const dispatch = (budget: number) =>
+        deps.dispatcher.call(action, params, budget, { ...callOptions, allowedCatalogs });
+      const dispatchWithin = (turn: DevelopTurn, budget: number) =>
+        dispatch(budget).catch((error: unknown) => {
+          if (error instanceof PluginTimeoutError) turn.outlive(error.settled);
+          throw error;
         });
-        if (!turn.ran) throw new PluginNotSentError(turn.reason);
-        return turn.value;
-      },
+      if (held) return dispatchWithin(held, timeoutMs);
+      if (!developUseOf(action)) return dispatch(timeoutMs);
+      const turn = await queue.run(name, timeoutMs, callOptions?.signal, (own) => {
+        const late = withdrawn();
+        if (late !== null) throw new PluginNotSentError(late);
+        return dispatchWithin(own, own.remainingMs);
+      });
+      if (!turn.ran) throw new PluginNotSentError(turn.reason);
+      return turn.value;
     };
 
-    const readOnly = contract.annotations.readOnlyHint === true;
     const { run } = contract;
     const budgetMs = TIMEOUT_MS_BY_DURATION[contract.duration ?? "quick"];
     try {
-      if (!("server" in run))
-        return toolResponse(finishReply(readOnly, await fenced.call(name, values, budgetMs, options)));
+      if (!("server" in run)) return toolResponse(finishReply(readOnly, await send(name, values, budgetMs, options)));
       if (!contract.develop)
-        return toolResponse(finishReply(readOnly, await run.server(values, fenced, budgetMs, options)));
+        return toolResponse(finishReply(readOnly, await run.server(values, { call: send }, budgetMs, options)));
       const turn = await queue.run(name, budgetMs, options?.signal, async (own) => {
         const reason = withdrawn();
         if (reason !== null) return refusedResponse(reason);
         held = own;
-        return toolResponse(finishReply(readOnly, await run.server(values, fenced, own.remainingMs, options)));
+        return toolResponse(finishReply(readOnly, await run.server(values, { call: send }, own.remainingMs, options)));
       });
       return turn.ran ? turn.value : refusedResponse(turn.reason);
     } catch (error) {

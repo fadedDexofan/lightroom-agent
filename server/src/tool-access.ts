@@ -1,3 +1,4 @@
+import type { AllowedCatalogs } from "./allowed-catalogs.js";
 import type { ToolCaller } from "./broker.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { listToolsHandler } from "./list-tools-handler.js";
@@ -7,11 +8,12 @@ import { refusedResponse, unknownToolResponse } from "./tool-result.js";
 export interface ToolAccessOptions {
   toolsets: readonly Toolset[];
   readOnly: boolean;
+  allowedCatalogs?: AllowedCatalogs;
 }
 
 export type ToolAccess = ReturnType<typeof createToolAccess>;
 
-export function createToolAccess({ toolsets, readOnly }: ToolAccessOptions) {
+export function createToolAccess({ toolsets, readOnly, allowedCatalogs }: ToolAccessOptions) {
   const enabledToolsets = new Set<Toolset>(toolsets);
   const tools = listToolsHandler(enabledToolsets, readOnly);
   const allowedTools = new Set(tools.tools.map((tool) => tool.name));
@@ -36,7 +38,7 @@ export function createToolAccess({ toolsets, readOnly }: ToolAccessOptions) {
           );
         }
         if (!allowedTools.has(name)) return unknownToolResponse(name);
-        return callTool(name, args, options);
+        return callTool(name, args, { ...options, allowedCatalogs });
       };
     },
   };

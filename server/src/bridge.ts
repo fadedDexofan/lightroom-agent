@@ -2,7 +2,7 @@ import { BrokerClient, BrokerServer, type ToolCaller } from "./broker.js";
 import { PairingLost } from "./plugin-pairing.js";
 import type { ServerIdentity } from "./server-identity.js";
 import { LockHeldError, type InstanceLock } from "./instance-lock.js";
-import type { CallOptions } from "./dispatcher.js";
+import type { ToolCallOptions } from "./dispatcher.js";
 import { refusedResponse, type ToolResponse } from "./tool-result.js";
 
 export interface Leader {
@@ -75,7 +75,7 @@ export class Bridge {
     return this.started;
   }
 
-  async callTool(name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> {
+  async callTool(name: string, args: unknown, options?: ToolCallOptions): Promise<ToolResponse> {
     await this.start();
     if (this.state.kind === "none" && this.terminal === null) await this.waitForRole();
     switch (this.state.kind) {

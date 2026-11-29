@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { dataOf } from './helpers/envelope.js';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -8,8 +11,11 @@ import { createCallToolHandler } from '../src/tool-handler.js';
 import { parseToolsets } from '../src/toolsets.js';
 import { TOOL_CONTRACTS } from '../src/tool-contracts.js';
 import { publishedDescription } from '../src/list-tools-handler.js';
-import type { CallOptions, PluginResponse } from '../src/dispatcher.js';
-import type { ToolCaller } from '../src/broker.js';
+import type { AllowedCatalogs } from '../src/allowed-catalogs.js';
+import { Bridge } from '../src/bridge.js';
+import { Dispatcher, type CallOptions, type PluginResponse } from '../src/dispatcher.js';
+import { brokerPath, type ToolCaller } from '../src/broker.js';
+import { acquireInstanceLock } from '../src/instance-lock.js';
 
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   search_photos: 'read-only',
@@ -244,6 +250,132 @@ async function connect(
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return { server, client };
 }
+
+describe('allowed catalogs across clients that share one owner', () => {
+  type Frame = {
+    id: string;
+    action: string;
+    params: { photo_id?: number; photo_ids?: number[] };
+    allowed_catalogs?: AllowedCatalogs;
+  };
+  const A: AllowedCatalogs = [{ root: '/', names: [['A.lrcat']] }];
+  const B: AllowedCatalogs = [{ root: '/', names: [['B.lrcat']] }];
+  const planned = {
+    photo_id: '1',
+    settings: { CropLeft: 0.1, CropTop: 0.1, CropRight: 0.9, CropBottom: 0.9, CropAngle: 0 },
+    rectangle: {},
+    angle: 0,
+    size: {},
+  };
+  const closers: (() => unknown)[] = [];
+  afterEach(async () => {
+    while (closers.length > 0) await closers.pop()!();
+  });
+
+  function plugin() {
+    const frames: Frame[] = [];
+    const held: (() => void)[] = [];
+    const startLeader = () => {
+      const dispatcher: Dispatcher = new Dispatcher({
+        send: (line) => {
+          const frame = JSON.parse(line) as Frame;
+          const data = frame.action === 'plan_crop' ? planned : {};
+          const answer = () => dispatcher.handleResponseLine(JSON.stringify({ id: frame.id, result: { data } }));
+          frames.push(frame);
+          if (frame.action === 'set_rating_and_flag') held.push(answer);
+          else queueMicrotask(answer);
+          return true;
+        },
+        getToken: () => 't',
+        connectionGeneration: () => 0,
+      });
+      return { callTool: createCallToolHandler({ admitted: () => 0, dispatcher }), stop: () => {} };
+    };
+    const listsFor = (photo: number) =>
+      frames
+        .filter(({ params }) => (params.photo_id ?? params.photo_ids?.[0]) === photo)
+        .map((frame) => [frame.action, frame.allowed_catalogs]);
+    return { frames, held, startLeader, listsFor };
+  }
+
+  async function join(
+    dir: string,
+    startLeader: () => { callTool: ToolCaller; stop: () => void },
+    own?: AllowedCatalogs,
+  ) {
+    const bridge = new Bridge({
+      server: { version: '1', build: 's', plugin: 'p' },
+      ipcPath: brokerPath(1, 2, dir),
+      acquireLock: () => acquireInstanceLock(1, 2, dir),
+      startLeader,
+      readToken: () => 't',
+      retryMs: 20,
+      log: () => {},
+      holderUnresponsive: () => false,
+      lockHolder: () => null,
+    });
+    closers.push(() => bridge.stop());
+    await bridge.start();
+    const server = createMcpServer(
+      (name, args, options) => bridge.callTool(name, args, options),
+      createToolAccess({ toolsets: parseToolsets('all'), readOnly: false, allowedCatalogs: own }),
+    );
+    const client = new Client({ name: 'shared-owner', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    closers.push(() => server.close());
+    const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    return {
+      bridge,
+      rate: (photo: number) => call('set_rating_and_flag', { photo_ids: [photo], rating: 3 }),
+      crop: (photo: number) => call('set_crop', { photo_ids: [photo], aspect: { width: 1, height: 1 } }),
+      read: (photo: number) => call('get_crop', { photo_ids: [photo] }),
+    };
+  }
+
+  it('allowed_catalogs_follow_the_invoking_client: through overlapping calls, reads and a new owner', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-'));
+    closers.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { frames, held, startLeader, listsFor } = plugin();
+    const owner = await join(dir, startLeader);
+    const a = await join(dir, startLeader, A);
+    const open = await join(dir, startLeader);
+    const b = await join(dir, startLeader, B);
+    const clients = [
+      { client: a, list: A },
+      { client: open, list: undefined },
+      { client: b, list: B },
+    ];
+
+    const callAll = async (first: number, callers: typeof clients) => {
+      const rated = callers.map(({ client }, index) => client.rate(first + index));
+      await vi.waitFor(() => expect(held).toHaveLength(callers.length));
+      const cropped = callers.map(({ client }, index) => client.crop(first + 10 + index));
+      const read = callers.map(({ client }, index) => client.read(first + 20 + index));
+      await Promise.all([...cropped, ...read]);
+      for (const answer of held.splice(0).reverse()) answer();
+      await Promise.all(rated);
+      callers.forEach(({ list }, index) => {
+        expect(listsFor(first + index)).toEqual([['set_rating_and_flag', list]]);
+        expect(listsFor(first + 10 + index)).toEqual([
+          ['plan_crop', list],
+          ['write_develop_settings', list],
+        ]);
+        expect(listsFor(first + 20 + index)).toEqual([['get_crop', undefined]]);
+      });
+    };
+
+    await callAll(100, [...clients, { client: owner, list: undefined }]);
+
+    const before = frames.length;
+    owner.bridge.stop();
+    await vi.waitFor(async () => {
+      await open.read(1);
+      expect(frames.length).toBeGreaterThan(before);
+    });
+    await callAll(200, clients);
+  });
+});
 
 describe('createMcpServer', () => {
   let pair: Pair | null = null;

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createCallToolHandler } from '../src/tool-handler.js';
 import path from 'node:path';
-import { DISPATCHED_ACTIONS, TOOL_CONTRACTS } from '../src/tool-contracts.js';
+import type { AllowedCatalogs } from '../src/allowed-catalogs.js';
+import { DISPATCHED_ACTIONS, isReadOnlyContract, TOOL_CONTRACTS, type ServerTool } from '../src/tool-contracts.js';
 import { developAccessByHandler } from './helpers/lua-reach.js';
 import { validateToolArgs } from './helpers/validate.js';
 import { DEVELOP_KEYS, LOCAL_KEYS } from '../src/develop-keys.js';
@@ -24,6 +25,181 @@ function makeHandler(
     },
   });
 }
+
+const MAIN: AllowedCatalogs = [{ root: '/', names: [['Main.lrcat']] }];
+const MAIN_AND_WORK: AllowedCatalogs = [...MAIN, { root: '/', names: [['Work.lrcat']] }];
+
+describe('allowed catalogs', () => {
+  type Frame = { id: string; action: string; allowed_catalogs?: AllowedCatalogs };
+
+  function lightroom(reply: (frame: Frame) => object) {
+    const frames: Frame[] = [];
+    const dispatcher: Dispatcher = new Dispatcher({
+      send: (line) => {
+        const frame = JSON.parse(line) as Frame;
+        frames.push(frame);
+        queueMicrotask(() => dispatcher.handleResponseLine(JSON.stringify({ id: frame.id, ...reply(frame) })));
+        return true;
+      },
+      getToken: () => 't',
+      connectionGeneration: () => 0,
+    });
+    return { frames, dispatcher, handler: createCallToolHandler({ admitted: () => 0, dispatcher }) };
+  }
+
+  function switching() {
+    let open = 'Main.lrcat';
+    const ran: string[] = [];
+    const { frames, handler } = lightroom(({ action, allowed_catalogs }) => {
+      const admitted = !allowed_catalogs || allowed_catalogs.some(({ names }) => names.flat().includes(open));
+      if (!admitted) return { error: `The open catalog /${open} is not allowed`, effect: 'none' };
+      ran.push(`${action} on ${open}`);
+      if (action !== 'read_settings_by_input') return { result: { data: { photo_id: '914', settings: {} } } };
+      open = 'Work.lrcat';
+      return { result: { data: { rows: [{ photo_id: '914', settings: { Glow: 60 } }] } } };
+    });
+    const write = (allowedCatalogs: AllowedCatalogs) =>
+      handler('set_develop_settings', { photo_ids: [914], settings: { GlowStyle: 2 } }, { allowedCatalogs });
+    return { frames, ran, write };
+  }
+
+  it('allowed_catalogs_refuses_write_on_catalog_outside_list: fails with no write after its read ran on a listed one', async () => {
+    const { frames, ran, write } = switching();
+
+    expect(envelopeOf(await write(MAIN))).toEqual({
+      outcome: 'failed',
+      error: 'The open catalog /Work.lrcat is not allowed',
+    });
+    expect(frames.map((frame) => frame.action)).toEqual(['read_settings_by_input', 'write_develop_settings']);
+    expect(ran).toEqual(['read_settings_by_input on Main.lrcat']);
+  });
+
+  it('allowed_catalogs_admits_second_listed_catalog: dispatches the write on the other listed catalog', async () => {
+    const { frames, ran, write } = switching();
+
+    expect(envelopeOf(await write(MAIN_AND_WORK)).outcome).toBe('done');
+    expect(frames.map((frame) => frame.allowed_catalogs)).toEqual([MAIN_AND_WORK, MAIN_AND_WORK]);
+    expect(ran).toEqual(['read_settings_by_input on Main.lrcat', 'write_develop_settings on Work.lrcat']);
+  });
+
+  const answered = () => lightroom(() => ({ result: { data: {} } }));
+
+  it.each([
+    ['a write in the plug-in', 'set_rating_and_flag', { photo_ids: [914], rating: 3 }, ['set_rating_and_flag']],
+    ['a queued write in the plug-in', 'apply_denoise', { photo_ids: [914], amount: 50 }, ['apply_denoise']],
+    ['an export', 'export_photos', { photo_ids: [914], destination: '/tmp/out' }, ['export_photos']],
+    ['a render', 'render_photo', { photo_ids: [914] }, ['render_source']],
+    [
+      'a detail render and its crop read',
+      'get_photo_detail',
+      { photo_ids: [914], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] },
+      ['get_crop', 'render_source'],
+    ],
+    [
+      'a crop, its plan and its rule read',
+      'set_crop',
+      { photo_ids: [914], aspect: { width: 2, height: 1 } },
+      ['plan_crop', 'write_develop_settings'],
+    ],
+    [
+      'a settings batch and its rule read',
+      'set_develop_settings_batch',
+      { photos: [{ photo_id: 914, settings: { GlowStyle: 2 } }] },
+      ['read_settings_by_input', 'write_develop_settings_batch'],
+    ],
+  ])('allowed_catalogs_on_every_request_of_a_write_tool: %s', async (_what, name, args, actions) => {
+    const { frames, handler } = lightroom(({ action }) => ({
+      result: {
+        data: {
+          plan_crop: {
+            photo_id: '914',
+            settings: { CropLeft: 0.1, CropTop: 0.1, CropRight: 0.9, CropBottom: 0.9, CropAngle: 0 },
+          },
+          get_crop: { size: { width: 100, height: 100 } },
+          read_settings_by_input: { rows: [{ photo_id: '914', settings: { Glow: 60 } }] },
+        }[action],
+      },
+    }));
+
+    await handler(name, args, { allowedCatalogs: MAIN });
+
+    expect(frames.map((frame) => [frame.action, frame.allowed_catalogs])).toEqual(
+      actions.map((action) => [action, MAIN]),
+    );
+  });
+
+  it.each([
+    ['search_photos', {}],
+    ['get_catalog_info', {}],
+    ['get_crop', { photo_ids: [914] }],
+    ['get_photo_preview', { photo_ids: [914] }],
+    ['get_photo_metadata', { photo_ids: [914] }],
+    ['describe_develop_keys', { photo_ids: [914] }],
+  ])('allowed_catalogs_on_no_request_of_a_read_tool: %s', async (name, args) => {
+    const { frames, handler } = lightroom(() => ({ result: { not_found: [914] } }));
+
+    await handler(name, args, { allowedCatalogs: MAIN });
+
+    expect(frames.length).toBeGreaterThan(0);
+    for (const frame of frames) expect(frame).not.toHaveProperty('allowed_catalogs');
+  });
+
+  it.each([undefined, null, false, 'true', 1])('counts a tool whose read-only hint is %o as a write tool', (hint) => {
+    expect(isReadOnlyContract({ annotations: { readOnlyHint: hint as boolean, openWorldHint: false } })).toBe(false);
+  });
+
+  it.each([
+    ['its own options without a list', { signal: new AbortController().signal }],
+    ['another list in its options', { allowedCatalogs: MAIN_AND_WORK }],
+    ['an undefined list in its options', { allowedCatalogs: undefined }],
+    ['no options', undefined],
+  ])(
+    "allowed_catalogs_not_taken_from_tool_options: keeps the call's own when the tool passes %s",
+    async (_what, own) => {
+      for (const [name, args, expected] of [
+        ['set_develop_settings', { photo_ids: [914], settings: { Exposure2012: 1 } }, MAIN],
+        ['render_photo', { photo_ids: [914] }, MAIN],
+        ['get_photo_metadata', { photo_ids: [914] }, undefined],
+      ] as const) {
+        const { frames, handler } = answered();
+        const run = TOOL_CONTRACTS.find((contract) => contract.name === name)!.run as { server: ServerTool };
+        const server = vi.spyOn(run, 'server').mockImplementation(async (_args, plugin, budgetMs) => {
+          await plugin.call('get_crop', {}, budgetMs, own);
+          return plugin.call('render_source', {}, budgetMs, own);
+        });
+        try {
+          await handler(name, args, { allowedCatalogs: MAIN });
+        } finally {
+          server.mockRestore();
+        }
+        expect(frames.map((frame) => frame.allowed_catalogs)).toEqual([expected, expected]);
+      }
+    },
+  );
+
+  it('allowed_catalogs_after_queue_wait: a call that waited for its Develop turn still sends its own list', async () => {
+    const { frames, handler } = answered();
+    const write = (id: number, allowedCatalogs?: AllowedCatalogs) =>
+      handler('set_develop_settings', { photo_ids: [id], settings: { Exposure2012: 1 } }, { allowedCatalogs });
+
+    await Promise.all([
+      write(1, MAIN),
+      write(2),
+      write(3, MAIN_AND_WORK),
+      handler('apply_denoise', { photo_ids: [4], amount: 50 }, { allowedCatalogs: MAIN }),
+    ]);
+
+    expect(frames.map((frame) => frame.allowed_catalogs)).toEqual([MAIN, undefined, MAIN_AND_WORK, MAIN]);
+  });
+
+  it('allowed_catalogs_absent_when_off: a request without the list keeps its fields and their order', async () => {
+    const { frames, handler } = answered();
+
+    await handler('set_rating_and_flag', { photo_ids: [914], rating: 3 });
+
+    expect(Object.keys(frames[0])).toEqual(['hello', 'id', 'action', 'params', 'reportProgress', 'budget_ms']);
+  });
+});
 
 describe('createCallToolHandler', () => {
   it.each([

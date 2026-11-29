@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 import jpeg from 'jpeg-js';
 import { pathToFileURL } from 'node:url';
 import { listToolsHandler } from '../src/list-tools-handler.js';
-import { FakePlugin } from './helpers/fake-plugin.js';
+import { FakePlugin, type FakePluginOptions } from './helpers/fake-plugin.js';
+import { parseAllowedCatalogs } from '../src/allowed-catalogs.js';
 import { parseCli } from '../src/cli.js';
 import { brokerPath } from '../src/broker.js';
 import { VERSION } from '../src/version.js';
@@ -339,7 +340,7 @@ describe('CLI process', () => {
     return { ...result, testHome };
   }
 
-  async function startPlugin(handler: (action: string, params: unknown) => unknown) {
+  async function startPlugin(handler: FakePluginOptions['handler']) {
     const tokenPath = path.join(directory, 'token');
     const token = 'cli-process-test-token';
     fs.writeFileSync(tokenPath, token);
@@ -609,6 +610,74 @@ describe('CLI process', () => {
       });
       expect(plugin?.events.some((event) => event.kind === 'request_connected')).toBe(false);
       expect(fs.readdirSync(result.testHome)).toEqual([]);
+    },
+    CLI_TEST_MS,
+  );
+
+  it.each([
+    ['an empty array', '[]'],
+    ['a relative path', '["Catalogs/Main.lrcat"]'],
+    ['a value that is not an array', '{"catalog":"/Main.lrcat"}'],
+    ['an invalid [', JSON.stringify([path.join(os.tmpdir(), 'Main[1].lrcat')])],
+  ])(
+    'allowed_catalogs_parsed_from_environment: stops at start on %s',
+    async (_what, value) => {
+      for (const command of [[], ['tools']]) {
+        const result = await run(command, { LIGHTROOM_AGENT_ALLOWED_CATALOGS: value });
+        expect(result.code).toBe(1);
+        expect(result.stdout).toBe('');
+        expect(result.stderr).toContain('LIGHTROOM_AGENT_ALLOWED_CATALOGS');
+        expect(result.stderr).toContain('Accepted form: a JSON array');
+      }
+    },
+    CLI_TEST_MS,
+  );
+
+  it.each([
+    ['unset', undefined, false],
+    ['empty', '', false],
+    ['a list', JSON.stringify([path.join(os.tmpdir(), 'lragent-missing', '*.lrcat')]), true],
+  ])(
+    'allowed_catalogs_parsed_from_environment: sends the plug-in what it parsed from %s',
+    async (_what, value, fenced) => {
+      const lists: unknown[] = [];
+      const env = await startPlugin((action, _params, request) => {
+        if (action === 'ping') return { pong: true, version: VERSION, build: BUILD };
+        lists.push(request.allowed_catalogs);
+        return { updated: 1 };
+      });
+      const result = await run(['call', 'set_rating_and_flag', '{"photo_ids":["914"],"rating":5}'], {
+        ...env,
+        LIGHTROOM_AGENT_ALLOWED_CATALOGS: value,
+      });
+      const seen = { code: result.code, stderr: result.stderr };
+      expect(seen).toEqual({ ...seen, code: 0 });
+      expect(lists).toEqual([fenced ? parseAllowedCatalogs(value) : undefined]);
+      expect(lists[0] !== undefined).toBe(fenced);
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'allowed_catalogs_sent_over_stdio: a write called over MCP carries the list, a read does not',
+    async () => {
+      const list = JSON.stringify([path.join(os.tmpdir(), 'lragent-missing', '*.lrcat')]);
+      const sent: [string, unknown][] = [];
+      const env = await startPlugin((action, _params, request) => {
+        if (action === 'ping') return { pong: true, version: VERSION, build: BUILD };
+        sent.push([action, request.allowed_catalogs]);
+        return {};
+      });
+      const { client } = await stdio(build, newState(), { ...env, LIGHTROOM_AGENT_ALLOWED_CATALOGS: list });
+
+      await client.callTool({ name: 'set_rating_and_flag', arguments: { photo_ids: ['914'], rating: 5 } });
+      await client.callTool({ name: 'list_collections', arguments: {} });
+
+      expect(sent).toEqual([
+        ['set_rating_and_flag', parseAllowedCatalogs(list)],
+        ['list_collections', undefined],
+      ]);
+      expect(sent[0][1]).toBeDefined();
     },
     CLI_TEST_MS,
   );

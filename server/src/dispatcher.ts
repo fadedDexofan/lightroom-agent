@@ -1,3 +1,4 @@
+import type { AllowedCatalogs } from "./allowed-catalogs.js";
 import type { PluginReply } from "./tool-result.js";
 
 export interface ToolProgress {
@@ -9,6 +10,10 @@ export interface ToolProgress {
 export interface CallOptions {
   signal?: AbortSignal;
   onProgress?: (progress: ToolProgress) => void;
+}
+
+export interface ToolCallOptions extends CallOptions {
+  allowedCatalogs?: AllowedCatalogs;
 }
 
 export type PluginResponse = PluginReply & { id: string };
@@ -103,7 +108,7 @@ export class Dispatcher {
     p.resolve(resp);
   }
 
-  async call(action: string, params: unknown, timeoutMs: number, options?: CallOptions): Promise<PluginResponse> {
+  async call(action: string, params: unknown, timeoutMs: number, options?: ToolCallOptions): Promise<PluginResponse> {
     const id = `req_${Date.now()}_${this.idCounter++}`;
 
     if (options?.signal?.aborted) throw new PluginNotSentError("Request cancelled");
@@ -153,6 +158,7 @@ export class Dispatcher {
         params,
         reportProgress: Boolean(options?.onProgress),
         budget_ms: timeoutMs,
+        allowed_catalogs: options?.allowedCatalogs,
       });
     } catch (err) {
       cleanup();

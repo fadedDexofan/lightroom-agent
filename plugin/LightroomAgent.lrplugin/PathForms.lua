@@ -963,11 +963,16 @@ function PathForms.toNfd(path)
     return (path:gsub(UTF8_CHARACTER, function(character) return TO_NFD[character] or decomposedHangul(character) end))
 end
 
-local function composedHangul(path)
+function PathForms.characters(path)
     local characters = {}
     for character in path:gmatch(UTF8_CHARACTER) do
         characters[#characters + 1] = character
     end
+    return characters
+end
+
+local function composedHangul(path)
+    local characters = PathForms.characters(path)
     local parts = {}
     local index = 1
     while index <= #characters do
@@ -1007,6 +1012,11 @@ function PathForms.toNfc(path)
     return composedHangul(table.concat(parts))
 end
 
+function PathForms.folded(path)
+    local LrStringUtils = import "LrStringUtils"
+    return LrStringUtils.lower(PathForms.toNfc(path))
+end
+
 function PathForms.same(left, right) return left == right or PathForms.toNfd(left) == PathForms.toNfd(right) end
 
 local PRIVATE_ALIASES = { "/private/tmp", "/private/var", "/private/etc" }
@@ -1031,19 +1041,35 @@ function PathForms.relative(root, path)
     return below(base, full) or below(PathForms.toNfd(base), PathForms.toNfd(full))
 end
 
+local function separatorOf() return WIN_ENV and "\\" or "/" end
+
+local function rootOf(path) return WIN_ENV and (path:match("^%a:\\") or path:match("^\\\\")) or "/" end
+
+local function namesIn(text)
+    local names = {}
+    for name in (text .. separatorOf()):gmatch("(.-)%" .. separatorOf()) do
+        names[#names + 1] = name
+    end
+    return names
+end
+
+function PathForms.split(path)
+    local root = rootOf(path)
+    return root, namesIn(path:sub(#root + 1))
+end
+
 local function canonical(path, name)
-    local separator = WIN_ENV and "\\" or "/"
-    local separatorPattern = WIN_ENV and "%\\" or "/"
+    local separator = separatorOf()
     local problem = name
         .. " must be written canonically: "
         .. separator
         .. " between names, no empty, '.' or '..' names"
     if path:find(WIN_ENV and "/" or "\\", 1, true) then Reply.refuse(problem) end
-    local root = WIN_ENV and (path:match("^%a:\\") or path:match("^\\\\")) or "/"
+    local root = rootOf(path)
     local names = path:sub(#root + 1)
     if names:sub(-1) == separator then names = names:sub(1, -2) end
     if names == "" then return root end
-    for part in (names .. separator):gmatch("(.-)" .. separatorPattern) do
+    for _, part in ipairs(namesIn(names)) do
         if part == "" or part == "." or part == ".." then Reply.refuse(problem) end
     end
     return root .. names

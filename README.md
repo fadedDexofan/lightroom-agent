@@ -83,7 +83,7 @@ The Claude Code and Codex plugins load it, and the server offers it to any clien
 
 ## Configuration and reference
 
-The server reads `LIGHTROOM_AGENT_TOOLSETS`, `LIGHTROOM_AGENT_READ_ONLY`, the two port variables and `LIGHTROOM_AGENT_TOKEN_PATH` when it starts. [docs/reference.md](docs/reference.md) lists them with their defaults, and covers the toolsets, read-only mode, the command line and mask certification.
+The server reads `LIGHTROOM_AGENT_TOOLSETS`, `LIGHTROOM_AGENT_READ_ONLY`, `LIGHTROOM_AGENT_ALLOWED_CATALOGS`, the two port variables and `LIGHTROOM_AGENT_TOKEN_PATH` when it starts. [docs/reference.md](docs/reference.md) lists them with their defaults, and covers the toolsets, read-only mode, allowed catalogs, the command line and mask certification.
 
 ## Security
 
