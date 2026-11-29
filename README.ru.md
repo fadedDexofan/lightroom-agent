@@ -1,42 +1,38 @@
 <p align="center"><a href="README.md">English</a> | <b>Русский</b> | <a href="README.zh-TW.md">繁體中文</a></p>
 
-<h1 align="center">lightroom-agent</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <img src="docs/assets/banner-light.png" alt="lightroom-agent: ваш ИИ-агент обрабатывает фото в Lightroom Classic и проверяет результат" width="100%">
+  </picture>
+</p>
 
 <p align="center">Доверьте ИИ-агенту отбор, обработку, маски и экспорт ваших фотографий в Adobe Lightroom Classic — каждое изменение он проверяет на рендере самого Lightroom.</p>
 
 <div align="center">
 
-<!-- Project -->
-[![CI](https://img.shields.io/github/actions/workflow/status/fadedDexofan/lightroom-agent/ci.yml?branch=main&logo=github&label=CI)](https://github.com/fadedDexofan/lightroom-agent/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/fadedDexofan/lightroom-agent?include_prereleases&logo=github&label=release)](https://github.com/fadedDexofan/lightroom-agent/releases)
-[![License](https://img.shields.io/github/license/fadedDexofan/lightroom-agent)](LICENSE)
-[![Issues](https://img.shields.io/github/issues/fadedDexofan/lightroom-agent)](https://github.com/fadedDexofan/lightroom-agent/issues)
-
-<!-- Package -->
 [![npm](https://img.shields.io/npm/v/lightroom-agent?logo=npm&label=npm)](https://www.npmjs.com/package/lightroom-agent)
-[![npm downloads](https://img.shields.io/npm/dm/lightroom-agent?logo=npm&label=downloads)](https://www.npmjs.com/package/lightroom-agent)
-[![Node.js](https://img.shields.io/node/v/lightroom-agent?logo=nodedotjs&label=node)](#installation)
+[![CI](https://img.shields.io/github/actions/workflow/status/fadedDexofan/lightroom-agent/ci.yml?branch=main&logo=github&label=CI)](https://github.com/fadedDexofan/lightroom-agent/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/fadedDexofan/lightroom-agent)](LICENSE)
+[![Lightroom Classic 15+](https://img.shields.io/badge/Lightroom_Classic-15%2B-31A8FF)](#quick-start)
+[![macOS](https://img.shields.io/badge/macOS-tested-000000?logo=apple&logoColor=white)](#when-not-to-use-it)
 
-<!-- Runs in -->
-[![Claude Code](https://img.shields.io/badge/Claude_Code-plugin-D97757?logo=claude&logoColor=white)](#installation)
-[![Codex](https://img.shields.io/badge/Codex-plugin-412991)](#installation)
-[![Claude Desktop](https://img.shields.io/badge/Claude_Desktop-.mcpb-D97757?logo=claude&logoColor=white)](https://github.com/fadedDexofan/lightroom-agent/releases)
-[![MCP](https://img.shields.io/badge/MCP-server-000000?logo=modelcontextprotocol&logoColor=white)](docs/reference.md)
-[![Agent Skill](https://img.shields.io/badge/Agent_Skill-lightroom--agent-6E56CF)](skills/lightroom-agent/SKILL.md)
-
-<!-- Lightroom -->
-[![Lightroom Classic 15+](https://img.shields.io/badge/Lightroom_Classic-15%2B-31A8FF)](#installation)
-[![macOS](https://img.shields.io/badge/macOS-tested-000000?logo=apple&logoColor=white)](#installation)
+**[Быстрый старт](#quick-start)** · **[Что умеет агент](#what-your-agent-can-do)** · **[Установка](docs/installation.ru.md)** · **[Справочник](docs/reference.md)** · **[Решение проблем](#troubleshooting)**
 
 </div>
+
+lightroom-agent — это сервер MCP и плагин Lightroom Classic. Claude Code, Codex или любой другой клиент MCP получает инструменты для каталога, модуля «Обработка» (Develop), масок и экспорта. Скилл в комплекте учит агента отбирать и обрабатывать фотографии с их помощью и проверять каждую правку на рендере самого Lightroom.
 
 <p align="center">
   <img src="docs/assets/demo-before.jpg" alt="Лувр и Сена в исходном виде" width="49%">
   <img src="docs/assets/demo-after.jpg" alt="Та же фотография после обработки агентом" width="49%">
 </p>
-<p align="center"><sub>Слева — raw-файл Sony под лицензией CC0 в исходном виде. Справа — агент обработал весь кадр и затемнил небо маской «Небо».</sub></p>
+<p align="center"><sub>Слева — raw-файл Sony под лицензией CC0 в исходном виде. Справа — после обработки агентом, сделанной двумя вызовами ниже.</sub></p>
 
-lightroom-agent — это сервер MCP и плагин Lightroom Classic. Claude Code, Codex или любой другой клиент MCP получает инструменты для каталога, модуля «Обработка» (Develop), масок и экспорта, а также скилл в комплекте, который учит агента отбирать и обрабатывать фотографии с их помощью.
+| Что вызвал агент | Что изменилось |
+| --- | --- |
+| `set_develop_settings` | Весь кадр, десять ползунков; среди них «Света» (Highlights) −45, «Тени» (Shadows) +30, «Контраст» (Contrast) +12 и «Красочность» (Vibrance) +18 |
+| `create_mask` (`sky`) | Только небо: «Экспозиция» (Exposure) −0,35, «Света» −25, «Удаление дымки» (Dehaze) +12, «Насыщенность» (Saturation) +12, «Чёткость» (Clarity) +6 |
 
 > Здесь «плагин Lightroom» — плагин, который работает внутри самого Lightroom Classic, а «плагин для агента» — расширение Claude Code или Codex, которое устанавливает lightroom-agent в агента.
 
@@ -58,7 +54,7 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 3. Закройте Lightroom Classic, если он запущен, откройте его и выведите его окно на передний план. В **Файл → Диспетчер плагинов** (File → Plug-in Manager) выберите **Lightroom Agent**: его статус — `Running: true`. Если там `false`, нажмите **Start Server**.
 4. Попросите Claude: *Покажи мои коллекции Lightroom.* Он ответит названиями ваших коллекций или сообщит, что в каталоге их нет.
 
-Codex, Claude Desktop и другие клиенты описаны в разделе [Установка](#installation).
+О Codex, Claude Desktop и других клиентах, а также об обновлении и удалении читайте на странице [Установка](docs/installation.ru.md).
 
 <a id="something-not-working"></a>
 
@@ -68,31 +64,21 @@ Codex, Claude Desktop и другие клиенты описаны в разд�
 2. В **Диспетчере плагинов** нажмите **Show Status** для Lightroom Agent. Если `Running` — `false`, закройте окно и нажмите **Start Server**. Когда сервер агента подключится, `Request socket connected` и `Response socket connected` покажут `true`. Окно показывает состояние на момент открытия; чтобы увидеть свежие данные, откройте его снова. Если одна из строк остаётся `false`, проверьте, что клиент запустил свой сервер lightroom-agent и что его порты совпадают с портами в Диспетчере плагинов.
 3. Найдите сообщение об ошибке агента в разделе [Устранение неполадок](#troubleshooting).
 
+<a id="what-your-agent-can-do"></a>
+
 ## Что умеет агент
 
-- **Отбор.** Поиск по рейтингу, дате, камере, объективу, ключевому слову или папке, сравнение кадров по превью и оценка резкости на фрагментах 1:1 из рендера в полном разрешении, а не по уменьшенному превью. Фото, открытое в Develop, превью не получает; `render_photo` рендерит его, как и любое другое фото, коротким экспортом.
-- **Обработка.** Ползунки обработки задаются по их именам в Lightroom SDK; диапазоны проверяются до записи, а значения считываются обратно после того, как Lightroom их нормализует. Обрезка и выпрямление (Crop, Straighten) в том кадре, который видит агент, применение стилей (Presets), перенос обработки одной фотографии на другие и возможность вернуться к предыдущей обработке через снимки (панель «Снимки экрана», Snapshots) и именованные виртуальные копии (Virtual Copies).
-- **Маски.** Маски «Предмет» (Subject), «Небо» (Sky), «Фон» (Background), «Люди» (People) и «Пейзаж» (Landscape); линейные градиенты (Linear Gradient) и радиальные градиенты (Radial Gradient), кисти (Brush), цветовые диапазоны (Color Range), диапазоны яркости (Luminance Range) и диапазоны глубины (Depth Range; только для фотографий с данными глубины); ползунки, кривые (Curve) и «Точечный цвет» (Point Color) для каждой маски. Если Lightroom не находит небо или предмет, вызов удаляет пустую маску и сообщает об этом. Для построения масок нужна [сертификация](docs/reference.md#mask-construction-and-certification) на этой машине, которая охватывает вашу сборку Lightroom и версию процесса (Process Version) фотографии; её повторяют после каждого обновления Lightroom; правка ползунков, кривых и «Точечного цвета» работает и без неё.
-- **Организация.** Рейтинги (Ratings), флажки (Flags), цветные метки (Color Labels), ключевые слова (Keywords), коллекции (Collections), метаданные (Metadata) и GPS, а также приватные оценка и причина для каждой фотографии, которые не попадают в IPTC и XMP.
-- **Экспорт.** В папку или через стиль экспорта (export preset); выходную резкость, цветовое пространство, метаданные и имена файлов можно задать в самом вызове; ответ перечисляет записанные файлы.
-
-Что можно попросить:
-
-- *Отбери вчерашние фотографии птиц. Отклони те, что нерезки при ширине 1080 px, и объясни почему.*
-- *Обработай DSC_0412 в спокойной тёплой гамме, но сначала сделай снимок текущей обработки.*
-- *Затемни небо на выбранных фотографиях маской «Небо» и покажи до и после.*
-- *Подготовь мои пятизвёздочные фотографии за эту неделю для ленты Instagram в формате 4:5.*
-
-## Чем отличается от lightroom-mcp
-
-| | lightroom-mcp | lightroom-agent |
+| | Что делают инструменты | Что можно попросить |
 | --- | --- | --- |
-| Результат вызова | Обычные ошибки; неудачная запись выглядит так же, как запись с неизвестным результатом | Единый конверт: `done`, `partial`, `failed`, `unknown` — по тому, что было записано; `failed` означает, что ничего не изменилось |
-| Правка масок | Правка ползунков и кривых принимает id маски, выбирает эту маску в модуле «Обработка» и меняет выбранное, а выбор может сменить щелчок по другой маске прямо во время вызова | По id маски в сохранённых настройках фотографии, с обратным чтением после записи (`invert_mask` по-прежнему работает через модуль «Обработка») |
-| Построение масок на новой сборке Lightroom | Разрешено для списка версий, заданного в исходном коде | Разрешено, когда тесты на живом Lightroom прошли на этой машине для этой сборки и версии процесса фотографии |
-| Руководство для агента | Процесс построения стилей: отбор, правки с замкнутым циклом, стили по кластерам освещения, запасной путь через XMP | Скилл для отбора, обработки, маскирования и экспорта этими инструментами, с технической и редакторской проверкой |
+| **Отбор** | Ищут в каталоге, сравнивают кадры по превью и помогают оценить резкость на фрагментах 1:1 из рендера в полном разрешении | *Отбери вчерашние фотографии птиц. Отклони те, что нерезки при ширине 1080 px, и объясни почему.* |
+| **Обработка** | Двигают ползунки, кадрируют, применяют стили и профили, переносят обработку одной фотографии на другие; прежняя обработка остаётся в снимках и виртуальных копиях | *Обработай DSC_0412 в спокойной тёплой гамме, но сначала сделай снимок текущей обработки.* |
+| **Маски** | Создают ИИ-маски, градиенты, кисти и диапазоны; у каждой маски свои ползунки, кривые и «Точечный цвет» ([нужна подготовка](docs/reference.md#mask-construction-and-certification)) | *Затемни небо на выбранных фотографиях маской «Небо» и покажи до и после.* |
+| **Организация** | Ставят рейтинги, флажки, метки, ключевые слова, коллекции, метаданные и GPS, а также приватные оценку и причину для каждой фотографии | *Добавь к фотографиям из Исландии ключевые слова с местами, а пятизвёздочные собери в коллекцию.* |
+| **Экспорт** | Экспортируют в папку или через стиль экспорта; резкость, цветовое пространство, метаданные и имена файлов задаются в самом вызове | *Подготовь мои пятизвёздочные фотографии за эту неделю для ленты Instagram в формате 4:5.* |
 
-Решения, стоящие за первыми тремя строками, описаны в [docs/adr](docs/adr/). [Набор тестов на живом Lightroom](tests/e2e/live/README.md) создаёт одноразовый каталог из фиксированных изображений и проверяет инструменты по рендерам Lightroom.
+Подробности и ограничения — в разделе справочника [What the tools do](docs/reference.md#what-the-tools-do) (на английском).
+
+<a id="when-not-to-use-it"></a>
 
 ## Когда не стоит его использовать
 
@@ -101,125 +87,13 @@ Codex, Claude Desktop и другие клиенты описаны в разд�
 - **Построение масок без Mac.** Сертификация запускает тесты на живом Lightroom, а им нужна macOS.
 - **Каталог, который должен остаться без изменений.** Инструменты пишут в открытый каталог, поэтому перед подключением откройте в Lightroom его копию. `LIGHTROOM_AGENT_READ_ONLY=true` отключает инструменты записи для просмотра, но каждый вызов, включая чтение (кроме превью), сохраняет правку ползунка, которую вы не завершили в модуле «Обработка».
 
-<a id="installation"></a>
-
-## Установка
-
-Установите lightroom-agent в каждый агент, которым пользуетесь; любой путь заканчивается одним и тем же [шагом в Lightroom](#finish-in-lightroom).
-
-### Claude Code
-
-Установите плагин для агента, как описано в разделе [Быстрый старт](#quick-start). Плагин включает сервер со всеми наборами инструментов и [скилл](#the-bundled-skill) в комплекте. Для обновления выполните `claude plugin marketplace update lightroom-agent`, затем `claude plugin update lightroom-agent@lightroom-agent`; для удаления — `claude plugin uninstall lightroom-agent@lightroom-agent`. После установки или обновления перезапустите Claude Code.
-
-<details>
-<summary><b>Codex CLI</b></summary>
-
-```sh
-codex plugin marketplace add fadedDexofan/lightroom-agent
-codex plugin add lightroom-agent@lightroom-agent
-```
-
-Для обновления выполните `codex plugin marketplace upgrade lightroom-agent`, начните новую сессию и один раз перезапустите Lightroom; если в сессии нет инструментов Lightroom, удалите плагин и добавьте его заново. Для удаления — `codex plugin remove lightroom-agent@lightroom-agent`. `codex exec` начинает первый ход, не дожидаясь серверов MCP, поэтому инструменты Lightroom могут появиться лишь через несколько секунд после начала сессии. В Codex CLI 0.170.0 при `approval_policy = "never"` `codex exec` не предлагал ни одного инструмента MCP.
-
-Если инструменты плагина не появляются, объявите сервер в `~/.codex/config.toml`, заменив `<version>` на свой релиз (его показывает `codex plugin list`). Эта запись заменяет сервер плагина; при обновлении держите её версию равной версии плагина.
-
-```toml
-[mcp_servers.lightroom]
-command = "npx"
-args = ["-y", "lightroom-agent@<version>"]
-env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
-```
-
-</details>
-
-<details>
-<summary><b>Claude Desktop</b></summary>
-
-Скачайте `lightroom-agent-<version>.mcpb` из [последнего релиза](https://github.com/fadedDexofan/lightroom-agent/releases) и откройте его; Claude Desktop установит его как расширение. В настройках расширения задаются наборы инструментов и режим только для чтения. Для обновления откройте `.mcpb` более нового релиза; для удаления удалите расширение в настройках Claude Desktop.
-
-</details>
-
-<details>
-<summary><b>Любой другой клиент MCP</b></summary>
-
-Задайте команду, аргументы и переменные окружения из примера ниже в настройках MCP вашего клиента. Пример подходит для клиентов, которые принимают объект `mcpServers`. Замените `<version>` на версию [последнего релиза](https://github.com/fadedDexofan/lightroom-agent/releases).
-
-```json
-{
-  "mcpServers": {
-    "lightroom": {
-      "command": "npx",
-      "args": ["-y", "lightroom-agent@<version>"],
-      "env": { "LIGHTROOM_AGENT_TOOLSETS": "all" }
-    }
-  }
-}
-```
-
-`all` добавляет инструменты модуля «Обработка» и масок к набору `core` по умолчанию. Не снимайте закрепление версии: сервер отказывается работать с плагином Lightroom другой сборки, поэтому все клиенты должны запускать одну и ту же. Для обновления смените версию во всех клиентах. Сервер предлагает скилл как промпт MCP `lightroom-agent`.
-
-</details>
-
-<details>
-<summary><b>Плагин Lightroom из zip-архива релиза</b></summary>
-
-Сервер устанавливает плагин Lightroom, когда его запускает клиент MCP. Команда `call` из командной строки этого не делает, поэтому если вы пользуетесь только `call`, сначала установите плагин Lightroom:
-
-1. Закройте Lightroom Classic.
-2. Из релиза, версия которого совпадает с версией вашего сервера, скачайте `LightroomAgent.lrplugin-<version>.zip` и распакуйте его.
-3. Если `LightroomAgent.lrplugin` уже есть в папке Modules или Plugins Lightroom, обновите его на месте командой `npx -y lightroom-agent@<version> install-plugin` (см. [Завершение в Lightroom](#finish-in-lightroom)). Иначе переместите распакованную папку в папку Modules: `~/Library/Application Support/Adobe/Lightroom/Modules/` на macOS, `%APPDATA%\Adobe\Lightroom\Modules\` на Windows. Если папки `Modules` нет, создайте её. Если установлен `LightroomMCP.lrplugin`, удалите его: оба плагина используют одни и те же порты.
-4. Откройте Lightroom и проверьте статус, как в шагах 2 и 3 раздела [Завершение в Lightroom](#finish-in-lightroom). Затем выполните `npx -y lightroom-agent@<version> call list_collections` с версией из шага 2. Команда выводит результат в JSON и при успешном вызове завершается с кодом 0.
-
-Zip-архив и npm-пакет одного релиза содержат одну и ту же сборку плагина Lightroom, поэтому сервер этого релиза принимает такую копию и не трогает её.
-
-</details>
-
-<details>
-<summary><b>Из исходного кода</b></summary>
-
-```sh
-git clone https://github.com/fadedDexofan/lightroom-agent.git
-cd lightroom-agent
-npm --prefix server ci
-npm --prefix server run build
-
-# Claude Code, только в этой папке (добавьте --scope user для всех проектов)
-claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
-# Codex
-codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
-```
-
-Для обновления выполните `git pull` и `npm --prefix server run build`, закройте все клиенты, выполните `node server/dist/index.js install-plugin`, перезапустите Lightroom, затем запустите клиенты. Сервер автоматически обновляет плагин Lightroom до более новой версии. Если номер версии остался прежним, а сборка изменилась, установите её вручную командой `install-plugin`, как описано выше. Работа с кодом описана в [CONTRIBUTING.md](CONTRIBUTING.md).
-
-</details>
-
-<a id="finish-in-lightroom"></a>
-
-### Завершение в Lightroom
-
-1. Запустите агента. Его сервер lightroom-agent устанавливает плагин Lightroom, обновляет более старый или восстанавливает свою сборку.
-2. Закройте Lightroom Classic, если он запущен, откройте его и выведите его окно на передний план. Только тогда Lightroom запускает плагины.
-3. В **Файл → Диспетчер плагинов** (File → Plug-in Manager) выберите **Lightroom Agent**: его статус — `Running: true`. Если там `false`, нажмите **Start Server**.
-4. Попросите агента: *Покажи мои коллекции Lightroom.* Он ответит названиями ваших коллекций или сообщит, что в каталоге их нет. Если ответа нет, см. [Что-то не работает?](#something-not-working)
-
-После любого обновления сначала перезапустите все клиенты, затем Lightroom, чтобы он загрузил установленный плагин Lightroom. До этого вызовы инструментов завершаются ошибкой "Lightroom has loaded a different plug-in build". Если клиент отказывается работать с плагином, установленным на диске, найдите его сообщение в разделе [Устранение неполадок](#troubleshooting).
-
-<details>
-<summary>Установка плагина Lightroom командой <code>install-plugin</code> и удаление</summary>
-
-`node server/dist/index.js install-plugin` (или `npx -y lightroom-agent@<version> install-plugin`) копирует плагин Lightroom этого сервера поверх уже установленной копии в папке Modules или Plugins Lightroom, а если её нет — в папку Modules. Команда заменяет установленную копию, если её Lua-файлы отличаются от файлов этой сборки, — неважно, старше эта копия или новее. Если при этом версия понижается, команда сообщает об этом. Если файлы совпадают, команда оставляет копию на месте. Команда отказывается работать, пока плагином Lightroom владеет запущенный сервер lightroom-agent на тех же портах, поэтому сначала закройте клиенты; о нестандартных портах см. [docs/reference.md](docs/reference.md#configuration). Если установлен `LightroomMCP.lrplugin`, команда тоже отказывается работать, поскольку оба плагина используют одни и те же порты: закройте Lightroom и сначала удалите эту папку. Ещё команда записывает два пресета Develop, в которых есть только профиль, `lightroom-agent Adobe Color.xmp` и `lightroom-agent Adobe Landscape.xmp`, в папку настроек Camera Raw (`~/Library/Application Support/Adobe/CameraRaw/Settings` на macOS, `%APPDATA%\Adobe\CameraRaw\Settings` на Windows), в группу «lightroom-agent profiles»; Lightroom регистрирует их при запуске, а применяет их `set_profile`. Их видит и Camera Raw. Каждая установка и каждый запуск сервера, который держит соединение с Lightroom, перезаписывают изменённую или удалённую копию, записанную ими же, а файл с тем же именем, записанный не ими, не трогают (тогда `set_profile` этот профиль не ставит).
-
-Для удаления уберите плагин для агента или запись сервера, затем удалите установленную папку `LightroomAgent.lrplugin` (её расположение показывает Диспетчер плагинов), два пресета `lightroom-agent` в папке настроек Camera Raw и `~/.config/lightroom-agent`.
-
-</details>
-
 <a id="the-bundled-skill"></a>
 
 ## Скилл в комплекте
 
 [`skills/lightroom-agent`](skills/lightroom-agent/SKILL.md) учит агента работать с этими инструментами на фотографиях. Отбор идёт в два прохода (сначала технический, затем редакторский), на каждую ситуацию освещения сначала обрабатывается один репрезентативный кадр и только потом обработка копируется на остальные, края масок осматриваются, а каждый экспортированный файл проверяется.
 
-Его загружают плагины для агентов Claude Code и Codex, а сервер предлагает его любому клиенту как промпт MCP `lightroom-agent`. Для ручной установки скопируйте папку или создайте на неё символическую ссылку в `~/.claude/skills/` для Claude Code или в `~/.codex/skills/` для Codex; `agents/openai.yaml` содержит метаданные для Codex. Скилл описывает инструменты того сервера, с которым поставляется, поэтому заменяйте скопированную папку при каждом обновлении сервера.
+Его загружают плагины для агентов Claude Code и Codex, а сервер предлагает его любому клиенту как промпт MCP `lightroom-agent`. Для других агентов `npx skills add fadedDexofan/lightroom-agent -g` устанавливает скилл и спрашивает, для каких агентов; запись сервера MCP всё равно нужна отдельно, см. [Любой другой клиент MCP](docs/installation.ru.md#any-other-mcp-client). Для ручной установки скопируйте папку или создайте на неё символическую ссылку в `~/.claude/skills/` для Claude Code или в `~/.codex/skills/` для Codex; `agents/openai.yaml` содержит метаданные для Codex. Скилл описывает инструменты того сервера, с которым поставляется, поэтому заменяйте скопированную папку при каждом обновлении сервера.
 
 ## Настройка и справочник
 
@@ -249,6 +123,17 @@ codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/
 | "This server's installation is damaged" | Установка через npm или Claude Desktop, в которой плагин Lightroom больше не соответствует серверу. Переустановите lightroom-agent, затем перезапустите клиент. |
 | "This server has no bundled Lightroom plug-in" | Установка неполная. Переустановите lightroom-agent. |
 | Вызов завершается по тайм-ауту | Lightroom не ответил вовремя. Запись могла уже примениться или ещё выполняться. Диалог в Lightroom (например, предложение обновить ИИ-модели во время экспорта) блокирует работу, пока его не закрыть. Проверьте **Last event** в Show Status и журнал плагина Lightroom, а перед повтором записи прочитайте настройки или файлы заново. |
+
+## Чем отличается от lightroom-mcp
+
+| | lightroom-mcp | lightroom-agent |
+| --- | --- | --- |
+| Результат вызова | Обычные ошибки; неудачная запись выглядит так же, как запись с неизвестным результатом | Единый конверт: `done`, `partial`, `failed`, `unknown` — по тому, что было записано; `failed` означает, что ничего не изменилось |
+| Правка масок | Правка ползунков и кривых принимает id маски, выбирает эту маску в модуле «Обработка» и меняет выбранное, а выбор может сменить щелчок по другой маске прямо во время вызова | По id маски в сохранённых настройках фотографии, с обратным чтением после записи (`invert_mask` по-прежнему работает через модуль «Обработка») |
+| Построение масок на новой сборке Lightroom | Разрешено для списка версий, заданного в исходном коде | Разрешено, когда тесты на живом Lightroom прошли на этой машине для этой сборки и версии процесса фотографии |
+| Руководство для агента | Процесс построения стилей: отбор, правки с замкнутым циклом, стили по кластерам освещения, запасной путь через XMP | Скилл для отбора, обработки, маскирования и экспорта этими инструментами, с технической и редакторской проверкой |
+
+Решения, стоящие за первыми тремя строками, описаны в [docs/adr](docs/adr/). [Набор тестов на живом Lightroom](tests/e2e/live/README.md) создаёт одноразовый каталог из фиксированных изображений и проверяет инструменты по рендерам Lightroom.
 
 ## Разработка
 

@@ -1,42 +1,38 @@
 <p align="center"><a href="README.md">English</a> | <a href="README.ru.md">Русский</a> | <b>繁體中文</b></p>
 
-<h1 align="center">lightroom-agent</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <img src="docs/assets/banner-light.png" alt="lightroom-agent：讓你的 AI 代理程式在 Lightroom Classic 中編修相片，並檢查成果" width="100%">
+  </picture>
+</p>
 
 <p align="center">讓 AI 代理程式在 Adobe Lightroom Classic 中替你挑圖、編修相片、使用遮色片及轉存相片，並用 Lightroom 算出的影像檢查每一項變更。</p>
 
 <div align="center">
 
-<!-- Project -->
-[![CI](https://img.shields.io/github/actions/workflow/status/fadedDexofan/lightroom-agent/ci.yml?branch=main&logo=github&label=CI)](https://github.com/fadedDexofan/lightroom-agent/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/fadedDexofan/lightroom-agent?include_prereleases&logo=github&label=release)](https://github.com/fadedDexofan/lightroom-agent/releases)
-[![License](https://img.shields.io/github/license/fadedDexofan/lightroom-agent)](LICENSE)
-[![Issues](https://img.shields.io/github/issues/fadedDexofan/lightroom-agent)](https://github.com/fadedDexofan/lightroom-agent/issues)
-
-<!-- Package -->
 [![npm](https://img.shields.io/npm/v/lightroom-agent?logo=npm&label=npm)](https://www.npmjs.com/package/lightroom-agent)
-[![npm downloads](https://img.shields.io/npm/dm/lightroom-agent?logo=npm&label=downloads)](https://www.npmjs.com/package/lightroom-agent)
-[![Node.js](https://img.shields.io/node/v/lightroom-agent?logo=nodedotjs&label=node)](#installation)
+[![CI](https://img.shields.io/github/actions/workflow/status/fadedDexofan/lightroom-agent/ci.yml?branch=main&logo=github&label=CI)](https://github.com/fadedDexofan/lightroom-agent/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/fadedDexofan/lightroom-agent)](LICENSE)
+[![Lightroom Classic 15+](https://img.shields.io/badge/Lightroom_Classic-15%2B-31A8FF)](#quick-start)
+[![macOS](https://img.shields.io/badge/macOS-tested-000000?logo=apple&logoColor=white)](#when-not-to-use-it)
 
-<!-- Runs in -->
-[![Claude Code](https://img.shields.io/badge/Claude_Code-plugin-D97757?logo=claude&logoColor=white)](#installation)
-[![Codex](https://img.shields.io/badge/Codex-plugin-412991)](#installation)
-[![Claude Desktop](https://img.shields.io/badge/Claude_Desktop-.mcpb-D97757?logo=claude&logoColor=white)](https://github.com/fadedDexofan/lightroom-agent/releases)
-[![MCP](https://img.shields.io/badge/MCP-server-000000?logo=modelcontextprotocol&logoColor=white)](docs/reference.md)
-[![Agent Skill](https://img.shields.io/badge/Agent_Skill-lightroom--agent-6E56CF)](skills/lightroom-agent/SKILL.md)
-
-<!-- Lightroom -->
-[![Lightroom Classic 15+](https://img.shields.io/badge/Lightroom_Classic-15%2B-31A8FF)](#installation)
-[![macOS](https://img.shields.io/badge/macOS-tested-000000?logo=apple&logoColor=white)](#installation)
+**[快速入門](#quick-start)** · **[能做什麼](#what-your-agent-can-do)** · **[安裝](docs/installation.zh-TW.md)** · **[參考資料](docs/reference.md)** · **[疑難排解](#troubleshooting)**
 
 </div>
+
+lightroom-agent 包含 MCP 伺服器與 Lightroom Classic 增效模組，讓 Claude Code、Codex 或其他任何 MCP 用戶端都能使用管理編目、操作「編輯相片」模組、使用遮色片及轉存相片的工具。隨附的技能（skill）會指導代理程式用這些工具挑圖與編修，並用 Lightroom 算出的影像檢查每次編修。
 
 <p align="center">
   <img src="docs/assets/demo-before.jpg" alt="未經編修的羅浮宮與塞納河" width="49%">
   <img src="docs/assets/demo-after.jpg" alt="同一張相片經代理程式編修後" width="49%">
 </p>
-<p align="center"><sub>左圖為以 CC0 釋出的 Sony 相機原始檔，保留拍攝原貌；右圖經代理程式整體調整，並以天空遮色片壓暗天空。</sub></p>
+<p align="center"><sub>左圖為以 CC0 釋出的 Sony 相機原始檔，保留拍攝原貌；右圖為代理程式以下列兩次呼叫編修後的結果。</sub></p>
 
-lightroom-agent 包含 MCP 伺服器與 Lightroom Classic 增效模組。Claude Code、Codex 或其他任何 MCP 用戶端都能使用管理編目、操作「編輯相片」模組、使用遮色片及轉存相片的工具。隨附的技能（skill）會指導代理程式用這些工具挑圖與編修。
+| 代理程式的呼叫 | 變更內容 |
+| --- | --- |
+| `set_develop_settings` | 整張相片，共十個滑桿，包括 Highlights −45、Shadows +30、Contrast +12 與 Vibrance +18 |
+| `create_mask`（`sky`） | 只調整天空：Exposure −0.35、Highlights −25、Dehaze +12、Saturation +12、Clarity +6 |
 
 > **適用於：** Claude Code、Codex CLI、Claude Desktop，以及任何透過 stdio 連線的 MCP 用戶端。<br>
 > **需求：** macOS 版 Lightroom Classic 15.0 以上（Windows 尚未實測），以及 Node.js 20 以上。
@@ -56,7 +52,7 @@ lightroom-agent 包含 MCP 伺服器與 Lightroom Classic 增效模組。Claude 
 3. 如果 Lightroom Classic 正在執行，請先結束，再開啟它並將視窗切到前景。在 **檔案 → 增效模組管理員**（**File → Plug-in Manager**）中選取 **Lightroom Agent**：狀態會顯示 `Running: true`。如果顯示 `false`，請按一下 **Start Server**。
 4. 問 Claude：*列出我的 Lightroom 集合。* 它會列出各個集合的名稱；如果編目中沒有集合，也會告訴你。
 
-Codex、Claude Desktop 與其他用戶端的安裝方式請見[安裝](#installation)。
+Codex、Claude Desktop 與其他用戶端的安裝方式，以及更新與解除安裝，請見[安裝](docs/installation.zh-TW.md)。
 
 <a id="something-not-working"></a>
 
@@ -66,31 +62,21 @@ Codex、Claude Desktop 與其他用戶端的安裝方式請見[安裝](#installa
 2. 在 **增效模組管理員**（**Plug-in Manager**）中，按一下 Lightroom Agent 的 **Show Status**。如果 `Running` 為 `false`，請關閉對話方塊，再按一下 **Start Server**。代理程式的伺服器連上後，`Request socket connected` 與 `Response socket connected` 都會顯示 `true`。對話方塊顯示的是開啟當下的狀態，要查看最新狀態請重新開啟。如果任一行一直顯示 `false`，請確認用戶端已啟動它的 lightroom-agent 伺服器，且連接埠與增效模組管理員中的設定相同。
 3. 在[疑難排解](#troubleshooting)中查詢代理程式的錯誤訊息。
 
+<a id="what-your-agent-can-do"></a>
+
 ## 代理程式能做什麼
 
-- **挑圖。** 依評等、日期、相機、鏡頭、關鍵字或資料夾搜尋，在預覽圖上比較各張相片，並從全解析度算圖結果中裁出局部，以 1:1 原始像素檢查銳利度，不靠縮放過的預覽圖判斷。在 Develop 中開啟的相片沒有預覽圖；`render_photo` 會以一次短暫的匯出算出它或任何相片。
-- **編修。** 使用 Lightroom SDK 定義的滑桿名稱調整「編輯相片」設定。寫入前會檢查數值範圍，寫入後則等 Lightroom 將數值正規化，再讀回結果。代理程式可以依照看到的畫面裁切、校正傾斜，也可以套用預設集、比照一張相片的風格調整其他相片，並可建立快照、為虛擬副本命名，以保留先前的編修版本。
-- **遮色片。** 主體（Subject）、天空（Sky）、背景（Background）、人物（People）與風景（Landscape）遮色片；線性漸層、放射狀漸層、筆刷，以及顏色範圍、明度範圍與景深範圍（只有景深範圍需要相片含有深度資訊）；各遮色片的滑桿、曲線與點顏色（Point Color）。如果 Lightroom 找不到天空或主體，該次呼叫會移除空的遮色片並說明。建立遮色片需要先在這台電腦上完成[認證](docs/reference.md#mask-construction-and-certification)，且認證須涵蓋你的 Lightroom 組建與該相片的處理版本（Process Version），每次更新 Lightroom 後都要重新執行；滑桿、曲線與點顏色的編修不需要認證。
-- **整理。** 評等、旗標、顏色標籤、關鍵字、集合、中繼資料與 GPS，每張相片還可以另記私人評分與理由，兩者都不會寫入 IPTC 或 XMP。
-- **轉存。** 轉存到資料夾，或透過轉存預設集轉存，並可在該次呼叫中指定輸出銳利化、色彩空間、中繼資料與檔案命名；回覆會列出寫入的檔案。
-
-可以這樣要求：
-
-- *幫我篩選昨天拍的鳥照。以 1080 px 寬檢視時，把不夠銳利的相片標為「排除」，並告訴我原因。*
-- *先為目前的編修建立快照，再把 DSC_0412 調成寧靜、溫暖的風格。*
-- *用天空遮色片壓暗所選相片的天空，並讓我看前後對照。*
-- *幫我把這週評為五星的相片整理成 4:5 比例，方便我在 Instagram 動態消息中發文。*
-
-## 與 lightroom-mcp 的差異
-
-| | lightroom-mcp | lightroom-agent |
+| | 工具的功能 | 可以這樣要求 |
 | --- | --- | --- |
-| 呼叫結果 | 發生錯誤時只回傳一般錯誤訊息，無法區分寫入失敗和寫入結果不明 | 統一的回應格式：`done`、`partial`、`failed`、`unknown`，依實際寫入的內容判定；`failed` 表示沒有任何變更 |
-| 遮色片編修 | 調整滑桿或曲線時會接收遮色片 ID，接著在「編輯相片」中選取該遮色片，再調整目前的選取；呼叫途中只要點選其他遮色片，就可能改變選取 | 依相片已儲存設定中的遮色片 ID 操作，寫入後再讀回結果（`invert_mask` 仍在「編輯相片」模組中執行） |
-| 在新的 Lightroom 組建上建立遮色片 | 原始碼中列出的版本才允許 | 要等實機測試套件在這台電腦上針對該組建與相片的處理版本通過後才允許 |
-| 代理程式使用指引 | 建立預設集的工作流程：挑圖、每次調整後檢視結果再繼續編修、依光線條件分組建立預設集，以及用 XMP 作為備用方案 | 指導代理程式運用這些工具挑圖、編修、使用遮色片與轉存的技能，挑圖時分別檢查技術品質與選片價值 |
+| **挑圖** | 搜尋編目、在預覽圖上比較相片，並從全解析度算圖結果中裁出局部，以 1:1 檢查銳利度 | *幫我篩選昨天拍的鳥照。以 1080 px 寬檢視時，把不夠銳利的相片標為「排除」，並告訴我原因。* |
+| **編修** | 調整滑桿、裁切、套用預設集與描述檔，並比照一張相片的風格調整其他相片；可用快照與虛擬副本保留先前的編修 | *先為目前的編修建立快照，再把 DSC_0412 調成寧靜、溫暖的風格。* |
+| **遮色片** | 建立 AI、漸層、筆刷與範圍遮色片，各有自己的滑桿、曲線與點顏色（[需要先設定](docs/reference.md#mask-construction-and-certification)） | *用天空遮色片壓暗所選相片的天空，並讓我看前後對照。* |
+| **整理** | 設定評等、旗標、標籤、關鍵字、集合、中繼資料與 GPS，也能為每張相片另記私人評分與理由 | *為我的冰島相片加上地點關鍵字，並把五星相片放進一個集合。* |
+| **轉存** | 轉存到資料夾或透過預設集轉存，並可在每次呼叫中指定銳利化、色彩空間、中繼資料與檔名 | *幫我把這週評為五星的相片整理成 4:5 比例，方便我在 Instagram 動態消息中發文。* |
 
-前三列背後的決策記錄在 [docs/adr](docs/adr/)。[實機測試套件](tests/e2e/live/README.md) 會用一組固定的影像建立臨時測試用的編目，並對照 Lightroom 的算圖結果檢查各項工具。
+詳細說明與限制請見參考資料的 [What the tools do](docs/reference.md#what-the-tools-do)（英文）。
+
+<a id="when-not-to-use-it"></a>
 
 ## 不適合使用的情況
 
@@ -99,125 +85,13 @@ Codex、Claude Desktop 與其他用戶端的安裝方式請見[安裝](#installa
 - **需要建立遮色片，但手邊沒有 Mac。** 認證必須執行實機測試套件，這套測試需要 macOS。
 - **必須保持不變的編目。** 這些工具會寫入目前開啟的編目，所以連線前請先在 Lightroom 中開啟這個編目的副本。`LIGHTROOM_AGENT_READ_ONLY=true` 會關閉寫入工具，適合單純瀏覽；但除了預覽之外，包括讀取在內的每次呼叫，都會提交你在「編輯相片」中尚未完成的滑桿調整。
 
-<a id="installation"></a>
-
-## 安裝
-
-請在你使用的每個代理程式中各自安裝 lightroom-agent。無論採用哪種安裝方式，最後都要[在 Lightroom 中完成設定](#finish-in-lightroom)。
-
-### Claude Code
-
-請依照[快速入門](#quick-start)安裝。這個外掛包含伺服器和隨附的[技能](#the-bundled-skill)，並啟用所有工具集。更新時執行 `claude plugin marketplace update lightroom-agent`，再執行 `claude plugin update lightroom-agent@lightroom-agent`；解除安裝則執行 `claude plugin uninstall lightroom-agent@lightroom-agent`。安裝或更新後，請重新啟動 Claude Code。
-
-<details>
-<summary><b>Codex CLI</b></summary>
-
-```sh
-codex plugin marketplace add fadedDexofan/lightroom-agent
-codex plugin add lightroom-agent@lightroom-agent
-```
-
-更新時執行 `codex plugin marketplace upgrade lightroom-agent`，開始新的工作階段，再重新啟動 Lightroom 一次；如果工作階段中沒有 Lightroom 工具，請移除外掛後重新加入。解除安裝則執行 `codex plugin remove lightroom-agent@lightroom-agent`。`codex exec` 不會等 MCP 伺服器就緒就開始第一輪，所以 Lightroom 工具可能在工作階段開始幾秒後才出現。在 Codex CLI 0.170.0 中，`approval_policy` 設為 `"never"` 時，`codex exec` 不會提供任何 MCP 工具。
-
-如果外掛的工具沒有出現，請在 `~/.codex/config.toml` 中宣告伺服器，並把 `<version>` 換成你使用的版本（`codex plugin list` 會顯示）。這個項目會取代外掛的伺服器；更新時請讓它的版本與外掛保持一致。
-
-```toml
-[mcp_servers.lightroom]
-command = "npx"
-args = ["-y", "lightroom-agent@<version>"]
-env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
-```
-
-</details>
-
-<details>
-<summary><b>Claude Desktop</b></summary>
-
-從[最新發行版本](https://github.com/fadedDexofan/lightroom-agent/releases)下載 `lightroom-agent-<version>.mcpb` 並開啟；Claude Desktop 會將它安裝為擴充功能。你可以在擴充功能的設定中選擇工具集，以及是否啟用唯讀模式。更新時開啟較新版本的 `.mcpb`；解除安裝則在 Claude Desktop 的設定中移除該擴充功能。
-
-</details>
-
-<details>
-<summary><b>其他 MCP 用戶端</b></summary>
-
-在用戶端的 MCP 設定中填入下方範例的指令、引數與環境變數。這個範例適用於接受 `mcpServers` 物件的用戶端。請把 `<version>` 換成[最新發行版](https://github.com/fadedDexofan/lightroom-agent/releases)的版本號。
-
-```json
-{
-  "mcpServers": {
-    "lightroom": {
-      "command": "npx",
-      "args": ["-y", "lightroom-agent@<version>"],
-      "env": { "LIGHTROOM_AGENT_TOOLSETS": "all" }
-    }
-  }
-}
-```
-
-`all` 會在預設的 `core` 工具集之外加入「編輯相片」與遮色片工具。請固定版本號：伺服器拒絕與其他組建的增效模組搭配運作，所以每個用戶端都應執行同一個組建。更新時，在每個用戶端中修改版本號。伺服器會以 MCP 提示詞 `lightroom-agent` 提供這項技能。
-
-</details>
-
-<details>
-<summary><b>從發行版 zip 檔安裝增效模組</b></summary>
-
-MCP 用戶端啟動伺服器時，伺服器會安裝 Lightroom 增效模組。命令列的 `call` 不會安裝，所以如果你只使用 `call`，請先安裝增效模組：
-
-1. 結束 Lightroom Classic。
-2. 從與伺服器版本相符的發行版下載 `LightroomAgent.lrplugin-<version>.zip` 並解壓縮。
-3. 如果 Lightroom 的 Modules 或 Plugins 資料夾中已有 `LightroomAgent.lrplugin`，請改用 `npx -y lightroom-agent@<version> install-plugin` 就地更新（參閱[在 Lightroom 中完成設定](#finish-in-lightroom)）。否則將解壓縮後的資料夾移到 Modules 資料夾：macOS 上為 `~/Library/Application Support/Adobe/Lightroom/Modules/`，Windows 上為 `%APPDATA%\Adobe\Lightroom\Modules\`。如果 `Modules` 不存在，請建立它。如果已安裝 `LightroomMCP.lrplugin`，請刪除它，因為兩個增效模組使用相同的連接埠。
-4. 開啟 Lightroom，依照[在 Lightroom 中完成設定](#finish-in-lightroom)的步驟 2 和 3 檢查狀態。接著用步驟 2 的版本號執行 `npx -y lightroom-agent@<version> call list_collections`。這個指令會以 JSON 輸出結果，呼叫成功時以結束代碼 0 結束。
-
-同一個發行版的 zip 檔與 npm 套件含有相同的增效模組組建，所以該發行版的伺服器會接受這份副本，不會更動它。
-
-</details>
-
-<details>
-<summary><b>從原始碼安裝</b></summary>
-
-```sh
-git clone https://github.com/fadedDexofan/lightroom-agent.git
-cd lightroom-agent
-npm --prefix server ci
-npm --prefix server run build
-
-# Claude Code，只在這個目錄中使用（加上 --scope user 可用於所有專案）
-claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
-# Codex
-codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
-```
-
-更新時，先拉取最新的原始碼並執行 `npm --prefix server run build`，接著結束所有用戶端，執行 `node server/dist/index.js install-plugin`，重新啟動 Lightroom，再啟動用戶端。伺服器會自動將舊版增效模組更新到新版。如果從原始碼建置的增效模組與已安裝的增效模組版本號相同，但組建不同，就需要依照上述步驟執行 `install-plugin` 手動安裝。[CONTRIBUTING.md](CONTRIBUTING.md) 說明如何參與程式碼開發。
-
-</details>
-
-<a id="finish-in-lightroom"></a>
-
-### 在 Lightroom 中完成設定
-
-1. 啟動代理程式。它的 lightroom-agent 伺服器會安裝 Lightroom 增效模組、更新較舊的版本，或修復自己的組建。
-2. 如果 Lightroom Classic 正在執行，請先結束，再開啟它並將視窗切到前景。Lightroom 只在這時啟動增效模組。
-3. 在 **檔案 → 增效模組管理員**（**File → Plug-in Manager**）中選取 **Lightroom Agent**：狀態會顯示 `Running: true`。如果顯示 `false`，請按一下 **Start Server**。
-4. 問代理程式：*列出我的 Lightroom 集合。* 它會列出各個集合的名稱；如果編目中沒有集合，也會告訴你。如果沒有得到這樣的回答，請參閱[無法正常運作？](#something-not-working)
-
-任何更新之後，先重新啟動所有用戶端，再重新啟動 Lightroom，讓它載入已安裝的增效模組。在那之前，工具呼叫會失敗並顯示 "Lightroom has loaded a different plug-in build"。如果用戶端拒絕使用磁碟上已安裝的增效模組，請在[疑難排解](#troubleshooting)中查詢它的訊息。
-
-<details>
-<summary>用 <code>install-plugin</code> 安裝增效模組與解除安裝</summary>
-
-`node server/dist/index.js install-plugin`（或 `npx -y lightroom-agent@<version> install-plugin`）會檢查 Lightroom 的 Modules 或 Plugins 資料夾。若其中已有這個增效模組，就把伺服器的增效模組安裝到原來的位置；若兩處都沒有，就安裝到 Modules 資料夾。如果已安裝的 Lua 檔案與這個組建的檔案不同，無論已安裝的版本較舊或較新，安裝指令都會覆寫原有的增效模組。若這次安裝會降版，指令會在結果中說明。檔案相同時會保留原檔。如果同一組連接埠上仍有 lightroom-agent 伺服器負責這個增效模組，安裝指令會拒絕安裝，因此請先結束用戶端；若使用自訂連接埠，請參閱 [docs/reference.md](docs/reference.md#configuration)。如果已安裝 `LightroomMCP.lrplugin`，安裝指令也會拒絕安裝，因為兩個增效模組使用相同的連接埠。請先結束 Lightroom，再刪除該增效模組的資料夾。安裝指令也會把兩個只含描述檔的 Develop 預設集 `lightroom-agent Adobe Color.xmp` 和 `lightroom-agent Adobe Landscape.xmp` 寫入 Camera Raw 的設定資料夾（macOS 為 `~/Library/Application Support/Adobe/CameraRaw/Settings`，Windows 為 `%APPDATA%\Adobe\CameraRaw\Settings`），放在「lightroom-agent profiles」群組中；Lightroom 啟動時會登錄它們，`set_profile` 會套用它們。Camera Raw 也看得到它們。每次安裝，以及每次取得 Lightroom 連線的伺服器啟動時，都會重寫自己寫入、但已變更或遺失的檔案；同名但並非由 lightroom-agent 寫入的檔案則保持不動（此時 `set_profile` 會拒絕套用該描述檔）。
-
-解除安裝時，先移除代理程式中的外掛或伺服器設定項目，再刪除已安裝的 `LightroomAgent.lrplugin` 資料夾（增效模組管理員會顯示它的位置）、Camera Raw 設定資料夾中的兩個 `lightroom-agent` 預設集，以及 `~/.config/lightroom-agent`。
-
-</details>
-
 <a id="the-bundled-skill"></a>
 
 ## 隨附的技能
 
 [`skills/lightroom-agent`](skills/lightroom-agent/SKILL.md) 指導代理程式用這些工具處理相片。代理程式會分兩輪挑圖，先檢查技術品質，再判斷哪些相片值得入選。每種光線條件下先編修一張代表相片，再把編修設定複製到同組的其餘相片。代理程式也會檢查遮色片邊緣，並逐一檢查轉存的檔案。
 
-Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lightroom-agent` 將它提供給任何用戶端。若要手動安裝，請將資料夾複製到以下位置，或在該處建立指向它的符號連結：`~/.claude/skills/`（Claude Code）或 `~/.codex/skills/`（Codex）；`agents/openai.yaml` 含有 Codex 的中繼資料。這項技能說明的是同一發行版本的伺服器工具。如果採用複製的方式安裝，每次更新伺服器時也要換掉先前複製的資料夾。
+Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lightroom-agent` 將它提供給任何用戶端。其他代理程式可執行 `npx skills add fadedDexofan/lightroom-agent -g` 安裝技能，並選擇要安裝到哪些代理程式；MCP 伺服器仍須另外設定，請見[其他 MCP 用戶端](docs/installation.zh-TW.md#any-other-mcp-client)。若要手動安裝，請將資料夾複製到以下位置，或在該處建立指向它的符號連結：`~/.claude/skills/`（Claude Code）或 `~/.codex/skills/`（Codex）；`agents/openai.yaml` 含有 Codex 的中繼資料。這項技能說明的是同一發行版本的伺服器工具。如果採用複製的方式安裝，每次更新伺服器時也要換掉先前複製的資料夾。
 
 ## 設定與參考資料
 
@@ -247,6 +121,17 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 | "This server's installation is damaged" | 透過 npm 或 Claude Desktop 安裝的版本中，增效模組已與伺服器不相符。請重新安裝 lightroom-agent，然後重新啟動你的用戶端。 |
 | "This server has no bundled Lightroom plug-in" | 安裝不完整。請重新安裝 lightroom-agent。 |
 | 呼叫逾時 | Lightroom 沒有及時回應。寫入可能已經套用，也可能仍在執行。若 Lightroom 出現對話方塊（例如轉存時的 AI 更新提示），就必須先關閉對話方塊，處理作業才會繼續。請查看 Show Status 中的 **Last event** 與增效模組的記錄檔；重試寫入前，請先重新讀取相關設定或檔案。 |
+
+## 與 lightroom-mcp 的差異
+
+| | lightroom-mcp | lightroom-agent |
+| --- | --- | --- |
+| 呼叫結果 | 發生錯誤時只回傳一般錯誤訊息，無法區分寫入失敗和寫入結果不明 | 統一的回應格式：`done`、`partial`、`failed`、`unknown`，依實際寫入的內容判定；`failed` 表示沒有任何變更 |
+| 遮色片編修 | 調整滑桿或曲線時會接收遮色片 ID，接著在「編輯相片」中選取該遮色片，再調整目前的選取；呼叫途中只要點選其他遮色片，就可能改變選取 | 依相片已儲存設定中的遮色片 ID 操作，寫入後再讀回結果（`invert_mask` 仍在「編輯相片」模組中執行） |
+| 在新的 Lightroom 組建上建立遮色片 | 原始碼中列出的版本才允許 | 要等實機測試套件在這台電腦上針對該組建與相片的處理版本通過後才允許 |
+| 代理程式使用指引 | 建立預設集的工作流程：挑圖、每次調整後檢視結果再繼續編修、依光線條件分組建立預設集，以及用 XMP 作為備用方案 | 指導代理程式運用這些工具挑圖、編修、使用遮色片與轉存的技能，挑圖時分別檢查技術品質與選片價值 |
+
+前三列背後的決策記錄在 [docs/adr](docs/adr/)。[實機測試套件](tests/e2e/live/README.md) 會用一組固定的影像建立臨時測試用的編目，並對照 Lightroom 的算圖結果檢查各項工具。
 
 ## 開發
 

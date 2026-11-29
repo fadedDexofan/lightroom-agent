@@ -1,0 +1,89 @@
+# Installation
+
+Install lightroom-agent in each agent you use; every route ends with the same [Lightroom step](#finish-in-lightroom).
+
+## Claude Code
+
+Install it as in the [Quick start](../README.md#quick-start). The plugin brings the server with every toolset and the bundled [skill](../README.md#the-bundled-skill). To update, run `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`; to uninstall, `claude plugin uninstall lightroom-agent@lightroom-agent`. After installing or updating, restart Claude Code.
+
+## Codex CLI
+
+```sh
+codex plugin marketplace add fadedDexofan/lightroom-agent
+codex plugin add lightroom-agent@lightroom-agent
+```
+
+To update, run `codex plugin marketplace upgrade lightroom-agent`, start a new session, then restart Lightroom once; if the session has no Lightroom tools, remove the plugin and add it again. To uninstall, `codex plugin remove lightroom-agent@lightroom-agent`. `codex exec` starts the first turn without waiting for MCP servers, so the Lightroom tools can appear several seconds into the session. With Codex CLI 0.170.0, `codex exec` offered no MCP tools while `approval_policy` was `"never"`.
+
+If the plugin's tools do not appear, declare the server in `~/.codex/config.toml`, with `<version>` replaced by your release (`codex plugin list` shows it). This entry replaces the plugin's server; keep its version equal to the plugin's when you update.
+
+```toml
+[mcp_servers.lightroom]
+command = "npx"
+args = ["-y", "lightroom-agent@<version>"]
+env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+```
+
+## Claude Desktop
+
+Download `lightroom-agent-<version>.mcpb` from the [latest release](https://github.com/fadedDexofan/lightroom-agent/releases) and open it; Claude Desktop installs it as an extension. Its settings set the toolsets and read-only mode. To update, open the newer release's `.mcpb`; to uninstall, remove the extension in Claude Desktop's settings.
+
+## Any other MCP client
+
+Set the command, arguments and environment below in your client's MCP settings. The example is for clients that accept an `mcpServers` object. Replace `<version>` with the [latest release](https://github.com/fadedDexofan/lightroom-agent/releases)'s version.
+
+```json
+{
+  "mcpServers": {
+    "lightroom": {
+      "command": "npx",
+      "args": ["-y", "lightroom-agent@<version>"],
+      "env": { "LIGHTROOM_AGENT_TOOLSETS": "all" }
+    }
+  }
+}
+```
+
+`all` adds the Develop and mask tools to the default `core` set. Keep the version pinned: the server refuses to work with a plug-in of another build, so every client should run the same one. To update, change the version in every client. The server offers the skill as the MCP prompt `lightroom-agent`.
+
+## The plug-in from the release zip
+
+The server installs the Lightroom plug-in when an MCP client starts it. The command line's `call` does not, so if you use only `call`, install the plug-in first:
+
+1. Quit Lightroom Classic.
+2. From the release that matches your server's version, download `LightroomAgent.lrplugin-<version>.zip` and unzip it.
+3. If `LightroomAgent.lrplugin` is already in Lightroom's Modules or Plugins folder, update it in place with `npx -y lightroom-agent@<version> install-plugin` instead (see [Finish in Lightroom](#finish-in-lightroom)). Otherwise move the unzipped folder into the Modules folder: `~/Library/Application Support/Adobe/Lightroom/Modules/` on macOS, `%APPDATA%\Adobe\Lightroom\Modules\` on Windows. Create `Modules` if it does not exist. If `LightroomMCP.lrplugin` is installed, delete it: both plug-ins use the same ports.
+4. Open Lightroom and check its status as in steps 2 and 3 of [Finish in Lightroom](#finish-in-lightroom). Then run `npx -y lightroom-agent@<version> call list_collections` with the version from step 2. It prints the result as JSON and exits with code 0 when the call succeeds.
+
+The zip and the npm package of one release carry the same plug-in build, so that release's server accepts the copy and leaves it alone.
+
+## From source
+
+```sh
+git clone https://github.com/fadedDexofan/lightroom-agent.git
+cd lightroom-agent
+npm --prefix server ci
+npm --prefix server run build
+
+# Claude Code, in this directory only (add --scope user for all projects)
+claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
+# Codex
+codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
+```
+
+To update, pull, run `npm --prefix server run build`, quit every client, run `node server/dist/index.js install-plugin`, restart Lightroom, then start the clients. A server updates an older plug-in on its own; a checkout whose version equals the installed one but whose build differs needs this explicit install. [CONTRIBUTING.md](../CONTRIBUTING.md) covers working on the code.
+
+## Finish in Lightroom
+
+1. Start your agent. Its lightroom-agent server installs the Lightroom plug-in, updates an older one or repairs its own build.
+2. Quit Lightroom Classic if it is running, open it and bring its window to the front. Lightroom starts plug-ins only then.
+3. In **File → Plug-in Manager**, select **Lightroom Agent**: its status reads `Running: true`. If it reads `false`, click **Start Server**.
+4. Ask your agent: *List my Lightroom collections.* It answers with your collection names, or says the catalog has none. If it does not, see [Something not working?](../README.md#something-not-working)
+
+After any update, restart all your clients first, then Lightroom, so that it loads the installed plug-in. Until it does, tool calls fail with "Lightroom has loaded a different plug-in build". If a client refuses the plug-in installed on disk, find its message in [Troubleshooting](../README.md#troubleshooting).
+
+## install-plugin and uninstalling
+
+`node server/dist/index.js install-plugin` (or `npx -y lightroom-agent@<version> install-plugin`) copies the server's plug-in over its existing copy in Lightroom's Modules or Plugins folder, otherwise into the Modules folder. It replaces an installed copy whose Lua files differ from its build's, older or newer alike, says so when that is a downgrade, and leaves an identical one alone. It refuses while a running lightroom-agent server on the same ports owns the plug-in, so quit your clients first; with custom ports, see [the reference](reference.md#configuration). If a `LightroomMCP.lrplugin` is installed, it refuses, because both use the same ports: quit Lightroom and delete that folder first. It also writes two Develop presets that hold only a profile, `lightroom-agent Adobe Color.xmp` and `lightroom-agent Adobe Landscape.xmp`, into Camera Raw's settings folder (`~/Library/Application Support/Adobe/CameraRaw/Settings` on macOS, `%APPDATA%\Adobe\CameraRaw\Settings` on Windows), in the group "lightroom-agent profiles"; Lightroom registers them when it starts, and `set_profile` applies them. Camera Raw sees them too. Each install, and each server start that holds the Lightroom connection, rewrites a copy it wrote that has changed or gone missing, and leaves alone a file of that name it did not write (`set_profile` then refuses that profile).
+
+To uninstall, remove the agent's plugin or server entry, then delete the installed `LightroomAgent.lrplugin` folder (Plug-in Manager shows where it is), the two `lightroom-agent` presets in Camera Raw's settings folder and `~/.config/lightroom-agent`.
