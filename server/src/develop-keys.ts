@@ -3,7 +3,15 @@ import { POINT_CURVE_MAX_PAIRS, TONE_CURVE_CHANNELS } from "./lightroom-tables.j
 
 type Bounds = readonly [number, number];
 
-export type DevelopKey = { name: string; note?: string; writtenBy?: string; derives?: readonly string[] } & (
+type WrittenWith = { key: string; value: string };
+
+export type DevelopKey = {
+  name: string;
+  note?: string;
+  writtenBy?: string;
+  writtenWith?: WrittenWith;
+  derives?: readonly string[];
+} & (
   | { kind: "number"; range: Bounds | "photo"; precision: number; photo?: true }
   | { kind: "enum"; values: readonly (string | number)[]; labels?: readonly string[]; photo?: true }
   | { kind: "boolean"; photo?: true }
@@ -31,6 +39,7 @@ const HUE: Bounds = [0, 360];
 const B_AND_W_DEFRINGE = "While the photo is black and white, Defringe reads back but renders nothing";
 const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
 const INCREMENTAL_WHITE_BALANCE = ["IncrementalTemperature", "IncrementalTint"];
+const CUSTOM_WHITE_BALANCE: WrittenWith = { key: "WhiteBalance", value: "Custom" };
 const CURVE_NAME = ["ToneCurveName2012"];
 
 export const WHITE_BALANCE_KEYS = ["WhiteBalance", "Temperature", "Tint"] as const;
@@ -50,6 +59,7 @@ export const DEVELOP_KEYS: readonly DevelopKey[] = [
     precision: 1,
     photo: true,
     note: "Range depends on the photo: kelvin 1500 to 50000 on a raw, -150 to 100 on a rendered file (Lightroom 16.0)",
+    writtenWith: CUSTOM_WHITE_BALANCE,
     derives: INCREMENTAL_WHITE_BALANCE,
   },
   {
@@ -59,6 +69,7 @@ export const DEVELOP_KEYS: readonly DevelopKey[] = [
     precision: 1,
     photo: true,
     note: "Range depends on the photo",
+    writtenWith: CUSTOM_WHITE_BALANCE,
     derives: INCREMENTAL_WHITE_BALANCE,
   },
   slider("Exposure2012", [-5, 5], 0.01),
@@ -405,14 +416,32 @@ export function keysRefusedFor(tool: string, names: Iterable<string>): DevelopKe
   });
 }
 
-export function derivedKeysText(): string {
+export function keepsWrittenWith(settings: Readonly<Record<string, unknown>>): boolean {
+  return Object.keys(settings).every((name) => {
+    const label = KEY_BY_NAME.get(name)?.writtenWith;
+    return !label || settings[label.key] === undefined || settings[label.key] === label.value;
+  });
+}
+
+function keyNamesBy(groupOf: (key: DevelopKey) => string | undefined): [string, string[]][] {
   const groups = new Map<string, string[]>();
   for (const key of DEVELOP_KEYS) {
-    if (!key.derives) continue;
-    const derived = key.derives.join(" and ");
-    groups.set(derived, [...(groups.get(derived) ?? []), key.name]);
+    const group = groupOf(key);
+    if (group !== undefined) groups.set(group, [...(groups.get(group) ?? []), key.name]);
   }
-  return [...groups].map(([derived, from]) => `${derived} from ${from.join(", ")}`).join("; ");
+  return [...groups];
+}
+
+export function writtenWithText(): string {
+  return keyNamesBy((key) => key.writtenWith && `${key.writtenWith.key} "${key.writtenWith.value}"`)
+    .map(([label, names]) => `${names.join(" and ")} are written with ${label}`)
+    .join("; ");
+}
+
+export function derivedKeysText(): string {
+  return keyNamesBy((key) => key.derives?.join(" and "))
+    .map(([derived, names]) => `${derived} from ${names.join(", ")}`)
+    .join("; ");
 }
 
 export function writtenElsewhereText(keys: readonly DevelopKey[]): string {

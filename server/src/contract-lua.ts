@@ -78,6 +78,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       ...(transfersStyle(key) ? { style: true } : {}),
       ...(key.kind === "number" ? { precision: key.precision } : {}),
       ...(key.kind === "curve" ? { extended: key.extended } : {}),
+      ...(key.writtenWith ? { writtenWith: key.writtenWith } : {}),
       ...(key.derives ? { derives: [...key.derives] } : {}),
     })),
     WHITE_BALANCE_KEYS,

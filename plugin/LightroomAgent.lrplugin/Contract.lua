@@ -93,11 +93,13 @@ return {
         {
             name = "Temperature",
             precision = 1,
+            writtenWith = { key = "WhiteBalance", value = "Custom" },
             derives = { "IncrementalTemperature", "IncrementalTint" },
         },
         {
             name = "Tint",
             precision = 1,
+            writtenWith = { key = "WhiteBalance", value = "Custom" },
             derives = { "IncrementalTemperature", "IncrementalTint" },
         },
         { name = "Exposure2012", style = true, precision = 0.01 },
@@ -405,5 +407,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.2.1",
-    BUILD = "6d875d78c842ef31",
+    BUILD = "f1b9ce79b06101c6",
 }

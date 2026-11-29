@@ -1337,6 +1337,38 @@ describe('validateToolArgs', () => {
     ).toContain('ToneCurvePV2012');
   });
 
+  it('temperature_with_other_white_balance_label_refused: takes only Custom beside Temperature or Tint', () => {
+    const RULE = 'Temperature and Tint are written with WhiteBalance "Custom"';
+    const single = (settings: Record<string, unknown>) =>
+      validateToolArgs('set_develop_settings', { photo_ids: [914], settings });
+    const second = (settings: Record<string, unknown>) =>
+      validateToolArgs('set_develop_settings_batch', {
+        photos: [
+          { photo_id: 914, settings: { Exposure2012: 0.5 } },
+          { photo_id: 915, settings },
+        ],
+      });
+    for (const settings of [
+      { Temperature: 5200, WhiteBalance: 'Daylight' },
+      { Temperature: 5200, WhiteBalance: 'As Shot' },
+      { Tint: 9, WhiteBalance: 'Auto' },
+    ]) {
+      expect(single(settings)).toContain(RULE);
+      expect(second(settings)).toContain(RULE);
+      expect(second(settings)).toContain('photos[1]');
+    }
+    for (const settings of [
+      { Temperature: 5200, Tint: 9, WhiteBalance: 'Custom' },
+      { WhiteBalance: 'Daylight' },
+      { WhiteBalance: 'As Shot' },
+      { Temperature: 5200 },
+      { Tint: 9 },
+    ]) {
+      expect(single(settings)).toBeNull();
+      expect(second(settings)).toBeNull();
+    }
+  });
+
   it('takes a swatch Variance from -1 to 1', () => {
     const update = (swatch: Record<string, number>) =>
       validateToolArgs('edit_mask_point_colors', {
