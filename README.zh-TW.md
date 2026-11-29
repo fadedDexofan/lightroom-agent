@@ -1,4 +1,4 @@
-[English](README.md) | [Русский](README.ru.md) | 繁體中文
+<p align="center"><a href="README.md">English</a> | <a href="README.ru.md">Русский</a> | <b>繁體中文</b></p>
 
 <h1 align="center">lightroom-agent</h1>
 
