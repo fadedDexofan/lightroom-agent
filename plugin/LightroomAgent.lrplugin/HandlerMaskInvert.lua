@@ -115,15 +115,22 @@ local function requireCopyAlone(catalog, photo, photoId, maskId, newMasks, copyI
     if #listed == 0 then error("Lightroom does not list the new mask " .. copyId, 0) end
 end
 
-local function removeCopy(context, catalog, photo, photoId, maskId, newMasks, copyId)
-    requireCopyAlone(catalog, photo, photoId, maskId, newMasks, copyId)
-    local _, problem = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "deleteMask", copyId)
-    DevelopSession.rethrowSwitch(problem)
+local function requireNoNewMasks(catalog, photo, newMasks)
     local remaining = waitForNewMasks(catalog, photo, newMasks, function(ids) return #ids == 0 end)
     if remaining == nil then error(INCOMPLETE_LIST, 0) end
     if #remaining > 0 then
         error("after the deletion Lightroom still lists new masks: " .. table.concat(remaining, ", "), 0)
     end
+end
+
+local function removeCopy(context, catalog, photo, photoId, maskId, newMasks, copyId)
+    requireCopyAlone(catalog, photo, photoId, maskId, newMasks, copyId)
+    local deleted, deletionError = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "deleteMask", copyId)
+    DevelopSession.rethrowSwitch(deletionError)
+    local confirmed, problem = LrTasks.pcall(requireNoNewMasks, catalog, photo, newMasks)
+    if confirmed then return end
+    if deleted then error(problem, 0) end
+    error(Reply.messageOf(problem) .. "; deleteMask reported: " .. Reply.messageOf(deletionError), 0)
 end
 
 local function stopWithCopyLeft(failure, problem)

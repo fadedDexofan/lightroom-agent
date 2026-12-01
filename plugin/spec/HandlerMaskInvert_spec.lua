@@ -493,6 +493,7 @@ local function copySetup(opts)
         invertMask = function() return true end,
         deleteMask = function(id)
             calls.deleted[#calls.deleted + 1] = id
+            if opts.deleteError then error(opts.deleteError, 0) end
             if opts.deleteIgnored then return end
             if opts.deleteOnlyUnlists then
                 unlisted = true
@@ -888,6 +889,33 @@ describe("HandlerMaskInvert.invertMask as a copy", function()
             end
             assert.truthy(message:find("list_masks", 1, true), message)
             assert.truthy(message:find(case.states or "could not be copied", 1, true), message)
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            when = "Lightroom still lists the copy",
+            opts = { neverSaved = true },
+            states = "Lightroom still lists new masks: copy-1",
+        },
+        {
+            when = "the mask list stays incomplete",
+            opts = {
+                neverSaved = true,
+                hides = function(list) return list > 2 and "m-2" or nil end,
+            },
+            states = "Lightroom's mask list could not be read",
+        },
+    }) do
+        it("cleanup_keeps_the_deletion_error: names it when " .. case.when, function()
+            case.opts.deleteError = "mask is locked"
+            local class, message, _, calls = copyOutcome(case.opts)
+
+            assert.are.same({ "copy-1" }, calls.deleted)
+            assert.are.equal("unknown", class)
+            for _, text in ipairs({ case.states, "mask is locked", "may still be on the photo" }) do
+                assert.truthy(message:find(text, 1, true), message)
+            end
         end)
     end
 

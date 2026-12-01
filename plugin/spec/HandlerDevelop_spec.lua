@@ -4786,11 +4786,14 @@ local function denoiseSetup(opts)
         end,
         changeDenoiseAmount = function(amount)
             calls.amounts[#calls.amounts + 1] = { id = active.localIdentifier, amount = amount }
-            if opts.revertIgnored and #calls.amounts > 1 then return end
-            panels[active].denoiseAmount = amount
-            if opts.revertShowsOff and #calls.amounts > 1 then panels[active].denoiseState = false end
-            saveDenoise(active, amount)
+            local reverting = #calls.amounts > 1
+            if not (reverting and opts.revertIgnored) then
+                panels[active].denoiseAmount = amount
+                if reverting and opts.revertShowsOff then panels[active].denoiseState = false end
+                saveDenoise(active, amount)
+            end
             if opts.switchAfterAmount then active = photos[2] end
+            if reverting and opts.revertError then error(opts.revertError, 0) end
         end,
     }
     controller.setAutoTone = function()
@@ -5245,14 +5248,28 @@ describe("HandlerDevelop.applyDenoise", function()
         assert.truthy(r.unknown[1].reason:find("Denoise state", 1, true))
     end)
 
-    it("reports an unsaved change whose revert the panel does not show as unknown", function()
-        local Handler = denoiseSetup({ photos = { { id = "2", denoise = 40 } }, notSaved = true, revertIgnored = true })
+    for _, case in ipairs({
+        { when = "is named when the panel does not show the previous amount", revertIgnored = true, named = true },
+        { when = "is left out when the panel shows the previous amount", revertIgnored = false, named = false },
+    }) do
+        it("denoise_rollback_keeps_its_error: the error of the change back " .. case.when, function()
+            local Handler = denoiseSetup({
+                photos = { { id = "2", denoise = 40 } },
+                notSaved = true,
+                revertIgnored = case.revertIgnored,
+                revertError = "panel busy",
+            })
 
-        local r = Handler.applyDenoise({ photo_ids = { "2" }, amount = 60 })
+            local r = Handler.applyDenoise({ photo_ids = { "2" }, amount = 60 })
 
-        assert.is_nil(r.failed)
-        assert.are.equal("2", r.unknown[1].photo_id)
-    end)
+            assert.is_nil(r.failed)
+            assert.are.equal("2", r.unknown[1].photo_id)
+            local reason = r.unknown[1].reason
+            assert.truthy(reason:find("did not confirm saving the Denoise change", 1, true), reason)
+            assert.are.equal(case.named, reason:find("panel busy", 1, true) ~= nil, reason)
+            assert.are.equal(not case.named, reason:find("the previous amount 40 again", 1, true) ~= nil, reason)
+        end)
+    end
 
     it("stops when the request's budget runs out and lists the inputs it did not reach", function()
         local Handler = denoiseSetup({
