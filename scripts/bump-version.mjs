@@ -84,6 +84,11 @@ const launchLine = (file, shape = (spec) => spec) =>
     (r) => shape(launch(r.version)),
   );
 
+const settingsPassedOn = (env) =>
+  distinct(
+    readJson(p("server.json")).packages.flatMap((pkg) => pkg.environmentVariables.map((setting) => setting.name)),
+  ).filter((name) => !(name in env));
+
 const unversionedMarketplace = (file) =>
   jsonField(
     file,
@@ -159,7 +164,7 @@ const targets = [
   unversionedMarketplace(".agents/plugins/marketplace.json"),
   version("codex/.codex-plugin/plugin.json"),
   description("codex/.codex-plugin/plugin.json"),
-  launchLine("codex/.mcp.json", (spec) => ({ type: "stdio", ...spec })),
+  launchLine("codex/.mcp.json", (spec) => ({ type: "stdio", ...spec, env_vars: settingsPassedOn(spec.env) })),
   {
     name: "plugin/LightroomAgent.lrplugin/Info.lua",
     expected: (r) => core(r.version),

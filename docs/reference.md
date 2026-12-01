@@ -24,6 +24,8 @@ The server reads these environment variables when it starts:
 | `LIGHTROOM_AGENT_RESPONSE_PORT` | `58764` | Must match the plug-in's response port |
 | `LIGHTROOM_AGENT_TOKEN_PATH` | `~/.config/lightroom-agent/token` | Where the server reads the token |
 
+The Codex plugin takes both ports, `LIGHTROOM_AGENT_READ_ONLY` and `LIGHTROOM_AGENT_ALLOWED_CATALOGS` from the environment Codex starts in. It always sets `LIGHTROOM_AGENT_TOOLSETS` to `all`, and it does not pass on `LIGHTROOM_AGENT_TOKEN_PATH`.
+
 To change the ports, set both variables and enter the same values in the plug-in's Plug-in Manager panel. Installation is serialised only among servers on one port pair, while every pair installs into the same folder: run `install-plugin` with the same port variables, and quit clients on other ports before installing. The plug-in always writes the token to `~/.config/lightroom-agent/token`.
 
 ## Toolsets
