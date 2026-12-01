@@ -557,11 +557,26 @@ describe('createMcpServer', () => {
 
   describe('toolset selection', () => {
     it.each([
-      [undefined, false, 'Toolsets: core; read-only mode: off'],
-      ['all', false, 'Toolsets: core, develop, masks; read-only mode: off'],
-      ['develop', true, 'Toolsets: core, develop; read-only mode: on'],
-    ])('summarises toolsets %o with read-only %o for the start-up log', (toolsets, readOnly, line) => {
-      expect(createToolAccess({ toolsets: parseToolsets(toolsets), readOnly }).summary).toBe(line);
+      {
+        toolsets: undefined,
+        readOnly: false,
+        allowedCatalogs: undefined,
+        line: 'Toolsets: core; read-only mode: off; allowed-catalogs check: off',
+      },
+      {
+        toolsets: 'all',
+        readOnly: false,
+        allowedCatalogs: [{ root: '/', names: [['Main.lrcat']] }],
+        line: 'Toolsets: core, develop, masks; read-only mode: off; allowed-catalogs check: on',
+      },
+      {
+        toolsets: 'develop',
+        readOnly: true,
+        allowedCatalogs: undefined,
+        line: 'Toolsets: core, develop; read-only mode: on; allowed-catalogs check: off',
+      },
+    ])('start_up_line_names_the_access_settings: logs "$line"', ({ toolsets, readOnly, allowedCatalogs, line }) => {
+      expect(createToolAccess({ toolsets: parseToolsets(toolsets), readOnly, allowedCatalogs }).summary).toBe(line);
     });
 
     const coreNames = [

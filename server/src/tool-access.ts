@@ -23,7 +23,11 @@ export function createToolAccess({ toolsets, readOnly, allowedCatalogs }: ToolAc
 
   return {
     tools,
-    summary: `Toolsets: ${[...enabledToolsets].join(", ")}; read-only mode: ${readOnly ? "on" : "off"}`,
+    summary: [
+      `Toolsets: ${[...enabledToolsets].join(", ")}`,
+      `read-only mode: ${readOnly ? "on" : "off"}`,
+      `allowed-catalogs check: ${allowedCatalogs ? "on" : "off"}`,
+    ].join("; "),
     restrict(callTool: ToolCaller): ToolCaller {
       return async (name, args, options) => {
         if (readOnly && !allowedTools.has(name)) {

@@ -53,7 +53,7 @@ With `LIGHTROOM_AGENT_ALLOWED_CATALOGS` set, the plug-in refuses every request o
 LIGHTROOM_AGENT_ALLOWED_CATALOGS='["~/Pictures/Lightroom/Main.lrcat", "/Volumes/Photos/Catalogs/**/*.lrcat"]'
 ```
 
-The value is a JSON array of one or more absolute catalog paths or globs; unset or empty turns the check off, and any other value stops the server when it starts. `install-plugin` does not read it. Each client's own setting applies to its calls, also when several clients share one connection to Lightroom.
+The value is a JSON array of one or more absolute catalog paths or globs; unset or empty turns the check off, and any other value stops the server when it starts. `install-plugin` does not read it. When an MCP server starts, its log on stderr says whether the check is on. Each client's own setting applies to its calls, also when several clients share one connection to Lightroom.
 
 - **Paths.** `/…` on macOS; a drive or UNC path on Windows, where `\` and `/` both separate names (in JSON, write `\\` for `\`). `~/` expands to the home folder. An entry with a name that no catalog path can have is invalid: an empty, `.` or `..` name (a trailing separator included), or one with a NUL, a lone surrogate or, on macOS, a backslash.
 - **Globs.** `*` matches any run of characters within one name, `?` one character within one name, and `**` as a whole name any number of names, none included. Write a literal `*`, `?` or `[` as `[*]`, `[?]` or `[[]`; any other `[` is invalid.
