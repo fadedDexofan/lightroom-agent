@@ -1,7 +1,7 @@
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { outOfRange, roundToPrecision } from "./develop-keys.js";
 import { beforeWrite, roundingNote, writeDevelopSettings } from "./develop-write.js";
-import { withWarnings, type OnePhoto, type PluginReply } from "./tool-result.js";
+import { finishReply, withWarnings, type OnePhoto, type PluginReply } from "./tool-result.js";
 
 interface Rectangle {
   left: number;
@@ -21,7 +21,6 @@ export interface CropArgs {
 }
 
 interface PlannedCrop {
-  photo_id: string;
   settings: Record<string, number>;
   rectangle: Rectangle;
   angle: number;
@@ -58,20 +57,11 @@ export async function setCrop(
     );
     return { error: `This frame needs ${needs.join("; ")}; nothing was written`, effect: "none" };
   }
-  const written = await writeDevelopSettings(photoId, settings, dispatcher, deadline - performance.now(), options);
-  if (written.error !== undefined) return written;
-  const parts = written.result ?? {};
-  const stored = parts.data as { settings?: Record<string, unknown>; adjusted?: unknown[] } | undefined;
-  const data = {
-    photo_id: planned.photo_id,
-    rectangle: planned.rectangle,
-    angle: planned.angle,
-    size: planned.size,
-    settings: stored?.settings ?? {},
-    ...(stored?.adjusted ? { adjusted: stored.adjusted } : {}),
-  };
-  return withWarnings({ result: { ...parts, data } }, [
-    ...(plan.result?.warnings ?? []),
-    ...roundingNote(requested.rounded),
-  ]);
+  const written = withWarnings(
+    await writeDevelopSettings(photoId, settings, dispatcher, deadline - performance.now(), options),
+    [...(plan.result?.warnings ?? []), ...roundingNote(requested.rounded)],
+  );
+  if (finishReply(false, written).outcome !== "done") return written;
+  const { rectangle, angle, size } = planned;
+  return { result: { ...written.result, data: { ...(written.result?.data as object), rectangle, angle, size } } };
 }

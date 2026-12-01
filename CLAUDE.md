@@ -130,7 +130,7 @@ Decisions: [ADR 0002](docs/adr/0002-mask-write-admission-by-certification.md) (a
 - A depth range is refused when the read-back lacks `LuminanceDepthSampleInfo` (no device depth); Lightroom replaces a band narrower than 0.01 with its default.
 - Brush Size is a screen size that changes with zoom, so only `radius` is exposed. Feather maps to stored `Radius` and `CenterWeight` through `BrushFeather.lua`. `MaskValue` 0 is an erase stroke.
 - Mask geometry is stored in the stored frame; tools take and return positions in the displayed frame. `ImageFrame.lua` is the one conversion. Upright, Transform and manual distortion have no inverse, so such writes carry its one warning, which Guided Upright's guides share. A crop angle combined with a non-default orientation is not yet checked live.
-- `set_crop`: `HandlerCrop.plan` computes the keys, `server/src/crop.ts` writes them through the `set_develop_settings` rounding and rules, then reads them back.
+- `set_crop`: `HandlerCrop.plan` computes the keys, `server/src/crop.ts` writes them through the `set_develop_settings` rounding and rules, then reads them back. Only a write that `finishReply` classes as `done` gets the planned frame, beside the writer's own data; any other reply keeps just its own data, lists and problem.
 
 ## AI masks
 

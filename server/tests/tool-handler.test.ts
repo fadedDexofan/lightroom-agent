@@ -1528,33 +1528,66 @@ describe('set_crop', () => {
     expect(calls.map(([action]) => action)).toEqual(['plan_crop']);
   });
 
-  it('answers partial with what Lightroom stored when the write read back other crop keys', async () => {
-    const adjusted = [{ photo_id: '914', key: 'CropLeft', requested: 0.15, stored: 0 }];
-    const { crop } = photo({
-      write: (settings) => ({
-        data: { photo_id: '914', settings: { ...settings, CropLeft: 0 }, adjusted },
+  const adjusted = [{ photo_id: '914', key: 'CropLeft', requested: 0.15, stored: 0 }];
+  const missing = [{ photo_id: '914', reason: 'Lightroom shows no CropLeft after the write' }];
+  it.each([
+    {
+      reply: 'an adjusted write',
+      write: {
+        data: { photo_id: '914', settings: { CropLeft: 0 }, adjusted },
         problem: 'Lightroom stored other values than written',
-      }),
-    });
+      },
+      answered: {
+        outcome: 'partial',
+        data: { photo_id: '914', settings: { CropLeft: 0 }, adjusted },
+        error: 'Lightroom stored other values than written',
+      },
+    },
+    {
+      reply: 'an unknown write',
+      write: { data: { photo_id: '914', settings: {} }, unknown: missing },
+      answered: {
+        outcome: 'unknown',
+        data: { photo_id: '914', settings: {} },
+        error: '1 with an unknown outcome (read their state before retrying)',
+        unknown: missing,
+      },
+    },
+    {
+      reply: 'a missing photo',
+      write: { not_found: [914] },
+      answered: { outcome: 'failed', error: '1 not found', not_found: [914] },
+    },
+  ])('crop_frame_only_when_done: answers $reply without the planned frame', async ({ write, answered }) => {
+    const { crop } = photo({ write: () => write, warnings: ['Upright is active'] });
 
-    const result = envelopeOf(await crop({ aspect: { width: 2, height: 1 } }));
-
-    expect(result).toMatchObject({
-      outcome: 'partial',
-      error: expect.stringContaining('stored other values') as unknown,
+    expect(envelopeOf(await crop({ aspect: { width: 2, height: 1 } }))).toEqual({
+      ...answered,
+      warnings: ['Upright is active'],
     });
-    expect(result.data).toMatchObject({ adjusted, settings: { CropLeft: 0 } });
   });
 
-  it('answers unknown when Lightroom does not show the crop keys after the write', async () => {
+  it('crop_keeps_the_writers_fields: a done write keeps not_stored beside the planned frame', async () => {
+    const notStored = [{ photo_id: '914', keys: ['CropAngle'] }];
     const { crop } = photo({
-      write: () => ({
-        data: { photo_id: '914', settings: {} },
-        unknown: [{ photo_id: '914', reason: 'Lightroom shows no CropLeft after the write' }],
+      write: (settings) => ({
+        data: { photo_id: '914', settings, not_stored: notStored },
+        warnings: ['Lightroom stores no CropAngle for photo 914'],
       }),
     });
 
-    expect(envelopeOf(await crop({ aspect: { width: 2, height: 1 } })).outcome).toBe('unknown');
+    expect(envelopeOf(await crop({ aspect: { width: 2, height: 1 } }))).toEqual({
+      outcome: 'done',
+      data: {
+        photo_id: '914',
+        rectangle: planned.rectangle,
+        angle: planned.angle,
+        size: planned.size,
+        settings: { ...planned.settings, CropAngle: 8 },
+        not_stored: notStored,
+      },
+      warnings: ['Lightroom stores no CropAngle for photo 914'],
+    });
   });
 
   it('passes the reference frame to the plan', async () => {
