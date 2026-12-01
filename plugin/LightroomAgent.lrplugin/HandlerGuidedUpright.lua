@@ -26,7 +26,7 @@ local TRANSFORM = "UprightTransform_5"
 local IDENTITY = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }
 local MATRIX_TOLERANCE = 1e-7
 
-local ADMITTED_WARPS = { PerspectiveUpright = true, PerspectiveVertical = true }
+local ADMITTED_WARPS = { [MODE] = true, PerspectiveVertical = true }
 local RESET_KEYS = { "CropAngle", "PerspectiveVertical" }
 
 local GUIDES_TITLE = "Write Guided Upright guides"

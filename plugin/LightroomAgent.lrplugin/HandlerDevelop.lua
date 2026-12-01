@@ -303,6 +303,7 @@ function DevelopHandler.createDevelopPreset(args, context)
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     sourceSettings = savedOf(catalog, photo)
+    UprightMode.refuseWithoutGuides(sourceSettings, args.settings, ": leave " .. UprightMode.KEY .. " out")
 
     local presetSettings = {}
     for _, key in ipairs(args.settings) do
@@ -832,17 +833,14 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local profileUnit = not named
     for _, key in ipairs(args.settings or {}) do
         if key == Contract.PROFILE_UNIT then profileUnit = true end
-        if key == UprightMode.KEY and UprightMode.isGuided(sourceSettings) then
-            Reply.refuse(
-                "The source is in Guided Upright, and a named copy of "
-                    .. UprightMode.KEY
-                    .. " would leave its guides behind, so Lightroom would compute no correction: use"
-                    .. " apply_guided_upright on each photo, or leave "
-                    .. UprightMode.KEY
-                    .. " out"
-            )
-        end
     end
+    UprightMode.refuseWithoutGuides(
+        sourceSettings,
+        args.settings or {},
+        ", so Lightroom would compute no correction: use apply_guided_upright on each photo, or leave "
+            .. UprightMode.KEY
+            .. " out"
+    )
     local masks = not named and masksOf(withoutComputedAIMaskData(sourceSettings)) or nil
     local whole = copyPayload(sourceSettings, args.settings, masks, function() return false end)
     local withoutBalance = copyPayload(sourceSettings, args.settings, masks, WhiteBalance.inFamily)
