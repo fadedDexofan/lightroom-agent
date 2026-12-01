@@ -408,22 +408,29 @@ describe('result envelope at the call boundary', () => {
 
 describe('time budget', () => {
   it('gives every plug-in tool the budget of its contract duration', async () => {
-    const budgets: [string, number | undefined][] = [];
-    const handler = createCallToolHandler({
-      admitted: () => 0,
-      dispatcher: {
-        call: async (action, _params, budget) => {
-          budgets.push([action, budget]);
-          return { id: '1', result: { data: {} } };
+    vi.useFakeTimers();
+    try {
+      const budgets: [string, number | undefined][] = [];
+      const handler = createCallToolHandler({
+        admitted: () => 0,
+        dispatcher: {
+          call: async (action, _params, budget) => {
+            budgets.push([action, budget]);
+            return { id: '1', result: { data: {} } };
+          },
         },
-      },
-    });
-    await handler('export_photos', { photo_ids: [1], destination: '/tmp/out' });
-    await handler('list_collections', {});
-    expect(budgets).toEqual([
-      ['export_photos', 300_000],
-      ['list_collections', 30_000],
-    ]);
+      });
+      await handler('export_photos', { photo_ids: [1], destination: '/tmp/out' });
+      await handler('rotate_photos', { photo_ids: [1], direction: 'left' });
+      await handler('list_collections', {});
+      expect(budgets).toEqual([
+        ['export_photos', 300_000],
+        ['rotate_photos', 300_000],
+        ['list_collections', 30_000],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -814,6 +821,7 @@ describe("plug-in actions that touch a photo's develop state", () => {
     expect([...accessOf('HandlerTreatment.set')]).toContain('writes');
     expect([...accessOf('HandlerUndo.undoLastStep')]).toEqual(['writes']);
     expect([...accessOf('HandlerVirtualCopies.create')]).toContain('writes');
+    expect([...accessOf('HandlerRotate.rotate')]).toContain('writes');
     expect([...accessOf('HandlerSpots.update')]).toContain('writes');
     expect([...accessOf('HandlerOrganization.setRatingAndFlag')]).toEqual([]);
     expect([...accessOf('HandlerCollections.listCollections')]).toEqual([]);

@@ -50,6 +50,60 @@ describe("DevelopSession.openPhoto", function()
     end)
 end)
 
+describe("DevelopSession.requireCropToolClosed", function()
+    local function check(module, getSelectedTool)
+        local calls = {}
+        local controller = setmetatable({
+            getSelectedTool = function()
+                calls[#calls + 1] = "getSelectedTool"
+                return getSelectedTool()
+            end,
+        }, {
+            __index = function(_, name)
+                return function() calls[#calls + 1] = name end
+            end,
+        })
+        helper.installImport({
+            LrApplicationView = {
+                getCurrentModuleName = function() return module end,
+                switchToModule = function(name) calls[#calls + 1] = "module " .. name end,
+            },
+            LrDevelopController = controller,
+        })
+        package.loaded.DevelopSession = nil
+        local DevelopSession = require "DevelopSession"
+        return DevelopSession.requireCropToolClosed, calls
+    end
+
+    it("crop_tool_check_reads_develop_only: reads nothing outside Develop", function()
+        local requireClosed, calls = check("library", function() return "crop" end)
+
+        requireClosed()
+
+        assert.are.same({}, calls)
+    end)
+
+    it("crop_tool_check_reads_develop_only: passes another tool and only reads the tool", function()
+        local requireClosed, calls = check("develop", function() return "loupe" end)
+
+        requireClosed()
+
+        assert.are.same({ "getSelectedTool" }, calls)
+    end)
+
+    for _, case in ipairs({
+        { tool = "crop", reason = "Develop's crop tool is open: close it, then call again" },
+        { tool = nil, reason = "Lightroom did not report which Develop tool is open" },
+    }) do
+        it("crop_tool_check_reads_develop_only: refuses the tool " .. tostring(case.tool), function()
+            local requireClosed, calls = check("develop", function() return case.tool end)
+
+            assert.are.equal(case.reason, helper.failedOf(requireClosed))
+            assert.are.same({ "getSelectedTool" }, calls)
+        end)
+    end
+end)
+
 describe("DevelopSession.readBack", function()
     local function readWhile(activeBefore, activeAfter, read)
         local DevelopSession, ctx = setup()

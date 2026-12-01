@@ -79,6 +79,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   create_virtual_copies: 'additive',
   set_profile: 'destructive',
   set_treatment: 'destructive',
+  rotate_photos: 'destructive',
   apply_develop_snapshot: 'destructive',
   delete_develop_snapshot: 'destructive',
   reset_develop_adjustments: 'destructive',

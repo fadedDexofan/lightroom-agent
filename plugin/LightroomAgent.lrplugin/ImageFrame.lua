@@ -17,6 +17,10 @@ local CROPPED_FROM_DISPLAYED = {
     DA = function(u, v) return 1 - v, u end,
 }
 
+local AB_TURNED = { left = "DA", right = "BC" }
+
+local CORNERS = { { 0, 0 }, { 1, 0 } }
+
 local FIT_TOLERANCE = 1e-9
 
 local CROP_DEFAULTS = { CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0 }
@@ -74,6 +78,24 @@ local function settingOf(settings, key)
     local value = tonumber(settings[key])
     if value == nil then return CROP_DEFAULTS[key] end
     return value
+end
+
+local function sameMap(left, right)
+    for _, corner in ipairs(CORNERS) do
+        local leftX, leftY = left(corner[1], corner[2])
+        local rightX, rightY = right(corner[1], corner[2])
+        if leftX ~= rightX or leftY ~= rightY then return false end
+    end
+    return true
+end
+
+function ImageFrame.turned(orientation, direction)
+    local cropFromDisplayed = orientationMapOf(orientation)
+    local turn = CROPPED_FROM_DISPLAYED[AB_TURNED[direction]]
+    local function turnedMap(u, v) return cropFromDisplayed(turn(u, v)) end
+    for candidate, map in pairs(CROPPED_FROM_DISPLAYED) do
+        if sameMap(map, turnedMap) then return candidate end
+    end
 end
 
 function ImageFrame.storedCrop(settings)

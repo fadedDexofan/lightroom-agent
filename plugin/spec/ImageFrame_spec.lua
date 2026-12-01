@@ -69,6 +69,40 @@ describe("ImageFrame orientation", function()
         end
     end)
 
+    local PROBED_TURNS = {
+        { "left", "AB", "DA" },
+        { "left", "DA", "CD" },
+        { "right", "CD", "DA" },
+        { "right", "DA", "AB" },
+        { "right", "AB", "BC" },
+    }
+    local TURNS_IN_LIGHTROOMS_CODE = {
+        { "left", "CD", "BC" },
+        { "left", "BC", "AB" },
+        { "left", "BA", "CB" },
+        { "left", "CB", "DC" },
+        { "left", "DC", "AD" },
+        { "left", "AD", "BA" },
+        { "right", "BC", "CD" },
+        { "right", "BA", "AD" },
+        { "right", "AD", "DC" },
+        { "right", "DC", "CB" },
+        { "right", "CB", "BA" },
+    }
+
+    for source, turns in pairs({
+        ["the live probe saw"] = PROBED_TURNS,
+        ["Lightroom 16.0's own table lists, not seen live"] = TURNS_IN_LIGHTROOMS_CODE,
+    }) do
+        for _, turn in ipairs(turns) do
+            local direction, before, after = turn[1], turn[2], turn[3]
+            it(
+                "turns_follow_lightroom: " .. before .. " turned " .. direction .. " is " .. after .. ", as " .. source,
+                function() assert.are.equal(after, ImageFrame.turned(before, direction)) end
+            )
+        end
+    end
+
     it("refuses an orientation it does not know", function()
         for _, bad in ipairs({ "AC", "XY", "ABC", "", "ab", 6 }) do
             local refusal = helper.failedOf(function() frameOf(bad) end)

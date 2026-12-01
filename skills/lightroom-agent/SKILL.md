@@ -55,7 +55,7 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 
 ## Load the reference for the branch you are on
 
-- Any tool call beyond a simple read, an outcome you do not understand, crop, black and white, snapshots, presets, exports: [tools](references/tools/tools.md).
+- Any tool call beyond a simple read, an outcome you do not understand, crop, rotation, black and white, snapshots, presets, exports: [tools](references/tools/tools.md).
 - Any mask: creation, AI masks, values, positions, admission: [masks](references/tools/masks.md).
 - Selecting frames, judging sharpness, sequences, readiness for publication: [cull](references/workflow/cull.md).
 - Developing a RAW, the closed loop of passes, copying settings across a set: [development](references/workflow/development.md).
