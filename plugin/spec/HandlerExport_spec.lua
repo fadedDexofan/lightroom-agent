@@ -3,19 +3,27 @@ local FakeExportPresets = require "fake_export_presets"
 
 local function setup(opts)
     opts = opts or {}
-    local exportSessionCalls = {}
     local catalog = helper.fakeCatalog({ photos = opts.photos or {}, folders = opts.folders })
     -- path -> false | "file" | "directory", as LrFileUtils.exists answers; unlisted paths are directories
     local paths = opts.paths or {}
     local createdDirs = {}
+    local function exists(path)
+        if paths[path] == nil then return "directory" end
+        return paths[path]
+    end
+    local exports = helper.fakeExports({
+        exists = exists,
+        write = function(path, photo)
+            paths[path] = "file"
+            if opts.contents then opts.contents[path] = tostring(photo.localIdentifier) end
+        end,
+    }, opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
+        LrDate = opts.clock and { currentTime = opts.clock } or nil,
         LrFileUtils = {
-            exists = function(path)
-                if paths[path] == nil then return "directory" end
-                return paths[path]
-            end,
+            exists = exists,
             createAllDirectories = function(path)
                 table.insert(createdDirs, path)
                 if not opts.createFails then paths[path] = "directory" end
@@ -27,33 +35,22 @@ local function setup(opts)
             standardizePath = function(path) return (opts.links or {})[path] or path end,
             getStandardFilePath = function() return "/home/u" end,
         },
-        LrExportSession = function(args)
-            table.insert(exportSessionCalls, args)
-            return {
-                doExportOnCurrentTask = function() end,
-                renditions = function() return helper.fakeRenditions(args) end,
-            }
-        end,
+        LrExportSession = exports.LrExportSession,
     })
-    if opts.clock then
-        helper.installImport({
-            LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
-            LrDate = { currentTime = opts.clock },
-            LrFileUtils = { exists = function() return "directory" end },
-            LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
-            LrExportSession = function(args)
-                table.insert(exportSessionCalls, args)
-                return {
-                    doExportOnCurrentTask = function() end,
-                    renditions = function() return helper.fakeRenditions(args) end,
-                }
-            end,
-        })
-    end
     package.loaded.ExportPresets = nil
     package.loaded.HandlerExport = nil
-    return catalog, require "HandlerExport", exportSessionCalls, createdDirs
+    return catalog, require "HandlerExport", exports.exported, createdDirs, exports.sessions
+end
+
+local function requestFor(photos, args)
+    local request = { photo_ids = {}, destination = "/out" }
+    for index, photo in ipairs(photos) do
+        request.photo_ids[index] = photo.localIdentifier
+    end
+    for key, value in pairs(args or {}) do
+        request[key] = value
+    end
+    return request
 end
 
 describe("HandlerExport.exportPhotos", function()
@@ -301,7 +298,8 @@ describe("HandlerExport.exportPhotos", function()
                         LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
                         LrExportSession = function(args)
                             local photo = args.photosToExport[1]
-                            if case.raises == "session" and photo.localIdentifier == "2" then
+                            local real = args.exportSettings.LR_collisionHandling == "rename"
+                            if case.raises == "session" and real and photo.localIdentifier == "2" then
                                 error("render engine failed", 0)
                             end
                             return {
@@ -315,11 +313,11 @@ describe("HandlerExport.exportPhotos", function()
                                     return function()
                                         if done then return nil end
                                         done = true
+                                        local path = "/out/" .. photo.localIdentifier .. ".jpg"
                                         return 1,
                                             {
-                                                waitForRender = function()
-                                                    return true, "/out/" .. photo.localIdentifier .. ".jpg"
-                                                end,
+                                                destinationPath = path,
+                                                waitForRender = function() return true, path end,
                                             }
                                     end
                                 end,
@@ -385,7 +383,10 @@ describe("HandlerExport.exportPhotos", function()
         local r = Handler.exportPhotos({ photo_ids = { "1", "2", "3", "4", "5" }, destination = "/out" }, context)
 
         assert.are.same({ "3", "4", "5" }, r.remaining)
-        assert.are.same({ { photo_id = "1", path = "/out/1" }, { photo_id = "2", path = "/out/1" } }, r.data.files)
+        assert.are.same(
+            { { photo_id = "1", path = "/out/a.jpg" }, { photo_id = "2", path = "/out/b.jpg" } },
+            r.data.files
+        )
         assert.are.equal(2, #calls)
     end)
 
@@ -669,19 +670,16 @@ describe("HandlerExport.exportPhotos", function()
             realWithRead(self, fn)
             insideReadAccess = false
         end
+        local function exists() return "directory" end
+        local exports = helper.fakeExports({ exists = exists, write = function() end }, {
+            onExport = function() exportRanInsideReadAccess = insideReadAccess end,
+        })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
             LrLogger = helper.defaultLrLogger(),
-            LrFileUtils = { exists = function() return "directory" end },
-            LrPathUtils = {},
-            LrExportSession = function()
-                return {
-                    doExportOnCurrentTask = function() exportRanInsideReadAccess = insideReadAccess end,
-                    renditions = function()
-                        return helper.fakeRenditions({ photosToExport = { "x" }, exportSettings = {} })
-                    end,
-                }
-            end,
+            LrFileUtils = { exists = exists },
+            LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
+            LrExportSession = exports.LrExportSession,
         })
         package.loaded.ExportPresets = nil
         package.loaded.HandlerExport = nil
@@ -836,6 +834,420 @@ describe("HandlerExport.exportPhotos session settings", function()
         local first, second = sessionSettingsOf({ settings = naming })
         assert.are.same({ 1, 2 }, { first.LR_initialSequenceNumber, second.LR_initialSequenceNumber })
         assert.are.equal("web_{{naming_sequenceNumber_3Digits}}_of_02", second.LR_tokens)
+    end)
+
+    local function masterAndCopies(...)
+        local photos = { helper.fakePhoto({ id = "46891", path = "/p/IMG_1.CR2" }) }
+        for index, copyName in ipairs({ ... }) do
+            photos[index + 1] =
+                helper.fakePhoto({ id = tostring(47831 + index), path = "/p/IMG_1.CR2", copyName = copyName })
+        end
+        return photos
+    end
+
+    local function exportAll(photos, args, files)
+        local _, Handler, exported, sessions = FakeExportPresets.setup({ photos = photos, files = files })
+        Handler.exportPhotos(requestFor(photos, args))
+        return exported, sessions
+    end
+
+    it("single_photo_reads_no_candidate: makes only the session it exports, with the same settings", function()
+        local exported, sessions = exportAll(masterAndCopies())
+        assert.are.equal(1, #sessions)
+        assert.are.same(DEFAULT_JPEG, exported[1].exportSettings)
+    end)
+
+    it("suffix_stays_with_its_photo: leaves the settings of the photos around it unchanged", function()
+        local photos = masterAndCopies("warm")
+        photos[3] = helper.fakePhoto({ id = "50000", path = "/p/IMG_2.CR2" })
+        local exported = exportAll(photos)
+        assert.are.equal(3, #exported)
+        assert.are.same(DEFAULT_JPEG, exported[1].exportSettings)
+        assert.are.same(
+            with(DEFAULT_JPEG, { LR_renamingTokensOn = true, LR_tokens = "{{image_name}}_{{copy_name}}" }),
+            exported[2].exportSettings
+        )
+        assert.are.same(DEFAULT_JPEG, exported[3].exportSettings)
+    end)
+
+    it("candidate_sees_the_export_settings: reads each name with the photo's own settings under overwrite", function()
+        for _, handling in ipairs({ "rename", "skip", "overwrite" }) do
+            local exported, sessions = exportAll(masterAndCopies("warm"), {
+                on_existing = handling,
+                settings = {
+                    renamingTokensOn = true,
+                    tokens = "{{naming_sequenceNumber_3Digits}}_of_{{naming_sequenceTotal_2Digits}}",
+                },
+            })
+            assert.are.equal(2, #exported)
+            assert.are.equal(4, #sessions)
+            for index, session in ipairs(exported) do
+                assert.are.equal(handling, session.exportSettings.LR_collisionHandling)
+                assert.are.equal(index, session.exportSettings.LR_initialSequenceNumber)
+                assert.are.equal("{{naming_sequenceNumber_3Digits}}_of_02", session.exportSettings.LR_tokens)
+                local candidate = sessions[2 * index - 1]
+                assert.are.equal(session.photosToExport[1], candidate.photosToExport[1])
+                assert.are.equal(1, #candidate.photosToExport)
+                assert.are.same(
+                    with(session.exportSettings, { LR_collisionHandling = "overwrite" }),
+                    candidate.exportSettings
+                )
+            end
+        end
+    end)
+
+    for _, case in ipairs({
+        {
+            what = "a preset's template",
+            preset = 'renamingTokensOn = true, tokens = "web_{{image_name}}"',
+            tokens = "web_{{image_name}}_{{copy_name}}",
+        },
+        {
+            what = "a preset's template with the total filled in",
+            preset = 'renamingTokensOn = true, tokens = "{{image_name}}_of_{{naming_sequenceTotal_2Digits}}"',
+            tokens = "{{image_name}}_of_02_{{copy_name}}",
+        },
+        {
+            what = "the file name when the preset's renaming is off",
+            preset = 'renamingTokensOn = false, tokens = "unused_{{image_name}}"',
+            tokens = "{{image_name}}_{{copy_name}}",
+        },
+        {
+            what = "the file name when the preset's renaming has no template",
+            preset = "renamingTokensOn = true",
+            tokens = "{{image_name}}_{{copy_name}}",
+        },
+        {
+            what = "the caller's template",
+            settings = {
+                renamingTokensOn = true,
+                tokens = "web_{{image_name}}",
+                tokenCustomString = "{{copy_name}} text",
+            },
+            tokens = "web_{{image_name}}_{{copy_name}}",
+        },
+    }) do
+        it("suffix_extends_the_template_in_force: adds the copy name to " .. case.what, function()
+            local files = FakeExportPresets.defaultFiles()
+            if case.preset then
+                files[FakeExportPresets.ROOT .. "/F/Named.lrtemplate"] = 's = { title = "Named", type = "Export", value = { '
+                    .. case.preset
+                    .. " } }"
+            end
+            local exported = exportAll(
+                masterAndCopies("warm"),
+                { export_preset = case.preset and "Named", settings = case.settings },
+                files
+            )
+            local first, second = exported[1].exportSettings, exported[2].exportSettings
+            assert.are.equal(case.tokens, second.LR_tokens)
+            assert.is_true(second.LR_renamingTokensOn)
+            assert.are.equal(first.LR_tokenCustomString, second.LR_tokenCustomString)
+            assert.are_not.equal(case.tokens, first.LR_tokens)
+        end)
+    end
+end)
+
+describe("HandlerExport.exportPhotos file names in one call", function()
+    local function photoOf(id, copyName, path)
+        return helper.fakePhoto({ id = id, copyName = copyName, path = path or "/p/IMG_1.CR2" })
+    end
+
+    local function master() return photoOf("46891") end
+
+    local function export(photos, args, opts)
+        local setupOpts = { photos = photos, paths = {}, contents = {} }
+        for key, value in pairs(opts or {}) do
+            setupOpts[key] = value
+        end
+        local _, Handler, exported = setup(setupOpts)
+        return Handler.exportPhotos(requestFor(photos, args)), setupOpts.contents, exported
+    end
+
+    local function pathsOf(reply)
+        local paths = {}
+        for index, file in ipairs(reply.data.files) do
+            paths[index] = file.path
+        end
+        return paths
+    end
+
+    it("naming_template_uses_copy_name: names each copy's file by its copy name", function()
+        local template = "{{image_name}}_{{copy_name}}"
+        local reply, contents, exported = export({ photoOf("47832", "warm"), photoOf("47861", "mono") }, {
+            settings = { renamingTokensOn = true, tokens = template },
+        })
+        assert.are.same({
+            { photo_id = "47832", path = "/out/IMG_1_warm.jpg" },
+            { photo_id = "47861", path = "/out/IMG_1_mono.jpg" },
+        }, reply.data.files)
+        assert.are.same({ ["/out/IMG_1_warm.jpg"] = "47832", ["/out/IMG_1_mono.jpg"] = "47861" }, contents)
+        for _, session in ipairs(exported) do
+            assert.are.equal(template, session.exportSettings.LR_tokens)
+        end
+    end)
+
+    it("photos_of_one_call_never_share_a_file: writes the master's name, the copy name and the photo id", function()
+        local reply, contents = export({ master(), photoOf("47832", "warm"), photoOf("47887") }, {
+            on_existing = "overwrite",
+        })
+        assert.are.same({
+            ["/out/IMG_1.jpg"] = "46891",
+            ["/out/IMG_1_warm.jpg"] = "47832",
+            ["/out/IMG_1_47887.jpg"] = "47887",
+        }, contents)
+        assert.are.same({
+            { photo_id = "46891", path = "/out/IMG_1.jpg" },
+            { photo_id = "47832", path = "/out/IMG_1_warm.jpg" },
+            { photo_id = "47887", path = "/out/IMG_1_47887.jpg" },
+        }, reply.data.files)
+        assert.is_nil(reply.warnings)
+    end)
+
+    for _, case in ipairs({
+        {
+            handling = "skip",
+            what = "exports the copy beside the file its master wrote",
+            existing = {},
+            contents = { ["/out/IMG_1.jpg"] = "46891", ["/out/IMG_1_warm.jpg"] = "47832" },
+        },
+        {
+            handling = "skip",
+            what = "skips the master for a file already there, not its copy",
+            existing = { "/out/IMG_1.jpg" },
+            contents = { ["/out/IMG_1_warm.jpg"] = "47832" },
+            skipped = { "46891" },
+        },
+        {
+            handling = "skip",
+            what = "skips the copy for a file already there under its suffixed name",
+            existing = { "/out/IMG_1_warm.jpg" },
+            contents = { ["/out/IMG_1.jpg"] = "46891" },
+            skipped = { "47832" },
+        },
+        {
+            handling = "rename",
+            what = "numbers each photo only for files already there",
+            existing = { "/out/IMG_1.jpg", "/out/IMG_1_warm.jpg" },
+            contents = { ["/out/IMG_1-2.jpg"] = "46891", ["/out/IMG_1_warm-2.jpg"] = "47832" },
+        },
+        {
+            handling = "overwrite",
+            what = "replaces the files already there, each with its own photo",
+            existing = { "/out/IMG_1.jpg", "/out/IMG_1_warm.jpg" },
+            contents = { ["/out/IMG_1.jpg"] = "46891", ["/out/IMG_1_warm.jpg"] = "47832" },
+        },
+    }) do
+        it("existing_files_meet_the_call_names: " .. case.handling .. " " .. case.what, function()
+            local paths = {}
+            for _, path in ipairs(case.existing) do
+                paths[path] = "file"
+            end
+            local reply, contents, exported = export(
+                { master(), photoOf("47832", "warm") },
+                { on_existing = case.handling },
+                { paths = paths }
+            )
+            assert.are.same(case.contents, contents)
+            assert.is_true(exported[2].exportSettings.LR_renamingTokensOn)
+            assert.are.equal("{{image_name}}_{{copy_name}}", exported[2].exportSettings.LR_tokens)
+            assert.are.same(case.skipped, reply.data.skipped)
+            assert.is_nil(reply.failed)
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            what = "two copies with one name",
+            photos = { master(), photoOf("47832", "warm"), photoOf("47861", "warm") },
+            paths = { "/out/IMG_1.jpg", "/out/IMG_1_warm.jpg", "/out/IMG_1_47861.jpg" },
+        },
+        {
+            what = "copy names that become equal once Lightroom replaces their characters",
+            photos = { master(), photoOf("47832", "a/b"), photoOf("47861", "a:b") },
+            paths = { "/out/IMG_1.jpg", "/out/IMG_1_a-b.jpg", "/out/IMG_1_47861.jpg" },
+        },
+        {
+            what = "an empty copy name",
+            photos = { master(), photoOf("47887", "") },
+            paths = { "/out/IMG_1.jpg", "/out/IMG_1_47887.jpg" },
+        },
+        {
+            what = "a suffixed name an earlier photo has as its own",
+            photos = { photoOf("40000", nil, "/q/IMG_1_warm.CR2"), master(), photoOf("47832", "warm") },
+            paths = { "/out/IMG_1_warm.jpg", "/out/IMG_1.jpg", "/out/IMG_1_47832.jpg" },
+        },
+        {
+            what = "a suffixed name a later photo has as its own",
+            photos = { master(), photoOf("47832", "warm"), photoOf("50000", nil, "/q/IMG_1_warm.CR2") },
+            paths = { "/out/IMG_1.jpg", "/out/IMG_1_warm.jpg", "/out/IMG_1_warm_50000.jpg" },
+        },
+        {
+            what = "masters with one file name from two folders",
+            photos = { master(), photoOf("50000", nil, "/q/IMG_1.CR2") },
+            paths = { "/out/IMG_1.jpg", "/out/IMG_1_50000.jpg" },
+        },
+        {
+            what = "file names that differ only in case",
+            photos = { master(), photoOf("50000", nil, "/q/img_1.CR2") },
+            paths = { "/out/IMG_1.jpg", "/out/img_1_50000.jpg" },
+        },
+        {
+            what = "file names that differ only in their Unicode form",
+            photos = { photoOf("1", nil, "/p/\195\169.CR2"), photoOf("2", nil, "/q/e\204\129.CR2") },
+            paths = { "/out/\195\169.jpg", "/out/e\204\129_2.jpg" },
+        },
+    }) do
+        it("call_names_are_unique: settles " .. case.what, function()
+            for _, handling in ipairs({ "rename", "overwrite", "skip" }) do
+                local reply = export(case.photos, { on_existing = handling })
+                assert.are.same(case.paths, pathsOf(reply))
+                assert.is_nil(reply.failed)
+            end
+        end)
+    end
+
+    it("different_files_keep_their_names: adds no suffix to another extension or a photo listed twice", function()
+        local originals = export({ master(), photoOf("50000", nil, "/p/IMG_1.JPG") }, { format = "original" })
+        assert.are.same({ "/out/IMG_1.CR2", "/out/IMG_1.JPG" }, pathsOf(originals))
+
+        local photo = master()
+        assert.are.same({ "/out/IMG_1.jpg" }, pathsOf(export({ photo, photo })))
+    end)
+
+    it("source_folders_are_compared: adds a suffix only within one source folder, however it is spelled", function()
+        local files = {
+            [FakeExportPresets.ROOT .. "/F/Beside.lrtemplate"] = 's = { title = "Beside", type = "Export", value = { '
+                .. 'format = "JPEG", export_destinationType = "sourceFolder" } }',
+        }
+        local photos = {
+            photoOf("1", nil, "/private/tmp/a/X.CR2"),
+            photoOf("2", nil, "/b/X.CR2"),
+            photoOf("3", "warm", "/tmp/a/X.CR2"),
+        }
+        local _, Handler = FakeExportPresets.setup({ photos = photos, files = files })
+        local reply = Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, export_preset = "Beside" })
+        assert.are.same({ "/private/tmp/a/X.jpg", "/b/X.jpg", "/tmp/a/X_warm.jpg" }, pathsOf(reply))
+    end)
+
+    it("taken_photo_id_fails_that_photo: writes nothing for it and exports the photos after it", function()
+        for _, handling in ipairs({ "overwrite", "rename", "skip" }) do
+            local reply, contents, exported = export({
+                photoOf("40000", nil, "/q/IMG_1_47887.CR2"),
+                master(),
+                photoOf("47887"),
+                photoOf("50000", nil, "/p/IMG_2.CR2"),
+            }, { on_existing = handling })
+            assert.are.same({
+                ["/out/IMG_1_47887.jpg"] = "40000",
+                ["/out/IMG_1.jpg"] = "46891",
+                ["/out/IMG_2.jpg"] = "50000",
+            }, contents)
+            assert.are.equal(3, #exported)
+            assert.are.equal(1, #reply.failed)
+            assert.are.equal("47887", reply.failed[1].photo_id)
+            assert.is_nil(reply.unknown)
+        end
+    end)
+
+    for _, case in ipairs({
+        {
+            what = "raises",
+            second = "/q/IMG_2.CR2",
+            destinationPaths = function() error("The destination folder for this operation is missing.", 0) end,
+            reason = "The destination folder for this operation is missing.",
+        },
+        {
+            what = "gives no file",
+            second = "/q/IMG_2.CR2",
+            destinationPaths = function() return {} end,
+            reason = "file path",
+        },
+        {
+            what = "gives two files",
+            second = "/q/IMG_2.CR2",
+            destinationPaths = function(_, path) return { path, "/out/second.jpg" } end,
+            reason = "file path",
+        },
+        {
+            what = "gives an empty path, though its own session would write the first photo's file",
+            second = "/q/IMG_1.CR2",
+            destinationPaths = function(_, path, session) return { session == 1 and "" or path } end,
+            reason = "file path",
+        },
+        {
+            what = "puts the suffixed file in another folder",
+            second = "/q/IMG_1.CR2",
+            destinationPaths = function(settings, path)
+                return { settings.LR_tokens and "/out/elsewhere/IMG_1.jpg" or path }
+            end,
+            reason = "another folder",
+        },
+    }) do
+        it("unsettled_name_fails_that_photo: exports the others when reading its name " .. case.what, function()
+            local sessionsOfSecond = 0
+            local reply, contents, exported = export({
+                master(),
+                photoOf("47832", nil, case.second),
+                photoOf("50000", nil, "/p/IMG_2.CR2"),
+            }, { on_existing = "overwrite" }, {
+                destinationPaths = function(photo, settings, path)
+                    if photo.localIdentifier ~= "47832" then return { path } end
+                    sessionsOfSecond = sessionsOfSecond + 1
+                    return case.destinationPaths(settings, path, sessionsOfSecond)
+                end,
+            })
+            assert.are.same({ ["/out/IMG_1.jpg"] = "46891", ["/out/IMG_2.jpg"] = "50000" }, contents)
+            assert.are.equal(2, #exported)
+            assert.are.equal(1, #reply.failed)
+            assert.are.equal("47832", reply.failed[1].photo_id)
+            assert.truthy(reply.failed[1].reason:find(case.reason, 1, true))
+            assert.is_nil(reply.unknown)
+        end)
+    end
+
+    local function failOnMaster(photo)
+        if photo.localIdentifier == "46891" then error("render engine failed", 0) end
+    end
+
+    for _, case in ipairs({
+        {
+            what = "real session could not be made",
+            class = "failed",
+            handling = "rename",
+            hooks = {
+                onSession = function(session)
+                    local real = session.exportSettings.LR_collisionHandling == "rename"
+                    if real then failOnMaster(session.photosToExport[1]) end
+                end,
+            },
+        },
+        {
+            what = "export is unknown",
+            class = "unknown",
+            handling = "overwrite",
+            hooks = { onExport = failOnMaster },
+        },
+    }) do
+        it("claim_outlives_a_stopped_export: keeps the name of a photo whose " .. case.what, function()
+            local reply, contents = export(
+                { master(), photoOf("47832", "warm") },
+                { on_existing = case.handling },
+                case.hooks
+            )
+            assert.are.equal("46891", reply[case.class][1].photo_id)
+            assert.is_nil(reply[case.class == "failed" and "unknown" or "failed"])
+            assert.are.same({ ["/out/IMG_1_warm.jpg"] = "47832" }, contents)
+        end)
+    end
+
+    it("names_end_with_the_call: lets the next call use the same names", function()
+        local photos = { master(), photoOf("50000", nil, "/p/IMG_2.CR2") }
+        local _, Handler = setup({ photos = photos })
+        local request = { photo_ids = { "46891", "50000" }, destination = "/out", on_existing = "overwrite" }
+        local first = pathsOf(Handler.exportPhotos(request))
+        assert.are.same({ "/out/IMG_1.jpg", "/out/IMG_2.jpg" }, first)
+        assert.are.same(first, pathsOf(Handler.exportPhotos(request)))
     end)
 end)
 

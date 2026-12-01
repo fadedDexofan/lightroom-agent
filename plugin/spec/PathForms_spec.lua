@@ -1,3 +1,4 @@
+local helper = require "spec_helper"
 local PathForms = require "PathForms"
 
 local NFC = "/Zdj\196\153cia/w\196\133\197\188.jpg"
@@ -35,6 +36,17 @@ describe("PathForms", function()
         assert.is_false(PathForms.isAscii(NFC))
         assert.are.equal("/\229\134\153\231\156\159.jpg", PathForms.toNfd("/\229\134\153\231\156\159.jpg"))
         assert.are.equal("/\229\134\153\231\156\159.jpg", PathForms.toNfc("/\229\134\153\231\156\159.jpg"))
+    end)
+end)
+
+describe("PathForms.fileKey", function()
+    it("file_key_joins_spellings: ignores macOS's /private, letter case and Unicode form, nothing else", function()
+        helper.installImport({})
+        assert.are.equal(PathForms.fileKey("/tmp/a.jpg"), PathForms.fileKey("/private/tmp/A.JPG"))
+        assert.are.equal(PathForms.fileKey("/tmp/x.jpg"), PathForms.fileKey("/PRIVATE/TMP/x.jpg"))
+        assert.are.equal(PathForms.fileKey(NFC), PathForms.fileKey(NFD))
+        assert.are_not.equal(PathForms.fileKey("/tmp/x/a.jpg"), PathForms.fileKey("/tmp/y/a.jpg"))
+        assert.are_not.equal(PathForms.fileKey("/tmp/a.jpg"), PathForms.fileKey("/tmp/a.png"))
     end)
 end)
 

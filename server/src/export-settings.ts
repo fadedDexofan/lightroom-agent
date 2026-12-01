@@ -23,7 +23,7 @@ export const EXPORT_SETTINGS: readonly ExportSetting[] = [
   {
     name: "tokens",
     type: "string",
-    note: "Lightroom's file-naming template, passed through, e.g. web_{{image_name}}; needs renamingTokensOn true here or in the preset",
+    note: "Lightroom's file-naming template, passed through, e.g. web_{{image_name}}; {{copy_name}} is a virtual copy's name, empty for a master or a copy whose name was cleared (Lightroom Classic 16.0.1 on macOS); needs renamingTokensOn true here or in the preset",
   },
   { name: "tokenCustomString", type: "string", note: "The template's custom text" },
   { name: "extensionCase", type: "string", values: ["lowercase", "uppercase"] },

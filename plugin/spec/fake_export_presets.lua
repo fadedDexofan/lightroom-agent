@@ -158,30 +158,20 @@ function FakeExportPresets.setup(opts)
     local LrFileUtils, LrPathUtils = FakeExportPresets.fakeFs(files)
     local catalog = helper.fakeCatalog({ photos = opts.photos or {}, folders = opts.folders })
     catalog.getPath = function() return "/cat/Main.lrcat" end
-    local exportSessionCalls = {}
+    local exports = helper.fakeExports({
+        exists = LrFileUtils.exists,
+        write = function(path, photo) files[path] = tostring(photo.localIdentifier) end,
+    })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
         LrFileUtils = LrFileUtils,
         LrPathUtils = LrPathUtils,
-        LrExportSession = function(args)
-            table.insert(exportSessionCalls, args)
-            return {
-                doExportOnCurrentTask = function() end,
-                renditions = function()
-                    local next = helper.fakeRenditions(args)
-                    return function()
-                        local index, rendition = next()
-                        if rendition then files[rendition.destinationPath] = "rendered" end
-                        return index, rendition
-                    end
-                end,
-            }
-        end,
+        LrExportSession = exports.LrExportSession,
     })
     package.loaded.ExportPresets = nil
     package.loaded.HandlerExport = nil
-    return require "ExportPresets", require "HandlerExport", exportSessionCalls
+    return require "ExportPresets", require "HandlerExport", exports.exported, exports.sessions
 end
 
 return FakeExportPresets
