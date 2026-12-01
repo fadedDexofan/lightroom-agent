@@ -265,13 +265,18 @@ local function requireNotCancelled(context)
     if context:isCanceled() then Reply.refuse("the call was cancelled before the guides were written") end
 end
 
-local function applyGuides(context, catalog, photo, run, requested, guides)
-    requireNotCancelled(context)
-    local imageBefore = renderedImage(context, photo, run)
-    requireNotCancelled(context)
+local function requireTime(context)
     if context:timeLeft() < RESERVE_SECONDS then
         Reply.refuse("too little time is left to apply Guided Upright and restore the photo if it fails")
     end
+end
+
+local function applyGuides(context, catalog, photo, run, requested, guides)
+    requireNotCancelled(context)
+    requireTime(context)
+    local imageBefore = renderedImage(context, photo, run)
+    requireNotCancelled(context)
+    requireTime(context)
     local previous, warning
     DevelopSession.requireActive(catalog, photo, "the guides were written")
     CatalogWrite.developSettings(context, catalog, photo, GUIDES_TITLE, function()
