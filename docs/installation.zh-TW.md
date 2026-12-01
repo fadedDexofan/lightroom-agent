@@ -31,7 +31,7 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 
 ## Claude Desktop
 
-從[最新發行版本](https://github.com/fadedDexofan/lightroom-agent/releases)下載 `lightroom-agent-<version>.mcpb` 並開啟；Claude Desktop 會將它安裝為擴充功能。你可以在擴充功能的設定中選擇工具集，以及是否啟用唯讀模式。更新時開啟較新版本的 `.mcpb`；解除安裝則在 Claude Desktop 的設定中移除該擴充功能。
+從[最新發行版本](https://github.com/fadedDexofan/lightroom-agent/releases)下載 `lightroom-agent-<version>.mcpb` 並開啟；Claude Desktop 會將它安裝為擴充功能。你可以在擴充功能的設定中選擇工具集、是否啟用唯讀模式，以及設定允許的編目。更新時開啟較新版本的 `.mcpb`；解除安裝則在 Claude Desktop 的設定中移除該擴充功能。
 
 <a id="any-other-mcp-client"></a>
 

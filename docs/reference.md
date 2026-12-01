@@ -33,7 +33,7 @@ To change the ports, set both variables and enter the same values in the plug-in
 | Toolset | Contents |
 | --- | --- |
 | `core` | The open catalog's path and name, catalog search, metadata (with GPS, location and private AI scores), keywords, collections, ratings, flags and labels, previews, renders and detail crops, import, export, undo and removal from the catalog. Always on. |
-| `develop` | Develop settings, crop, Guided Upright, presets, style match, snapshots, virtual copies, treatment, profile, process version, Lens Blur, Denoise, Auto, reset, and editing or deleting existing spot removals. |
+| `develop` | Develop settings, crop, rotation, Guided Upright, presets, style match, snapshots, virtual copies, treatment, profile, process version, Lens Blur, Denoise, Auto, reset, and editing or deleting existing spot removals. |
 | `masks` | Every mask tool: listing, geometry, AI masks, sliders, curves, Point Color, deletion. |
 | `all` | All of the above. |
 
@@ -47,7 +47,7 @@ To change the ports, set both variables and enter the same values in the plug-in
 
 ## Allowed catalogs
 
-With `LIGHTROOM_AGENT_ALLOWED_CATALOGS` set, the plug-in refuses every request of a write tool, its own reads included, unless the open catalog is in the list or when the catalog's path cannot be read. The refused request does nothing and commits no slider change pending in Develop. For example:
+With `LIGHTROOM_AGENT_ALLOWED_CATALOGS` set, the plug-in refuses every request of a write tool, its own reads included, when the open catalog is not in the list and when its path cannot be read. The refused request does nothing and commits no slider change pending in Develop. For example:
 
 ```sh
 LIGHTROOM_AGENT_ALLOWED_CATALOGS='["~/Pictures/Lightroom/Main.lrcat", "/Volumes/Photos/Catalogs/**/*.lrcat"]'
@@ -79,7 +79,7 @@ node server/dist/index.js --version
 node server/dist/index.js --help
 ```
 
-`call` uses the same toolsets and read-only setting as the MCP server, so `call set_develop_settings` needs `LIGHTROOM_AGENT_TOOLSETS=develop` (or `all`).
+`call` uses the same toolsets, read-only setting and allowed catalogs as the MCP server, so `call set_develop_settings` needs `LIGHTROOM_AGENT_TOOLSETS=develop` (or `all`).
 
 It prints the MCP response on stdout, for example `{"content":[{"type":"text","text":"{\"outcome\":\"done\",…}"}]}`. The first text block is the result envelope as JSON, with `outcome` and, depending on it, `data`, `error`, `failed`, `unknown`, `not_found`, `remaining` and `warnings`; image results follow as image blocks. `isError` is `true` for every outcome except `done`.
 
