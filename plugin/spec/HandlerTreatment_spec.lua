@@ -43,9 +43,10 @@ describe("HandlerTreatment", function()
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
             LrApplicationView = {
-                getCurrentModuleName = function() return "library" end,
+                getCurrentModuleName = function() return opts.onCommit and "develop" or "library" end,
                 switchToModule = function() end,
             },
+            LrDevelopController = { stopTracking = function() opts.onCommit() end },
             LrDate = { currentTime = function() return 0 end },
             LrLogger = helper.defaultLrLogger(),
             LrProgressScope = function()
@@ -144,6 +145,50 @@ describe("HandlerTreatment", function()
         assert.are.equal("2", result.data.results[1].photo_id)
         assert.are.same({ "grayscale" }, calls.treatments)
         assert.is_false(settings[photos[1]].ConvertToGrayscale)
+    end)
+
+    it("treatment_refuses_changed_selection: converts nothing when another photo is selected before it", function()
+        setup({
+            onCommit = function()
+                state.active, state.selected = photos[3], { photos[3] }
+            end,
+        })
+        local result = Handler.set({ photo_ids = { "1" }, treatment = "black_and_white" })
+        assert.are.same({}, calls.treatments)
+        assert.is_false(settings[photos[3]].ConvertToGrayscale)
+        assert.is_nil(result.unknown)
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "photo 1 was no longer the only one selected before quickDevelopSetTreatment",
+            },
+        }, result.failed)
+        assertRestored()
+    end)
+
+    it("second_treatment_refuses_changed_selection: names the first dispatch and converts no other photo", function()
+        local commits = 0
+        setup({
+            dropsFirst = true,
+            onCommit = function()
+                commits = commits + 1
+                if commits == 2 then
+                    state.active, state.selected = photos[3], { photos[3] }
+                end
+            end,
+        })
+        local result = Handler.set({ photo_ids = { "1" }, treatment = "black_and_white" })
+        assert.are.same({ "grayscale" }, calls.treatments)
+        assert.is_false(settings[photos[3]].ConvertToGrayscale)
+        assert.is_nil(result.failed)
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "photo 1 was no longer the only one selected before quickDevelopSetTreatment;"
+                    .. " written before this stopped: quickDevelopSetTreatment",
+            },
+        }, result.unknown)
+        assertRestored()
     end)
 
     it("answers unknown inputs as not_found without touching the selection", function()

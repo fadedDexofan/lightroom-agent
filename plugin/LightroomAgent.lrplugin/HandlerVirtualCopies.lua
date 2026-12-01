@@ -10,12 +10,17 @@ local Handler = {}
 local RESERVE_SECONDS = 30
 
 local function createOne(context, catalog, photo, state, copyName)
-    if not DevelopSession.selectAlone(catalog, photo, state) then
-        Reply.refuse("Could not select photo " .. tostring(photo.localIdentifier))
-    end
+    DevelopSession.requireAlone(catalog, photo, state)
     local masterId = tostring((photo:getRawMetadata("masterPhoto") or photo).localIdentifier)
-    local created = CatalogWrite.invoke(context, "createVirtualCopies", catalog.createVirtualCopies, catalog, copyName)
-        or {}
+    local created = CatalogWrite.invokeAlone(
+        context,
+        catalog,
+        photo,
+        "createVirtualCopies",
+        catalog.createVirtualCopies,
+        catalog,
+        copyName
+    ) or {}
     local createdIds = {}
     for index, made in ipairs(created) do
         createdIds[index] = tostring(made.localIdentifier)

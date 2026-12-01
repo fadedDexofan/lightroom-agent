@@ -1310,8 +1310,10 @@ end
 
 function DevelopHandler.applyDenoise(args, context)
     local amount = args.amount
-    DevelopSession.requireControllerFunctions(
+    DevelopSession.requireFunctions(
         "apply_denoise",
+        "LrDevelopController",
+        LrDevelopController,
         { "getEnhancePanelState", "setEnhance", "changeDenoiseAmount" }
     )
 

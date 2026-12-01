@@ -147,6 +147,12 @@ function DevelopSession.selectAlone(catalog, photo, state)
     )
 end
 
+function DevelopSession.requireAlone(catalog, photo, state)
+    if not DevelopSession.selectAlone(catalog, photo, state) then
+        Reply.refuse("Could not select photo " .. tostring(photo.localIdentifier) .. " alone")
+    end
+end
+
 local function captureView(catalog)
     local active = catalog:getTargetPhoto()
     return {
@@ -268,14 +274,14 @@ function DevelopSession.withPhoto(context, catalog, photo, fn)
     end)
 end
 
-function DevelopSession.requireControllerFunctions(toolName, names)
+function DevelopSession.requireFunctions(toolName, ownerName, owner, names)
     for _, name in ipairs(names) do
-        if type(LrDevelopController[name]) ~= "function" then
+        if type(owner[name]) ~= "function" then
             Reply.refuse(
                 string.format(
-                    "%s needs LrDevelopController.%s, a function outside the Lightroom SDK that"
-                        .. " this Lightroom does not offer",
+                    "%s needs %s.%s, a function outside the Lightroom SDK that this Lightroom does not offer",
                     toolName,
+                    ownerName,
                     name
                 )
             )

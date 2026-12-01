@@ -16,6 +16,7 @@ end
 local function load(imports)
     helper.installImport(imports or {})
     package.loaded.CatalogWrite = nil
+    package.loaded.DevelopSession = nil
     package.loaded.Ledger = nil
     return require "CatalogWrite", helper.requestContext()
 end
@@ -106,7 +107,7 @@ describe("Committing Develop's pending edits", function()
     end
 
     it(
-        "happens at its named homes only: dispatch, CatalogWrite's two writes, Auto, reset and Guided Upright, and a session's end",
+        "happens at its named homes only: dispatch, CatalogWrite's three writes, Auto, reset and Guided Upright, and a session's end",
         function()
             local directory = "plugin/LightroomAgent.lrplugin/"
             local found = { commit = {}, stopTracking = {}, releaseTracking = {} }
@@ -129,7 +130,7 @@ describe("Committing Develop's pending edits", function()
             assert.are.same({
                 commit = {
                     PluginInfoProvider = 1,
-                    CatalogWrite = 2,
+                    CatalogWrite = 3,
                     HandlerDevelop = 2,
                     HandlerGuidedUpright = 1,
                     DevelopSession = 1,
@@ -297,6 +298,59 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
         assert.are.equal("failed", class)
         assert.are.equal("another photo became active before setValue", message)
     end)
+
+    for _, case in ipairs({
+        { change = "another photo became the only one selected", active = "other", selected = { "other" } },
+        { change = "another photo joined it", active = "photo", selected = { "photo", "other" } },
+    }) do
+        it("invoke_alone_refuses_changed_selection: records and calls nothing when " .. case.change, function()
+            local photos, calls = { photo = { localIdentifier = 7 }, other = {} }, 0
+            local active, selected = photos.photo, { photos.photo }
+            local CatalogWrite, context = load({
+                LrApplicationView = { getCurrentModuleName = function() return "develop" end },
+                LrDevelopController = {
+                    stopTracking = function()
+                        active, selected = photos[case.active], {}
+                        for index, name in ipairs(case.selected) do
+                            selected[index] = photos[name]
+                        end
+                    end,
+                },
+            })
+            local catalog = {
+                getTargetPhoto = function() return active end,
+                getTargetPhotos = function() return selected end,
+            }
+
+            local class, message = helper.outcomeOf(function()
+                CatalogWrite.invokeAlone(context, catalog, photos.photo, "command", function() calls = calls + 1 end)
+            end, context)
+
+            assert.are.equal(0, calls)
+            assert.are.same({}, context.ledger:live())
+            assert.are.equal("failed", class)
+            assert.are.equal("photo 7 was no longer the only one selected before command", message)
+        end)
+    end
+
+    it("records a command on the photo selected alone before making it, and keeps the record when it raises", function()
+        local CatalogWrite, context = load()
+        local photo = {}
+        local catalog = {
+            getTargetPhoto = function() return photo end,
+            getTargetPhotos = function() return { photo } end,
+        }
+
+        assert.are.equal(
+            3,
+            CatalogWrite.invokeAlone(context, catalog, photo, "add", function(a, b) return a + b end, 1, 2)
+        )
+        assert.is_false(
+            pcall(CatalogWrite.invokeAlone, context, catalog, photo, "raise", function() error("raised", 0) end)
+        )
+
+        assert.are.same({ "add", "raise" }, context.ledger:live())
+    end)
 end)
 
 describe("CatalogWrite.createFolder", function()
@@ -368,8 +422,8 @@ describe("Develop controller writes", function()
                 for name in source:gmatch("LrDevelopController%.([%w_]+)") do
                     if not isReadOrView(name) then direct[#direct + 1] = file .. ": " .. name end
                 end
-                for before in source:gmatch("(.?.?.?.?.?)LrDevelopController%[") do
-                    if before ~= "type(" then direct[#direct + 1] = file .. ": LrDevelopController[...]" end
+                if source:find("LrDevelopController[", 1, true) then
+                    direct[#direct + 1] = file .. ": LrDevelopController[...]"
                 end
             end
         end

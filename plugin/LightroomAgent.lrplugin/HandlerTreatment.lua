@@ -5,7 +5,6 @@ local DevelopBatch = require "DevelopBatch"
 local DevelopReadBack = require "DevelopReadBack"
 local DevelopSession = require "DevelopSession"
 local ProfileLook = require "ProfileLook"
-local Reply = require "Reply"
 
 local Handler = {}
 local RESERVE_SECONDS = 30
@@ -23,7 +22,15 @@ local function readSettings(catalog, photo)
 end
 
 local function dispatchAndRead(context, catalog, photo, wanted)
-    CatalogWrite.invoke(context, "quickDevelopSetTreatment", photo.quickDevelopSetTreatment, photo, wanted.command)
+    CatalogWrite.invokeAlone(
+        context,
+        catalog,
+        photo,
+        "quickDevelopSetTreatment",
+        photo.quickDevelopSetTreatment,
+        photo,
+        wanted.command
+    )
     local settings
     local changed = DevelopSession.waitFor(function()
         settings = readSettings(catalog, photo)
@@ -35,9 +42,7 @@ end
 local function convert(context, catalog, photo, state, name)
     local wanted = TREATMENTS[name]
     local before = ProfileLook.nameOf(readSettings(catalog, photo))
-    if not DevelopSession.selectAlone(catalog, photo, state) then
-        Reply.refuse("Could not select photo " .. tostring(photo.localIdentifier) .. " alone")
-    end
+    DevelopSession.requireAlone(catalog, photo, state)
     local changed, settings = dispatchAndRead(context, catalog, photo, wanted)
     if not changed then
         changed, settings = dispatchAndRead(context, catalog, photo, wanted)
