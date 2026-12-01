@@ -139,6 +139,30 @@ describe('set_profile', () => {
   });
 });
 
+describe('rotate_photos', () => {
+  it('rotate_photos_refuses_bad_direction: takes one or more photos and the direction left or right', () => {
+    for (const direction of ['left', 'right']) {
+      expect(validateToolArgs('rotate_photos', { photo_ids: [914], direction })).toBeNull();
+    }
+    for (const direction of ['up', 'LEFT', '', 90, undefined]) {
+      expect(validateToolArgs('rotate_photos', { photo_ids: [914], direction })).toContain('direction');
+    }
+    for (const photo_ids of [[], undefined]) {
+      expect(validateToolArgs('rotate_photos', { photo_ids, direction: 'left' })).toContain('photo_ids');
+    }
+  });
+
+  it('rotate_photos_takes_at_most_100_photos: takes 100 photos and refuses 101', () => {
+    const problemOf = (count: number) =>
+      validateToolArgs('rotate_photos', {
+        photo_ids: Array.from({ length: count }, (_, index) => index + 1),
+        direction: 'left',
+      });
+    expect(problemOf(100)).toBeNull();
+    expect(problemOf(101)).toContain('photo_ids must NOT have more than 100 items');
+  });
+});
+
 describe('apply_guided_upright', () => {
   const guide = { start: { x: 0.26, y: 0.12 }, end: { x: 0.22, y: 0.88 } };
   const problemOf = (guides: unknown[]) => validateToolArgs('apply_guided_upright', { photo_ids: [914], guides });

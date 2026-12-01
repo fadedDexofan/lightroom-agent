@@ -26,6 +26,8 @@ const DEVELOP_WRITES = new Set([
   'updateAISettings',
   'deleteAllEmptyMasks',
   'quickDevelopSetTreatment',
+  'rotateLeft',
+  'rotateRight',
   'createVirtualCopies',
   'pasteSettings',
 ]);

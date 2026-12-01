@@ -212,6 +212,13 @@ end
 
 local function developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
 
+function DevelopSession.requireCropToolClosed()
+    if not developModuleShowing() then return end
+    local tool = LrDevelopController.getSelectedTool()
+    if type(tool) ~= "string" then Reply.refuse("Lightroom did not report which Develop tool is open") end
+    if tool == "crop" then Reply.refuse("Develop's crop tool is open: close it, then call again") end
+end
+
 function DevelopSession.openDevelop(isReady)
     if not developModuleShowing() then LrApplicationView.switchToModule("develop") end
     if not DevelopSession.waitFor(isReady or developModuleShowing, SELECT_TIMEOUT_SECONDS) then

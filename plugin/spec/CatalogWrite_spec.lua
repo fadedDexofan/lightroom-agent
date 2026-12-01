@@ -251,15 +251,35 @@ describe("CatalogWrite.call", function()
 end)
 
 describe("CatalogWrite.invoke and CatalogWrite.develop", function()
-    it("records what a call outside a gate writes before making it, and keeps the record when it raises", function()
-        local CatalogWrite, context = load()
+    local selectedAlone = {}
+    local catalogWithOneSelected = {
+        getTargetPhoto = function() return selectedAlone end,
+        getTargetPhotos = function() return { selectedAlone } end,
+    }
 
-        assert.are.equal(3, CatalogWrite.invoke(context, "Undo", function(a, b) return a + b end, 1, 2))
-        assert.is_false(pcall(CatalogWrite.invoke, context, "copy to /out/a.jpg", function() error("disk full", 0) end))
+    for name, call in pairs({
+        invoke = function(CatalogWrite, context, ...) return CatalogWrite.invoke(context, ...) end,
+        invokeAlone = function(CatalogWrite, context, ...)
+            return CatalogWrite.invokeAlone(context, catalogWithOneSelected, selectedAlone, ...)
+        end,
+    }) do
+        it(
+            "invoke_alone_records_before_call: "
+                .. name
+                .. " records what a call outside a gate writes before making it, and keeps the record when it raises",
+            function()
+                local CatalogWrite, context = load()
 
-        assert.are.same({ "Undo", "copy to /out/a.jpg" }, context.ledger:live())
-        assert.is_false(context.ledger:controllerWroteSince(0))
-    end)
+                assert.are.equal(3, call(CatalogWrite, context, "Undo", function(a, b) return a + b end, 1, 2))
+                assert.is_false(
+                    pcall(call, CatalogWrite, context, "copy to /out/a.jpg", function() error("disk full", 0) end)
+                )
+
+                assert.are.same({ "Undo", "copy to /out/a.jpg" }, context.ledger:live())
+                assert.is_false(context.ledger:controllerWroteSince(0))
+            end
+        )
+    end
 
     it("records a controller write as one before calling Develop's controller", function()
         local calls, photo = {}, {}
@@ -332,25 +352,6 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
             assert.are.equal("photo 7 was no longer the only one selected before command", message)
         end)
     end
-
-    it("records a command on the photo selected alone before making it, and keeps the record when it raises", function()
-        local CatalogWrite, context = load()
-        local photo = {}
-        local catalog = {
-            getTargetPhoto = function() return photo end,
-            getTargetPhotos = function() return { photo } end,
-        }
-
-        assert.are.equal(
-            3,
-            CatalogWrite.invokeAlone(context, catalog, photo, "add", function(a, b) return a + b end, 1, 2)
-        )
-        assert.is_false(
-            pcall(CatalogWrite.invokeAlone, context, catalog, photo, "raise", function() error("raised", 0) end)
-        )
-
-        assert.are.same({ "add", "raise" }, context.ledger:live())
-    end)
 end)
 
 describe("CatalogWrite.createFolder", function()

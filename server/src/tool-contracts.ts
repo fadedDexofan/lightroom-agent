@@ -2194,6 +2194,26 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "rotate_photos",
+    toolset: "develop",
+    title: "Rotate photos",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    duration: "long",
+    develop: "drives",
+    run: { plugin: "HandlerRotate.rotate" },
+    description:
+      "Turn photos 90° left (counter-clockwise) or right (clockwise) with Lightroom's own rotate command. While Develop's crop tool is open, whichever photo it is open on, each photo that would start is failed with nothing written: close the tool first; the same when Lightroom does not report which Develop tool is open. The tool selects each photo alone while it turns, sends the command once and reads the orientation for several seconds; it restores the module, view source and selection afterwards. A photo whose read is not the expected orientation, an unchanged one included, is unknown, naming the command; nothing more is sent for it and the next photo starts. It may still have turned or turn later: look at a fresh render before retrying, because a second call turns it again. Returns per photo orientation {before, after}, Lightroom's codes (AB is the photo as stored). A photo listed twice, also by id and path, is turned once. Observed on Lightroom Classic 16.0.1 (macOS): turning a virtual copy left its master as it was, and turning a master left its copies. One left turn each: on a raw virtual copy with a crop, a straighten angle and a linear mask, the stored crop keys and the values the mask had stayed the same, and get_crop showed the rectangle turned with the photo at the same angle (five mask fields appeared; whether the turn added them is unknown); on a PNG virtual copy in Guided Upright, the guides and every other setting but the orientation stayed the same (how straight the turned render is was not measured). Not checked: other masks, spots, Lens Blur, a profile's lens correction, videos, photos whose file is missing, modules other than Library and Develop, and whether turning the top of a collapsed stack also turns its hidden photos. Positions read off an earlier preview no longer fit: read them from a fresh one. Stops starting photos when one more would not fit its time budget; resend remaining.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
+        direction: { type: "string", enum: ["left", "right"] },
+      },
+      required: ["photo_ids", "direction"],
+    },
+  },
+  {
     name: "list_develop_snapshots",
     toolset: "develop",
     title: "List develop snapshots",

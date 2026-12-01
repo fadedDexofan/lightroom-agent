@@ -61,7 +61,7 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 | | With these tools | Ask, for example |
 | --- | --- | --- |
 | **Cull** | Search the catalog, compare frames on previews, and judge sharpness on 1:1 crops of a full-resolution render | *Cull yesterday's bird photos. Reject what is soft at 1080 px wide and tell me why.* |
-| **Develop** | Set sliders, crop, straighten perspective along guide lines, apply presets and profiles, match one photo's look on others; keep the old edit in snapshots and virtual copies | *Develop DSC_0412 for a quiet, warm look, but snapshot the current edit first.* |
+| **Develop** | Set sliders, crop, rotate, straighten perspective along guide lines, apply presets and profiles, match one photo's look on others; keep the old edit in snapshots and virtual copies | *Develop DSC_0412 for a quiet, warm look, but snapshot the current edit first.* |
 | **Mask** | Make AI, gradient, brush and range masks, each with its own sliders, curves and Point Color ([setup needed](docs/reference.md#mask-construction-and-certification)) | *Darken the sky on the selected photos with a Sky mask and show me before and after.* |
 | **Organise** | Set ratings, flags, labels, keywords, collections, metadata and GPS, plus a private score and reason per photo | *Give my Iceland photos place keywords and put the five-star ones in a collection.* |
 | **Export** | Export to a folder or through a preset, with sharpening, colour space, metadata and file names set per call | *Prepare my five-star photos from this week for an Instagram feed at 4:5.* |

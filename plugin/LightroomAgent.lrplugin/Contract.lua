@@ -64,6 +64,7 @@ return {
         render_preview = { "HandlerPreview", "renderPreview" },
         render_source = { "HandlerExport", "renderSource" },
         reset_develop_adjustments = { "HandlerDevelop", "resetDevelopAdjustments" },
+        rotate_photos = { "HandlerRotate", "rotate" },
         search_photos = { "HandlerSearch", "searchPhotos" },
         set_ai_metadata = { "HandlerAiMetadata", "setAiMetadata" },
         set_color_label = { "HandlerOrganization", "setColorLabel" },
@@ -407,5 +408,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.2.1",
-    BUILD = "e2a4cf37b77cad17",
+    BUILD = "b6de185574914db4",
 }
