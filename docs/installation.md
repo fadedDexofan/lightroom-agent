@@ -27,7 +27,7 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 
 ## Claude Desktop
 
-Download `lightroom-agent-<version>.mcpb` from the [latest release](https://github.com/fadedDexofan/lightroom-agent/releases) and open it; Claude Desktop installs it as an extension. Its settings set the toolsets and read-only mode. To update, open the newer release's `.mcpb`; to uninstall, remove the extension in Claude Desktop's settings.
+Download `lightroom-agent-<version>.mcpb` from the [latest release](https://github.com/fadedDexofan/lightroom-agent/releases) and open it; Claude Desktop installs it as an extension. Its settings set the toolsets, read-only mode and allowed catalogs. To update, open the newer release's `.mcpb`; to uninstall, remove the extension in Claude Desktop's settings.
 
 ## Any other MCP client
 
