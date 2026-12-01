@@ -112,7 +112,9 @@ function M.build(opts)
         LrSelection = { selectNone = function() ctx.active = nil end },
         LrTasks = {
             pcall = pcall,
-            sleep = function() end,
+            sleep = function(seconds)
+                if opts.onSleep then opts.onSleep(ctx, seconds) end
+            end,
         },
         LrLogger = helper.defaultLrLogger(),
     })

@@ -54,7 +54,7 @@ local function withPhoto(context, args, body)
     return result
 end
 
-local function withSelected(context, index, body)
+local function withSelected(context, catalog, photo, index, body)
     local previousTool = MaskSelection.selectableTool(LrDevelopController.getSelectedTool())
     local previousIndex
     if previousTool == "dust" then previousIndex = LrDevelopController.getSelectedSpotIndex() end
@@ -65,7 +65,7 @@ local function withSelected(context, index, body)
                 Reply.refuse("Lightroom did not open Remove")
             end
         end
-        local spots = readSpots()
+        local spots = DevelopSession.readBack(catalog, photo, readSpots)
         requireIndex(index, #spots)
         local selected, message = LrDevelopController.setSelectedSpotIndex(index)
         if selected ~= true or LrDevelopController.getSelectedSpotIndex() ~= index then
@@ -128,7 +128,7 @@ function HandlerSpots.update(args, context)
         end
         local function showsOpacity(current) return type(current) == "table" and current.Opacity == params.Opacity end
 
-        return withSelected(context, args.index, function(before)
+        return withSelected(context, catalog, photo, args.index, function(before)
             local original = copy(LrDevelopController.getSelectedSpotParams())
             if type(original) ~= "table" or original.SpotType ~= "heal" or type(original.Opacity) ~= "number" then
                 Reply.refuse("Opacity editing is supported only for Heal spots with readable parameters")
@@ -193,7 +193,7 @@ end
 
 function HandlerSpots.delete(args, context)
     return withPhoto(context, args, function(catalog, photo)
-        return withSelected(context, args.index, function(before)
+        return withSelected(context, catalog, photo, args.index, function(before)
             CatalogWrite.develop(context, catalog, photo, "deleteSelectedSpot")
             local after
             if

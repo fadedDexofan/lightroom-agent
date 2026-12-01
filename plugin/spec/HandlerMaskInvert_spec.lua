@@ -21,7 +21,7 @@ local function setup(opts)
         photos[#photos + 1] = p
         masksOf[p] = spec.masks or {}
     end
-    local active = photos[1]
+    local active, switched = photos[1], false
     local module = "library"
     local calls = { modules = {}, selections = {}, goToMasking = 0, invert = {}, duplicate = {}, listed = 0 }
     local unlistedReads = opts.unlistedReads or 0
@@ -105,7 +105,14 @@ local function setup(opts)
         LrApplicationView = view,
         LrDevelopController = controller,
         LrSelection = { selectNone = function() active = nil end },
-        LrTasks = { pcall = pcall, sleep = function() end },
+        LrTasks = {
+            pcall = pcall,
+            sleep = function()
+                if opts.switchWhileListing and calls.listed > 0 and not switched then
+                    active, switched = photos[2], true
+                end
+            end,
+        },
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({ "HandlerMaskInvert", "DevelopSession", "MaskSelection", "MaskValues", "GuardedMaskWrite" }) do
@@ -208,6 +215,24 @@ describe("HandlerMaskInvert.invertMask in place", function()
             assert.are.same({ "m-1" }, calls.invert)
         end)
     end
+
+    it("masks_are_listed_from_their_own_photo: a switch while the list is polled ends the poll", function()
+        local Handler, calls = setup({
+            photos = {
+                { id = "1", masks = subjectMasks() },
+                { id = "2", masks = { mask("other-1", "Sky", {}) } },
+            },
+            unlistedReads = 1,
+            switchWhileListing = true,
+        })
+
+        assert.are.equal(
+            "another photo became active before the result was read back",
+            helper.failedOf(function() Handler.invertMask(args()) end)
+        )
+        assert.are.equal(1, calls.listed)
+        assert.are.same({}, calls.invert)
+    end)
 
     it("refuses with Lightroom's reason when it never lists the masks", function()
         local Handler, calls =

@@ -24,6 +24,7 @@ local function setup(opts)
     }
     local bokeh = "Circle"
     local writes = 0
+    local amountReads = 0
     local pendingActive, activationWait, prematureFlush = nil, 0, false
     local colorGradeBlending
     local away, lastWritten, inFinalRead = false, nil, false
@@ -51,8 +52,12 @@ local function setup(opts)
             visited = true
             show(photos[2])
         end
-        if opts.switchOnceAmountIs and saved.BlurAmount == opts.switchOnceAmountIs then
-            active, selection = photos[2], { photos[2] }
+        if opts.photoAtAmountRead and saved.BlurAmount == 50 then
+            amountReads = amountReads + 1
+            local shown = photos[opts.photoAtAmountRead[amountReads]]
+            if shown then
+                active, selection = shown, { shown }
+            end
         end
         return { LensBlur = saved, ProcessVersion = opts.storedProcess, ColorGradeBlending = colorGradeBlending }
     end
@@ -112,7 +117,7 @@ local function setup(opts)
                 CatEyeAmount = values.LensBlurCatEye,
                 HighlightsBoost = values.LensBlurHighlightsBoost,
                 FocalRange = values.LensBlurFocalRange,
-                BokehShape = bokeh,
+                BokehShape = opts.ignoreBokehSave and "Circle" or bokeh,
             }
             saved.BlurAmount = amount
         end,
@@ -340,15 +345,15 @@ describe("HandlerLensBlur", function()
     end)
 
     for _, case in ipairs({
-        { args = { cat_eye = 20 }, refused = "setValue" },
-        { args = { bokeh = "Ring" }, refused = "setLensBlurBokeh" },
+        { args = { cat_eye = 20 }, refused = "setValue", photoAtAmountRead = { 2 } },
+        { args = { bokeh = "Ring" }, refused = "setLensBlurBokeh", photoAtAmountRead = { [2] = 2 } },
     }) do
         it(
             "later_write_refuses_after_photo_switch: stops before "
                 .. case.refused
                 .. " and names the slider already written",
             function()
-                local ctx = setup({ switchOnceAmountIs = 50 })
+                local ctx = setup({ photoAtAmountRead = case.photoAtAmountRead })
                 local args = { photo_ids = { "1" }, amount = 50 }
                 for key, value in pairs(case.args) do
                     args[key] = value
@@ -368,6 +373,25 @@ describe("HandlerLensBlur", function()
             end
         )
     end
+
+    it("previous_bokeh_is_read_from_its_own_photo: another photo's shape never confirms the write", function()
+        local ctx = setup({
+            photoAtAmountRead = { 2, 1 },
+            otherValues = { LensBlurActive = true, LensBlurAmount = 50, bokeh = "Ring" },
+            ignoreBokehSave = true,
+        })
+
+        local class, err = helper.outcomeOf(
+            function(context) ctx.Handler.set({ photo_ids = { "1" }, amount = 50, bokeh = "Ring" }, context) end
+        )
+
+        assert.are.equal("Circle", ctx.saved().BokehShape)
+        assert.are.equal("unknown", class)
+        assert.are.equal(
+            "another photo became active before the result was read back; written before this stopped: setValue",
+            err
+        )
+    end)
 
     for _, case in ipairs({
         { when = "after its first read", opts = { switchAfterFinal = "LensBlurActive" } },

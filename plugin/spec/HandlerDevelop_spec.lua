@@ -5422,16 +5422,15 @@ local function processVersionSetup(opts)
 end
 
 describe("HandlerDevelop's controller writes", function()
-    local function switchWhilePanelSettles(seconds, photos)
-        if seconds == 0.5 then return photos[2] end
+    local function switchOnRead(id, photos)
+        if id == "1" then return photos[2] end
     end
 
     for _, case in ipairs({
         {
             refused = "setEnhance",
             run = function()
-                local Handler, calls =
-                    denoiseSetup({ photos = { { id = "1" }, { id = "2" } }, onSleep = switchWhilePanelSettles })
+                local Handler, calls = denoiseSetup({ photos = { { id = "1" }, { id = "2" } }, onRead = switchOnRead })
                 return Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }), calls.enhance
             end,
         },
@@ -5440,7 +5439,7 @@ describe("HandlerDevelop's controller writes", function()
             run = function()
                 local Handler, calls = denoiseSetup({
                     photos = { { id = "1", denoise = 40 }, { id = "2", denoise = 40 } },
-                    onSleep = switchWhilePanelSettles,
+                    onRead = switchOnRead,
                 })
                 return Handler.applyDenoise({ photo_ids = { "1" }, amount = 60 }), calls.amounts
             end,
@@ -5458,9 +5457,7 @@ describe("HandlerDevelop's controller writes", function()
                 local edited = { Exposure2012 = 0.5 }
                 local Handler, calls = denoiseSetup({
                     photos = { { id = "1", settings = edited }, { id = "2", settings = edited } },
-                    onRead = function(id, photos)
-                        if id == "1" then return photos[2] end
-                    end,
+                    onRead = switchOnRead,
                 })
                 return Handler.resetDevelopAdjustments({ photo_ids = { "1" } }), calls.resets or {}
             end,
@@ -5479,6 +5476,46 @@ describe("HandlerDevelop's controller writes", function()
                 assert.are.same({ "1:another photo became active before " .. case.refused }, reasonsOf(reply.failed))
             end
         )
+    end
+
+    for _, case in ipairs({
+        {
+            during = "its photo opens",
+            switchesAt = function(seconds) return seconds == 0.5 end,
+            reason = "Another photo became active in Develop while opening photo 1",
+        },
+        {
+            during = "the panel is polled",
+            switchesAt = function(seconds, opened) return opened and seconds ~= 0.5 end,
+            reason = "another photo became active before the result was read back",
+        },
+    }) do
+        it("denoise_panel_is_read_from_its_own_photo: writes nothing after a switch while " .. case.during, function()
+            local opened, switched = false, false
+            local Handler, calls = denoiseSetup({
+                photos = {
+                    { id = "1", denoise = 40, panel = { denoiseEnabled = false } },
+                    { id = "2", denoise = 60 },
+                },
+                onSleep = function(seconds, photos)
+                    local switch = not switched and case.switchesAt(seconds, opened)
+                    opened = opened or seconds == 0.5
+                    if switch then
+                        switched = true
+                        return photos[2]
+                    end
+                end,
+            })
+
+            local reply = Handler.applyDenoise({ photo_ids = { "1" }, amount = 60 })
+
+            assert.is_true(switched)
+            assert.is_nil(reply.data)
+            assert.is_nil(reply.unknown)
+            assert.are.same({ "1:" .. case.reason }, reasonsOf(reply.failed))
+            assert.are.same({}, calls.amounts)
+            assert.are.same({}, calls.enhance)
+        end)
     end
 
     it("leaves an unsaved Denoise change alone, without calling it reverted, once another photo is active", function()

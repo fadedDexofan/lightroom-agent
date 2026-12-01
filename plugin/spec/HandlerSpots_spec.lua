@@ -39,8 +39,12 @@ local function setup(options)
             if not options.ignoreRestore then tool = value end
         end,
         goToRemove = function()
-            tool = "dust"
             calls.opens = calls.opens + 1
+            if options.switchWhileRemoveOpens then
+                tool = "opening"
+            else
+                tool = "dust"
+            end
         end,
         setSelectedSpotIndex = function(index)
             if options.refuse or not spots[index] then return false, "not selectable" end
@@ -114,6 +118,9 @@ local function setup(options)
         LrTasks = {
             pcall = pcall,
             sleep = function()
+                if tool == "opening" then
+                    tool, active = "dust", photos[2]
+                end
                 if options.switchBackOnSleep and calls.writes > 0 then active = photos[1] end
             end,
         },
@@ -221,6 +228,20 @@ describe("Remove spots", function()
             { SpotType = "heal", Opacity = second, opacity = 0.7, Masks = { { MaskID = "second" } } },
         }
     end
+
+    it("spots_are_read_from_their_own_photo: a switch while Remove opens writes nothing", function()
+        local handler, calls, spots = setup({ switchWhileRemoveOpens = true, otherSpots = healSpots(0.4, 0.7) })
+        local before = clone(spots())
+        local class, message = helper.outcomeOf(
+            function(context)
+                return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+            end
+        )
+        assert.are.equal("failed", class)
+        assert.are.equal("another photo became active before the result was read back", message)
+        assert.are.equal(0, calls.writes)
+        assert.are.same(before, spots())
+    end)
 
     local function updateOutcome(options)
         local handler, calls = setup(options)

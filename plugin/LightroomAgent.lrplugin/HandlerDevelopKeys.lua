@@ -42,7 +42,7 @@ function Handler.ranges(args, context)
                 catalog,
                 photo,
                 args.mask_id,
-                function() return rangesOf(args.local_keys) end
+                function() return DevelopSession.readBack(catalog, photo, rangesOf, args.local_keys) end
             )
         end
         return result
