@@ -1028,6 +1028,8 @@ local function withoutPrivate(path)
     return path
 end
 
+function PathForms.fileKey(path) return withoutPrivate(PathForms.folded(path)) end
+
 local function below(root, path)
     if path:sub(1, #root) ~= root then return nil end
     local rest = path:sub(#root + 1)

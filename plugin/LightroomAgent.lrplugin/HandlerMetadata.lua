@@ -67,11 +67,6 @@ local FORMATTED_KEYS = PhotoRecord.formattedKeys({
     "creatorUrl",
 })
 
-local function nonEmptyText(value)
-    if value == "" then return nil end
-    return value
-end
-
 local function photoIdOf(photo) return photo and tostring(photo.localIdentifier) end
 
 local function photoIds(photos)
@@ -87,7 +82,7 @@ local function virtualCopyMetadata(r, f)
     if r.isVirtualCopy == true then
         return PhotoRecord.nonEmptyGroup({
             master_photo_id = photoIdOf(r.masterPhoto),
-            copy_name = nonEmptyText(f.copyName),
+            copy_name = PhotoRecord.nonEmptyText(f.copyName),
         })
     end
     return PhotoRecord.nonEmptyGroup({ copy_photo_ids = photoIds(r.virtualCopies) })
@@ -115,8 +110,8 @@ local function photoRecord(photo, r, f, readKeywords)
         caption = f.caption,
         headline = f.headline,
         accessibility = PhotoRecord.nonEmptyGroup({
-            alt_text = nonEmptyText(r.altTextAccessibility),
-            extended_description = nonEmptyText(r.extDescrAccessibility),
+            alt_text = PhotoRecord.nonEmptyText(r.altTextAccessibility),
+            extended_description = PhotoRecord.nonEmptyText(r.extDescrAccessibility),
         }),
         date_time_original = f.dateTimeOriginal,
         date_time_digitized = f.dateTimeDigitized,

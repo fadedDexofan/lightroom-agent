@@ -84,3 +84,44 @@ describe("spec_helper.outcomeOf", function()
         end)
     end
 end)
+
+describe("spec_helper.fakeExports", function()
+    local function candidateOf(tokens, copyName)
+        local exports = helper.fakeExports({ exists = function() return "directory" end })
+        local session = exports.LrExportSession({
+            photosToExport = { helper.fakePhoto({ path = "/p/jpg-08.jpg", copyName = copyName }) },
+            exportSettings = {
+                LR_collisionHandling = "overwrite",
+                LR_export_destinationPathPrefix = "/out",
+                LR_renamingTokensOn = true,
+                LR_tokens = tokens,
+            },
+        })
+        local _, rendition = session.renditions()()
+        return rendition.destinationPath
+    end
+
+    for _, case in ipairs({
+        { tokens = "a/b_{{image_name}}", path = "/out/a-b_jpg-08.jpg" },
+        { tokens = "a\\b_{{image_name}}", path = "/out/a-b_jpg-08.jpg" },
+        { tokens = "../up_{{image_name}}", path = "/out/..-up_jpg-08.jpg" },
+        { tokens = "..", path = "/out/...jpg" },
+        {
+            tokens = "{{image_name}}_{{copy_name}}",
+            copyName = 'a/b:c\\d*e?f"g<h>i|j..k',
+            path = '/out/jpg-08_a-b-c-d*e?f"g<h>i|j..k.jpg',
+        },
+    }) do
+        it(
+            "export_fake_replaces_path_characters: names the file as Lightroom did for " .. case.tokens,
+            function() assert.are.equal(case.path, candidateOf(case.tokens, case.copyName)) end
+        )
+    end
+
+    it("export_fake_refuses_unknown_tokens: raises for a token it does not model", function()
+        local ok, err = pcall(candidateOf, "{{custom_token}}_{{image_name}}")
+        assert.is_false(ok)
+        assert.truthy(tostring(err):find("custom_token", 1, true))
+        assert.are.equal("/out/_jpg-08.jpg", candidateOf("{{com.adobe.title}}_{{image_name}}"))
+    end)
+end)

@@ -41,6 +41,7 @@ function M.removeExtension(path) return (path:gsub("%.[^./]*$", "")) end
 
 function M.installImport(modules)
     package.loaded.CatalogWrite = nil
+    package.loaded.ExportNames = nil
     _G.import = function(name)
         local m = modules[name]
         if m == nil then m = defaultImports[name] end
@@ -912,19 +913,110 @@ function M.fakeCatalog(opts)
     }
 end
 
-function M.fakeRenditions(session)
-    local photos = session.photosToExport or {}
-    local index = 0
-    return function()
-        index = index + 1
-        if not photos[index] then return nil end
-        local path = tostring(session.exportSettings.LR_export_destinationPathPrefix) .. "/" .. tostring(index)
-        return index,
-            {
-                destinationPath = path,
-                waitForRender = function() return true, path end,
-            }
+local EXPORT_EXTENSIONS = { JPEG = "jpg", PNG = "png", TIFF = "tif" }
+
+local function exportExtension(photo, settings)
+    if settings.LR_format == "ORIGINAL" then return photo:getRawMetadata("path"):match("%.([^./]*)$") end
+    return EXPORT_EXTENSIONS[settings.LR_format] or "jpg"
+end
+
+local function exportStem(photo, settings, sequenceNumber)
+    local fileStem = M.removeExtension(M.leafName(photo:getRawMetadata("path")))
+    if not settings.LR_renamingTokensOn then return fileStem end
+    local values = {
+        image_name = fileStem,
+        image_originalName = fileStem,
+        copy_name = photo:getFormattedMetadata("copyName") or "",
+        ["com.adobe.title"] = photo:getFormattedMetadata("title") or "",
+    }
+    local template = settings.LR_tokens or "{{image_name}}"
+    local name = template:gsub("{{(.-)}}", function(token)
+        local digits = token:match("^naming_sequenceNumber_(%d)Digits?$")
+        if digits then return string.format("%0" .. digits .. "d", sequenceNumber) end
+        return values[token] or error("the export fake does not model {{" .. token .. "}}", 0)
+    end)
+    return (name:gsub("[/:\\]", "-"))
+end
+
+local function exportFolder(photo, settings)
+    local folder = tostring(settings.LR_export_destinationPathPrefix)
+    if settings.LR_export_destinationType == "sourceFolder" then
+        folder = photo:getRawMetadata("path"):match("^(.*)/[^/]*$")
     end
+    if settings.LR_export_useSubfolder then folder = folder .. "/" .. settings.LR_export_destinationPathSuffix end
+    return folder
+end
+
+local function exportedFiles(session, disk, hooks)
+    local settings = session.exportSettings
+    local handling = settings.LR_collisionHandling
+    local planned, named = {}, {}
+    for index, photo in ipairs(session.photosToExport) do
+        local folder = exportFolder(photo, settings)
+        if settings.LR_export_destinationType == "specificFolder" and not disk.exists(folder) then
+            error("The destination folder for this operation is missing.\n\n" .. folder, 0)
+        end
+        local stem = folder .. "/" .. exportStem(photo, settings, (settings.LR_initialSequenceNumber or 1) + index - 1)
+        local extension = "." .. exportExtension(photo, settings)
+        local paths = { stem .. extension }
+        if hooks.destinationPaths then paths = hooks.destinationPaths(photo, settings, paths[1]) end
+        for _, path in ipairs(paths) do
+            if not (handling == "skip" and disk.exists(path) == "file") then
+                local number = 1
+                while named[path] or (handling == "rename" and disk.exists(path) == "file") do
+                    number = number + 1
+                    path = stem .. "-" .. number .. extension
+                end
+                named[path] = true
+                planned[#planned + 1] = { photo = photo, path = path }
+            end
+        end
+    end
+    return planned
+end
+
+function M.fakeExports(disk, hooks)
+    hooks = hooks or {}
+    local exports = { sessions = {}, exported = {} }
+    local function recorded(list, session)
+        list[#list + 1] = {
+            photosToExport = session.photosToExport,
+            exportSettings = copiedValue(session.exportSettings),
+        }
+    end
+    function exports.LrExportSession(session)
+        recorded(exports.sessions, session)
+        if hooks.onSession then hooks.onSession(session) end
+        local planned
+        local function files()
+            planned = planned or exportedFiles(session, disk, hooks)
+            return planned
+        end
+        return {
+            doExportOnCurrentTask = function()
+                recorded(exports.exported, session)
+                if hooks.onExport then hooks.onExport(session.photosToExport[1]) end
+                for _, file in ipairs(files()) do
+                    disk.write(file.path, file.photo)
+                end
+            end,
+            renditions = function()
+                local index = 0
+                return function()
+                    index = index + 1
+                    local file = files()[index]
+                    if not file then return nil end
+                    return index,
+                        {
+                            photo = file.photo,
+                            destinationPath = file.path,
+                            waitForRender = function() return true, file.path end,
+                        }
+                end
+            end,
+        }
+    end
+    return exports
 end
 
 local function loadPrivateJson()

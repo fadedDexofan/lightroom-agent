@@ -20,9 +20,14 @@ function PhotoRecord.rawKeys(extra) return joined(extra, SHARED_RAW_KEYS) end
 
 function PhotoRecord.formattedKeys(extra) return joined(extra, SHARED_FORMATTED_KEYS) end
 
+function PhotoRecord.nonEmptyText(value)
+    if value == "" then return nil end
+    return value
+end
+
 function PhotoRecord.nonEmptyGroup(fields)
     for _, v in pairs(fields) do
-        if v ~= nil and v ~= "" then return fields end
+        if PhotoRecord.nonEmptyText(v) ~= nil then return fields end
     end
     return nil
 end

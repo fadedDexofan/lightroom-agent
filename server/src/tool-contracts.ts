@@ -1506,7 +1506,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     duration: "long",
     run: { plugin: "HandlerExport.exportPhotos" },
     description:
-      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. While apply_guided_upright (from before it opens the photo until it ends), get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started (Cancel in \"AI Updates Recommended\" included) is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.",
+      "Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. In a call for several photos, when an earlier one has a photo's file name (letter case ignored), that photo's name gets _ and its copy name, or _ and its photo id if it has no copy name or that name is taken too; in such a call, a photo whose id name is also taken, or whose file name Lightroom does not give, is failed and not exported. Names are kept apart only within one call: resending remaining into the same folder can replace a file of the first call (overwrite) or leave a photo out (skip), so resend into a new folder. While apply_guided_upright (from before it opens the photo until it ends), get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. A photo with outdated AI settings can open Lightroom's AI Updates dialog, which blocks until dismissed. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started (Cancel in \"AI Updates Recommended\" included) is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.",
     rules: [
       { text: "give destination or export_preset", holds: anyGiven("destination", "export_preset") },
       {
@@ -1556,7 +1556,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         on_existing: {
           type: "string",
           description:
-            "What to do when the destination already holds a file with that name (default rename). Lightroom never prompts. overwrite is refused into any catalog folder.",
+            "What to do when the destination already holds a file with the name the photo gets in this call (default rename). Lightroom never prompts. overwrite is refused into any catalog folder.",
           enum: ["rename", "overwrite", "skip"],
         },
       },

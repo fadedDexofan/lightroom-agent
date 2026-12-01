@@ -13,6 +13,7 @@ local PathForms = require "PathForms"
 local PhotoBatch = require "PhotoBatch"
 local PhotoLookup = require "PhotoLookup"
 local Log = require "Log"
+local ExportNames = require "ExportNames"
 local ExportPresets = require "ExportPresets"
 local PhotoRecord = require "PhotoRecord"
 local Reply = require "Reply"
@@ -314,6 +315,7 @@ local function exportOne(context, plan, photo, index, total, files)
         photoSettings, settingsError = settingsForPhoto(plan.exportSettings, photo, index, total)
     end
     if not photoSettings then error(settingsError, 0) end
+    if plan.names then photoSettings = plan.names:settle(photo, photoSettings) end
     local exportSession = LrExportSession {
         photosToExport = { photo },
         exportSettings = photoSettings,
@@ -340,6 +342,7 @@ local function runExport(args, context, run)
             local ready, problem = LrTasks.pcall(prepareDestination, context, catalog, plan, entries)
             if not ready then Reply.refuse(Reply.messageOf(problem)) end
             total = #entries
+            if total > 1 then plan.names = ExportNames.new() end
             return body()
         end,
         each = function(photo)
