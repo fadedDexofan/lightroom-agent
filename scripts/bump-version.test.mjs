@@ -260,6 +260,37 @@ test("a bump writes the version, the package's description and author, and the p
   }
 });
 
+const CODEX_PASSES_ON = [
+  "LIGHTROOM_AGENT_REQUEST_PORT",
+  "LIGHTROOM_AGENT_RESPONSE_PORT",
+  "LIGHTROOM_AGENT_READ_ONLY",
+  "LIGHTROOM_AGENT_ALLOWED_CATALOGS",
+];
+for (const missing of CODEX_PASSES_ON) {
+  test(`codex_launch_passes_settings_on: --check reports a missing ${missing} and a bump restores it`, () => {
+    const root = copyOfRepo();
+    editJson(root, "codex/.mcp.json", (json) => {
+      json.mcpServers.lightroom.env_vars = CODEX_PASSES_ON.filter((name) => name !== missing);
+    });
+    const checked = run(root, "--check");
+    assert.equal(checked.status, 1);
+    assert.match(checked.stderr, /codex\/\.mcp\.json/);
+    assert.equal(run(root, "9.8.7").status, 0);
+    const { env, env_vars } = readJson(root, "codex/.mcp.json").mcpServers.lightroom;
+    assert.deepEqual(env_vars, CODEX_PASSES_ON);
+    assert.deepEqual(env, { LIGHTROOM_AGENT_TOOLSETS: "all" });
+    assert.equal(run(root, "--check").status, 0);
+  });
+}
+
+test("only_codex_names_settings_to_pass_on: the other launch lines have no env_vars", () => {
+  const root = copyOfRepo();
+  assert.equal(run(root, "9.8.7").status, 0);
+  for (const file of ["mcp.json", ".claude-plugin/plugin.json"]) {
+    assert.equal("env_vars" in readJson(root, file).mcpServers.lightroom, false, file);
+  }
+});
+
 test("a level bump from a prerelease is refused", () => {
   const root = copyOfRepo();
   run(root, "9.8.7-rc.1");

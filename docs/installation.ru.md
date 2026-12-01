@@ -24,6 +24,7 @@ codex plugin add lightroom-agent@lightroom-agent
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
 env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY", "LIGHTROOM_AGENT_ALLOWED_CATALOGS"]
 ```
 
 <a id="claude-desktop"></a>

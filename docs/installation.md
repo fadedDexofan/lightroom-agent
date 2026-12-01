@@ -22,6 +22,7 @@ If the plugin's tools do not appear, declare the server in `~/.codex/config.toml
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
 env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY", "LIGHTROOM_AGENT_ALLOWED_CATALOGS"]
 ```
 
 ## Claude Desktop
