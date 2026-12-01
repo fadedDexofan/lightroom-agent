@@ -74,11 +74,13 @@ local LISTED_EDITS = {
 
 function DevelopReadBack.derivedFrom(key) return (KEYS[key] or {}).derives or {} end
 
+function DevelopReadBack.writtenWith(key) return (KEYS[key] or {}).writtenWith end
+
 function DevelopReadBack.withLabel(values, named)
     local labelled = {}
     for key, value in pairs(values) do
         labelled[key] = value
-        local label = (KEYS[key] or {}).writtenWith
+        local label = DevelopReadBack.writtenWith(key)
         if label and not named[label.key] then labelled[label.key] = label.value end
     end
     return labelled

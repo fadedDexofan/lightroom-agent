@@ -13,9 +13,14 @@ local PASTED_VALUES = {
     JPG = { IncrementalTemperature = true, IncrementalTint = true },
 }
 
-local FAMILY = {}
+local FAMILY, PAIR, LABEL = {}, {}, nil
 for _, key in ipairs(Contract.WHITE_BALANCE_KEYS) do
     FAMILY[key] = true
+    local label = DevelopReadBack.writtenWith(key)
+    if label then
+        PAIR[#PAIR + 1] = key
+        LABEL = label
+    end
     for _, derived in ipairs(DevelopReadBack.derivedFrom(key)) do
         FAMILY[derived] = true
     end
@@ -58,6 +63,43 @@ function WhiteBalance.decide(source, target, names)
     end
     if not reason then return { disposition = "pasted" } end
     return { disposition = names and "refused" or "left", reason = reason }
+end
+
+local function missingAndGiven(settings)
+    local missing, given = {}, {}
+    for _, key in ipairs(PAIR) do
+        local keys = settings[key] == nil and missing or given
+        keys[#keys + 1] = key
+    end
+    return missing, given
+end
+
+local function outsideRawReason(kind)
+    return "leave "
+        .. table.concat(PAIR, " and ")
+        .. " out and send the rest again: "
+        .. (
+            kind and "their result on this kind of photo (" .. kind .. ") is not predictable"
+            or "the photo's file kind is unknown, so their result is not predictable"
+        )
+end
+
+local function unpairedReason(missing, given)
+    local label = LABEL.key .. ' "' .. LABEL.value .. '"'
+    return "add "
+        .. table.concat(missing, " and ")
+        .. " to give both values, or leave out "
+        .. (given[1] and given[1] .. ", and also " .. label .. " if you named it" or label)
+        .. ": on a raw photo, this needs both values in the write or both already stored"
+end
+
+function WhiteBalance.refusal(kind, stored, written)
+    local missing, given = missingAndGiven(written)
+    local class = FileKind.of(kind)
+    if class ~= "raw" then return #given > 0 and outsideRawReason(class and kind) or nil end
+    if #given == 0 and written[LABEL.key] ~= LABEL.value then return nil end
+    if #missing == 0 or #missingAndGiven(stored) == 0 then return nil end
+    return unpairedReason(missing, given)
 end
 
 local function storedAsPasted(kind, settings)

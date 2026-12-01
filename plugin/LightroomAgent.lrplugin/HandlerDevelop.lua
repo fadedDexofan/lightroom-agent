@@ -723,7 +723,7 @@ local function identitiesOf(catalog, photos)
     end
 end
 
-local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks)
+local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks, refusalInGate)
     local existing = settings.MaskGroupBasedCorrections
     local target = {
         processVersion = settings.ProcessVersion,
@@ -736,8 +736,12 @@ local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks)
             LrTasks.pcall(replaceMasks, context, catalog, photo, target, masks, aiMasks, rest.ProcessVersion)
         if not masked then error("the masks could not be copied: " .. Reply.messageOf(previous), 0) end
     end
-    CatalogWrite.developSettings(context, catalog, photo, "Copy Develop Settings", function() return rest end)
-    return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}
+    local refusal
+    CatalogWrite.developSettings(context, catalog, photo, "Copy Develop Settings", function()
+        refusal = refusalInGate()
+        return not refusal and rest or nil
+    end)
+    return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}, refusal
 end
 
 local function masksOf(settings)
@@ -910,6 +914,10 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local function profileLeftOf(photo, settings)
         return profileUnit and ProfileLook.leftReason(sourceIdentity, identityOf(photo, settings)) or nil
     end
+    local function balanceRefusal(photo, read)
+        if not named then return nil end
+        return WhiteBalance.refusal(identityOf(photo).kind, read(photo), payloadOf(photo).rest)
+    end
     if args.dry_run then
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
         prepare(entries)
@@ -920,8 +928,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
         local preview, remaining = previewDevelopSettings(catalog, entries, resolved, function(photo, current)
             local decision = whiteBalance[photo]
             local payload = payloadOf(photo)
-            local refusal = decision.disposition == "pasted"
-                and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
+            local refusal = balanceRefusal(photo, function() return current end)
+                or decision.disposition == "pasted"
+                    and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
             if refusal then decision = { disposition = "refused", reason = refusal } end
             if decision.disposition == "refused" then return { plan = unwritten, whiteBalance = decision } end
             local target = {
@@ -963,7 +972,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
         elseif profileUnit and not left[ProfileLook.UNIT] and not ProfileLook.sameProfile(sourceSettings, settings) then
             unit = ProfileLook.UNIT
         end
-        local refusal = unit and maskRefusal(catalog, photo, settings, masks, payload.rest.ProcessVersion)
+        local refusal = balanceRefusal(photo, function() return settings end)
+            or unit and maskRefusal(catalog, photo, settings, masks, payload.rest.ProcessVersion)
         if refusal then Reply.refuse(refusal) end
         local written, decided = DevelopReadBack.attempt(context, photo, {}, before, function(entry)
             local result = unit and SettingsPaste.onto(paste, photo, target, unit) or {}
@@ -983,7 +993,18 @@ function DevelopHandler.copyDevelopSettings(args, context)
             entry.unchanged = payload.empty and result.changedNothing
             local changes = {}
             if not payload.empty then
-                entry.masksRemoved, changes = copyKeys(context, catalog, photo, settings, payload.rest, masks, aiMasks)
+                local refused
+                entry.masksRemoved, changes, refused = copyKeys(
+                    context,
+                    catalog,
+                    photo,
+                    settings,
+                    payload.rest,
+                    masks,
+                    aiMasks,
+                    function() return balanceRefusal(photo, DevelopReadBack.saved) end
+                )
+                if refused then return { refused = refused } end
             end
             local refreshed, skipped = {}, {}
             for key in pairs(payload.requested) do
@@ -1158,11 +1179,15 @@ local READ_BACK_PER_PHOTO_SECONDS = 0.1
 
 local function writeSettings(context, catalog, photo, requested)
     local settings = DevelopReadBack.withLabel(requested, requested)
+    local written = DevelopCurves.forWrite(settings)
     local before
     local from = context.ledger:mark()
     CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
-        before = DevelopReadBack.before(DevelopReadBack.saved(photo))
-        return DevelopCurves.forWrite(settings)
+        local saved = DevelopReadBack.saved(photo)
+        local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
+        if refusal then Reply.refuse(refusal) end
+        before = DevelopReadBack.before(saved)
+        return written
     end)
     Log.info(string.format("Set develop settings on photo %s", tostring(photo.localIdentifier)))
     return DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())

@@ -2040,10 +2040,17 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         local CURVES = { "ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue" }
         for _, case in ipairs({
             {
-                { "WhiteBalance", "Temperature", "Tint" },
+                { "WhiteBalance" },
                 { fileFormat = "JPG", applyAlso = { IncrementalTemperature = 23, IncrementalTint = 7 } },
                 nil,
                 "JPG",
+            },
+            {
+                nil,
+                { fileFormat = "JPG", applyAlso = { IncrementalTemperature = 23, IncrementalTint = 7 } },
+                nil,
+                "JPG",
+                unlabelled = true,
             },
             { CURVES, { applyAlso = { ToneCurveName2012 = "Custom" } }, nil },
             { CURVES, { fileFormat = "JPG", applyAlso = { ToneCurveName2012 = "Custom" } }, nil },
@@ -2055,7 +2062,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
             { { "Exposure2012" }, { applyAlso = { ToneCurveName2012 = "Custom" } }, "ToneCurveName2012" },
         }) do
             local source = landscapeSource({
-                WhiteBalance = "Custom",
+                WhiteBalance = not case.unlabelled and "Custom" or nil,
                 Temperature = 6800,
                 Tint = 15,
                 ToneCurvePV2012 = { 0, 0, 64, 48, 128, 128, 192, 208, 255, 255 },
@@ -2107,10 +2114,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
                 "CameraModelNote %(was absent, now a string%)",
             },
         }) do
-            local source = landscapeSource(
-                { WhiteBalance = "Custom", Temperature = 6800, Tint = 15 },
-                { fileFormat = "JPG" }
-            )
+            local source = landscapeSource(nil, { fileFormat = "JPG" })
             local meta = { fileFormat = "JPG" }
             for key, value in pairs(case[2]) do
                 meta[key] = value
@@ -2118,7 +2122,7 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
             local target = colorTarget("11", meta, case[1])
             local _, Handler = setup({ photos = { source, target } })
 
-            local r = copy(Handler, { "WhiteBalance", "Temperature", "Tint" })
+            local r = copy(Handler, { "Exposure2012" })
 
             if case[3] then
                 assert.matches(case[3], r.unknown[1].reason)
@@ -2168,17 +2172,26 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
     end)
 end)
 
-describe("HandlerDevelop.copyDevelopSettings white balance", function()
-    local copy = copySettings
-    local FAMILY = { "WhiteBalance", "Temperature", "Tint" }
+local FAMILY = { "WhiteBalance", "Temperature", "Tint" }
 
-    local function photo(id, kind, settings, meta)
-        local fields = { fileFormat = kind }
-        for key, value in pairs(meta or {}) do
-            fields[key] = value
-        end
-        return copyPhoto(id, deepCopy(settings), fields)
+local function merged(settings, extra)
+    local result = deepCopy(settings)
+    for key, value in pairs(extra) do
+        result[key] = value
     end
+    return result
+end
+
+local function photoOfKind(id, kind, settings, meta)
+    local fields = { fileFormat = kind }
+    for key, value in pairs(meta or {}) do
+        fields[key] = value
+    end
+    return copyPhoto(id, deepCopy(settings), fields)
+end
+
+describe("HandlerDevelop.copyDevelopSettings white balance", function()
+    local copy, photo = copySettings, photoOfKind
 
     it("white_balance_copy_same_kind_unchanged: copies two raws or two non-raws as plain settings", function()
         local absolute = { WhiteBalance = "Custom", Temperature = 6800, Tint = 15, Exposure2012 = 1 }
@@ -2291,57 +2304,6 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
         assert.are.same(before, target:getDevelopSettings())
     end)
 
-    local HALVES = {
-        { named = "Temperature", filled = "Tint", value = 12 },
-        { named = "Tint", filled = "Temperature", value = 5750 },
-    }
-
-    it(
-        "named_copy_of_half_the_white_balance_names_the_filled_half: answers unknown when the other key appears",
-        function()
-            local expected, outcomes = {}, {}
-            for _, half in ipairs(HALVES) do
-                local source = photo("10", "RAW", { WhiteBalance = "Custom", Temperature = 6800, Tint = 15 })
-                local target = photo(
-                    "11",
-                    "RAW",
-                    { WhiteBalance = "As Shot" },
-                    { applyAlso = { [half.filled] = half.value } }
-                )
-                local _, Handler = setup({ photos = { source, target } })
-
-                local r = copy(Handler, { half.named })
-
-                local unknown = r.unknown and r.unknown[1] or {}
-                outcomes[half.named] = {
-                    label = target:getDevelopSettings().WhiteBalance,
-                    copied = r.data and r.data.copied or 0,
-                    unknown = unknown.photo_id,
-                    namesFilled = namesKey(unknown.reason, half.filled),
-                    namesCopied = namesKey(unknown.reason, half.named),
-                }
-                expected[half.named] =
-                    { label = "Custom", copied = 0, unknown = "11", namesFilled = true, namesCopied = false }
-            end
-            assert.are.same(expected, outcomes)
-        end
-    )
-
-    it("confirms a named copy of half the white balance when the other key does not appear", function()
-        for _, half in ipairs(HALVES) do
-            local source = photo("10", "RAW", { WhiteBalance = "Custom", Temperature = 6800, Tint = 15 })
-            local target = photo("11", "RAW", { WhiteBalance = "As Shot" })
-            local _, Handler = setup({ photos = { source, target } })
-
-            local r = copy(Handler, { half.named })
-
-            assert.are.equal(1, r.data.copied, half.named)
-            assert.is_nil(r.unknown, half.named)
-            assert.is_nil(r.problem, half.named)
-            assert.is_nil(r.warnings, half.named)
-        end
-    end)
-
     local MASK = { { CorrectionID = "M1", CorrectionMasks = {} } }
     local OWN_MASKS = { { CorrectionID = "T1", CorrectionMasks = {} }, { CorrectionID = "T2", CorrectionMasks = {} } }
     local RAW_CUSTOM = { WhiteBalance = "Custom", Temperature = 3500, Tint = 10, Exposure2012 = 1 }
@@ -2351,14 +2313,6 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
     local ONTO_JPG = { WhiteBalance = "Custom", IncrementalTemperature = -26, IncrementalTint = -7 }
     local ONTO_RAW = { WhiteBalance = "Custom", Temperature = 8100, Tint = 25 }
     local FAMILY_AND_EXPOSURE = { "WhiteBalance", "Temperature", "Tint", "Exposure2012" }
-
-    local function merged(settings, extra)
-        local result = deepCopy(settings)
-        for key, value in pairs(extra) do
-            result[key] = value
-        end
-        return result
-    end
 
     local function rawSource(extra, meta)
         return photo(
@@ -3034,6 +2988,689 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
     end)
 end)
 
+describe("HandlerDevelop white-balance laws", function()
+    local photo = photoOfKind
+    local AS_SHOT_PAIR = { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12 }
+    local WITHOUT_PAIR = {
+        { WhiteBalance = "As Shot" },
+        { WhiteBalance = "Custom", Temperature = 9000 },
+        { WhiteBalance = "Custom", Tint = 50 },
+    }
+    local VALUES = { Temperature = 3500, Tint = 10 }
+    local OTHER = { Temperature = "Tint", Tint = "Temperature" }
+
+    local function itemOf(reply, id)
+        for _, class in ipairs({ "failed", "unknown" }) do
+            for _, item in ipairs(reply[class] or {}) do
+                if item.photo_id == id then return class, item.reason end
+            end
+        end
+        return reply.problem and "partial" or "done", reply.problem, reply.warnings
+    end
+
+    local function answered(opts, target, call)
+        local catalog, Handler = setup(merged({ photos = { target } }, opts or {}))
+        if opts and opts.arrange then opts.arrange(catalog) end
+        local class, answer = helper.outcomeOf(function(context) return call(Handler, context) end)
+        if class ~= "answered" then return class, answer end
+        return itemOf(answer, "11")
+    end
+
+    local function namesOf(settings)
+        local names = {}
+        for key in pairs(settings) do
+            names[#names + 1] = key
+        end
+        table.sort(names)
+        return names
+    end
+
+    local ROUTES = {
+        setter = function(target, settings, opts)
+            return answered(
+                opts,
+                target,
+                function(Handler, context)
+                    return Handler.setDevelopSettings({ photo_id = "11", settings = deepCopy(settings) }, context)
+                end
+            )
+        end,
+        batch = function(target, settings, opts)
+            return answered(
+                opts,
+                target,
+                function(Handler, context)
+                    return Handler.setDevelopSettingsBatch(
+                        { photos = { { photo_id = "11", settings = deepCopy(settings) } } },
+                        context
+                    )
+                end
+            )
+        end,
+        copy = function(target, settings, opts)
+            local source = photo("10", target:getRawMetadata("fileFormat"), settings)
+            return answered(
+                merged(opts or {}, { photos = { source, target } }),
+                target,
+                function(Handler, context) return copySettings(Handler, namesOf(settings), nil, nil, context) end
+            )
+        end,
+    }
+
+    local function asksToAdd(reason, key) return reason:find("add " .. key .. "%f[^%w_]") ~= nil end
+
+    local function assertUnwritten(target, before, name)
+        assert.is_nil(target:getRawMetadata("__writes"), name)
+        assert.are.same(before, target:getDevelopSettings(), name)
+    end
+
+    local function dryRunRefusals(source, targets, names)
+        local photos, ids = { source }, {}
+        for index, target in ipairs(targets) do
+            photos[#photos + 1] = target
+            ids[index] = tostring(target.localIdentifier)
+        end
+        local _, Handler = setup({ photos = photos })
+        local preview = copySettings(Handler, names, ids, true)
+        local reasons = {}
+        for _, group in ipairs(preview.data.white_balance or {}) do
+            if group.disposition == "refused" then
+                for _, id in ipairs(group.photo_ids) do
+                    reasons[id] = group.reason
+                end
+            end
+        end
+        return reasons, preview.data
+    end
+
+    for _, kind in ipairs({ "RAW", "DNG" }) do
+        it("half_white_balance_refused_without_a_stored_pair: on a " .. kind, function()
+            for _, stored in ipairs(WITHOUT_PAIR) do
+                for key, value in pairs(VALUES) do
+                    for _, given in ipairs({ {}, { WhiteBalance = "Custom" } }) do
+                        local settings = merged(given, { [key] = value })
+                        local name = key .. " over " .. table.concat(namesOf(stored), ",")
+                        local target = photo("11", kind, stored)
+
+                        local class, reason = ROUTES.setter(target, settings)
+
+                        assert.are.equal("failed", class, name)
+                        assert.is_true(asksToAdd(reason, OTHER[key]), reason)
+                        assert.truthy(reason:find("leave out " .. key, 1, true), reason)
+                        assert.truthy(reason:find('WhiteBalance "Custom" if you named it', 1, true), reason)
+                        assertUnwritten(target, stored, name)
+                    end
+                end
+            end
+        end)
+    end
+
+    for _, route in ipairs({ "setter", "batch" }) do
+        it("half_white_balance_refused_without_a_stored_pair: each step works by the " .. route, function()
+            local half = { Temperature = 3500, Exposure2012 = 1 }
+            for _, case in ipairs({
+                { "failed", half },
+                { "done", merged(half, { Tint = 10 }) },
+                { "done", { Exposure2012 = 1 } },
+                { "failed", merged(half, { WhiteBalance = "Custom" }) },
+                { "failed", { WhiteBalance = "Custom", Exposure2012 = 1 } },
+                { "done", merged(half, { WhiteBalance = "Custom", Tint = 10 }) },
+            }) do
+                local class, reason = ROUTES[route](photo("11", "RAW", WITHOUT_PAIR[1]), case[2])
+                assert.are.equal(case[1], class, table.concat(namesOf(case[2]), ",") .. ": " .. tostring(reason))
+            end
+        end)
+    end
+
+    for _, route in ipairs({ "setter", "batch", "copy" }) do
+        it("custom_label_refused_without_a_stored_pair: by the " .. route, function()
+            for _, kind in ipairs({ "RAW", "DNG" }) do
+                for _, stored in ipairs(WITHOUT_PAIR) do
+                    for _, settings in ipairs({
+                        { WhiteBalance = "Custom" },
+                        { WhiteBalance = "Custom", Exposure2012 = 1 },
+                    }) do
+                        local target = photo("11", kind, stored)
+
+                        local class, reason = ROUTES[route](target, settings)
+
+                        assert.are.equal("failed", class, kind)
+                        for _, key in ipairs(FAMILY) do
+                            assert.is_true(namesKey(reason, key), reason)
+                        end
+                        assertUnwritten(target, stored, kind)
+                    end
+                end
+            end
+        end)
+
+        it("custom_label_refused_without_a_stored_pair: written on a JPEG by the " .. route, function()
+            local target = photo("11", "JPG", { WhiteBalance = "As Shot" })
+
+            assert.are.equal("done", (ROUTES[route](target, { WhiteBalance = "Custom" })))
+            assert.are.same({ WhiteBalance = "Custom" }, target:getRawMetadata("__appliedSettings"))
+        end)
+
+        it("half_white_balance_written_beside_a_stored_pair: by the " .. route, function()
+            for _, label in ipairs({ "As Shot", "Custom" }) do
+                for key, value in pairs(VALUES) do
+                    local stored = merged(AS_SHOT_PAIR, { WhiteBalance = label })
+                    local target = photo("11", "RAW", stored)
+
+                    local class, problem, warnings = ROUTES[route](target, { [key] = value })
+
+                    assert.are.equal("done", class, problem)
+                    assert.is_nil(warnings)
+                    assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
+                    assert.are.same(
+                        { WhiteBalance = "Custom", [key] = value },
+                        target:getRawMetadata("__appliedSettings")
+                    )
+                    assert.are.same(
+                        merged(stored, { WhiteBalance = "Custom", [key] = value }),
+                        target:getDevelopSettings()
+                    )
+                end
+            end
+        end)
+    end
+
+    it("custom_label_refused_without_a_stored_pair: listed as refused in a dry run", function()
+        local source = photo("10", "RAW", merged(VALUES, { WhiteBalance = "Custom" }))
+        local targets = {}
+        for index, stored in ipairs(WITHOUT_PAIR) do
+            targets[index] = photo(tostring(10 + index), "RAW", stored)
+        end
+        targets[4] = photo("14", "RAW", AS_SHOT_PAIR)
+
+        local reasons, data = dryRunRefusals(source, targets, { "WhiteBalance" })
+
+        for _, id in ipairs({ "11", "12", "13" }) do
+            assert.is_true(namesKey(reasons[id], "Temperature"), id)
+            assert.is_true(namesKey(reasons[id], "Tint"), id)
+        end
+        assert.is_nil(reasons["14"])
+        assert.are.equal(1, data.changed_targets)
+        assert.are.same({ WhiteBalance = 1 }, data.setting_totals)
+    end)
+
+    it("batch_refuses_only_the_photos_that_break_a_law: writes only the raw that stores a pair", function()
+        local untouched, jpg = { WhiteBalance = "As Shot" }, { WhiteBalance = "As Shot", Exposure2012 = 0 }
+        local photos = {
+            photo("1", "RAW", untouched),
+            photo("2", "RAW", AS_SHOT_PAIR),
+            photo("3", "JPG", jpg),
+            photo("4", "", untouched),
+        }
+        local _, Handler = setup({ photos = photos })
+
+        local r = Handler.setDevelopSettingsBatch({
+            photos = {
+                { photo_id = "1", settings = { Tint = 9 } },
+                { photo_id = "2", settings = { Tint = 9 } },
+                { photo_id = "3", settings = { Tint = 9, Exposure2012 = 0.5 } },
+                { photo_id = "4", settings = { Tint = 9 } },
+            },
+        }, helper.requestContext())
+
+        assert.are.same({ { photo_id = "2", settings = { WhiteBalance = "Custom", Tint = 9 } } }, r.data.results)
+        assert.is_nil(r.unknown)
+        assert.are.equal(3, #r.failed)
+        assert.are.same({ "1", "3", "4" }, { r.failed[1].photo_id, r.failed[2].photo_id, r.failed[3].photo_id })
+        assert.is_true(asksToAdd(r.failed[1].reason, "Temperature"), r.failed[1].reason)
+        assert.truthy(r.failed[2].reason:find("not predictable", 1, true), r.failed[2].reason)
+        assert.truthy(r.failed[3].reason:find("unknown", 1, true), r.failed[3].reason)
+        assertUnwritten(photos[1], untouched)
+        assertUnwritten(photos[3], jpg)
+        assertUnwritten(photos[4], untouched)
+    end)
+
+    for _, case in ipairs({
+        { name = "Temperature", list = { "Temperature" }, needed = "Tint" },
+        { name = "Tint with another key", list = { "Tint", "Exposure2012" }, needed = "Temperature" },
+        { name = "Temperature with the label", list = { "WhiteBalance", "Temperature" }, needed = "Tint" },
+        { name = "Tint with the label", list = { "WhiteBalance", "Tint" }, needed = "Temperature" },
+        {
+            name = "both values when the source stores only Temperature",
+            list = { "Temperature", "Tint" },
+            source = { WhiteBalance = "As Shot", Temperature = 6800 },
+            needed = "Tint",
+            absent = "Tint",
+        },
+        {
+            name = "both values when the source stores only Tint",
+            list = { "Temperature", "Tint" },
+            source = { WhiteBalance = "As Shot", Tint = 15 },
+            needed = "Temperature",
+            absent = "Temperature",
+        },
+    }) do
+        it("named_copy_refuses_half_a_white_balance: " .. case.name, function()
+            local function photos()
+                local source = case.source
+                    or { WhiteBalance = "As Shot", Temperature = 6800, Tint = 15, Exposure2012 = 1 }
+                local targets = {}
+                for index, stored in ipairs(WITHOUT_PAIR) do
+                    targets[index] = photo(tostring(10 + index), "RAW", stored)
+                end
+                targets[4] = photo("14", "RAW", AS_SHOT_PAIR)
+                return photo("10", "RAW", source), targets
+            end
+            local source, targets = photos()
+            local reasons, data = dryRunRefusals(source, targets, case.list)
+            assert.are.equal(1, data.changed_targets)
+            assert.are.equal(4, data.targets)
+
+            local _, Handler = setup({ photos = { source, targets[1], targets[2], targets[3], targets[4] } })
+            local r = copySettings(Handler, case.list, { "11", "12", "13", "14" })
+
+            assert.are.equal(1, r.data.copied)
+            assert.is_nil(r.unknown)
+            assert.are.equal(3, #r.failed)
+            for index, item in ipairs(r.failed) do
+                assert.are.equal(tostring(10 + index), item.photo_id)
+                assert.is_true(asksToAdd(item.reason, case.needed), item.reason)
+                assert.are.equal(reasons[item.photo_id], item.reason)
+                assertUnwritten(targets[index], WITHOUT_PAIR[index], item.photo_id)
+            end
+            assert.is_nil(reasons["14"])
+            assert.are.same({ "apply" }, targets[4]:getRawMetadata("__writes"))
+            if case.absent then
+                assert.is_true(namesKey(r.problem, case.absent), r.problem)
+            else
+                assert.is_nil(r.problem)
+            end
+        end)
+    end
+
+    it("named_copy_refuses_half_a_white_balance: all three keys when the source has only Custom", function()
+        local source, target = photo("10", "RAW", { WhiteBalance = "Custom" }), photo("11", "RAW", WITHOUT_PAIR[1])
+        local reasons = dryRunRefusals(source, { target }, FAMILY)
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copySettings(Handler, FAMILY)
+
+        assert.is_nil(r.data)
+        assert.are.equal("11", r.failed[1].photo_id)
+        assert.are.equal(reasons["11"], r.failed[1].reason)
+        assert.is_true(namesKey(r.failed[1].reason, "Temperature"), r.failed[1].reason)
+        assert.is_true(namesKey(r.failed[1].reason, "Tint"), r.failed[1].reason)
+        assertUnwritten(target, WITHOUT_PAIR[1])
+    end)
+
+    it("named_copy_refuses_half_a_white_balance: reports absent values when the label is not Custom", function()
+        local target = photo("11", "RAW", { WhiteBalance = "Daylight" })
+        local _, Handler = setup({ photos = { photo("10", "RAW", { WhiteBalance = "As Shot" }), target } })
+
+        local r = copySettings(Handler, FAMILY)
+
+        assert.are.equal(1, r.data.copied)
+        assert.is_nil(r.failed)
+        assert.is_true(namesKey(r.problem, "Temperature"), r.problem)
+        assert.is_true(namesKey(r.problem, "Tint"), r.problem)
+        assert.are.same({ WhiteBalance = "As Shot" }, target:getRawMetadata("__appliedSettings"))
+    end)
+
+    it("named_copy_refuses_half_a_white_balance: each step works when the source lacks the second value", function()
+        local stored = { WhiteBalance = "Custom", Temperature = 3500, Exposure2012 = 1 }
+        for _, labelled in ipairs({ false, true }) do
+            local target = photo("11", "RAW", WITHOUT_PAIR[1])
+            local _, Handler = setup({ photos = { photo("10", "RAW", stored), target } })
+            local list = { "Temperature", "Tint", "Exposure2012" }
+            if labelled then list[#list + 1] = "WhiteBalance" end
+
+            local class, reason = itemOf(copySettings(Handler, list), "11")
+            assert.are.equal("failed", class, reason)
+            assert.is_true(asksToAdd(reason, "Tint"), reason)
+            assert.truthy(reason:find("leave out Temperature", 1, true), reason)
+            assertUnwritten(target, WITHOUT_PAIR[1])
+
+            local r = copySettings(Handler, { "Tint", "Exposure2012" })
+            assert.are.equal(1, r.data.copied)
+            assert.is_nil(r.failed)
+            assert.are.same({ Exposure2012 = 1 }, target:getRawMetadata("__appliedSettings"))
+        end
+        assert.are.equal("done", (ROUTES.setter(photo("11", "RAW", WITHOUT_PAIR[1]), VALUES)))
+    end)
+
+    local LANDSCAPE = { CameraProfile = "Adobe Standard", Look = { Name = "Adobe Landscape", UUID = "L", Amount = 1 } }
+    local COLOR = { CameraProfile = "Adobe Standard", Look = { Name = "Adobe Color", UUID = "C", Amount = 1 } }
+
+    local function profileSource()
+        return photo("10", "RAW", merged(LANDSCAPE, merged(VALUES, { WhiteBalance = "Custom", Exposure2012 = 1 })))
+    end
+
+    it("named_copy_refuses_half_a_white_balance: pastes no profile, even one that would fill the pair in", function()
+        local before = merged(COLOR, { WhiteBalance = "As Shot" })
+        local source = profileSource()
+        local target = photo("11", "RAW", before, { pasteAlso = { Temperature = 4950, Tint = 12 } })
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copySettings(Handler, { "profile", "Temperature" })
+
+        assert.is_nil(r.data)
+        assert.is_nil(r.unknown)
+        assert.are.equal("11", r.failed[1].photo_id)
+        assert.is_true(asksToAdd(r.failed[1].reason, "Tint"), r.failed[1].reason)
+        assert.is_nil(source:getRawMetadata("__copies"))
+        assertUnwritten(target, before)
+    end)
+
+    local function assertOutsideRaw(kind, class, reason)
+        assert.are.equal("failed", class, kind)
+        assert.is_string(reason, kind)
+        assert.truthy(reason:find(kind == "" and "unknown" or "not predictable", 1, true), reason)
+        for _, claim in ipairs({ "not store", "n't store", "stores no" }) do
+            assert.is_nil(reason:find(claim, 1, true), reason)
+        end
+    end
+
+    for _, route in ipairs({ "setter", "batch", "copy" }) do
+        it("absolute_white_balance_refused_outside_raw: by the " .. route, function()
+            for _, kind in
+                ipairs(route == "copy" and { "JPG", "TIFF", "PNG", "PSD" } or { "JPG", "TIFF", "PNG", "PSD", "" })
+            do
+                for _, stored in ipairs({ { WhiteBalance = "As Shot" }, AS_SHOT_PAIR }) do
+                    for _, settings in ipairs({
+                        { Temperature = 5200 },
+                        { Tint = 9 },
+                        { Temperature = 5200, Tint = 9 },
+                        { WhiteBalance = "Custom", Temperature = 5200 },
+                        { WhiteBalance = "Custom", Temperature = 5200, Tint = 9 },
+                        { Tint = 9, Exposure2012 = 1 },
+                    }) do
+                        local target = photo("11", kind, stored)
+
+                        local class, reason = ROUTES[route](target, settings)
+
+                        assertOutsideRaw(kind, class, reason)
+                        assertUnwritten(target, stored, kind)
+                    end
+                end
+            end
+        end)
+    end
+
+    it("absolute_white_balance_refused_outside_raw: listed as refused in a copy's dry run", function()
+        local targets = { photo("11", "JPG", {}), photo("12", "TIFF", {}), photo("13", "PNG", {}) }
+
+        local reasons, data = dryRunRefusals(photo("10", "PSD", VALUES), targets, { "Temperature", "Tint" })
+
+        for index, kind in ipairs({ "JPG", "TIFF", "PNG" }) do
+            assertOutsideRaw(kind, "failed", reasons[tostring(10 + index)])
+        end
+        assert.are.equal(0, data.changed_targets)
+    end)
+
+    it("absolute_white_balance_refused_outside_raw: a copy between unknown kinds stays refused", function()
+        local target = photo("11", "", {})
+
+        local class, reason = ROUTES.copy(target, VALUES)
+
+        assertOutsideRaw("", class, reason)
+        assertUnwritten(target, {})
+    end)
+
+    it("absolute_white_balance_refused_outside_raw: so does a copy of only the label between them", function()
+        local before = { WhiteBalance = "As Shot" }
+        local target = photo("11", "", before)
+
+        local class, reason = ROUTES.copy(target, { WhiteBalance = "Custom" })
+
+        assertOutsideRaw("", class, reason)
+        assertUnwritten(target, before)
+    end)
+
+    local function editedBeforeGate(target, title, edit)
+        local gate = {}
+        local read, metadata = target.getDevelopSettings, target.getRawMetadata
+        target.getDevelopSettings = function(...) return deepCopy(read(...)) end
+        target.getRawMetadata = function(self, key)
+            if key == "fileFormat" and gate.kindReads then
+                gate.kindReads[#gate.kindReads + 1] = gate.open and "inside" or "outside"
+            end
+            return metadata(self, key)
+        end
+        function gate.arrange(catalog)
+            local withWriteAccessDo = catalog.withWriteAccessDo
+            gate.kindReads = {}
+            catalog.withWriteAccessDo = function(self, name, fn, ...)
+                if name == title then
+                    local stored = target:getDevelopSettings()
+                    edit(stored)
+                    target:setRawMetadata("developSettings", stored)
+                end
+                return withWriteAccessDo(self, name, function()
+                    gate.open = true
+                    local ok, value = pcall(fn)
+                    gate.open = false
+                    if not ok then error(value, 0) end
+                end, ...)
+            end
+        end
+        return gate
+    end
+
+    local GATES = { setter = "Set Develop Settings", batch = "Set Develop Settings", copy = "Copy Develop Settings" }
+    local KIND_READS = { setter = { "inside" }, batch = { "inside" }, copy = { "outside" } }
+
+    for _, route in ipairs({ "setter", "batch", "copy" }) do
+        it("white_balance_laws_are_checked_in_the_gate: the " .. route .. " refuses when the pair is gone", function()
+            for _, gone in ipairs({ { "Temperature" }, { "Tint" }, { "Temperature", "Tint" } }) do
+                local target, slept = photo("11", "RAW", AS_SHOT_PAIR), 0
+                local after = deepCopy(AS_SHOT_PAIR)
+                for _, key in ipairs(gone) do
+                    after[key] = nil
+                end
+                local gate = editedBeforeGate(target, GATES[route], function(stored)
+                    for _, key in ipairs(gone) do
+                        stored[key] = nil
+                    end
+                end)
+
+                local class, reason = ROUTES[route](target, { Temperature = 3500 }, {
+                    arrange = gate.arrange,
+                    tasks = { pcall = pcall, sleep = function() slept = slept + 1 end },
+                })
+
+                assert.are.equal("failed", class, reason)
+                assert.is_true(asksToAdd(reason, "Tint"), reason)
+                assert.is_nil(reason:find("written before this stopped", 1, true), reason)
+                assert.are.equal(0, slept)
+                assert.are.same(KIND_READS[route], gate.kindReads)
+                assertUnwritten(target, after)
+            end
+        end)
+    end
+
+    for _, route in ipairs({ "setter", "batch" }) do
+        it("white_balance_laws_are_checked_in_the_gate: the " .. route .. " writes when a pair appeared", function()
+            local target = photo("11", "RAW", WITHOUT_PAIR[1])
+            local gate = editedBeforeGate(target, GATES[route], function(stored)
+                stored.Temperature, stored.Tint = 4950, 12
+            end)
+
+            local class, reason = ROUTES[route](target, { Temperature = 3500 }, { arrange = gate.arrange })
+
+            assert.are.equal("done", class, reason)
+            assert.are.same({ WhiteBalance = "Custom", Temperature = 3500 }, target:getRawMetadata("__appliedSettings"))
+        end)
+    end
+
+    for _, route in ipairs({ "setter", "batch" }) do
+        it("white_balance_rule_judges_the_table_sent: by the " .. route .. ", with a point curve", function()
+            local curve = { 0, 0, 128, 140, 255, 255 }
+            local target, judged = photo("11", "RAW", AS_SHOT_PAIR), {}
+
+            local class, reason = ROUTES[route](target, { Temperature = 3500, ToneCurvePV2012 = curve }, {
+                arrange = function()
+                    local WhiteBalance = require "WhiteBalance"
+                    local refusal = WhiteBalance.refusal
+                    WhiteBalance.refusal = function(kind, stored, written)
+                        judged[#judged + 1] = written
+                        return refusal(kind, stored, written)
+                    end
+                end,
+            })
+
+            local sent = target:getRawMetadata("__appliedSettings")
+            assert.are.equal("done", class, reason)
+            assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
+            assert.are.same({
+                WhiteBalance = "Custom",
+                Temperature = 3500,
+                ToneCurvePV2012 = curve,
+                ExtendedToneCurvePV2012 = curve,
+            }, sent)
+            assert.are.equal(1, #judged)
+            assert.are.equal(sent, judged[1])
+        end)
+    end
+
+    it("white_balance_laws_are_checked_in_the_gate: the copy's first refusal stands when a pair appears", function()
+        local target, reads = photo("11", "RAW", WITHOUT_PAIR[1]), 0
+        local read = target.getDevelopSettings
+        target.getDevelopSettings = function(...)
+            reads = reads + 1
+            local settings = deepCopy(read(...))
+            if reads > 1 then
+                settings.Temperature, settings.Tint = 4950, 12
+            end
+            return settings
+        end
+
+        local class, reason = ROUTES.copy(target, { Temperature = 3500 })
+
+        assert.are.equal("failed", class, reason)
+        assert.is_true(asksToAdd(reason, "Tint"), reason)
+        assert.is_nil(target:getRawMetadata("__writes"))
+    end)
+
+    it("white_balance_laws_are_checked_in_the_gate: unknown after a profile paste, naming only the paste", function()
+        local source, target = profileSource(), photo("11", "RAW", merged(COLOR, AS_SHOT_PAIR))
+        local gate = editedBeforeGate(target, GATES.copy, function(stored) stored.Tint = nil end)
+        local catalog, Handler = setup({ photos = { source, target } })
+        gate.arrange(catalog)
+        local context = helper.requestContext()
+
+        local r = copySettings(Handler, { "profile", "Temperature" }, nil, nil, context)
+
+        assert.is_nil(r.data)
+        assert.is_nil(r.failed)
+        assert.are.equal("11", r.unknown[1].photo_id)
+        assert.is_true(asksToAdd(r.unknown[1].reason, "Tint"), r.unknown[1].reason)
+        assert.are.equal("pasteSettings", r.unknown[1].reason:match("written before this stopped: (.*)$"))
+        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        assert.matches("clipboard now holds the profile", context.warnings[1])
+    end)
+
+    for _, case in ipairs({
+        { name = "fails a named copy", list = { "Exposure2012" }, class = "failed" },
+        { name = "leaves a pasted target unknown", list = { "profile", "Exposure2012" }, class = "unknown" },
+        { name = "does not stop a full copy", class = "done" },
+    }) do
+        it("white_balance_laws_are_checked_in_the_gate: a gate read that returns nothing " .. case.name, function()
+            local source, target = profileSource(), photo("11", "RAW", merged(COLOR, AS_SHOT_PAIR))
+            local catalog, Handler = setup({ photos = { source, target } })
+            local gate, read, inGate = catalog.withWriteAccessDo, target.getDevelopSettings, false
+            catalog.withWriteAccessDo = function(self, title, fn, ...)
+                return gate(self, title, function()
+                    inGate = true
+                    local ok, value = pcall(fn)
+                    inGate = false
+                    if not ok then error(value, 0) end
+                end, ...)
+            end
+            target.getDevelopSettings = function(...)
+                if inGate then return nil end
+                return read(...)
+            end
+
+            local r = copySettings(Handler, case.list)
+
+            local class, reason = itemOf(r, "11")
+            assert.are.equal(case.class, class, reason)
+            assert.are.equal(case.class == "done", target:getDevelopSettings().Exposure2012 == 1)
+            if case.class ~= "done" then
+                assert.truthy(reason:find("no saved settings", 1, true), reason)
+                assert.are.equal(
+                    case.class == "unknown" and "pasteSettings" or nil,
+                    reason:match("written before this stopped: (.*)$")
+                )
+            end
+        end)
+    end
+
+    for _, route in ipairs({ "setter", "batch", "copy" }) do
+        it("kept_white_balance_writes_are_unchanged: by the " .. route, function()
+            for _, case in ipairs({
+                { "RAW", {}, VALUES, { WhiteBalance = "Custom", Temperature = 3500, Tint = 10 } },
+                { "RAW", WITHOUT_PAIR[2], merged(VALUES, { WhiteBalance = "Custom" }) },
+                { "RAW", AS_SHOT_PAIR, { WhiteBalance = "Custom" } },
+                { "RAW", {}, { WhiteBalance = "As Shot" } },
+                { "RAW", WITHOUT_PAIR[3], { WhiteBalance = "Daylight", Exposure2012 = 1 } },
+                { "RAW", {}, { Exposure2012 = 1 } },
+                { "JPG", {}, { WhiteBalance = "Custom", Exposure2012 = 1 } },
+                { "PSD", {}, { WhiteBalance = "Custom" } },
+                { "TIFF", {}, { WhiteBalance = "As Shot" } },
+                { "JPG", AS_SHOT_PAIR, { Exposure2012 = 1 } },
+                { "", {}, { Exposure2012 = 1 } },
+                { "", {}, { WhiteBalance = "Custom" }, unpaired = true },
+            }) do
+                if not (case.unpaired and route == "copy") then
+                    local name = case[1] .. " " .. table.concat(namesOf(case[3]), ",")
+                    local target = photo("11", case[1], case[2])
+
+                    local class, reason = ROUTES[route](target, case[3])
+
+                    assert.are.equal("done", class, name .. ": " .. tostring(reason))
+                    assert.are.same(case[4] or case[3], target:getRawMetadata("__appliedSettings"), name)
+                    assert.are.same({ "apply" }, target:getRawMetadata("__writes"), name)
+                end
+            end
+        end)
+    end
+
+    it("kept_white_balance_writes_are_unchanged: a named copy of a pair keeps the source's label", function()
+        local target = photo("11", "RAW", {})
+
+        assert.are.equal("done", (ROUTES.copy(target, AS_SHOT_PAIR)))
+        assert.are.same(AS_SHOT_PAIR, target:getRawMetadata("__appliedSettings"))
+    end)
+
+    it("kept_white_balance_writes_are_unchanged: full copies and copies between raw and non-raw", function()
+        for _, case in ipairs({
+            { "RAW", "RAW", { WhiteBalance = "Custom", Temperature = 9000 } },
+            { "RAW", "RAW", { WhiteBalance = "Custom" } },
+            { "JPG", "JPG", { WhiteBalance = "Custom", Temperature = 3500, Tint = 10 } },
+            { "PSD", "TIFF", { Tint = 10 } },
+        }) do
+            local target = photo("11", case[2], {})
+            local _, Handler = setup({ photos = { photo("10", case[1], case[3]), target } })
+
+            local r = copySettings(Handler)
+
+            assert.are.equal(1, r.data.copied)
+            assert.are.same(case[3], target:getRawMetadata("__appliedSettings"))
+        end
+
+        local mapped = { WhiteBalance = "Custom", IncrementalTemperature = -26, IncrementalTint = -7 }
+        for _, names in ipairs({ FAMILY, false }) do
+            local source =
+                photo("10", "RAW", merged(VALUES, { WhiteBalance = "Custom" }), { whiteBalancePasted = mapped })
+            local target =
+                photo("11", "JPG", { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0 })
+            local _, Handler = setup({ photos = { source, target } })
+
+            local r = copySettings(Handler, names or nil)
+
+            assert.are.equal(1, r.data.copied)
+            assert.are.same(mapped, target:getDevelopSettings())
+            assert.are.equal("paste", target:getRawMetadata("__writes")[1])
+        end
+    end)
+end)
+
 describe("HandlerDevelop numeric photo ids", function()
     it("accepts the numeric ids the catalog hands out", function()
         local source = helper.fakePhoto({
@@ -3689,22 +4326,23 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
         "writes each photo its own settings, reads all back after one wait, and answers by photo in request order",
         function()
             local one = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-            local two = helper.fakePhoto({ id = "2", path = "/2.jpg" })
+            local two = helper.fakePhoto({ id = "2", path = "/2.cr2", fileFormat = "RAW" })
             local sleeps = 0
             local _, Handler =
                 setup({ photos = { one, two }, tasks = { pcall = pcall, sleep = function() sleeps = sleeps + 1 end } })
 
             local reply = Handler.setDevelopSettingsBatch({
                 photos = {
-                    { photo_id = "2", settings = { Temperature = 5200 } },
+                    { photo_id = "2", settings = { Temperature = 5200, Tint = 9 } },
                     { photo_id = "1", settings = { Exposure2012 = 0.5 } },
                 },
             }, helper.requestContext())
 
-            assert.are.same({ WhiteBalance = "Custom", Temperature = 5200 }, two:getRawMetadata("__appliedSettings"))
+            local labelled = { WhiteBalance = "Custom", Temperature = 5200, Tint = 9 }
+            assert.are.same(labelled, two:getRawMetadata("__appliedSettings"))
             assert.are.same({ Exposure2012 = 0.5 }, one:getRawMetadata("__appliedSettings"))
             assert.are.same({
-                { photo_id = "2", settings = { WhiteBalance = "Custom", Temperature = 5200 } },
+                { photo_id = "2", settings = labelled },
                 { photo_id = "1", settings = { Exposure2012 = 0.5 } },
             }, reply.data.results)
             assert.are.equal(1, sleeps)
@@ -5476,8 +6114,8 @@ describe("HandlerDevelop batch dry runs", function()
 end)
 
 describe("develop writes read back after Lightroom normalises them", function()
-    local function storingPhoto(id, stored, normalise)
-        local photo = helper.fakePhoto({ id = id, path = "/" .. id .. ".jpg", developSettings = stored })
+    local function storingPhoto(id, stored, normalise, fileFormat)
+        local photo = helper.fakePhoto({ id = id, path = "/" .. id, fileFormat = fileFormat, developSettings = stored })
         photo.applyDevelopSettings = function(_, settings)
             if normalise and normalise.throws and not normalise.storesFirst then error(normalise.throws) end
             for key, value in pairs(settings) do
@@ -5538,39 +6176,45 @@ describe("develop writes read back after Lightroom normalises them", function()
 
     it("reports a key the photo held before and Lightroom does not show after the write as unknown", function()
         local _, Handler = setup({
-            photos = { storingPhoto("1", { Temperature = 5000 }, { drops = "Temperature" }) },
+            photos = { storingPhoto("1", { Contrast2012 = 10 }, { drops = "Contrast2012" }) },
             tasks = sleeps(),
         })
 
-        local r = Handler.setDevelopSettings({ photo_id = "1", settings = { Temperature = 200 } })
+        local r = Handler.setDevelopSettings({ photo_id = "1", settings = { Contrast2012 = 20 } })
 
         assert.are.equal("1", r.unknown[1].photo_id)
-        assert.truthy(r.unknown[1].reason:find("Temperature", 1, true))
+        assert.truthy(r.unknown[1].reason:find("Contrast2012", 1, true))
         assert.is_nil(r.data.not_stored)
     end)
 
-    local JPEG_DROPS = { drops = { Temperature = true, Tint = true } }
+    local PAIR_DROPPED = { Temperature = true, Tint = true }
 
     it("answers done and names the keys a photo stores neither before nor after the write", function()
-        local _, Handler = setup({ photos = { storingPhoto("1", { Exposure2012 = 0 }, JPEG_DROPS) }, tasks = sleeps() })
+        local drops = { drops = { Clarity2012 = true, Texture = true } }
+        local _, Handler = setup({ photos = { storingPhoto("1", { Exposure2012 = 0 }, drops) }, tasks = sleeps() })
 
         local r = Handler.setDevelopSettings({
             photo_id = "1",
-            settings = { Temperature = 5500, Tint = 10, Exposure2012 = 0.5 },
+            settings = { Texture = 5, Clarity2012 = 10, Exposure2012 = 0.5 },
         })
 
         assert.is_nil(r.unknown)
         assert.is_nil(r.problem)
-        assert.are.same({ { photo_id = "1", keys = { "Temperature", "Tint" } } }, r.data.not_stored)
-        assert.are.same({ "Lightroom stores no Temperature, Tint for photo 1" }, r.warnings)
-        assert.are.same({ WhiteBalance = "Custom", Exposure2012 = 0.5 }, r.data.settings)
+        assert.are.same({ { photo_id = "1", keys = { "Clarity2012", "Texture" } } }, r.data.not_stored)
+        assert.are.same({ "Lightroom stores no Clarity2012, Texture for photo 1" }, r.warnings)
+        assert.are.same({ Exposure2012 = 0.5 }, r.data.settings)
     end)
 
     it("reports the label it wrote with Temperature as adjusted when Lightroom keeps another", function()
-        local photo = storingPhoto("1", { WhiteBalance = "As Shot" }, { WhiteBalance = "As Shot" })
+        local photo = storingPhoto(
+            "1",
+            { WhiteBalance = "As Shot", Temperature = 4950, Tint = 12 },
+            { WhiteBalance = "As Shot" },
+            "RAW"
+        )
         local _, Handler = setup({ photos = { photo }, tasks = sleeps() })
 
-        local r = Handler.setDevelopSettings({ photo_id = "1", settings = { Temperature = 20 } })
+        local r = Handler.setDevelopSettings({ photo_id = "1", settings = { Temperature = 5200 } })
 
         assert.are.same(
             { { photo_id = "1", key = "WhiteBalance", requested = "Custom", stored = "As Shot" } },
@@ -5581,7 +6225,7 @@ describe("develop writes read back after Lightroom normalises them", function()
 
     it("copies a raw's look onto a JPEG whole and names the white balance the JPEG does not store", function()
         local raw = storingPhoto("10", { Exposure2012 = 1, Temperature = 5200, Tint = 8 })
-        local jpeg = storingPhoto("11", { Exposure2012 = 0 }, JPEG_DROPS)
+        local jpeg = storingPhoto("11", { Exposure2012 = 0 }, { drops = PAIR_DROPPED })
         local _, Handler = setup({ photos = { raw, jpeg }, tasks = sleeps() })
 
         local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
@@ -5632,22 +6276,22 @@ describe("develop writes read back after Lightroom normalises them", function()
     end)
 
     for _, case in ipairs({
-        { name = "its requested Temperature landed under As Shot", normalise = { WhiteBalance = "As Shot" } },
-        { name = "only the label it wrote with Temperature landed", normalise = { drops = "Temperature" } },
+        { name = "its requested pair landed under As Shot", normalise = { WhiteBalance = "As Shot" } },
+        { name = "only the label it wrote with the pair landed", normalise = { drops = PAIR_DROPPED } },
     }) do
         it("answers unknown for a copy target that throws after " .. case.name, function()
-            local source = storingPhoto("10", { WhiteBalance = "As Shot", Temperature = 4300 })
+            local source = storingPhoto("10", { WhiteBalance = "As Shot", Temperature = 4300, Tint = 8 }, nil, "RAW")
             local normalise = { throws = "cannot finish this photo", storesFirst = true }
             for key, value in pairs(case.normalise) do
                 normalise[key] = value
             end
-            local broken = storingPhoto("12", { WhiteBalance = "As Shot" }, normalise)
+            local broken = storingPhoto("12", { WhiteBalance = "As Shot" }, normalise, "RAW")
             local _, Handler = setup({ photos = { source, broken }, tasks = sleeps() })
 
             local r = Handler.copyDevelopSettings({
                 source_photo_id = "10",
                 photo_ids = { "12" },
-                settings = { "Temperature" },
+                settings = { "Temperature", "Tint" },
             })
 
             assert.is_nil(r.failed)
@@ -5956,7 +6600,8 @@ describe("develop settings batches stop within their budget", function()
         end
     )
 
-    it("reads a target's settings once before writing it, and not at all when it is remaining", function()
+    it("reads a target once before writing it, a named copy again in its gate, and not when remaining", function()
+        local expectedReads = { match = 1, ["named copy"] = 2, ["full copy"] = 1 }
         local runs = {
             match = function(Handler, context)
                 return Handler.matchPhotoStyle({ reference_photo_id = "10", photo_ids = { "11", "12" } }, context)
@@ -5996,7 +6641,7 @@ describe("develop settings batches stop within their budget", function()
             local r = run(Handler, stoppingAfter(1))
 
             assert.are.same({ "12" }, r.remaining, name)
-            assert.are.equal(1, readsBeforeWrite, name)
+            assert.are.equal(expectedReads[name], readsBeforeWrite, name)
             assert.are.equal(0, reads["12"], name)
         end
         package.loaded.HandlerSnapshots = nil
