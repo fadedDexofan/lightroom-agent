@@ -1675,7 +1675,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     develop: "reads",
     run: { plugin: "HandlerDevelop.createDevelopPreset" },
     description:
-      "Capture selected settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Returns preset identity/file, visible_in_develop:false and a checkpoint note.",
+      "Capture selected settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. A list with PerspectiveUpright is refused for a source in Guided Upright, because a preset cannot hold its guides: leave that key out. Returns preset identity/file, visible_in_develop:false and a checkpoint note.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

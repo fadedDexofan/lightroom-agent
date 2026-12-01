@@ -1,6 +1,7 @@
 local DevelopReadBack = require "DevelopReadBack"
 local Log = require "Log"
 local Reply = require "Reply"
+local UprightMode = require "UprightMode"
 
 local ImageFrame = {}
 
@@ -26,7 +27,7 @@ local FIT_TOLERANCE = 1e-9
 local CROP_DEFAULTS = { CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0 }
 
 local WARPS = {
-    { key = "PerspectiveUpright", neutral = 0 },
+    { key = UprightMode.KEY, neutral = UprightMode.OFF },
     { key = "PerspectiveVertical", neutral = 0 },
     { key = "PerspectiveHorizontal", neutral = 0 },
     { key = "PerspectiveRotate", neutral = 0 },

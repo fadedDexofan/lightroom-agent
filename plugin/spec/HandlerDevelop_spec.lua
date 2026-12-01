@@ -504,6 +504,8 @@ describe("HandlerDevelop.compareDevelopPresets", function()
     end)
 end)
 
+local GUIDES_LEFT_BEHIND = "The source is in Guided Upright, and PerspectiveUpright alone leaves its guides behind"
+
 describe("HandlerDevelop.createDevelopPreset", function()
     it("creates a versioned plugin checkpoint from explicit photo settings", function()
         local photo = helper.fakePhoto({
@@ -595,6 +597,52 @@ describe("HandlerDevelop.createDevelopPreset", function()
             state.pluginPresets[1]:getSetting()
         )
     end)
+
+    local function presetFromMode(mode, settings)
+        local photo = helper.fakePhoto({
+            id = "7",
+            path = "/raw/source.nef",
+            developSettings = { Contrast2012 = 12, PerspectiveUpright = mode },
+        })
+        local _, Handler, state = setup({ photos = { photo } })
+        local context = helper.requestContext()
+        local class, answer = helper.outcomeOf(
+            function()
+                return Handler.createDevelopPreset(
+                    { photo_ids = { "7" }, preset_name = "Geometry v1", settings = settings },
+                    context
+                )
+            end,
+            context
+        )
+        return class, answer, state.pluginPresets, context.ledger:live()
+    end
+
+    it("preset_refuses_guided_upright_source: creates nothing for a list with PerspectiveUpright", function()
+        local class, problem, presets, written = presetFromMode(5, { "Contrast2012", "PerspectiveUpright" })
+
+        assert.are.equal("failed", class)
+        assert.are.equal(GUIDES_LEFT_BEHIND .. ": leave PerspectiveUpright out", problem)
+        assert.are.same({}, presets)
+        assert.are.same({}, written)
+    end)
+
+    for _, case in ipairs({
+        { "mode 0", 0, { "PerspectiveUpright" }, { PerspectiveUpright = 0 } },
+        { "mode 1", 1, { "PerspectiveUpright" }, { PerspectiveUpright = 1 } },
+        { "mode 2", 2, { "PerspectiveUpright" }, { PerspectiveUpright = 2 } },
+        { "mode 3", 3, { "PerspectiveUpright" }, { PerspectiveUpright = 3 } },
+        { "mode 4", 4, { "PerspectiveUpright" }, { PerspectiveUpright = 4 } },
+        { "other keys of a Guided source", 5, { "Contrast2012" }, { Contrast2012 = 12 } },
+    }) do
+        local what, mode, settings, saved = case[1], case[2], case[3], case[4]
+        it("preset_keeps_other_upright_settings: still saves " .. what, function()
+            local class, _, presets = presetFromMode(mode, settings)
+
+            assert.are.equal("answered", class)
+            assert.are.same(saved, presets[1]:getSetting())
+        end)
+    end
 
     it("refuses duplicate names and missing source settings", function()
         local existing = fakePreset("Existing")
@@ -3783,6 +3831,7 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
             local result, problem = copyUpright(5, args)
 
             assert.are.same({ class = "failed", mode = 0, exposure = 0, copiedSettings = false, written = {} }, result)
+            assert.are.equal(1, (problem:find(GUIDES_LEFT_BEHIND, 1, true)))
             assert.is_truthy(problem:find("apply_guided_upright", 1, true))
         end)
     end
