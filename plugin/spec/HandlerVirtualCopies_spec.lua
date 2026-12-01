@@ -60,9 +60,10 @@ describe("HandlerVirtualCopies", function()
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
             LrApplicationView = {
-                getCurrentModuleName = function() return "library" end,
+                getCurrentModuleName = function() return opts.onCommit and "develop" or "library" end,
                 switchToModule = function() end,
             },
+            LrDevelopController = { stopTracking = function() opts.onCommit() end },
             LrDate = { currentTime = function() return 0 end },
             LrProgressScope = function()
                 return {
@@ -210,6 +211,21 @@ describe("HandlerVirtualCopies", function()
         local result = Handler.create({ photo_ids = { "3" } }, context)
         assert.are.equal("3", result.data.copies[1].photo_id)
         assert.matches("the previous selection was not restored", context.warnings[1], 1, true)
+    end)
+
+    it("virtual_copy_refuses_changed_selection: copies nothing when another photo is selected before it", function()
+        setup({
+            onCommit = function()
+                state.active, state.selected = photos[5], { photos[5] }
+            end,
+        })
+        local result = Handler.create({ photo_ids = { "3" } })
+        assert.are.same({}, calls.create)
+        assert.is_nil(result.unknown)
+        assert.are.same({
+            { photo_id = "3", reason = "photo 3 was no longer the only one selected before createVirtualCopies" },
+        }, result.failed)
+        assertRestored()
     end)
 
     it("answers not_found without touching the selection when no photo resolves", function()

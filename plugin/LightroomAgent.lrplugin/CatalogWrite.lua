@@ -72,10 +72,24 @@ function CatalogWrite.call(context, object, method, ...)
     return object[method](object, ...)
 end
 
-function CatalogWrite.invoke(context, what, fn, ...)
-    DevelopSession.commitPendingEdits()
+local function recordAndCall(context, what, fn, ...)
     context.ledger:record(what)
     return fn(...)
+end
+
+function CatalogWrite.invoke(context, what, fn, ...)
+    DevelopSession.commitPendingEdits()
+    return recordAndCall(context, what, fn, ...)
+end
+
+function CatalogWrite.invokeAlone(context, catalog, photo, what, fn, ...)
+    DevelopSession.commitPendingEdits()
+    if not DevelopSession.selectionMatches(catalog, photo) then
+        Reply.refuse(
+            "photo " .. tostring(photo.localIdentifier) .. " was no longer the only one selected before " .. what
+        )
+    end
+    return recordAndCall(context, what, fn, ...)
 end
 
 function CatalogWrite.createFolder(context, path)
