@@ -88,6 +88,75 @@ describe('cutPixels', () => {
   });
 });
 
+const COULD_NOT_CHECK = 'Could not check whether the AI settings of photo 7 are out of date: the query failed';
+
+describe.each<[string, Record<string, unknown>]>([
+  ['get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] }],
+  ['render_photo', { photo_ids: [7] }],
+])('%s with a warning from the plug-in', (tool, args) => {
+  async function answer(contents: Buffer | null, warnings: string[] | undefined, folderStays: boolean) {
+    const path = renderedFile(contents ?? Buffer.alloc(0));
+    if (contents === null) rmSync(path);
+    const base = dirname(dirname(path));
+    if (folderStays) chmodSync(base, 0o555);
+    try {
+      const { handler } = handlerFor({
+        id: 'r',
+        result: { data: { photo_id: '7', path, ...EXPORT_SOURCE }, warnings },
+      });
+      return { envelope: envelopeOf(await handler(tool, args)), folder: dirname(path) };
+    } finally {
+      if (folderStays) chmodSync(base, 0o755);
+    }
+  }
+
+  const folderWarning = (folder: string) => `Could not remove the render folder ${folder}`;
+
+  for (const folderStays of [false, true]) {
+    const test = folderStays ? posixOnly : it;
+    const beside = folderStays ? ' beside the folder that stays' : '';
+
+    test(`render_keeps_plugin_warnings: answers the same data and class with the warning${beside}`, async () => {
+      const plain = await answer(render(64, 48), undefined, folderStays);
+      const { envelope, folder } = await answer(render(64, 48), [COULD_NOT_CHECK], folderStays);
+
+      expect(envelope.outcome).toBe('done');
+      expect(envelope.data).toEqual(plain.envelope.data);
+      expect(envelope.warnings).toEqual(
+        folderStays ? [COULD_NOT_CHECK, expect.stringContaining(folderWarning(folder))] : [COULD_NOT_CHECK],
+      );
+    });
+
+    test.each<[string, Buffer | null, RegExp]>([
+      ['cannot be read', null, /^ENOENT/],
+      ['cannot be decoded', Buffer.from('broken'), /^SOI not found/],
+    ])(
+      `render_error_names_plugin_warnings: names the warning${beside} when the file %s`,
+      async (_what, contents, cause) => {
+        const { envelope, folder } = await answer(contents, [COULD_NOT_CHECK], folderStays);
+
+        expect(envelope.outcome).toBe('unknown');
+        expect(envelope.error).toMatch(cause);
+        expect(envelope.error).toContain(
+          `${LEFT}; ${COULD_NOT_CHECK}${folderStays ? `; ${folderWarning(folder)}` : ''}`,
+        );
+        expect(envelope.warnings).toBeUndefined();
+      },
+    );
+  }
+
+  it('reply_without_data_is_unchanged: passes a refused photo and its warning through', async () => {
+    const failed = [{ photo_id: '7', reason: 'AI settings are out of date' }];
+    const { handler } = handlerFor({ id: 'r', result: { failed, warnings: [COULD_NOT_CHECK] } });
+
+    expect(envelopeOf(await handler(tool, args))).toMatchObject({
+      outcome: 'failed',
+      failed,
+      warnings: [COULD_NOT_CHECK],
+    });
+  });
+});
+
 describe('get_photo_detail', () => {
   it('cuts each region at one rendered pixel per returned pixel, states the render, and removes the file', async () => {
     const path = renderedFile(render(64, 48));
@@ -333,7 +402,7 @@ describe('get_photo_detail', () => {
     const contract = TOOL_CONTRACTS.find((tool) => tool.name === 'get_photo_detail');
     expect(contract?.annotations.readOnlyHint).toBe(false);
     expect(contract?.description).toContain(
-      'Each call adds one Export history step to the photo and marks it exported',
+      'Each export adds one Export history step to the photo and marks it exported (a refused call adds neither)',
     );
   });
 

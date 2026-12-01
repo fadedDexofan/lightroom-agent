@@ -388,6 +388,16 @@ function M.fakePhoto(meta)
             meta.__appliedFlattenAutoNow = flattenAutoNow
         end,
     }
+    local ai = meta.__aiSettings
+    if ai and not ai.methodMissing then
+        photo.needsUpdateAISettings = function(self)
+            assert(self == photo, "needsUpdateAISettings was not called on its photo")
+            ai.asked = (ai.asked or 0) + 1
+            if ai.onAsk then ai.onAsk() end
+            if ai.answer then return ai.answer() end
+            return ai.stale, ai.stale and { { nameForAnalytics = "masking", ok = false } } or {}
+        end
+    end
     -- Opt in with aiUpdate = "ok" | "error" | "nothing" | "fail" | "mixed".
     if meta.aiUpdate then
         photo.updateAISettings = function()
@@ -913,6 +923,11 @@ function M.fakeCatalog(opts)
     }
 end
 
+function M.aiUpdatesCancelled(photo)
+    local ai = photo:getRawMetadata("__aiSettings")
+    return ai and ai.stale and "<AgErrorID>canceled</AgErrorID>" or nil
+end
+
 local EXPORT_EXTENSIONS = { JPEG = "jpg", PNG = "png", TIFF = "tif" }
 
 local function exportExtension(photo, settings)
@@ -997,7 +1012,7 @@ function M.fakeExports(disk, hooks)
                 recorded(exports.exported, session)
                 if hooks.onExport then hooks.onExport(session.photosToExport[1]) end
                 for _, file in ipairs(files()) do
-                    disk.write(file.path, file.photo)
+                    if not M.aiUpdatesCancelled(file.photo) then disk.write(file.path, file.photo) end
                 end
             end,
             renditions = function()
@@ -1010,7 +1025,11 @@ function M.fakeExports(disk, hooks)
                         {
                             photo = file.photo,
                             destinationPath = file.path,
-                            waitForRender = function() return true, file.path end,
+                            waitForRender = function()
+                                local cancelled = M.aiUpdatesCancelled(file.photo)
+                                if cancelled then return false, cancelled end
+                                return true, file.path
+                            end,
                         }
                 end
             end,

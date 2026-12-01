@@ -53,6 +53,39 @@ local function requestFor(photos, args)
     return request
 end
 
+local function photoOf(id, copyName, path, ai)
+    return helper.fakePhoto({ id = id, copyName = copyName, path = path or "/p/IMG_1.CR2", __aiSettings = ai })
+end
+
+local function plainSessions(sessions)
+    local plain = {}
+    for index, session in ipairs(sessions) do
+        local ids = {}
+        for position, photo in ipairs(session.photosToExport) do
+            ids[position] = photo.localIdentifier
+        end
+        plain[index] = { photos = ids, settings = session.exportSettings }
+    end
+    return plain
+end
+
+local function assertNamesAiRemedy(reason)
+    for _, part in ipairs({ "AI settings are out of date", "update the photo's AI settings in Lightroom" }) do
+        assert.truthy(reason:find(part, 1, true), reason)
+    end
+    assert.is_nil(reason:find("written before this stopped", 1, true))
+end
+
+local function assertAiRefusals(ids, reply)
+    assert.are.same({}, reply.unknown or {})
+    local refused = {}
+    for index, item in ipairs(reply.failed or {}) do
+        refused[index] = item.photo_id
+        assertNamesAiRemedy(item.reason)
+    end
+    assert.are.same(ids, refused)
+end
+
 describe("HandlerExport.exportPhotos", function()
     it("converts quality to Lightroom's 0 to 1 scale", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
@@ -896,6 +929,52 @@ describe("HandlerExport.exportPhotos session settings", function()
         end
     end)
 
+    local SIZE = { width = 6000, height = 4000 }
+
+    local function exportAtHalfSize(photos)
+        local files = FakeExportPresets.defaultFiles()
+        files[FakeExportPresets.ROOT .. "/F/Half.lrtemplate"] = 's = { title = "Half", type = "Export", value = { '
+            .. 'size_doConstrain = true, size_resizeType = "percentage", size_percentage = 50, renamingTokensOn = true,'
+            .. ' tokens = "{{image_name}}_{{naming_sequenceNumber_2Digits}}_of_{{naming_sequenceTotal_2Digits}}" } }'
+        local _, Handler, exported, sessions = FakeExportPresets.setup({ photos = photos, files = files })
+        return Handler.exportPhotos(requestFor(photos, { export_preset = "Half" })), exported, sessions
+    end
+
+    it("stale_unsized_photo_names_the_ai_remedy: gives the AI reason when its dimensions are missing too", function()
+        local reply, _, sessions = exportAtHalfSize({ photoOf("1", nil, "/a.jpg", { stale = true }) })
+
+        assertAiRefusals({ "1" }, reply)
+        assert.are.equal(0, #sessions)
+    end)
+
+    it("unsized_photo_keeps_the_numbering: fails it without a session and numbers the others as before", function()
+        local photos = {
+            helper.fakePhoto({ id = "1", path = "/a.jpg", croppedDimensions = SIZE }),
+            helper.fakePhoto({ id = "2", path = "/a.jpg" }),
+            helper.fakePhoto({ id = "3", path = "/c.jpg", croppedDimensions = SIZE }),
+        }
+        local reply, exported, sessions = exportAtHalfSize(photos)
+
+        assert.are.same(
+            { { photo_id = "2", reason = "Lightroom reported no dimensions for this photo" } },
+            reply.failed
+        )
+        assert.is_nil(reply.unknown)
+        assert.are.same(
+            { { photo_id = "1", path = "/out/a_01_of_03.jpg" }, { photo_id = "3", path = "/out/c_03_of_03.jpg" } },
+            reply.data.files
+        )
+        assert.are.same({ photos[1], photos[1], photos[3], photos[3] }, {
+            sessions[1].photosToExport[1],
+            sessions[2].photosToExport[1],
+            sessions[3].photosToExport[1],
+            sessions[4].photosToExport[1],
+        })
+        assert.are.equal(4, #sessions)
+        assert.are.equal(2, #exported)
+        assert.are.equal(3000, exported[1].exportSettings.LR_size_maxWidth)
+    end)
+
     for _, case in ipairs({
         {
             what = "a preset's template",
@@ -949,10 +1028,6 @@ describe("HandlerExport.exportPhotos session settings", function()
 end)
 
 describe("HandlerExport.exportPhotos file names in one call", function()
-    local function photoOf(id, copyName, path)
-        return helper.fakePhoto({ id = id, copyName = copyName, path = path or "/p/IMG_1.CR2" })
-    end
-
     local function master() return photoOf("46891") end
 
     local function export(photos, args, opts)
@@ -1248,6 +1323,264 @@ describe("HandlerExport.exportPhotos file names in one call", function()
         local first = pathsOf(Handler.exportPhotos(request))
         assert.are.same({ "/out/IMG_1.jpg", "/out/IMG_2.jpg" }, first)
         assert.are.same(first, pathsOf(Handler.exportPhotos(request)))
+    end)
+end)
+
+describe("HandlerExport.exportPhotos and AI settings", function()
+    local function exportAll(photos, args, opts)
+        local setupOpts = { photos = photos }
+        for key, value in pairs(opts or {}) do
+            setupOpts[key] = value
+        end
+        local _, Handler, exported, _, sessions = setup(setupOpts)
+        local context = helper.requestContext()
+        local class, reply = helper.outcomeOf(
+            function() return Handler.exportPhotos(requestFor(photos, args), context) end,
+            context
+        )
+        assert.are.equal("answered", class)
+        return {
+            reply = reply,
+            exported = exported,
+            sessions = sessions,
+            written = context.ledger:live(),
+            warnings = context.warnings,
+            Handler = Handler,
+        }
+    end
+
+    local function exportEntry(id) return "Export photo " .. id .. " (one Export history step and the exported mark)" end
+
+    local function three(staleAt)
+        local photos = {}
+        for index, name in ipairs({ "a", "b", "c" }) do
+            photos[index] = photoOf(tostring(index), nil, "/" .. name .. ".jpg", { stale = staleAt[index] == true })
+        end
+        return photos
+    end
+
+    it("export_fails_fast_per_photo_needing_ai_update: exports the others and nothing for the stale one", function()
+        local photos = three({ [2] = true })
+        local run = exportAll(photos)
+
+        assertAiRefusals({ "2" }, run.reply)
+        assert.are.same(
+            { { photo_id = "1", path = "/out/a.jpg" }, { photo_id = "3", path = "/out/c.jpg" } },
+            run.reply.data.files
+        )
+        assert.are.same({ exportEntry("1"), exportEntry("3") }, run.written)
+        assert.are.equal(4, #run.sessions)
+        for _, session in ipairs(run.sessions) do
+            assert.are_not.equal(photos[2], session.photosToExport[1])
+        end
+        assert.are.same({}, run.warnings)
+        for _, photo in ipairs(photos) do
+            assert.are.equal(1, photo:getRawMetadata("__aiSettings").asked)
+        end
+    end)
+
+    for _, case in ipairs({
+        { what = "the first photo", stale = { true }, refused = { "1" }, files = { "/out/b.jpg", "/out/c.jpg" } },
+        {
+            what = "the last photo",
+            stale = { false, false, true },
+            refused = { "3" },
+            files = { "/out/a.jpg", "/out/b.jpg" },
+        },
+        { what = "every photo", stale = { true, true, true }, refused = { "1", "2", "3" }, files = {} },
+    }) do
+        it("stale_photos_fail_wherever_they_are: refuses " .. case.what .. " and exports the rest", function()
+            local run = exportAll(three(case.stale))
+
+            assertAiRefusals(case.refused, run.reply)
+            local files = {}
+            for index, file in ipairs(run.reply.data and run.reply.data.files or {}) do
+                files[index] = file.path
+            end
+            assert.are.same(case.files, files)
+            assert.are.equal(#case.files, #run.exported)
+            assert.are.equal(#case.files, #run.written)
+            assert.is_nil(run.reply.written)
+        end)
+    end
+
+    it("created_folder_stays_written: names the folder made for a call whose only photo is refused", function()
+        local run = exportAll(
+            { photoOf("1", nil, "/a.jpg", { stale = true }) },
+            { destination = "/out/new" },
+            { paths = { ["/out/new"] = false } }
+        )
+
+        assertAiRefusals({ "1" }, run.reply)
+        assert.are.same({ "/out/new" }, run.reply.written)
+    end)
+
+    it("stale_photo_listed_twice_fails_once: asks once for a photo named by id and by path", function()
+        local ai = { stale = true }
+        local photo = photoOf("1", nil, "/a.jpg", ai)
+        local _, Handler, _, _, sessions = setup({ photos = { photo } })
+
+        local reply = Handler.exportPhotos({ photo_ids = { "1", "/a.jpg" }, destination = "/out" })
+
+        assertAiRefusals({ "1" }, reply)
+        assert.are.equal(1, ai.asked)
+        assert.are.equal(0, #sessions)
+    end)
+
+    it("stale_copy_is_asked_for_itself: refuses the copy and exports its master", function()
+        local run = exportAll({
+            photoOf("1", nil, "/p/IMG_1.CR2", { stale = false }),
+            photoOf("2", "warm", "/p/IMG_1.CR2", { stale = true }),
+        })
+
+        assertAiRefusals({ "2" }, run.reply)
+        assert.are.same({ { photo_id = "1", path = "/out/IMG_1.jpg" } }, run.reply.data.files)
+    end)
+
+    it("stale_photo_claims_no_name: gives the next photo the name it has without the stale one", function()
+        local master = photoOf("1", nil, "/p/IMG_1.CR2", { stale = true })
+        local copy = photoOf("2", "warm", "/p/IMG_1.CR2", { stale = false })
+
+        local run = exportAll({ master, copy }, { on_existing = "overwrite" })
+
+        assertAiRefusals({ "1" }, run.reply)
+        assert.are.same({ { photo_id = "2", path = "/out/IMG_1.jpg" } }, run.reply.data.files)
+        assert.are.equal(2, #run.sessions)
+        assert.are.equal(copy, run.sessions[1].photosToExport[1])
+        assert.are.equal(copy, run.sessions[2].photosToExport[1])
+    end)
+
+    it("stale_photo_keeps_the_numbering: numbers the photos after it and the total as before", function()
+        local run = exportAll(three({ [2] = true }), {
+            settings = {
+                renamingTokensOn = true,
+                tokens = "{{image_name}}_{{naming_sequenceNumber_2Digits}}_of_{{naming_sequenceTotal_2Digits}}",
+            },
+        })
+
+        assertAiRefusals({ "2" }, run.reply)
+        assert.are.same(
+            { { photo_id = "1", path = "/out/a_01_of_03.jpg" }, { photo_id = "3", path = "/out/c_03_of_03.jpg" } },
+            run.reply.data.files
+        )
+    end)
+
+    it("stale_photo_fails_under_skip: refuses it before Lightroom can skip its existing file", function()
+        local run = exportAll(
+            { photoOf("1", nil, "/a.jpg", { stale = true }) },
+            { on_existing = "skip" },
+            { paths = { ["/out/a.jpg"] = "file" } }
+        )
+
+        assertAiRefusals({ "1" }, run.reply)
+        assert.is_nil(run.reply.data)
+        assert.are.equal(0, #run.sessions)
+    end)
+
+    it("stale_original_is_refused: asks whatever the format", function()
+        local run = exportAll({ photoOf("1", nil, "/a.jpg", { stale = true }) }, { format = "original" })
+
+        assertAiRefusals({ "1" }, run.reply)
+        assert.are.equal(0, #run.sessions)
+    end)
+
+    it("settings_outdated_after_the_check_stay_unknown: names the export when its dialog is cancelled", function()
+        local ai = { stale = false }
+        local run = exportAll({ photoOf("1", nil, "/a.jpg", ai) }, nil, {
+            onExport = function() ai.stale = true end,
+        })
+
+        assert.is_nil(run.reply.failed)
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "<AgErrorID>canceled</AgErrorID>; written before this stopped: " .. exportEntry("1"),
+            },
+        }, run.reply.unknown)
+        assert.are.equal(1, #run.exported)
+    end)
+
+    local function plain(run)
+        return {
+            reply = run.reply,
+            sessions = plainSessions(run.sessions),
+            exported = plainSessions(run.exported),
+            written = run.written,
+        }
+    end
+
+    local function exportWithAnswer(ai)
+        return exportAll({
+            photoOf("1", nil, "/p/IMG_1.CR2", ai),
+            photoOf("2", "warm", "/p/IMG_1.CR2", ai),
+            photoOf("3", nil, "/p/IMG_3.CR2", ai),
+        }, { on_existing = "overwrite" })
+    end
+
+    local EXPECTED_FILES = {
+        { photo_id = "1", path = "/out/IMG_1.jpg" },
+        { photo_id = "2", path = "/out/IMG_1_warm.jpg" },
+        { photo_id = "3", path = "/out/IMG_3.jpg" },
+    }
+
+    for _, case in ipairs({
+        { what = "reads false", ai = { stale = false } },
+        { what = "cannot be read in this Lightroom", ai = { methodMissing = true } },
+        { what = "reads nil", ai = { answer = function() return nil end } },
+        { what = "reads 1", ai = { answer = function() return 1 end } },
+        { what = "reads 'true'", ai = { answer = function() return "true" end } },
+        {
+            what = "reads false with an outdated entry",
+            ai = { answer = function() return false, { { nameForAnalytics = "masking", ok = false } } end },
+        },
+    }) do
+        it("current_ai_settings_render_unchanged: exports the same when the state " .. case.what, function()
+            local run = exportWithAnswer(case.ai)
+
+            assert.are.same(EXPECTED_FILES, run.reply.data.files)
+            assert.are.same({ exportEntry("1"), exportEntry("2"), exportEntry("3") }, run.written)
+            assert.are.same(plain(exportWithAnswer(nil)), plain(run))
+            assert.are.same({}, run.warnings)
+        end)
+    end
+
+    it("unreadable_ai_state_warns: exports as before and names each photo and the cause", function()
+        local run = exportWithAnswer({ answer = function() error("the query failed", 0) end })
+        local warnings = run.reply.warnings
+
+        assert.are.equal(3, #(warnings or {}))
+        for index, warning in ipairs(warnings) do
+            assert.truthy(warning:find("photo " .. index, 1, true), warning)
+            assert.truthy(warning:find("the query failed", 1, true), warning)
+        end
+        run.reply.warnings = nil
+        assert.are.same(plain(exportWithAnswer(nil)), plain(run))
+    end)
+
+    it("ai_state_is_asked_outside_gates: asks after the catalog reads are done", function()
+        local catalog
+        local ai = { stale = true, onAsk = function() catalog.markQuery() end }
+        local photo = photoOf("1", nil, "/a.jpg", ai)
+        local Handler
+        catalog, Handler = setup({ photos = { photo } })
+
+        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out" })
+
+        assert.are.equal(1, ai.asked)
+        assert.is_false(catalog.getQueriedInsideReadAccess())
+        assert.is_false(catalog.getQueriedInsideWriteAccess())
+    end)
+
+    it("stale_photo_frees_the_lock: lets the next call export", function()
+        local ai = { stale = true }
+        local photo = photoOf("1", nil, "/a.jpg", ai)
+        local run = exportAll({ photo })
+        assertAiRefusals({ "1" }, run.reply)
+
+        ai.stale = false
+        local reply = run.Handler.exportPhotos(requestFor({ photo }))
+
+        assert.are.same({ { photo_id = "1", path = "/out/a.jpg" } }, reply.data.files)
     end)
 end)
 
@@ -1654,8 +1987,8 @@ describe("HandlerExport.renderSource", function()
         for _, name in ipairs(opts.leftovers or {}) do
             files["/tmp/lightroom-agent-detail/" .. name] = true
         end
-        local catalog =
-            helper.fakeCatalog({ photos = { helper.fakePhoto({ localIdentifier = 7, path = "/p/a.arw" }) } })
+        local photo = helper.fakePhoto({ localIdentifier = 7, path = "/p/a.arw", __aiSettings = opts.ai })
+        local catalog = helper.fakeCatalog({ photos = { photo } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
             LrDate = { currentTime = function() return opts.now or 0 end },
@@ -1731,17 +2064,20 @@ describe("HandlerExport.renderSource", function()
                         if opts.renderError then error(opts.renderError, 0) end
                     end,
                     renditions = function()
-                        local done = false
+                        local index = 0
                         return function()
-                            if done then return nil end
-                            done = true
-                            local path = args.exportSettings.LR_export_destinationPathPrefix .. "/a.jpg"
+                            index = index + 1
+                            local rendered = args.photosToExport[index]
+                            if not rendered then return nil end
+                            local name = helper.removeExtension(helper.leafName(rendered:getRawMetadata("path")))
+                            local path = args.exportSettings.LR_export_destinationPathPrefix .. "/" .. name .. ".jpg"
                             files[path] = true
-                            return 1,
+                            return index,
                                 {
                                     waitForRender = function()
                                         if opts.duringRender then opts.duringRender() end
-                                        if opts.renderMessage then return false, opts.renderMessage end
+                                        local problem = opts.renderMessage or helper.aiUpdatesCancelled(rendered)
+                                        if problem then return false, problem end
                                         return true, path
                                     end,
                                 }
@@ -1752,16 +2088,84 @@ describe("HandlerExport.renderSource", function()
         })
         package.loaded.ExportPresets = nil
         package.loaded.HandlerExport = nil
-        return require "HandlerExport", sessions, files, deleted
+        return require "HandlerExport", sessions, files, deleted, folders, photo
+    end
+
+    local RENDER = { photo_id = 7, long_edge = 1728, tool = "render_photo" }
+
+    local function renderWith(args, opts)
+        local Handler, sessions, files, _, folders = detailSetup(opts)
+        local context = helper.requestContext()
+        local class, reply = helper.outcomeOf(function() return Handler.renderSource(args, context) end, context)
+        assert.are.equal("answered", class)
+        return { reply = reply, sessions = sessions, files = files, folders = folders, written = context.ledger:live() }
+    end
+
+    local function assertRefusedRender(args)
+        for _, opts in ipairs({ {}, { deleteFails = true }, { noBase = true, deleteFails = true } }) do
+            opts.ai = { stale = true }
+            local run = renderWith(args, opts)
+            assertAiRefusals({ "7" }, run.reply)
+            assert.is_nil(run.reply.data)
+            assert.is_nil(run.reply.written)
+            assert.are.equal(0, #run.sessions)
+            assert.are.same({}, run.written)
+            assert.are.same({}, run.files)
+            assert.are.same({ ["/tmp/lightroom-agent-detail"] = not opts.noBase or nil }, run.folders)
+            assert.are.equal(1, opts.ai.asked)
+        end
+    end
+
+    it(
+        "render_refuses_photo_needing_ai_update: fails get_photo_detail's render with no session, folder or write",
+        function() assertRefusedRender(DETAIL) end
+    )
+
+    it(
+        "render_photo_refuses_photo_needing_ai_update: fails render_photo's render with no session, folder or write",
+        function() assertRefusedRender(RENDER) end
+    )
+
+    for _, args in ipairs({ DETAIL, RENDER }) do
+        for _, case in ipairs({
+            { what = "reads false", ai = { stale = false } },
+            { what = "cannot be read in this Lightroom", ai = { methodMissing = true } },
+        }) do
+            it(
+                "current_ai_settings_render_unchanged: "
+                    .. args.tool
+                    .. " renders the same when the state "
+                    .. case.what,
+                function()
+                    local before, run = renderWith(args, {}), renderWith(args, { ai = case.ai })
+                    assert.are.equal("7", run.reply.data.photo_id)
+                    assert.are.equal(1, #run.sessions)
+                    assert.are.equal(2, #run.written)
+                    assert.are.same(before.reply, run.reply)
+                    assert.are.same(plainSessions(before.sessions), plainSessions(run.sessions))
+                    assert.are.same(before.written, run.written)
+                end
+            )
+        end
+
+        it("unreadable_ai_state_warns: " .. args.tool .. " renders and names the photo and the cause", function()
+            local run = renderWith(args, { ai = { answer = function() error("the query failed", 0) end } })
+            assert.are.equal("7", run.reply.data.photo_id)
+            assert.are.equal(1, #(run.reply.warnings or {}))
+            assert.truthy(run.reply.warnings[1]:find("photo 7", 1, true))
+            assert.truthy(run.reply.warnings[1]:find("the query failed", 1, true))
+        end)
     end
 
     it(
         "renders the photo at full size, quality 100, sRGB, unsharpened and unimported into its own temporary folder",
         function()
-            local Handler, sessions = detailSetup()
+            local Handler, sessions, _, _, _, photo = detailSetup()
 
             local r = Handler.renderSource({ photo_id = "/p/a.arw", tool = "get_photo_detail" })
 
+            assert.are.equal(1, #sessions[1].photosToExport)
+            assert.are.equal(photo, sessions[1].photosToExport[1])
             local folder = sessions[1].exportSettings.LR_export_destinationPathPrefix
             assert.matches("^/tmp/lightroom%-agent%-detail/[^/]+$", folder)
             assert.are.same({

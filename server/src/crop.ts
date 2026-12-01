@@ -1,7 +1,7 @@
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { outOfRange, roundToPrecision } from "./develop-keys.js";
-import { beforeWrite, roundingNote, withWarnings, writeDevelopSettings } from "./develop-write.js";
-import type { OnePhoto, PluginReply } from "./tool-result.js";
+import { beforeWrite, roundingNote, writeDevelopSettings } from "./develop-write.js";
+import { withWarnings, type OnePhoto, type PluginReply } from "./tool-result.js";
 
 interface Rectangle {
   left: number;
