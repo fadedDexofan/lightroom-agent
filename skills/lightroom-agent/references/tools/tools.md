@@ -38,13 +38,13 @@ The outcome table is in [SKILL.md](../../SKILL.md#read-every-replys-outcome). In
 ## Read the state
 
 - `get_develop_settings` is the one develop read, by the same SDK names `set_develop_settings` writes; `keys` is required for more than one photo, and `absent` lists keys a photo does not carry. A `ToneCurvePV2012*` channel reads the curve Lightroom renders (its extended HDR curve when there is one); name `ExtendedToneCurvePV2012*` to read that field as stored.
-- `describe_develop_keys` lists each key's kind, the range the tools enforce and Lightroom's live range for this photo, marked `differs` where they disagree; local slider ranges need a `mask_id`. Keep values inside the live range; a value Lightroom stores differently comes back in `adjusted`.
+- `describe_develop_keys` lists each key's kind, the range the tools enforce (`"photo"` for `Temperature` and `Tint`, which have no fixed range to enforce) and Lightroom's live range for this photo, marked `differs` where they disagree; local slider ranges need a `mask_id`. Keep values inside the live range; a value Lightroom stores differently comes back in `adjusted`.
 - `get_crop` reads the crop as `set_crop` states it: the rectangle in the photo as displayed before any crop, the straighten angle and the cropped frame's size in pixels. It opens no Develop.
 - `summarize_develop_settings` gives medians and ranges by camera and ISO for rated photos, useful to learn a person's habitual base before proposing values.
 
 ## Write develop settings
 
-- `set_develop_settings` refuses a value outside its range before writing; Lightroom would otherwise clamp it or reset the setting to its default.
+- `set_develop_settings` refuses a value outside its range in the settings schema before writing; Lightroom would otherwise clamp it or reset the setting to its default. `Temperature` and `Tint` have no fixed range there: read the photo's live range with `describe_develop_keys`.
 - It also refuses combinations that break a rule: crop edges, each Defringe hue pair at least 10 apart, `GlowStyle` only with Glow above 0, `GlowDirection` only with style 3 or 4, `GrayMixer*` only on a black and white photo, point curves of 2 to 16 points starting at input 0, ending at 255 with rising inputs.
 - `Temperature` and `Tint` are written with `WhiteBalance` "Custom" in the same write: leave the label out or give "Custom". Any other label beside them is refused.
 - On a RAW (a DNG counts as RAW), give both values: one value alone, or "Custom" without values, is refused unless the photo already stores both. An untouched RAW may store neither, so a read may not give you the missing one. On any other or unknown kind of file both values are refused, because the result is not predictable: in a batch, send them only to RAWs. A refusal covers the photo's other keys too, so send those again without the refused white-balance keys. Otherwise a label on its own is written as given.
