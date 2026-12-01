@@ -1,6 +1,6 @@
 import { PluginNotSentError, type CallOptions, type Dispatcher } from "./dispatcher.js";
 import { roundToPrecision, rulesTouchedBy, type Rounded } from "./develop-keys.js";
-import type { Input, OnePhoto, PluginReply } from "./tool-result.js";
+import { withWarnings, type Input, type OnePhoto, type PluginReply } from "./tool-result.js";
 
 export interface DevelopWriteArgs {
   photo_ids: OnePhoto;
@@ -124,12 +124,6 @@ function refusalFor(settings: Record<string, unknown>, stored: Record<string, un
   const values = { ...stored, ...settings };
   const broken = rulesTouchedBy(settings).filter((rule) => !rule.holds(values));
   return broken.length ? `Refused before writing: ${broken.map((rule) => rule.text).join("; ")}` : undefined;
-}
-
-export function withWarnings(reply: PluginReply, warnings: string[]): PluginReply {
-  if (!warnings.length || reply.error !== undefined) return reply;
-  const parts = reply.result ?? {};
-  return { ...reply, result: { ...parts, warnings: [...(parts.warnings ?? []), ...warnings] } };
 }
 
 export async function writeDevelopSettings(

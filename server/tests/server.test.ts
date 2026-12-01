@@ -489,9 +489,9 @@ describe('createMcpServer', () => {
         'separator between names (/ on macOS',
       ],
       render_photo: [
-        'unchecked renders the existing AI computation',
-        'which can visibly change the photo',
-        'Cancel stops before rendering',
+        'AI settings Lightroom reports as out of date is failed',
+        'update them in Lightroom, then call again',
+        'Updating may visibly change the photos.',
         'a timeout while the dialog is open is unknown',
         'not re-encoded',
         'one look before editing and one after',

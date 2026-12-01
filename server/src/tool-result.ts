@@ -20,6 +20,12 @@ export interface PluginReply {
   effect?: "none" | "unknown";
 }
 
+export function withWarnings(reply: PluginReply, warnings: string[]): PluginReply {
+  if (!warnings.length || reply.error !== undefined) return reply;
+  const parts = reply.result ?? {};
+  return { ...reply, result: { ...parts, warnings: [...(parts.warnings ?? []), ...warnings] } };
+}
+
 type Lists = Pick<ReplyParts, "failed" | "unknown" | "not_found" | "remaining">;
 
 export type ToolResult =

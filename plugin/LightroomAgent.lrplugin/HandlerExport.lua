@@ -308,19 +308,46 @@ local function renderSession(context, exportSession, plan, photoId, files)
     return outcome
 end
 
-local function exportOne(context, plan, photo, index, total, files)
-    local photoId = tostring(photo.localIdentifier)
+local function requireCurrentAISettings(context, photo)
+    local asked, outdated = LrTasks.pcall(
+        function() return photo.needsUpdateAISettings and photo:needsUpdateAISettings() end
+    )
+    if not asked then
+        context:warn(
+            string.format(
+                "Could not check whether the AI settings of photo %s are out of date, so its export was not stopped: %s",
+                tostring(photo.localIdentifier),
+                Reply.messageOf(outdated)
+            )
+        )
+    elseif outdated == true then
+        Reply.refuse(
+            "Lightroom reports that this photo's AI settings are out of date. Exporting it could wait on"
+                .. " Lightroom's AI Updates Recommended dialog, so this export was not started: update the"
+                .. " photo's AI settings in Lightroom, then call again"
+        )
+    end
+end
+
+local function exporterFor(context, photo)
+    requireCurrentAISettings(context, photo)
+    return function(plan, exportSettings, files)
+        local exportSession = LrExportSession {
+            photosToExport = { photo },
+            exportSettings = exportSettings,
+        }
+        return renderSession(context, exportSession, plan, tostring(photo.localIdentifier), files)
+    end
+end
+
+local function namedSettingsFor(plan, photo, index, total)
     local photoSettings, settingsError = plan.exportSettings, nil
     if plan.preset or plan.exportSettings.LR_renamingTokensOn then
         photoSettings, settingsError = settingsForPhoto(plan.exportSettings, photo, index, total)
     end
     if not photoSettings then error(settingsError, 0) end
     if plan.names then photoSettings = plan.names:settle(photo, photoSettings) end
-    local exportSession = LrExportSession {
-        photosToExport = { photo },
-        exportSettings = photoSettings,
-    }
-    return renderSession(context, exportSession, plan, photoId, files)
+    return photoSettings
 end
 
 local function runExport(args, context, run)
@@ -348,7 +375,8 @@ local function runExport(args, context, run)
         each = function(photo)
             run.lastPhotoAt = LrDate.currentTime()
             started = started + 1
-            local outcome = exportOne(context, plan, photo, started, total, files)
+            local export = exporterFor(context, photo)
+            local outcome = export(plan, namedSettingsFor(plan, photo, started, total), files)
             if outcome.skipped then skipped[#skipped + 1] = tostring(photo.localIdentifier) end
             if #outcome.failures > 0 then error(table.concat(outcome.failures, "; "), 0) end
             return {}
@@ -473,15 +501,18 @@ function ExportHandler.discardRender(context, render)
 end
 
 function ExportHandler.render(context, photo, run, longEdge)
-    local render = { directory = newDetailDirectory(), beforeFolder = context.ledger:mark() }
+    local beforeFolder = context.ledger:mark()
+    local ready, export = LrTasks.pcall(exporterFor, context, photo)
+    if not ready then return nil, export, beforeFolder end
+    local render = { directory = newDetailDirectory(), beforeFolder = beforeFolder }
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
     run.lastPhotoAt = LrDate.currentTime()
     local exportSettings = longEdge and renditionSettings(render.directory, longEdge)
         or detailSettings(render.directory)
-    local plan = { exportSettings = exportSettings, collisionHandling = "overwrite" }
+    local plan = { collisionHandling = "overwrite" }
     local files = {}
-    local rendered, outcome = LrTasks.pcall(exportOne, context, plan, photo, 1, 1, files)
+    local rendered, outcome = LrTasks.pcall(export, plan, exportSettings, files)
     if rendered and #files == 1 and #outcome.failures == 0 then
         render.path = files[1].path
         return render

@@ -5,7 +5,7 @@ import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { beforeWrite } from "./develop-write.js";
 import { cutPixels, decodeJpeg, pixelBox, type NormalizedRegion } from "./rendered-image.js";
 import { reasonOf } from "./preview-item.js";
-import type { OnePhoto, PluginReply } from "./tool-result.js";
+import { withWarnings, type OnePhoto, type PluginReply } from "./tool-result.js";
 
 export interface DetailArgs {
   photo_ids: OnePhoto;
@@ -97,6 +97,7 @@ export async function withRenderedFile(
 ): Promise<PluginReply> {
   const source = reply.result?.data as RenderSource | undefined;
   if (reply.error !== undefined || !source) return reply;
+  const warnings = [...(reply.result?.warnings ?? [])];
   let used: PluginReply;
   try {
     used = { result: { data: use(await readFile(source.path), source) } };
@@ -104,14 +105,12 @@ export async function withRenderedFile(
     used = { error: `${reasonOf(error)}; the render left ${source.left_on_photo.join(" and ")} on the photo` };
   }
   const folder = dirname(source.path);
-  if (basename(dirname(folder)) !== DETAIL_RENDER_FOLDER) return used;
-  try {
-    await rm(folder, { recursive: true, force: true });
-    return used;
-  } catch (error) {
-    const warning = `Could not remove the render folder ${folder}: ${reasonOf(error)}`;
-    return used.error !== undefined
-      ? { error: `${used.error}; ${warning}` }
-      : { result: { ...used.result, warnings: [warning] } };
+  if (basename(dirname(folder)) === DETAIL_RENDER_FOLDER) {
+    try {
+      await rm(folder, { recursive: true, force: true });
+    } catch (error) {
+      warnings.push(`Could not remove the render folder ${folder}: ${reasonOf(error)}`);
+    }
   }
+  return used.error !== undefined ? { error: [used.error, ...warnings].join("; ") } : withWarnings(used, warnings);
 }

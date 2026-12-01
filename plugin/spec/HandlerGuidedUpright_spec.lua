@@ -85,6 +85,7 @@ local function setup(opts)
         path = "/1.png",
         orientation = opts.orientation or "AB",
         dimensions = { width = 1500, height = 1000 },
+        __aiSettings = opts.ai,
     }
     local photo = helper.fakePhoto(world.metadata)
     local other = helper.fakePhoto({ id = "2", path = "/2.png" })
@@ -100,7 +101,7 @@ local function setup(opts)
         if hook then return hook(world) end
     end
 
-    world.catalog, world.other = catalog, other
+    world.catalog, world.photo, world.other = catalog, photo, other
     local switchAfterCheck = false
     function world.switchAfterChecks() switchAfterCheck = true end
     catalog.getTargetPhoto = function()
@@ -239,18 +240,24 @@ local function setup(opts)
         },
         LrExportSession = function(session)
             return {
-                doExportOnCurrentTask = function() record({ export = session.exportSettings.LR_size_maxWidth }) end,
+                doExportOnCurrentTask = function()
+                    record({ export = session.exportSettings.LR_size_maxWidth, photos = session.photosToExport })
+                end,
                 renditions = function()
-                    local done = false
+                    local index = 0
                     return function()
-                        if done then return nil end
-                        done = true
-                        local path = session.exportSettings.LR_export_destinationPathPrefix .. "/1.jpg"
-                        return 1,
+                        index = index + 1
+                        local rendered = session.photosToExport[index]
+                        if not rendered then return nil end
+                        local path = session.exportSettings.LR_export_destinationPathPrefix
+                            .. "/"
+                            .. rendered.localIdentifier
+                            .. ".jpg"
+                        return index,
                             {
                                 waitForRender = function()
                                     land()
-                                    local s = world.settings
+                                    local s = rendered == photo and world.settings or rendered:getDevelopSettings()
                                     local image = opts.sameImage and "image"
                                         or table.concat({
                                             tostring(s.PerspectiveUpright),
@@ -260,7 +267,8 @@ local function setup(opts)
                                         }, ";")
                                     local content = jpeg("rendition " .. counts.render, image)
                                     local answer = happen("render")
-                                    if answer and answer.failed then return false, answer.failed end
+                                    local problem = answer and answer.failed or helper.aiUpdatesCancelled(rendered)
+                                    if problem then return false, problem end
                                     world.files[path] = answer and answer.content or content
                                     return true, path
                                 end,
@@ -334,6 +342,10 @@ describe("HandlerGuidedUpright.apply", function()
         assert.is_nil(events[2].apply.PerspectiveUpright)
         assert.are.same({ set = "PerspectiveUpright", value = 5, active = true }, events[3])
         assert.are.equal(864, events[4].export)
+        for _, event in ipairs({ events[1], events[4] }) do
+            assert.are.equal(1, #event.photos)
+            assert.are.equal(world.photo, event.photos[1])
+        end
         assert.are.same({ photo_id = "1" }, { photo_id = reply.data.photo_id })
         assert.are.equal(COMPUTED, reply.data.upright_transform)
         assert.are.same(
@@ -861,6 +873,110 @@ describe("HandlerGuidedUpright.apply", function()
             assert.are.same({}, world.files)
         end)
     end
+
+    local OUTDATED = "AI settings are out of date"
+
+    it("guided_upright_refuses_outdated_ai_settings: fails before its first rendition, with nothing written", function()
+        local ai = { stale = true }
+        local world = setup({ ai = ai, deleteFails = true })
+
+        local class, problem = world.call()
+
+        assert.are.equal("failed", class)
+        contains(problem, OUTDATED)
+        contains(problem, "update the photo's AI settings in Lightroom")
+        assert.are.same({}, world.events)
+        assert.are.same({}, world.context.ledger:live())
+        for folder in pairs(world.folders) do
+            lacks(folder, "/tmp/lightroom-agent-detail/")
+        end
+        assert.are.equal("library", world.module)
+        assert.are.equal(1, ai.asked)
+    end)
+
+    it("guided_upright_restores_when_ai_settings_go_out_of_date: refuses its second rendition", function()
+        local ai = { stale = false }
+        local world = setup({ ai = ai, afterCompute = function() ai.stale = true end })
+
+        local class, problem = world.call()
+
+        assert.are.equal("unknown", class)
+        contains(problem, OUTDATED)
+        contains(problem, "the previous geometry was restored and read back")
+        local events = geometryEvents(world)
+        assert.are.equal(4, #events)
+        assert.are.equal(5, #world.events)
+        assert.are.equal(1, world.counts.render)
+        assert.are.equal(
+            table.concat({ EXPORT, events[1].title, "setValue", events[4].title }, ", "),
+            problem:match("written before this stopped: (.*)$")
+        )
+        assert.are.equal(0, world.settings.PerspectiveUpright)
+        assert.are.equal(2, ai.asked)
+    end)
+
+    it("guided_upright_starts_no_late_restore: names outdated AI settings when the restore no longer fits", function()
+        local ai = { stale = false }
+        local world = setup({
+            ai = ai,
+            afterCompute = function() ai.stale = true end,
+            read3 = function(w) w.now = w.now + 280 end,
+        })
+
+        local class, problem = world.call()
+
+        assert.are.equal("unknown", class)
+        contains(problem, OUTDATED)
+        contains(problem, "restore writes made: none")
+        assert.are.equal(2, #geometryEvents(world))
+        assert.are.equal(1, world.counts.render)
+    end)
+
+    it("guided_upright_switch_starts_no_restore: when another photo opens during the second AI check", function()
+        local world
+        local ai = { stale = false }
+        ai.onAsk = function()
+            if ai.asked == 2 then
+                ai.stale = true
+                world.switch()
+            end
+        end
+        world = setup({ ai = ai })
+
+        local class, problem = world.call()
+
+        assert.are.equal("unknown", class)
+        contains(problem, "another photo became active")
+        contains(problem, "the previous geometry was not restored")
+        assert.are.equal(2, #geometryEvents(world))
+        assert.are.equal(1, world.counts.render)
+    end)
+
+    it("guided_upright_warns_of_unreadable_ai_state: goes on and names the cause for each rendition", function()
+        local world = setup({ ai = { answer = function() error("the query failed", 0) end } })
+
+        local class, reply = world.call()
+
+        assert.are.equal("answered", class)
+        assert.are.equal(2, #(reply.warnings or {}))
+        for _, warning in ipairs(reply.warnings) do
+            contains(warning, "the query failed")
+        end
+        assert.are.equal(2, reply.data.exports)
+    end)
+
+    it("guided_upright_asks_for_ai_state_outside_gates: asks before each rendition", function()
+        local world
+        local ai = { stale = false, onAsk = function() world.catalog.markQuery() end }
+        world = setup({ ai = ai })
+
+        local class = world.call()
+
+        assert.are.equal("answered", class)
+        assert.are.equal(2, ai.asked)
+        assert.is_false(world.catalog.getQueriedInsideReadAccess())
+        assert.is_false(world.catalog.getQueriedInsideWriteAccess())
+    end)
 
     it("guided_upright_takes_both_locks_first: refuses a busy export or Develop session unwritten", function()
         local world = setup()
