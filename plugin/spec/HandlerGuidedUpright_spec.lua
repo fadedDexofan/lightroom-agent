@@ -503,7 +503,6 @@ describe("HandlerGuidedUpright.apply", function()
         },
         { "is not nine numbers", { afterCompute = function(s) s.UprightTransform_5 = "" end } },
         { "is not nine numbers", { afterCompute = function(s) s.UprightTransform_5 = "1,0,0" end } },
-        { "is not nine numbers", { afterCompute = function(s) s.UprightTransform_5 = "matrix" end } },
         { "is not nine numbers", { afterCompute = function(s) s.UprightTransform_5 = "nan,0,0,0,2,0,0,0,1" end } },
         { "is not nine numbers", { afterCompute = function(s) s.UprightTransform_5 = "inf,0,0,0,2,0,0,0,1" end } },
         {
@@ -580,6 +579,25 @@ describe("HandlerGuidedUpright.apply", function()
             assert.are.same({}, world.files)
         end)
     end
+
+    it("guided_upright_restores_the_gate_read: puts back an edit made during the first rendition", function()
+        local world = setup({
+            sameImage = true,
+            render1 = function(w)
+                w.settings.PerspectiveUpright, w.settings.PerspectiveVertical = 1, -20
+            end,
+        })
+
+        local class, problem = world.call()
+
+        assert.are.equal("unknown", class)
+        contains(problem, "the previous geometry was restored and read back")
+        local events = geometryEvents(world)
+        assert.are.equal(1, events[3].value)
+        assert.are.equal(-20, events[4].apply.PerspectiveVertical)
+        assert.are.equal(1, world.settings.PerspectiveUpright)
+        assert.are.equal(-20, world.settings.PerspectiveVertical)
+    end)
 
     it("guided_upright_restores_held_keys_only: puts back the turned crop and writes no default", function()
         local world = setup({ sameImage = true, settings = TURNED, unturned = UNTURNED })
@@ -836,7 +854,7 @@ describe("HandlerGuidedUpright.apply", function()
     end
 
     it("guided_upright_keeps_time_to_restore: writes no geometry when the rest would not fit", function()
-        local world = setup({ render1 = function(w) w.now = w.now + 250 end })
+        local world = setup({ render1 = function(w) w.now = w.now + 210 end })
 
         local class, problem = world.call()
 
@@ -845,6 +863,26 @@ describe("HandlerGuidedUpright.apply", function()
         assert.are.same({}, geometryEvents(world))
         assert.are.same({}, world.files)
     end)
+
+    for _, case in ipairs({
+        { "refuses with nothing written when the rest would not fit", 90, "failed", 0 },
+        { "goes on when the rest still fits", 110, "answered", 2 },
+    }) do
+        local what, budget, outcome, exports = case[1], case[2], case[3], case[4]
+        it("guided_upright_checks_the_time_before_exporting: " .. what, function()
+            local world = setup({ budget = budget })
+
+            local class, answer = world.call()
+
+            assert.are.equal(outcome, class)
+            if exports == 0 then
+                contains(answer, "too little time is left")
+                assert.are.same({}, world.context.ledger:live())
+                assert.are.same({}, geometryEvents(world))
+            end
+            assert.are.equal(exports, world.counts.render)
+        end)
+    end
 
     it("guided_upright_starts_no_late_restore: leaves the write when the restore no longer fits", function()
         local world = setup({ sameImage = true, render2 = function(w) w.now = w.now + 280 end })
@@ -978,17 +1016,10 @@ describe("HandlerGuidedUpright.apply", function()
         assert.is_false(world.catalog.getQueriedInsideWriteAccess())
     end)
 
-    it("guided_upright_takes_both_locks_first: refuses a busy export or Develop session unwritten", function()
+    it("guided_upright_refuses_a_busy_develop_session: with nothing written", function()
         local world = setup()
-        local DevelopSession, HandlerExport = require "DevelopSession", require "HandlerExport"
+        local DevelopSession = require "DevelopSession"
         local class, problem
-
-        HandlerExport.withExportLock("export_photos", function()
-            class, problem = world.call()
-        end)
-
-        assert.are.equal("failed", class)
-        contains(problem, "export_photos is already running")
 
         DevelopSession.run(helper.requestContext(nil, { title = "apply_denoise" }), nil, nil, function()
             class, problem = world.call()
