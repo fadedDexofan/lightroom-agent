@@ -58,7 +58,7 @@ export const DEVELOP_KEYS: readonly DevelopKey[] = [
     range: "photo",
     precision: 1,
     photo: true,
-    note: "Range depends on the photo: kelvin 1500 to 50000 on a raw, -150 to 100 on a rendered file (Lightroom 16.0)",
+    note: "Range depends on the photo: kelvin 1500 to 50000 on a raw (Lightroom 16.0)",
     writtenWith: CUSTOM_WHITE_BALANCE,
     derives: INCREMENTAL_WHITE_BALANCE,
   },
