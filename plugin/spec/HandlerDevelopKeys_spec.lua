@@ -4,10 +4,14 @@ local helper = require "spec_helper"
 local function setup(opts)
     opts = opts or {}
     local ctx = fake.build({
-        photos = { { id = "1", masks = { ["mask-a"] = { local_Exposure = 0 }, ["mask-b"] = { local_Exposure = 0 } } } },
+        photos = {
+            { id = "1", masks = { ["mask-a"] = { local_Exposure = 0 }, ["mask-b"] = { local_Exposure = 0 } } },
+            { id = "2", masks = { ["mask-a"] = { local_Exposure = 0 } }, selectedMask = "mask-a" },
+        },
         modules = { "HandlerDevelopKeys", "DevelopSession", "MaskSelection", "RunningLightroom" },
         handler = "HandlerDevelopKeys",
         version = { major = 16, minor = 0, revision = 0, build = 202611041403 },
+        onSleep = opts.onSleep,
         extend = function(controller, state)
             controller.getRange = function(key)
                 if key == "Exposure2012" then return -5, 5 end
@@ -15,6 +19,7 @@ local function setup(opts)
                 if key == "local_Exposure" then
                     if opts.clickedDuringRead then controller.selectMask(opts.clickedDuringRead) end
                     if state.currentValues() == nil then return -100, 100 end
+                    if state.active == state.photos[2] then return -2, 2 end
                     return -4, 4
                 end
                 return nil
@@ -76,6 +81,26 @@ describe("HandlerDevelopKeys.ranges", function()
             "Mask mask-b became selected in Develop while mask mask-a was read on photo 1; call again"
                 .. " without changing the selection",
             message
+        )
+    end)
+
+    it("local_ranges_are_read_from_their_own_photo: refuses when another photo shows the same mask", function()
+        local ctx = setup({
+            onSleep = function(state, seconds)
+                if seconds == 0.3 then state.active = state.photos[2] end
+            end,
+        })
+
+        assert.are.equal(
+            "another photo became active before the result was read back",
+            helper.failedOf(
+                function()
+                    ctx.Handler.ranges(
+                        { photo_id = "1", keys = {}, mask_id = "mask-a", local_keys = { "local_Exposure" } },
+                        helper.requestContext()
+                    )
+                end
+            )
         )
     end)
 end)

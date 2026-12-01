@@ -175,7 +175,7 @@ function Handler.set(args, context)
             end)
         end
         if args.bokeh then
-            local previous = sdk(LrDevelopController.getSelectedLensBlurBokeh)
+            local previous = readBack(catalog, photo, LrDevelopController.getSelectedLensBlurBokeh)
             local before = stored(photo)
             sdk(CatalogWrite.develop, context, catalog, photo, "setLensBlurBokeh", args.bokeh)
             flush(catalog, photo)

@@ -1248,7 +1248,6 @@ end
 -- The Enhance panel updates asynchronously after the active photo changes:
 -- right after a switch it can still describe the previous photo, or report
 -- Denoise unavailable until the new image has loaded.
-local DENOISE_PANEL_SETTLE_SECONDS = 0.5
 local DENOISE_PANEL_TIMEOUT_SECONDS = 8
 local DENOISE_CONFIRM_TIMEOUT_SECONDS = 1.5
 local DENOISE_SAVE_TIMEOUT_SECONDS = 5
@@ -1284,10 +1283,9 @@ local function revertAmount(context, catalog, photo, amount)
 end
 
 local function denoisePhoto(context, catalog, photo, amount)
-    LrTasks.sleep(DENOISE_PANEL_SETTLE_SECONDS)
     local panel
     waitFor(function()
-        panel = LrDevelopController.getEnhancePanelState()
+        panel = DevelopSession.readBack(catalog, photo, LrDevelopController.getEnhancePanelState)
         return panel ~= nil and panel.denoiseEnabled
     end, DENOISE_PANEL_TIMEOUT_SECONDS)
     local digestBefore = enhanceDigest(catalog, photo)
@@ -1352,9 +1350,7 @@ function DevelopHandler.applyDenoise(args, context)
             DevelopSession.openDevelop(function() return LrDevelopController.getEnhancePanelState() ~= nil end)
         end,
         each = function(photo, state)
-            if not DevelopSession.selectAlone(catalog, photo, state) then
-                Reply.refuse("could not select the photo in Develop")
-            end
+            DevelopSession.openPhoto(catalog, photo, state)
             return denoisePhoto(context, catalog, photo, amount)
         end,
     })

@@ -30,8 +30,9 @@ function MaskSelection.readMasks(catalog, photo)
     local photoId = tostring(photo.localIdentifier)
     local masks, lastError
     local ready = DevelopSession.waitFor(function()
-        local ok, result = LrTasks.pcall(LrDevelopController.getAllMasks)
+        local ok, result = LrTasks.pcall(DevelopSession.readBack, catalog, photo, LrDevelopController.getAllMasks)
         if not ok then
+            DevelopSession.rethrowSwitch(result)
             masks, lastError = nil, result
             return false
         end
