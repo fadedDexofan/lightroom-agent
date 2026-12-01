@@ -1,6 +1,7 @@
 local Contract = require "Contract"
 local FileKind = require "FileKind"
 local JsonValue = require "JsonValue"
+local PhotoRecord = require "PhotoRecord"
 local Reply = require "Reply"
 local SettingsChanges = require "SettingsChanges"
 
@@ -147,11 +148,6 @@ function ProfileLook.requireAmount(before, after, amount)
     settle(problems)
 end
 
-local function blank(value)
-    if value == nil or value == "" then return nil end
-    return value
-end
-
 function ProfileLook.leftReason(source, target)
     local relation, unknown = FileKind.relation(source.kind, target.kind)
     if not relation then return unknown end
@@ -159,7 +155,8 @@ function ProfileLook.leftReason(source, target)
         return "a DNG's profile is not copied: whether it holds raw data is not established"
     end
     if relation == "across" then return "a profile moves only between two raw or two non-raw photos" end
-    local sourceModel, targetModel = blank(source.model), blank(target.model)
+    local sourceModel = PhotoRecord.nonEmptyText(source.model)
+    local targetModel = PhotoRecord.nonEmptyText(target.model)
     if relation == "raw" then
         if sourceModel == nil or targetModel == nil then return "the camera model of one of the photos is unknown" end
         if sourceModel ~= targetModel then
@@ -176,7 +173,8 @@ function ProfileLook.leftReason(source, target)
     if (source.settings.ConvertToGrayscale == true) ~= (target.settings.ConvertToGrayscale == true) then
         return "the treatments differ (colour and black and white): convert the target with set_treatment first"
     end
-    local restriction = type(source.settings.Look) == "table" and blank(source.settings.Look.CameraModelRestriction)
+    local restriction = type(source.settings.Look) == "table"
+        and PhotoRecord.nonEmptyText(source.settings.Look.CameraModelRestriction)
     if restriction and restriction ~= targetModel then
         return "the profile is made for " .. tostring(restriction) .. " only"
     end
