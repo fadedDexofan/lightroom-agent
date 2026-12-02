@@ -362,10 +362,12 @@ function M.fakePhoto(meta)
                     meta.developSettings[key] = copiedValue(clipboard.from[key])
                 end
             end
-            if clipboard.groups.whiteBalance then
-                for key, value in pairs(clipboard.whiteBalance or {}) do
-                    meta.developSettings[key] = value
+            local pasted = clipboard.groups.whiteBalance and clipboard.whiteBalance or {}
+            if next(pasted) ~= nil then
+                for _, key in ipairs({ "Temperature", "Tint", "IncrementalTemperature", "IncrementalTint" }) do
+                    meta.developSettings[key] = pasted[key]
                 end
+                meta.developSettings.WhiteBalance = pasted.WhiteBalance or meta.developSettings.WhiteBalance
             end
             meta.__pastedFrom = clipboard
             return true
@@ -596,7 +598,7 @@ function M.fakeCatalog(opts)
     -- opening the gate; specs assert getQueriedInsideWriteAccess() == false.
     local insideWriteAccess = false
     local queriedInsideWriteAccess = false
-    local selectionCall = nil
+    local selectedPhotos = nil
     -- How MANY catalog scans ran, not just where. A handler that can reject bad
     -- input before scanning should prove it never scanned.
     local queryCount = 0
@@ -680,7 +682,7 @@ function M.fakeCatalog(opts)
         end,
         getTargetPhotos = function()
             markQuery()
-            return opts.targetPhotos or (selectionCall and selectionCall.photos) or photos
+            return opts.targetPhotos or selectedPhotos or photos
         end,
         findPhotoByPath = function(_, path, caseSensitive)
             markQuery()
@@ -757,11 +759,10 @@ function M.fakeCatalog(opts)
         -- For queries that live off the catalog (a smart collection's
         -- getPhotos) and so cannot call markQuery themselves.
         isInsideReadAccess = function() return insideReadAccess end,
-        setSelectedPhotos = function(_, activePhoto, selected)
+        setSelectedPhotos = function(_, _, selected)
             markQuery()
-            selectionCall = { active = activePhoto, photos = selected }
+            selectedPhotos = selected
         end,
-        getSelectionCall = function() return selectionCall end,
         withWriteAccessDo = function(_, actionName, fn, timeoutParams)
             if timeoutParams and opts.writeAccessAborts and opts.writeAccessAborts(actionName) then return "aborted" end
             writeAccessCount = writeAccessCount + 1

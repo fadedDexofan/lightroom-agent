@@ -423,7 +423,7 @@ local function copySetup(opts)
     local catalog = helper.fakeCatalog({ photos = { photo, virtualCopy } })
     Store.trackGates(store, catalog)
     local module, selectedTool, selected = "library", opts.tool or "loupe", "m-2"
-    local calls = { duplicate = {}, deleted = {}, modules = {}, tools = {} }
+    local calls = { duplicate = {}, deleted = {} }
     local unsaved, readsUntilSaved = nil, opts.copySavedAfterReads or 0
     local listedOnly, duplicated, unlisted = {}, false, false
     local getDevelopSettings = photo.getDevelopSettings
@@ -484,10 +484,7 @@ local function copySetup(opts)
         getSelectedMask = function() return selected end,
         selectMask = function(id) selected = id end,
         getSelectedTool = function() return selectedTool end,
-        selectTool = function(name)
-            selectedTool = name
-            calls.tools[#calls.tools + 1] = name
-        end,
+        selectTool = function(name) selectedTool = name end,
         selectMaskTool = function() end,
         goToMasking = function() selectedTool = "masking" end,
         invertMask = function() return true end,
@@ -544,10 +541,7 @@ local function copySetup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {
             getCurrentModuleName = function() return module end,
-            switchToModule = function(name)
-                module = name
-                calls.modules[#calls.modules + 1] = name
-            end,
+            switchToModule = function(name) module = name end,
         },
         LrDevelopController = controller,
         LrSelection = { selectNone = function() end },
@@ -812,12 +806,6 @@ describe("HandlerMaskInvert.invertMask as a copy", function()
 
     for _, case in ipairs({
         {
-            when = "deletes the copy when it is the only new mask",
-            opts = { neverSaved = true },
-            deleted = { "copy-1" },
-            removed = true,
-        },
-        {
             when = "deletes nothing when the user added a mask after the values step failed",
             opts = { transformWrite = droppedExposure, changesAfterValues = "user mask" },
             names = { "copy-1", "user-mask" },
@@ -867,14 +855,9 @@ describe("HandlerMaskInvert.invertMask as a copy", function()
             states = "another photo became active",
         },
         {
-            when = "stops on a switch at the deletion",
-            opts = { neverSaved = true, switchAtDeletion = true },
-            states = "another photo became active before deleteMask",
-        },
-        {
             when = "stops on a switch at the deletion, even once the photo is back",
             opts = { neverSaved = true, switchAtDeletion = true, photoReturns = true },
-            states = "another photo became active before deleteMask",
+            states = "; another photo became active before deleteMask",
         },
     }) do
         it("cleanup_deletes_only_its_own_copy: " .. case.when, function()

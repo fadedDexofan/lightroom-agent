@@ -15,7 +15,7 @@ describe('published settings', () => {
       user_config: Record<string, { type: string; default: unknown; required: boolean; description: string }>;
     };
     const registry = JSON.parse(published('server.json')) as {
-      packages: { environmentVariables: { name: string; format: string; description: string }[] }[];
+      packages: { environmentVariables: { name: string; description: string }[] }[];
     };
     const after = (names: string[]) => names[names.indexOf('LIGHTROOM_AGENT_READ_ONLY') + 1];
     const variables = registry.packages[0].environmentVariables;

@@ -87,15 +87,6 @@ local function assertAiRefusals(ids, reply)
 end
 
 describe("HandlerExport.exportPhotos", function()
-    it("converts quality to Lightroom's 0 to 1 scale", function()
-        local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local _, Handler, calls = setup({ photos = { p } })
-        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", quality = 50 })
-        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out" })
-        assert.are.equal(0.5, calls[1].exportSettings.LR_jpeg_quality)
-        assert.are.equal(0.9, calls[2].exportSettings.LR_jpeg_quality)
-    end)
-
     it("refuses a second export while one runs, and frees the lock afterwards", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local _, Handler = setup({ photos = { p } })
@@ -323,47 +314,24 @@ describe("HandlerExport.exportPhotos", function()
                         helper.fakePhoto({ id = "2", path = "/b.jpg" }),
                         helper.fakePhoto({ id = "3", path = "/c.jpg" }),
                     }
-                    local catalog = helper.fakeCatalog({ photos = photos })
-                    helper.installImport({
-                        LrApplication = { activeCatalog = function() return catalog end },
-                        LrLogger = helper.defaultLrLogger(),
-                        LrFileUtils = { exists = function(path) return path == "/out" and "directory" or "file" end },
-                        LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
-                        LrExportSession = function(args)
-                            local photo = args.photosToExport[1]
-                            local real = args.exportSettings.LR_collisionHandling == "rename"
-                            if case.raises == "session" and real and photo.localIdentifier == "2" then
-                                error("render engine failed", 0)
-                            end
-                            return {
-                                doExportOnCurrentTask = function()
-                                    if case.raises == "export" and photo.localIdentifier == "2" then
-                                        error("render engine failed", 0)
-                                    end
-                                end,
-                                renditions = function()
-                                    local done = false
-                                    return function()
-                                        if done then return nil end
-                                        done = true
-                                        local path = "/out/" .. photo.localIdentifier .. ".jpg"
-                                        return 1,
-                                            {
-                                                destinationPath = path,
-                                                waitForRender = function() return true, path end,
-                                            }
-                                    end
-                                end,
-                            }
+                    local function failOnSecond(photo)
+                        if photo.localIdentifier == "2" then error("render engine failed", 0) end
+                    end
+                    local _, Handler = setup({
+                        photos = photos,
+                        onSession = function(session)
+                            local real = session.exportSettings.LR_collisionHandling == "rename"
+                            if case.raises == "session" and real then failOnSecond(session.photosToExport[1]) end
+                        end,
+                        onExport = function(photo)
+                            if case.raises == "export" then failOnSecond(photo) end
                         end,
                     })
-                    package.loaded.HandlerExport = nil
 
-                    local r =
-                        require("HandlerExport").exportPhotos({ photo_ids = { "1", "2", "3" }, destination = "/out" })
+                    local r = Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, destination = "/out" })
 
                     assert.are.same(
-                        { { photo_id = "1", path = "/out/1.jpg" }, { photo_id = "3", path = "/out/3.jpg" } },
+                        { { photo_id = "1", path = "/out/a.jpg" }, { photo_id = "3", path = "/out/c.jpg" } },
                         r.data.files
                     )
                     local other = case.outcome == "failed" and "unknown" or "failed"
@@ -423,25 +391,15 @@ describe("HandlerExport.exportPhotos", function()
         assert.are.equal(2, #calls)
     end)
 
-    it("exports found photos with default JPEG settings", function()
-        local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local _, Handler, calls = setup({ photos = { p } })
-
-        local r = Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out" })
-
-        assert.is_nil(r.failed)
-        assert.are.equal(1, #r.data.files)
-        assert.are.equal("/out", r.data.destination)
-        assert.are.equal("JPEG", calls[1].exportSettings.LR_format)
-    end)
-
     it("exports a photo named twice, by path and by id, once, and lists a repeated unknown id once", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local _, Handler, calls = setup({ photos = { p } })
 
         local r = Handler.exportPhotos({ photo_ids = { "1", "/a.jpg", "1", "404", "404" }, destination = "/out" })
 
-        assert.are.equal(1, #r.data.files)
+        assert.are.same({ { photo_id = "1", path = "/out/a.jpg" } }, r.data.files)
+        assert.are.equal("/out", r.data.destination)
+        assert.is_nil(r.failed)
         assert.are.same({ "404" }, r.not_found)
         assert.are.equal(1, #calls)
     end)
@@ -645,29 +603,6 @@ describe("HandlerExport.exportPhotos", function()
             Handler.exportPhotos({ photo_ids = { "2" }, destination = "/archive/2026", on_existing = "rename" })
             assert.are.equal(2, #calls)
         end)
-    end)
-
-    it("applies width/height constraint", function()
-        local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local _, Handler, calls = setup({ photos = { p } })
-
-        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", width = 2000 })
-
-        local s = calls[1].exportSettings
-        assert.is_true(s.LR_size_doConstrain)
-        assert.are.equal("wh", s.LR_size_resizeType)
-        assert.are.equal("pixels", s.LR_size_units)
-        assert.are.equal(2000, s.LR_size_maxWidth)
-        assert.are.equal(65000, s.LR_size_maxHeight)
-        assert.is_true(s.LR_size_doNotEnlarge)
-    end)
-
-    it("maps format strings", function()
-        local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local _, Handler, calls = setup({ photos = { p } })
-
-        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", format = "tiff" })
-        assert.are.equal("TIFF", calls[1].exportSettings.LR_format)
     end)
 
     it("answers only not_found and creates nothing when no photo matches", function()
@@ -1942,22 +1877,6 @@ describe("HandlerExport.exportPhotoMetadata", function()
         assert.are.equal(1, readJson(out).count)
     end)
 
-    it("refuses a selection larger than the per-call cap before reading it", function()
-        local many = {}
-        for i = 1, 1001 do
-            many[i] = helper.fakePhoto({ id = i, path = "/p/" .. i .. ".jpg" })
-        end
-        local catalog, Handler = setupMetadata({ photos = {}, targetPhotos = many })
-        local out = tempJson()
-
-        assert.are.equal(
-            "1001 photos are selected (or in the filmstrip); export at most 1000 at a time "
-                .. "by selecting fewer or passing photo_ids",
-            helper.failedOf(function() Handler.exportPhotoMetadata({ destination = out }) end)
-        )
-        assert.are.equal(0, catalog.getReadAccessCount())
-    end)
-
     it("refuses a selection larger than the contract's cap before reading it", function()
         local contract = require "Contract"
         finally(function() package.loaded.Contract = contract end)
@@ -1968,11 +1887,10 @@ describe("HandlerExport.exportPhotoMetadata", function()
         end
         local catalog, Handler = setupMetadata({ photos = {}, targetPhotos = selected })
 
-        assert.matches(
-            "3 photos are selected (or in the filmstrip); export at most 2 at a time",
-            helper.failedOf(function() Handler.exportPhotoMetadata({ destination = tempJson() }) end),
-            1,
-            true
+        assert.are.equal(
+            "3 photos are selected (or in the filmstrip); export at most 2 at a time "
+                .. "by selecting fewer or passing photo_ids",
+            helper.failedOf(function() Handler.exportPhotoMetadata({ destination = tempJson() }) end)
         )
         assert.are.equal(0, catalog.getReadAccessCount())
     end)

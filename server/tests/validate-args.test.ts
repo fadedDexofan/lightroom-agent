@@ -639,7 +639,7 @@ describe('validateToolArgs', () => {
       expect(validateToolArgs('set_process_version', { ...args, version: `Version ${version}` })).toBeNull();
     }
     for (const version of ['Version 7', '2012']) {
-      expect(validateToolArgs('set_process_version', { ...args, version })).toContain('version');
+      expect(validateToolArgs('set_process_version', { ...args, version })).toContain('version must be one of');
     }
     expect(
       validateToolArgs('set_process_version', { ...args, photo_ids: Array.from({ length: 101 }, () => '1') }),
@@ -1130,7 +1130,7 @@ describe('validateToolArgs', () => {
     ],
     ['rename_keyword', { keyword: 'zebra', new_name: 'Places|Paris' }, 'new_name'],
     ['rename_keyword', { keyword: 'zebra', new_name: ' ' }, 'new_name'],
-    ['rename_keyword', { keyword: ' ', new_name: 'x' }, 'keyword'],
+    ['rename_keyword', { keyword: ' ', new_name: 'x' }, 'keyword must match pattern'],
     ['delete_collection', { collection_name: '' }, 'collection_name'],
     ['get_collection_photos', { collection_name: '' }, 'collection_name'],
     ['import_photos', { source_path: '/Photos', collection_name: '' }, 'collection_name'],
@@ -1165,8 +1165,12 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('set_mask_adjustments', { ...ok, photo_ids: ['/a.dng'] })).toBeNull();
     expect(validateToolArgs('set_mask_adjustments', { ...ok, mask_id: undefined })).toContain('mask_id');
     expect(validateToolArgs('set_mask_adjustments', { ...ok, mask_id: '' })).toContain('mask_id');
-    expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: undefined })).toContain('adjustments');
-    expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: {} })).toContain('adjustments');
+    expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: undefined })).toContain(
+      "required property 'adjustments'",
+    );
+    expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: {} })).toContain(
+      'adjustments must NOT have fewer',
+    );
     expect(validateToolArgs('set_mask_adjustments', { ...ok, adjustments: { local_Bogus: 1 } })).toContain(
       'unknown property "adjustments.local_Bogus"',
     );
@@ -1304,8 +1308,8 @@ describe('validateToolArgs', () => {
         curves: { red: [0, 0, 255, 255], blue: [0, 10, 255, 255] },
       }),
     ).toBeNull();
-    expect(validateToolArgs('set_mask_curves', base)).toContain('curves');
-    expect(validateToolArgs('set_mask_curves', { ...base, curves: {} })).toContain('curves');
+    expect(validateToolArgs('set_mask_curves', base)).toContain("required property 'curves'");
+    expect(validateToolArgs('set_mask_curves', { ...base, curves: {} })).toContain('curves must NOT have fewer');
     expect(validateToolArgs('set_mask_curves', { ...base, curves: { alpha: [0, 0, 255, 255] } })).toContain(
       'unknown property "curves.alpha"',
     );
@@ -1644,7 +1648,7 @@ describe('validateToolArgs', () => {
   it('requires a non-empty keyword and new name to rename', () => {
     expect(validateToolArgs('rename_keyword', { keyword: 'Places|KC', new_name: 'Kansas City' })).toBeNull();
     expect(validateToolArgs('rename_keyword', { keyword: 'person' })).toContain("required property 'new_name'");
-    expect(validateToolArgs('rename_keyword', { keyword: '', new_name: 'x' })).toContain('keyword');
+    expect(validateToolArgs('rename_keyword', { keyword: '', new_name: 'x' })).toContain('keyword must match pattern');
   });
 
   it('requires a collection name to delete and nothing else', () => {

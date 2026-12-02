@@ -325,10 +325,7 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
     helper.admitMaskWrites(opts.maskWrites)
 
     helper.installImport({
-        LrApplication = {
-            activeCatalog = function() return catalog end,
-            versionTable = function() return opts.version or { major = 15, minor = 6 } end,
-        },
+        LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {
             getCurrentModuleName = function() return module end,
             switchToModule = function(name)

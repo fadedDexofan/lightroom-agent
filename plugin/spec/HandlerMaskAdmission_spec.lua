@@ -26,7 +26,6 @@ local function setup(opts)
         LrApplication = {
             activeCatalog = function() return catalog end,
             versionTable = function() return { major = 16, minor = 0, revision = 0, build = 1234567 } end,
-            versionString = function() return "16.0" end,
         },
         LrFileUtils = {
             exists = function(path) return files[path] ~= nil and "file" or false end,
