@@ -1,10 +1,8 @@
-local LrTasks = import "LrTasks"
 local LrUUID = import "LrUUID"
 
 local AIMaskData = require "AIMaskData"
 local BrushStrokes = require "BrushStrokes"
-local CatalogWrite = require "CatalogWrite"
-local DevelopReadBack = require "DevelopReadBack"
+local GuardedSettingsWrite = require "GuardedSettingsWrite"
 local LocalSliders = require "LocalSliders"
 local Reply = require "Reply"
 local Log = require "Log"
@@ -15,9 +13,6 @@ local MaskWriteAdmission = require "MaskWriteAdmission"
 local GuardedMaskWrite = {}
 
 local READ_BACK_TIMEOUT_SECONDS = 3
-local READ_BACK_POLL_SECONDS = 0.1
-local TOLERANCE = 1e-5
-local MAX_REPORTED_PROBLEMS = 6
 
 local PAINT_WHAT = BrushStrokes.PAINT_WHAT
 local LOCAL_ADJUSTMENT_PREFIX = "Local"
@@ -100,14 +95,9 @@ local RANGE_TYPE_FIELDS = {
 }
 local RANGE_TYPE_COLOR = 1
 
-local function deepClone(value)
-    if type(value) ~= "table" then return value end
-    local copy = {}
-    for key, item in pairs(value) do
-        copy[key] = deepClone(item)
-    end
-    return copy
-end
+local deepClone = GuardedSettingsWrite.deepClone
+local closeEnough = GuardedSettingsWrite.closeEnough
+local describeProblems = GuardedSettingsWrite.describeProblems
 
 GuardedMaskWrite.deepClone = deepClone
 
@@ -288,18 +278,6 @@ local function plannedEntries(read, proposed)
     return plan
 end
 
-local function describeProblems(problems)
-    local shown = {}
-    for index = 1, math.min(#problems, MAX_REPORTED_PROBLEMS) do
-        shown[index] = problems[index]
-    end
-    local text = table.concat(shown, "; ")
-    if #problems > MAX_REPORTED_PROBLEMS then
-        text = text .. string.format("; and %d more", #problems - MAX_REPORTED_PROBLEMS)
-    end
-    return text
-end
-
 local function planConstruction(before, proposed)
     nameAdded(proposed)
     local plan = plannedEntries(before, proposed)
@@ -316,8 +294,6 @@ local function planConstruction(before, proposed)
     end
     return plan
 end
-
-local function closeEnough(left, right) return math.abs(left - right) <= TOLERANCE * math.max(1, math.abs(left)) end
 
 local function numbersIn(text)
     local numbers = {}
@@ -478,56 +454,30 @@ local function mismatchesFor(plan)
     end
 end
 
-local function entriesOf(settings) return deepClone(settings.MaskGroupBasedCorrections or {}), settings.ProcessVersion end
+local MASKS = {
+    noun = "masks",
+    readBackSeconds = READ_BACK_TIMEOUT_SECONDS,
+    restoreSeconds = READ_BACK_TIMEOUT_SECONDS,
+    restoreTitle = "Restore masks",
+    read = function(settings) return deepClone(settings.MaskGroupBasedCorrections or {}) end,
+    restoreOf = function(previous) return { MaskGroupBasedCorrections = previous } end,
+    restoreProblems = function(_, previous, actual) return JsonValue.differences(previous, actual) end,
+    proves = function() return true end,
+}
 
-local function readEntries(catalog, photo)
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return entriesOf(settings)
-end
-
-function GuardedMaskWrite.readEntries(catalog, photo) return (readEntries(catalog, photo)) end
+function GuardedMaskWrite.readEntries(catalog, photo) return (GuardedSettingsWrite.read(catalog, photo, MASKS)) end
 
 function GuardedMaskWrite.inspect(catalog, photo)
-    local entries, processVersion = readEntries(catalog, photo)
+    local entries, settings = GuardedSettingsWrite.read(catalog, photo, MASKS)
     return {
-        process_version = processVersion,
+        process_version = settings.ProcessVersion,
         mask_count = #entries,
         schema_problems = GuardedMaskWrite.formatProblems(entries),
     }
 end
 
-local function writeEntries(context, catalog, photo, description, entries)
-    CatalogWrite.developSettings(
-        context,
-        catalog,
-        photo,
-        description,
-        function() return { MaskGroupBasedCorrections = entries } end
-    )
-end
-
-local function readBackUntilMatching(catalog, photo, expected, mismatchesOf)
-    local waited = 0
-    while true do
-        local actual = readEntries(catalog, photo)
-        local mismatches = mismatchesOf(expected, actual)
-        if #mismatches == 0 or waited >= READ_BACK_TIMEOUT_SECONDS then return actual, mismatches end
-        LrTasks.sleep(READ_BACK_POLL_SECONDS)
-        waited = waited + READ_BACK_POLL_SECONDS
-    end
-end
-
 function GuardedMaskWrite.restore(context, catalog, photo, previous, from, to)
-    to = to or context.ledger:mark()
-    local beforeRestore = context.ledger:mark()
-    local wrote = LrTasks.pcall(writeEntries, context, catalog, photo, "Restore masks", previous)
-    if not wrote then return false end
-    local read, _, mismatches = LrTasks.pcall(readBackUntilMatching, catalog, photo, previous, JsonValue.differences)
-    if not (read and #mismatches == 0) then return false end
-    context.ledger:undone(from, to)
-    context.ledger:undone(beforeRestore)
-    return true
+    return (GuardedSettingsWrite.restore(context, catalog, photo, MASKS, previous, from, to))
 end
 
 local function failAfterRollback(context, catalog, photo, previous, problems, mark)
@@ -561,45 +511,24 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
         local current = GuardedMaskWrite.readEntries(catalog, photo)
         if spec.unchanged(current) then return { previous = current, entries = current } end
     end
-    local previous, proposed, sent, settings
-    local mark = context.ledger:mark()
-    local wrote, writeError = LrTasks.pcall(
-        CatalogWrite.developSettings,
-        context,
-        catalog,
-        photo,
-        spec.description,
-        function()
-            settings = DevelopReadBack.saved(photo)
-            previous = entriesOf(settings)
+    local proposed
+    local written = GuardedSettingsWrite.submit(context, catalog, photo, MASKS, {
+        description = spec.description,
+        build = function(previous, settings)
             requireNamed(previous)
-            proposed = spec.build(deepClone(previous), settings)
+            proposed = spec.build(previous, settings)
             if proposed == nil then return nil end
-            sent = true
-            return { MaskGroupBasedCorrections = deepClone(proposed) }
-        end
-    )
-    if not wrote and not sent then error(writeError, 0) end
-    if not wrote then
-        failAfterRollback(
-            context,
-            catalog,
-            photo,
-            previous,
-            { "Lightroom rejected the write: " .. tostring(writeError) },
-            mark
-        )
-    end
-    if proposed == nil then return { previous = previous, entries = previous, settings = settings } end
-
-    local read, actual, mismatches = LrTasks.pcall(readBackUntilMatching, catalog, photo, proposed, spec.mismatches)
-    if not read then mismatches = { "the masks could not be read back: " .. tostring(actual) } end
-    if #mismatches == 0 and spec.readBackProblem then
-        local problem = spec.readBackProblem(actual)
+            return { MaskGroupBasedCorrections = proposed }
+        end,
+        mismatches = function(_, actual) return spec.mismatches(proposed, actual) end,
+    })
+    local mismatches = written.problems
+    if #mismatches == 0 and proposed ~= nil and spec.readBackProblem then
+        local problem = spec.readBackProblem(written.actual)
         if problem then mismatches = { problem } end
     end
-    if #mismatches > 0 then failAfterRollback(context, catalog, photo, previous, mismatches, mark) end
-    return { previous = previous, entries = actual, settings = settings }
+    if #mismatches > 0 then failAfterRollback(context, catalog, photo, written.previous, mismatches, written.mark) end
+    return { previous = written.previous, entries = written.actual, settings = written.settings }
 end
 
 function GuardedMaskWrite.apply(context, catalog, photo, spec)

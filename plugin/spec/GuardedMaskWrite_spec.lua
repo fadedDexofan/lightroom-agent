@@ -60,6 +60,7 @@ local function setup(opts)
     })
     for _, name in ipairs({
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "CatalogIdentity",
         "MaskWriteAdmission",
         "RunningLightroom",

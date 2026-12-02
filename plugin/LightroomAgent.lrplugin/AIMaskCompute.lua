@@ -50,23 +50,34 @@ local function anyPending(entries)
     return false
 end
 
-local function settled(catalog, photo)
-    local entries = GuardedMaskWrite.readEntries(catalog, photo)
+AIMaskCompute.anyPending = anyPending
+
+function AIMaskCompute.outdated(photo)
+    return LrTasks.pcall(function() return photo.needsUpdateAISettings and photo:needsUpdateAISettings() end)
+end
+
+function AIMaskCompute.settle(context, catalog, photo, settledNow)
+    local compute = updateAISettings(context, catalog, photo)
+    if not compute.entered then return compute end
+    local done, value = settledNow()
     local waited = 0
-    while anyPending(entries) and waited < Contract.AI_MASK_COMPUTE_WAIT_SECONDS do
+    while not done and waited < Contract.AI_MASK_COMPUTE_WAIT_SECONDS do
         LrTasks.sleep(POLL_SECONDS)
         waited = waited + POLL_SECONDS
-        entries = GuardedMaskWrite.readEntries(catalog, photo)
+        done, value = settledNow()
     end
-    return entries, anyPending(entries)
+    compute.settled, compute.value = done, value
+    return compute
 end
 
 local MAX_NAMED_KEYS = 10
 
-function AIMaskCompute.changesSince(catalog, photo, settings)
+AIMaskCompute.MASK_KEYS = { MaskGroupBasedCorrections = true }
+
+function AIMaskCompute.changesSince(catalog, photo, settings, excluded)
     local now
     catalog:withReadAccessDo(function() now = DevelopReadBack.saved(photo) end)
-    return SettingsChanges.between(settings, now, function(key) return key == "MaskGroupBasedCorrections" end)
+    return SettingsChanges.between(settings, now, function(key) return excluded[key] == true end)
 end
 
 function AIMaskCompute.changedMoreText(changes)
@@ -75,18 +86,17 @@ function AIMaskCompute.changedMoreText(changes)
         .. " on the photo, which is not rolled back"
 end
 
-local function restoreAndRefuse(context, catalog, photo, write, reason)
-    if not GuardedMaskWrite.restore(context, catalog, photo, write.previous, write.from, write.to) then
-        error(reason .. "; the new masks could not be confirmed removed, check the photo's masks in Develop", 0)
-    end
+function AIMaskCompute.restoreAndRefuse(context, catalog, photo, write, reason)
+    local restored, problem = write.restore()
+    if not restored then error(reason .. "; " .. write.unconfirmed(problem), 0) end
     if #context.ledger:since(write.to) > 0 then
-        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings)
+        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings, write.excluded)
         if #changed > 0 then
-            error(reason .. "; the new masks were removed, but " .. AIMaskCompute.changedMoreText(changed), 0)
+            error(reason .. "; " .. write.removed .. ", but " .. AIMaskCompute.changedMoreText(changed), 0)
         end
         context.ledger:undone(write.to)
     end
-    Reply.refuse(reason .. "; the new masks were removed")
+    Reply.refuse(reason .. "; " .. write.removed)
 end
 
 local function aiComponentsById(entry)
@@ -206,17 +216,30 @@ function AIMaskCompute.run(context, catalog, photo, spec)
         local applied =
             GuardedMaskWrite.apply(context, catalog, photo, { description = spec.description, build = spec.build })
         previous = applied.previous
-        write = { previous = previous, settings = applied.settings, from = from, to = context.ledger:mark() }
+        local to = context.ledger:mark()
+        write = {
+            settings = applied.settings,
+            to = to,
+            excluded = AIMaskCompute.MASK_KEYS,
+            removed = "the new masks were removed",
+            unconfirmed = function()
+                return "the new masks could not be confirmed removed, check the photo's masks in Develop"
+            end,
+            restore = function() return GuardedMaskWrite.restore(context, catalog, photo, previous, from, to) end,
+        }
     end
     local function fail(reason)
-        if write then restoreAndRefuse(context, catalog, photo, write, reason) end
+        if write then AIMaskCompute.restoreAndRefuse(context, catalog, photo, write, reason) end
         error(reason, 0)
     end
-    local compute = updateAISettings(context, catalog, photo)
+    local compute = AIMaskCompute.settle(context, catalog, photo, function()
+        local entries = GuardedMaskWrite.readEntries(catalog, photo)
+        return not anyPending(entries), entries
+    end)
     local computeError = compute.error
         and "Lightroom could not compute " .. spec.subject .. ": " .. Reply.messageOf(compute.error)
     if not compute.entered then fail(computeError) end
-    local after, pending = settled(catalog, photo)
+    local after, pending = compute.value, not compute.settled
     if pending then
         error(
             string.format(
