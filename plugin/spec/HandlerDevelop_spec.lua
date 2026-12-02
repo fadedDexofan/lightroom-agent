@@ -4801,6 +4801,7 @@ local function denoiseSetup(opts)
         getEnhancePanelState = function()
             if module ~= "develop" or opts.panelUnavailable then return nil end
             if not active then return { denoiseEnabled = false } end
+            if opts.revertPanelError and #calls.amounts > 1 then error(opts.revertPanelError, 0) end
             -- Lightroom returns a fresh copy of the panel state on every call.
             local copy = {}
             for k, v in pairs(panels[active]) do
@@ -5287,16 +5288,28 @@ describe("HandlerDevelop.applyDenoise", function()
     end)
 
     for _, case in ipairs({
-        { when = "is named when the panel does not show the previous amount", revertIgnored = true, named = true },
-        { when = "is left out when the panel shows the previous amount", revertIgnored = false, named = false },
+        {
+            when = "is named when the panel does not show the previous amount",
+            opts = { revertIgnored = true, revertError = "panel busy" },
+            named = { "panel busy" },
+        },
+        {
+            when = "is left out when the panel shows the previous amount",
+            opts = { revertError = "panel busy" },
+            confirmed = true,
+        },
+        {
+            when = "is named beside the error of the panel read after it",
+            opts = { revertError = "rollback amount rejected", revertPanelError = "panel read unavailable" },
+            named = { "rollback amount rejected", "panel read unavailable" },
+        },
     }) do
         it("denoise_rollback_keeps_its_error: the error of the change back " .. case.when, function()
-            local Handler = denoiseSetup({
-                photos = { { id = "2", denoise = 40 } },
-                notSaved = true,
-                revertIgnored = case.revertIgnored,
-                revertError = "panel busy",
-            })
+            local opts = { photos = { { id = "2", denoise = 40 } }, notSaved = true }
+            for key, value in pairs(case.opts) do
+                opts[key] = value
+            end
+            local Handler = denoiseSetup(opts)
 
             local r = Handler.applyDenoise({ photo_ids = { "2" }, amount = 60 })
 
@@ -5304,8 +5317,15 @@ describe("HandlerDevelop.applyDenoise", function()
             assert.are.equal("2", r.unknown[1].photo_id)
             local reason = r.unknown[1].reason
             assert.truthy(reason:find("did not confirm saving the Denoise change", 1, true), reason)
-            assert.are.equal(case.named, reason:find("panel busy", 1, true) ~= nil, reason)
-            assert.are.equal(not case.named, reason:find("the previous amount 40 again", 1, true) ~= nil, reason)
+            assert.truthy(reason:find("written before this stopped: changeDenoiseAmount", 1, true), reason)
+            for _, text in ipairs(case.named or { "panel busy" }) do
+                assert.are.equal(case.named ~= nil, reason:find(text, 1, true) ~= nil, reason)
+            end
+            assert.are.equal(
+                case.confirmed == true,
+                reason:find("the previous amount 40 again", 1, true) ~= nil,
+                reason
+            )
         end)
     end
 
@@ -5596,6 +5616,7 @@ describe("HandlerDevelop's controller writes", function()
             assert.truthy(reason:find(text, 1, true), reason)
         end
         assert.is_nil(reason:find("previous amount", 1, true), reason)
+        assert.is_nil(reason:find("reading the panel", 1, true), reason)
     end)
 
     it("denoise_switch_during_confirmation_starts_no_recovery: not even once its own photo is active again", function()
