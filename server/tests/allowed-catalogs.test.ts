@@ -94,6 +94,7 @@ describe('allowed catalogs parser', () => {
     ['a .. name after ~/', '~/../b.lrcat', '".."'],
   ])('rejects %s on macOS, naming the setting, the entry and the accepted form', (_what, entry, cause) => {
     onPlatform('darwin');
+    vi.spyOn(os, 'homedir').mockReturnValue('/Users/me');
     expectRefused(JSON.stringify(['/a.lrcat', entry]), JSON.stringify(entry), cause);
   });
 
