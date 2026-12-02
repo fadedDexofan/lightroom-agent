@@ -102,6 +102,9 @@ describe("MaskWriteAdmission.status", function()
 
     it("does not admit on a certification file it cannot read as a record", function()
         for _, content in ipairs({
+            '{"lightroom":{"version":"16.0","build":"'
+                .. RUNNING_BUILD
+                .. '"},"process_versions":["15.4",null,"15.3"],"certified_at":"x"}',
             "not json",
             '{"lightroom":{"version":"16.0"}}',
             '{"lightroom":{"version":"16.0","build":"'

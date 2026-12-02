@@ -4,6 +4,7 @@ local LrTasks = import "LrTasks"
 
 local CatalogWrite = require "CatalogWrite"
 local DevelopSession = require "DevelopSession"
+local GuardedSettingsWrite = require "GuardedSettingsWrite"
 local JsonValue = require "JsonValue"
 local MaskSelection = require "MaskSelection"
 local PhotoLookup = require "PhotoLookup"
@@ -11,14 +12,7 @@ local Reply = require "Reply"
 
 local HandlerSpots = {}
 
-local function copy(value)
-    if type(value) ~= "table" then return value end
-    local result = {}
-    for key, child in pairs(value) do
-        result[key] = copy(child)
-    end
-    return result
-end
+local copy = GuardedSettingsWrite.deepClone
 
 local function readSpots()
     local spots = LrDevelopController.getAllSpots()
