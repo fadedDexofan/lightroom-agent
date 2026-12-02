@@ -115,7 +115,13 @@ local function savedSetup(opts)
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
     })
-    for _, name in ipairs({ "HandlerMaskDelete", "GuardedMaskWrite", "DevelopSession", "CatalogWrite" }) do
+    for _, name in ipairs({
+        "HandlerMaskDelete",
+        "GuardedMaskWrite",
+        "GuardedSettingsWrite",
+        "DevelopSession",
+        "CatalogWrite",
+    }) do
         package.loaded[name] = nil
     end
     return require "HandlerMaskDelete", store, modules, catalog

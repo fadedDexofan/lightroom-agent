@@ -344,6 +344,7 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
     for _, name in ipairs({
         handlerName,
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "DevelopSession",
         "Log",
         "MaskValues",

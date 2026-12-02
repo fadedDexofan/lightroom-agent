@@ -44,6 +44,7 @@ local function setup(opts)
     for _, name in ipairs({
         "HandlerMaskAdmission",
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "CatalogIdentity",
         "MaskWriteAdmission",
         "RunningLightroom",

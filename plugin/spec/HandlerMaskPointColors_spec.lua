@@ -40,6 +40,7 @@ local function savedSetup()
         "MaskPointColors",
         "MaskValues",
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "MaskSelection",
         "DevelopSession",
     }) do

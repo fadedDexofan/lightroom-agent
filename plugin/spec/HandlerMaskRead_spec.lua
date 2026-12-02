@@ -43,6 +43,7 @@ local function setup(entries)
         "HandlerMaskRead",
         "MaskValues",
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "LocalSliders",
         "MaskCurves",
         "MaskPointColors",

@@ -61,6 +61,7 @@ local function setup(opts)
         "HandlerAiMasks",
         "AIMaskCompute",
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "MaskTypes",
         "MaskValues",
         "DevelopSession",

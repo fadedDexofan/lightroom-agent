@@ -42,6 +42,7 @@ local function setup(opts)
         "HandlerMaskAdjustments",
         "MaskValues",
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "LocalSliders",
         "DevelopSession",
         "MaskSelection",

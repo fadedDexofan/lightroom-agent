@@ -37,7 +37,14 @@ local function setup()
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
     })
-    for _, name in ipairs({ "HandlerMaskCurves", "MaskValues", "MaskCurves", "GuardedMaskWrite", "LocalSliders" }) do
+    for _, name in ipairs({
+        "HandlerMaskCurves",
+        "MaskValues",
+        "MaskCurves",
+        "GuardedMaskWrite",
+        "GuardedSettingsWrite",
+        "LocalSliders",
+    }) do
         package.loaded[name] = nil
     end
     return require "HandlerMaskCurves", store, modules

@@ -76,6 +76,7 @@ local function setup(opts)
     for _, name in ipairs({
         "MaskValues",
         "GuardedMaskWrite",
+        "GuardedSettingsWrite",
         "LocalSliders",
         "JsonValue",
         "CatalogWrite",

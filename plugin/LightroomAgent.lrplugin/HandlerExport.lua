@@ -5,6 +5,7 @@ local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
 local LrTasks = import "LrTasks"
 
+local AIMaskCompute = require "AIMaskCompute"
 local CatalogWrite = require "CatalogWrite"
 local Contract = require "Contract"
 local JSON = require "JSON"
@@ -309,9 +310,7 @@ local function renderSession(context, exportSession, plan, photoId, files)
 end
 
 local function requireCurrentAISettings(context, photo)
-    local asked, outdated = LrTasks.pcall(
-        function() return photo.needsUpdateAISettings and photo:needsUpdateAISettings() end
-    )
+    local asked, outdated = AIMaskCompute.outdated(photo)
     if not asked then
         context:warn(
             string.format(
