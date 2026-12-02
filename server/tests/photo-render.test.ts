@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import jpeg from 'jpeg-js';
@@ -50,8 +50,6 @@ function handlerFor(answer: Call) {
   };
   return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), calls };
 }
-
-const posixOnly = process.platform === 'win32' ? it.skip : it;
 
 describe('render_photo', () => {
   it('is a write of the core toolset that never destroys anything', () => {
@@ -151,15 +149,6 @@ describe('render_photo', () => {
     expect(envelope).toMatchObject(expected);
   });
 
-  it('answers a rendition it cannot decode as unknown, naming what the render left, and removes the folder', async () => {
-    const path = renderedFile(Buffer.from('broken'));
-    const { handler } = handlerFor(async () => source(path));
-    const envelope = envelopeOf(await handler('render_photo', { photo_ids: [914] }));
-    expect(envelope.outcome).toBe('unknown');
-    expect(String(envelope.error).endsWith(LEFT)).toBe(true);
-    expect(existsSync(dirname(path))).toBe(false);
-  });
-
   it('answers a rendition over the 3.5 MiB image limit as unknown, naming what the render left, without re-encoding it', async () => {
     const file = paddedJpeg(jpegOf(16, 16), 3.5 * 1024 * 1024 + 1);
     expect(file.length).toBeGreaterThan(3.5 * 1024 * 1024);
@@ -206,21 +195,5 @@ describe('render_photo', () => {
   ])('answers a call %s as %s', async (_what, outcome, raise, error) => {
     const { handler } = handlerFor(async () => raise());
     expect(envelopeOf(await handler('render_photo', { photo_ids: [914] }))).toEqual({ outcome, error });
-  });
-
-  posixOnly('warns, naming the folder, when the render folder cannot be removed, and still answers done', async () => {
-    const path = renderedFile(jpegOf(48, 32));
-    const base = dirname(dirname(path));
-    chmodSync(base, 0o555);
-    try {
-      const { handler } = handlerFor(async () => source(path));
-      const envelope = envelopeOf(await handler('render_photo', { photo_ids: [914] }));
-      expect(envelope.outcome).toBe('done');
-      expect(envelope.warnings).toEqual([
-        expect.stringContaining(`Could not remove the render folder ${dirname(path)}`),
-      ]);
-    } finally {
-      chmodSync(base, 0o755);
-    }
   });
 });

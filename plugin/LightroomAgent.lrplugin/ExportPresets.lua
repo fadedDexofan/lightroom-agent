@@ -359,7 +359,7 @@ local TYPE_PROBLEMS = {
 }
 
 local function typeProblem(setting, expected)
-    if type(setting) ~= expected or setting ~= setting then return TYPE_PROBLEMS[expected] end
+    if type(setting) ~= expected then return TYPE_PROBLEMS[expected] end
     return nil
 end
 

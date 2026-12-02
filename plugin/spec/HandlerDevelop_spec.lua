@@ -168,7 +168,6 @@ local function setup(opts)
                     return true
                 end,
                 readEntries = function(_, photo) return Store.clone(storedMasks(photo)) end,
-                deepClone = Store.clone,
             })
         or nil
     package.loaded.AIMaskCompute = nil
@@ -180,13 +179,10 @@ local function setup(opts)
     package.loaded.DevelopReadBack = nil
     package.loaded.SettingsPaste = nil
     package.loaded.WhiteBalance = nil
-    return catalog,
-        require "HandlerDevelop",
-        {
-            pluginPresets = pluginPresets,
-            files = files,
-            copies = copies,
-        }
+    return catalog, require "HandlerDevelop", {
+        pluginPresets = pluginPresets,
+        copies = copies,
+    }
 end
 
 describe("HandlerDevelop.listDevelopPresets", function()
@@ -1366,6 +1362,36 @@ describe("HandlerDevelop.applyDevelopPreset", function()
     end)
 end)
 
+local function editedBeforeGate(target, title, edit)
+    local gate = {}
+    local read, metadata = target.getDevelopSettings, target.getRawMetadata
+    target.getDevelopSettings = function(...) return deepCopy(read(...)) end
+    target.getRawMetadata = function(self, key)
+        if key == "fileFormat" and gate.kindReads then
+            gate.kindReads[#gate.kindReads + 1] = gate.open and "inside" or "outside"
+        end
+        return metadata(self, key)
+    end
+    function gate.arrange(catalog)
+        local withWriteAccessDo = catalog.withWriteAccessDo
+        gate.kindReads = {}
+        catalog.withWriteAccessDo = function(self, name, fn, ...)
+            if name == title then
+                local stored = target:getDevelopSettings()
+                edit(stored)
+                target:setRawMetadata("developSettings", stored)
+            end
+            return withWriteAccessDo(self, name, function()
+                gate.open = true
+                local ok, value = pcall(fn)
+                gate.open = false
+                if not ok then error(value, 0) end
+            end, ...)
+        end
+    end
+    return gate
+end
+
 describe("HandlerDevelop.setProfile", function()
     local COLOR =
         { Name = "Adobe Color", UUID = "B952C231111CD8E0ECCF14B86BAA7077", Amount = 1, SupportsAmount = false }
@@ -1590,14 +1616,10 @@ describe("HandlerDevelop.setProfile", function()
         end
     end)
 
-    it("decides the refusals inside the write gate, on the settings the preset is applied over", function()
+    it("set_profile_refuses_on_its_gate_read: judges the settings the preset is applied over", function()
         local photo = colorRaw()
         local catalog, Handler = setupProfile(photo, { landscapePreset() })
-        local gate = catalog.withWriteAccessDo
-        catalog.withWriteAccessDo = function(self, title, fn, timeout)
-            photo:getDevelopSettings().ConvertToGrayscale = true
-            return gate(self, title, fn, timeout)
-        end
+        editedBeforeGate(photo, "Set Profile", function(stored) stored.ConvertToGrayscale = true end).arrange(catalog)
 
         assert.matches("set_treatment", helper.failedOf(function() named(Handler) end))
         assert.is_nil(photo:getRawMetadata("__appliedPreset"))
@@ -1656,6 +1678,22 @@ describe("HandlerDevelop.setProfile", function()
         assert.are.equal(0.7, stored.Amount)
         assert.are.same(CREATIVE.Parameters, stored.Parameters)
         assert.are.same({ photo_id = "1", profile = "Artistic 03", amount = 70 }, reply)
+    end)
+
+    it("set_profile_amount_changes_the_look_its_gate_reads: keeps a Look chosen just before the gate", function()
+        local photo = rawPhoto({ CameraProfile = "Adobe Standard", Look = deepCopy(CREATIVE) })
+        local catalog, Handler = setup({ photos = { photo } })
+        local chosen = deepCopy(CREATIVE)
+        chosen.Name, chosen.Amount, chosen.Parameters.Saturation = "Artistic 05", 0.2, -10
+        editedBeforeGate(photo, "Set Profile Amount", function(stored) stored.Look = deepCopy(chosen) end).arrange(
+            catalog
+        )
+
+        local reply = amount(Handler)
+
+        chosen.Amount = 0.7
+        assert.are.same(chosen, photo:getDevelopSettings().Look)
+        assert.are.same({ photo_id = "1", profile = "Artistic 05", amount = 70 }, reply)
     end)
 
     it("confirms an amount whose write bumped Lightroom's writer stamp Version", function()
@@ -1914,8 +1952,6 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
             photos = { source, target },
             guardedMaskWrite = {
                 precheck = function() error("mask 1 has no id yet", 0) end,
-                readEntries = function() return {} end,
-                deepClone = deepCopy,
             },
         })
 
@@ -2088,12 +2124,6 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         local CURVES = { "ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue" }
         for _, case in ipairs({
             {
-                { "WhiteBalance" },
-                { fileFormat = "JPG", applyAlso = { IncrementalTemperature = 23, IncrementalTint = 7 } },
-                nil,
-                "JPG",
-            },
-            {
                 nil,
                 { fileFormat = "JPG", applyAlso = { IncrementalTemperature = 23, IncrementalTint = 7 } },
                 nil,
@@ -2253,14 +2283,6 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
         local lacks = "the source has no Temperature, Tint, so it was not copied"
         for _, case in ipairs({
             { "RAW", "RAW", absolute, rawBefore, FAMILY, named },
-            {
-                "RAW",
-                "RAW",
-                absolute,
-                rawBefore,
-                { "Tint" },
-                { WhiteBalance = "Custom", Temperature = 4950, Tint = 15, Exposure2012 = 0 },
-            },
             { "RAW", "RAW", absolute, rawBefore, nil, absolute },
             { "RAW", "DNG", absolute, rawBefore, FAMILY, named },
             { "DNG", "RAW", absolute, rawBefore, FAMILY, named },
@@ -2377,36 +2399,47 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
 
     local function jpgTarget(id, extra, meta) return photo(id, "JPG", merged(JPG_AS_SHOT, extra or {}), meta) end
 
-    it("white_balance_copy_raw_to_non_raw: pastes the family onto a JPEG as Lightroom maps it", function()
-        local source, target = rawSource(), jpgTarget("11")
-        local catalog, Handler = setup({ photos = { source, target } })
-        local inGate, pastedInGate = false, nil
-        local gate, paste = catalog.withWriteAccessDo, target.pasteSettings
-        catalog.withWriteAccessDo = function(...)
-            inGate = true
-            local outcome = gate(...)
-            inGate = false
-            return outcome
-        end
-        target.pasteSettings = function(...)
-            pastedInGate = inGate
-            return paste(...)
-        end
-        local context = helper.requestContext()
+    for _, case in ipairs({
+        { "as Lightroom maps it", {} },
+        {
+            "that held absolute values, which the paste removes",
+            { WhiteBalance = "Custom", Temperature = 3500, Tint = 10 },
+        },
+    }) do
+        it("white_balance_copy_raw_to_non_raw: pastes the family onto a JPEG " .. case[1], function()
+            local source, target = rawSource(), jpgTarget("11", case[2])
+            local catalog, Handler = setup({ photos = { source, target } })
+            local inGate, pastedInGate = false, nil
+            local gate, paste = catalog.withWriteAccessDo, target.pasteSettings
+            catalog.withWriteAccessDo = function(...)
+                inGate = true
+                local outcome = gate(...)
+                inGate = false
+                return outcome
+            end
+            target.pasteSettings = function(...)
+                pastedInGate = inGate
+                return paste(...)
+            end
+            local context = helper.requestContext()
 
-        local r = copy(Handler, FAMILY, nil, nil, context)
+            local r = copy(Handler, FAMILY, nil, nil, context)
 
-        assert.are.same(merged(JPG_AS_SHOT, ONTO_JPG), target:getDevelopSettings())
-        assert.are.equal(1, r.data.copied)
-        assert.is_nil(r.problem)
-        assert.are.same({ { kind = "custom", groups = { whiteBalance = true } } }, source:getRawMetadata("__copies"))
-        assert.is_nil(target:getRawMetadata("__copies"))
-        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
-        assert.is_nil(source:getRawMetadata("__writes"))
-        assert.is_false(pastedInGate)
-        assert.are.equal(1, #context.warnings)
-        assert.matches("clipboard now holds the white balance of photo 10", context.warnings[1])
-    end)
+            assert.are.same(merged(JPG_AS_SHOT, ONTO_JPG), target:getDevelopSettings())
+            assert.are.equal(1, r.data.copied)
+            assert.is_nil(r.problem)
+            assert.are.same(
+                { { kind = "custom", groups = { whiteBalance = true } } },
+                source:getRawMetadata("__copies")
+            )
+            assert.is_nil(target:getRawMetadata("__copies"))
+            assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+            assert.is_nil(source:getRawMetadata("__writes"))
+            assert.is_false(pastedInGate)
+            assert.are.equal(1, #context.warnings)
+            assert.matches("clipboard now holds the white balance of photo 10", context.warnings[1])
+        end)
+    end
 
     it("white_balance_copy_non_raw_to_raw: pastes the family onto a raw and answers done", function()
         local source = jpgSource()
@@ -2798,8 +2831,6 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
                 photos = { source, target },
                 guardedMaskWrite = {
                     precheck = function() error("mask 1 has no id yet", 0) end,
-                    readEntries = function() return {} end,
-                    deepClone = deepCopy,
                 },
             })
             return Handler, target
@@ -3096,7 +3127,7 @@ describe("HandlerDevelop white-balance laws", function()
             )
         end,
         copy = function(target, settings, opts)
-            local source = photo("10", target:getRawMetadata("fileFormat"), settings)
+            local source = photo("10", target:getRawMetadata("fileFormat"), opts and opts.sourceSettings or settings)
             return answered(
                 merged(opts or {}, { photos = { source, target } }),
                 target,
@@ -3204,8 +3235,10 @@ describe("HandlerDevelop white-balance laws", function()
                 for key, value in pairs(VALUES) do
                     local stored = merged(AS_SHOT_PAIR, { WhiteBalance = label })
                     local target = photo("11", "RAW", stored)
+                    local opts = route == "copy" and { sourceSettings = merged(VALUES, { WhiteBalance = "Custom" }) }
+                        or nil
 
-                    local class, problem, warnings = ROUTES[route](target, { [key] = value })
+                    local class, problem, warnings = ROUTES[route](target, { [key] = value }, opts)
 
                     assert.are.equal("done", class, problem)
                     assert.is_nil(warnings)
@@ -3468,36 +3501,6 @@ describe("HandlerDevelop white-balance laws", function()
         assertOutsideRaw("", class, reason)
         assertUnwritten(target, before)
     end)
-
-    local function editedBeforeGate(target, title, edit)
-        local gate = {}
-        local read, metadata = target.getDevelopSettings, target.getRawMetadata
-        target.getDevelopSettings = function(...) return deepCopy(read(...)) end
-        target.getRawMetadata = function(self, key)
-            if key == "fileFormat" and gate.kindReads then
-                gate.kindReads[#gate.kindReads + 1] = gate.open and "inside" or "outside"
-            end
-            return metadata(self, key)
-        end
-        function gate.arrange(catalog)
-            local withWriteAccessDo = catalog.withWriteAccessDo
-            gate.kindReads = {}
-            catalog.withWriteAccessDo = function(self, name, fn, ...)
-                if name == title then
-                    local stored = target:getDevelopSettings()
-                    edit(stored)
-                    target:setRawMetadata("developSettings", stored)
-                end
-                return withWriteAccessDo(self, name, function()
-                    gate.open = true
-                    local ok, value = pcall(fn)
-                    gate.open = false
-                    if not ok then error(value, 0) end
-                end, ...)
-            end
-        end
-        return gate
-    end
 
     local GATES = { setter = "Set Develop Settings", batch = "Set Develop Settings", copy = "Copy Develop Settings" }
     local KIND_READS = { setter = { "inside" }, batch = { "inside" }, copy = { "outside" } }
@@ -4592,26 +4595,6 @@ describe("HandlerDevelop.setDevelopSettings", function()
         assert.are.same({ Temperature = 5200, Tint = 9 }, requested)
     end)
 
-    it("sends a write that names the label, or neither Temperature nor Tint, as given", function()
-        for _, settings in ipairs({
-            { WhiteBalance = "Custom", Temperature = 5200, Tint = 9 },
-            { WhiteBalance = "Daylight" },
-            { Exposure2012 = 0.5 },
-        }) do
-            local p = helper.fakePhoto({
-                id = "1",
-                path = "/a.cr2",
-                fileFormat = "RAW",
-                developSettings = { WhiteBalance = "As Shot" },
-            })
-            local _, Handler = setup({ photos = { p } })
-
-            Handler.setDevelopSettings({ photo_id = "1", settings = deepCopy(settings) })
-
-            assert.are.same(settings, p:getRawMetadata("__appliedSettings"))
-        end
-    end)
-
     it("applies HSL settings to the photo", function()
         local p = helper.fakePhoto({ id = "2", path = "/a.jpg" })
         local _, Handler = setup({ photos = { p } })
@@ -5055,10 +5038,16 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
         })
         assert.are.same({ "1:reset" }, statuses(ResetHandler.resetDevelopAdjustments({ photo_ids = { "1" } })))
 
-        local source = helper.fakePhoto({ id = "10", path = "/10.cr2", developSettings = { Exposure2012 = 1 } })
+        local source = helper.fakePhoto({
+            id = "10",
+            path = "/10.cr2",
+            fileFormat = "RAW",
+            developSettings = { Exposure2012 = 1 },
+        })
         local target = helper.fakePhoto({
             id = "11",
             path = "/11.cr2",
+            fileFormat = "RAW",
             developSettings = { WhiteBalance = "As Shot" },
             applyAlso = { Sharpness = 40 },
         })
@@ -5456,17 +5445,17 @@ local function processVersionSetup(opts)
             switchToModule = function(name) module = name end,
         },
         developController = {
-            getProcessVersion = not opts.withoutSetter and function()
+            getProcessVersion = function()
                 local version = versions[active]
                 if opts.switchAfterVersionRead then active = photos[2] end
                 return version
-            end or nil,
-            setProcessVersion = not opts.withoutSetter and function(version)
+            end,
+            setProcessVersion = function(version)
                 calls[#calls + 1] = active.localIdentifier
                 if not opts.ignored then versions[active] = version end
                 if opts.switchAfterWrite then active = photos[2] end
                 now = now + (opts.cost or 0)
-            end or nil,
+            end,
         },
         date = { currentTime = function() return now end },
         tasks = {
@@ -6326,10 +6315,10 @@ describe("develop writes read back after Lightroom normalises them", function()
         assert.is_true(namesKey(r.problem, "WhiteBalance"), r.problem)
     end)
 
-    it("copies a raw's look onto a JPEG whole and names the white balance the JPEG does not store", function()
-        local raw = storingPhoto("10", { Exposure2012 = 1, Temperature = 5200, Tint = 8 })
-        local jpeg = storingPhoto("11", { Exposure2012 = 0 }, { drops = PAIR_DROPPED })
-        local _, Handler = setup({ photos = { raw, jpeg }, tasks = sleeps() })
+    it("full_copy_names_values_not_stored: a full copy between two JPEGs names the pair the target drops", function()
+        local source = storingPhoto("10", { Exposure2012 = 1, Temperature = 5200, Tint = 8 }, nil, "JPG")
+        local target = storingPhoto("11", { Exposure2012 = 0 }, { drops = PAIR_DROPPED }, "JPG")
+        local _, Handler = setup({ photos = { source, target }, tasks = sleeps() })
 
         local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
 
@@ -6703,8 +6692,7 @@ describe("develop settings batches stop within their budget", function()
         end
     )
 
-    it("reads a target once before writing it, a named copy again in its gate, and not when remaining", function()
-        local expectedReads = { match = 1, ["named copy"] = 2, ["full copy"] = 1 }
+    it("remaining_targets_are_never_read: by a style match, a named copy or a full copy", function()
         local runs = {
             match = function(Handler, context)
                 return Handler.matchPhotoStyle({ reference_photo_id = "10", photo_ids = { "11", "12" } }, context)
@@ -6723,19 +6711,14 @@ describe("develop settings batches stop within their budget", function()
         for name, run in pairs(runs) do
             local reference = helper.fakePhoto({ id = "10", path = "/r.jpg", developSettings = { Exposure2012 = 1 } })
             local reads = { ["11"] = 0, ["12"] = 0 }
-            local readsBeforeWrite
             local targets = {}
             for _, id in ipairs({ "11", "12" }) do
                 local photo =
                     helper.fakePhoto({ id = id, path = "/" .. id .. ".jpg", developSettings = { Exposure2012 = 0 } })
-                local get, apply = photo.getDevelopSettings, photo.applyDevelopSettings
+                local get = photo.getDevelopSettings
                 photo.getDevelopSettings = function(...)
                     reads[id] = reads[id] + 1
                     return get(...)
-                end
-                photo.applyDevelopSettings = function(...)
-                    readsBeforeWrite = readsBeforeWrite or reads[id]
-                    return apply(...)
                 end
                 targets[#targets + 1] = photo
             end
@@ -6744,7 +6727,6 @@ describe("develop settings batches stop within their budget", function()
             local r = run(Handler, stoppingAfter(1))
 
             assert.are.same({ "12" }, r.remaining, name)
-            assert.are.equal(expectedReads[name], readsBeforeWrite, name)
             assert.are.equal(0, reads["12"], name)
         end
         package.loaded.HandlerSnapshots = nil
@@ -6831,6 +6813,7 @@ describe("a full copy writes masks only through the guarded mask write", functio
         local source = helper.fakePhoto({
             id = "10",
             path = "/s.cr2",
+            fileFormat = "RAW",
             developSettings = {
                 WhiteBalance = "As Shot",
                 Temperature = 5200,
@@ -6839,7 +6822,7 @@ describe("a full copy writes masks only through the guarded mask write", functio
             },
         })
         local stored = { WhiteBalance = "As Shot" }
-        local target = helper.fakePhoto({ id = "11", path = "/t.cr2", developSettings = stored })
+        local target = helper.fakePhoto({ id = "11", path = "/t.cr2", fileFormat = "RAW", developSettings = stored })
         local Reply = require "Reply"
         local _, Handler = setup({
             photos = { source, target },

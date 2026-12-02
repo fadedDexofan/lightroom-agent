@@ -1794,6 +1794,26 @@ describe("PluginInfoProvider server task", function()
             assert.is_false(_G.LightroomAgent_State.requestNeedsRebind)
         end)
 
+        it("stale_connection_restarts_the_server: a new run binds both ports", function()
+            loadServer({}).startServer()
+            advance(0.1)
+            bound.receive[1].listener.onConnected()
+            _G.LightroomAgent_State.lastConnectedTime = os.time() - 1000
+            advance(0.5)
+            assert.are.equal(1, #asyncTasks)
+            local receiveBinds, sendBinds = #bound.receive, #bound.send
+            spawn(asyncTasks[1])
+            advance(0.4)
+            assert.is_false(_G.LightroomAgent_State.running)
+            cleanups[1]()
+            advance(2)
+
+            assert.are.equal(2, _G.LightroomAgent_State.instanceId)
+            assert.is_true(_G.LightroomAgent_State.running)
+            assert.are.equal(receiveBinds + 1, #bound.receive)
+            assert.are.equal(sendBinds + 1, #bound.send)
+        end)
+
         for _, case in ipairs({
             { pressed = "Stop", running = false, instance = 1 },
             { pressed = "Stop and Start", running = true, instance = 2 },
@@ -2024,21 +2044,23 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
     )
 
     it(
-        "keeps a request counted in-flight until sendResponse actually completes, not just until the handler returns",
+        "request_in_flight_until_its_reply_is_sent: still counted after the handler returns, while the reply is sent",
         function()
             local binds, _, state = serving()
+            local counted = {}
             state.responseSocket = {
                 send = function()
                     -- If inFlightRequests were decremented right after the
                     -- handler returns (the pre-fix behavior), the monitor loop
                     -- could see 0 in-flight and restart the server while this
                     -- send is still happening — defeating the blast-radius fix.
-                    assert.are.equal(1, state.inFlightRequests)
+                    counted[#counted + 1] = state.inFlightRequests
                 end,
             }
 
             binds[1].onMessage(nil, '{"budget_ms":30000,"id":1,"action":"ping","hello":"' .. state.token .. '"}')
 
+            assert.are.same({ 1 }, counted)
             assert.are.equal(0, state.inFlightRequests)
         end
     )

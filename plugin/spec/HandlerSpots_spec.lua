@@ -72,11 +72,9 @@ local function setup(options)
             calls.deletes = calls.deletes + 1
             calls.deletedOn[#calls.deletedOn + 1] = active.localIdentifier
             if not options.ignore then table.remove(spots, selected) end
+            if options.deletionChangesOther then spots[1].Opacity = 0.1 end
         end,
     }
-    for _, name in ipairs(options.without or {}) do
-        controller[name] = nil
-    end
     local switching = options.switchAfter or options.switchDuring
     if switching then
         local call, matching = controller[switching], 0
@@ -106,10 +104,7 @@ local function setup(options)
     catalog.getActiveSources = function() return { "source" } end
     catalog.setActiveSources = function() end
     helper.installImport({
-        LrApplication = {
-            activeCatalog = function() return catalog end,
-            versionTable = function() return { major = options.old and 14 or 15, minor = options.old and 0 or 6 } end,
-        },
+        LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {
             getCurrentModuleName = function() return module end,
             switchToModule = function(value) module = value end,
@@ -192,6 +187,37 @@ describe("Remove spots", function()
         assert.are.same({ { index = 1, params = expected } }, result.spots)
         assert.are.equal(1, calls.deletes)
     end)
+
+    it("update_refuses_a_spot_that_is_not_heal: writes nothing to a clone spot", function()
+        local handler, calls, spots = setup({
+            spots = { { SpotType = "clone", Opacity = 1, Masks = { { MaskID = "first" } } } },
+        })
+        local before = clone(spots())
+        local class, message = helper.outcomeOf(
+            function(context)
+                return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+            end
+        )
+        assert.are.equal("failed", class)
+        assert.are.equal("Opacity editing is supported only for Heal spots with readable parameters", message)
+        assert.are.equal(0, calls.writes)
+        assert.are.same(before, spots())
+    end)
+
+    for _, case in ipairs({
+        { "Lightroom ignores it", { ignore = true }, "Lightroom did not delete the spot" },
+        { "it changes another spot", { deletionChangesOther = true }, "Other spots changed during deletion" },
+    }) do
+        it("deletion_is_confirmed_by_the_remaining_spots: answers unknown when " .. case[1], function()
+            local handler, calls = setup(case[2])
+            local class, message = helper.outcomeOf(
+                function(context) return handler.delete({ photo_ids = { "1" }, index = 1 }, context) end
+            )
+            assert.are.equal("unknown", class)
+            assert.truthy(message:find(case[3], 1, true), message)
+            assert.are.equal(1, calls.deletes)
+        end)
+    end
 
     it("delete_refuses_after_photo_switch: deletes no spot once another photo is active", function()
         local handler, calls, spots = setup({ switchAfter = "getSelectedSpotIndex" })

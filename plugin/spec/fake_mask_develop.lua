@@ -92,15 +92,13 @@ function M.build(opts)
     catalog.setActiveSources = function(_, newSources) ctx.sources = newSources end
     ctx.catalog = catalog
 
-    local lrApplication = { activeCatalog = function() return catalog end }
-    if opts.version ~= false then
-        lrApplication.versionTable = function() return opts.version or { major = 15, minor = 6 } end
-    end
-
     helper.admitMaskWrites(opts.maskWrites)
 
     helper.installImport({
-        LrApplication = lrApplication,
+        LrApplication = {
+            activeCatalog = function() return catalog end,
+            versionTable = function() return opts.version or { major = 15, minor = 6 } end,
+        },
         LrApplicationView = {
             getCurrentModuleName = function() return ctx.module end,
             switchToModule = function(name)

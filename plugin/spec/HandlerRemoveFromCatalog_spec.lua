@@ -86,7 +86,6 @@ local function setup(opts)
             if opts.autoSelectAfter then autoSelectAt = now + opts.autoSelectAfter end
         end,
     }
-    if opts.withoutApi then selection.removeFromCatalog = nil end
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {

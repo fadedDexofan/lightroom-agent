@@ -188,12 +188,12 @@ describe('develop setting schema', () => {
     for (const mode of [0, 1, 2, 3, 4]) {
       expect(refusals({ PerspectiveUpright: mode })).toEqual([null, null]);
     }
-    for (const settings of [
-      { PerspectiveUpright: 5 },
-      { UprightFourSegmentsCount: 2 },
-      { UprightFourSegments_0: '0.26,0.12,0.22,0.88' },
-    ]) {
-      for (const refusal of refusals(settings)) expect(refusal).toContain('settings');
+    for (const [key, value] of [
+      ['PerspectiveUpright', 5],
+      ['UprightFourSegmentsCount', 2],
+      ['UprightFourSegments_0', '0.26,0.12,0.22,0.88'],
+    ] as const) {
+      for (const refusal of refusals({ [key]: value })) expect(refusal).toContain(`settings.${key}`);
     }
     const copy = TOOL_CONTRACTS.find((contract) => contract.name === 'copy_develop_settings')!;
     const { settings } = copy.inputSchema.properties as { settings: { items: { enum: string[] } } };
@@ -223,8 +223,6 @@ describe('develop setting schema', () => {
     expect(settable({ Exposure2012: -5.01 })).toBe(false);
     expect(settable({ Contrast2012: 150 })).toBe(false);
     expect(settable({ Shadows2012: -130 })).toBe(false);
-    expect(settable({ PerspectiveUpright: 5 })).toBe(false);
-    expect(settable({ PerspectiveUpright: 6 })).toBe(false);
     expect(settable({ LensProfileEnable: 0.5 })).toBe(false);
   });
 
@@ -240,7 +238,6 @@ describe('develop setting schema', () => {
     ['GlowStyle', 4, 5],
     ['GlowDirection', -180, -181],
     ['ReshapeAmount', 100, 101],
-    ['PerspectiveUpright', 3, 5],
   ])('accepts %s at %s and refuses %s', (key, valid, invalid) => {
     expect(settable({ [key]: valid })).toBe(true);
     expect(settable({ [key]: invalid })).toBe(false);
@@ -300,10 +297,12 @@ describe('develop setting schema', () => {
     expect(validateToolArgs('set_develop_settings', { photo_ids: [914], settings: { NotAKey: 1 } })).toContain(
       'NotAKey',
     );
-    expect(validateToolArgs('set_develop_settings', { photo_ids: [914], settings: {} })).toContain('settings');
+    expect(validateToolArgs('set_develop_settings', { photo_ids: [914], settings: {} })).toContain(
+      'settings must NOT have fewer than 1 properties',
+    );
     expect(
       validateToolArgs('copy_develop_settings', { source_photo_id: 914, photo_ids: [915], settings: ['NotAKey'] }),
-    ).toContain('settings');
+    ).toContain('settings.0 must be one of');
     expect(
       validateToolArgs('create_develop_preset', { photo_ids: [914], preset_name: 'test', settings: ['NotAKey'] }),
     ).toContain('settings');

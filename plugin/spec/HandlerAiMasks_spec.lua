@@ -86,7 +86,6 @@ local function setup(opts)
                 calls.catalogs = calls.catalogs + 1
                 return catalog
             end,
-            versionTable = function() return opts.version or { major = 15, minor = 6 } end,
         },
         LrApplicationView = {
             getCurrentModuleName = function() return "library" end,

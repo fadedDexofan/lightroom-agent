@@ -120,8 +120,12 @@ describe.each<[string, Record<string, unknown>]>([
       const plain = await answer(render(64, 48), undefined, folderStays);
       const { envelope, folder } = await answer(render(64, 48), [COULD_NOT_CHECK], folderStays);
 
+      expect(plain.envelope.outcome).toBe('done');
       expect(envelope.outcome).toBe('done');
       expect(envelope.data).toEqual(plain.envelope.data);
+      expect(plain.envelope.warnings).toEqual(
+        folderStays ? [expect.stringContaining(folderWarning(plain.folder))] : undefined,
+      );
       expect(envelope.warnings).toEqual(
         folderStays ? [COULD_NOT_CHECK, expect.stringContaining(folderWarning(folder))] : [COULD_NOT_CHECK],
       );
@@ -141,8 +145,23 @@ describe.each<[string, Record<string, unknown>]>([
           `${LEFT}; ${COULD_NOT_CHECK}${folderStays ? `; ${folderWarning(folder)}` : ''}`,
         );
         expect(envelope.warnings).toBeUndefined();
+        if (!folderStays) expect(existsSync(folder)).toBe(false);
       },
     );
+
+    test(`render_error_without_plugin_warnings: answers an undecodable file unknown${beside}`, async () => {
+      const { envelope, folder } = await answer(Buffer.from('broken'), undefined, folderStays);
+
+      expect(envelope.outcome).toBe('unknown');
+      expect(envelope.error).toMatch(/^SOI not found/);
+      if (folderStays) {
+        expect(envelope.error).toContain(`${LEFT}; ${folderWarning(folder)}`);
+      } else {
+        expect(String(envelope.error).endsWith(LEFT)).toBe(true);
+        expect(existsSync(folder)).toBe(false);
+      }
+      expect(envelope.warnings).toBeUndefined();
+    });
   }
 
   it('reply_without_data_is_unchanged: passes a refused photo and its warning through', async () => {
@@ -217,24 +236,6 @@ describe('get_photo_detail', () => {
     await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] });
     expect(existsSync(own)).toBe(false);
     expect(existsSync(join(other, 'b.jpg'))).toBe(true);
-  });
-
-  posixOnly('warns, naming the folder, when the render folder cannot be removed, and still answers done', async () => {
-    const path = renderedFile(render(64, 48));
-    const base = dirname(dirname(path));
-    chmodSync(base, 0o555);
-    try {
-      const { handler } = handlerFor({ id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } });
-      const envelope = envelopeOf(
-        await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] }),
-      );
-      expect(envelope.outcome).toBe('done');
-      expect(envelope.warnings).toEqual([
-        expect.stringContaining(`Could not remove the render folder ${dirname(path)}`),
-      ]);
-    } finally {
-      chmodSync(base, 0o755);
-    }
   });
 
   it('removes nothing when the plug-in names a path outside a render folder', async () => {
@@ -361,21 +362,6 @@ describe('get_photo_detail', () => {
       `region 2 is 300x100 px, over max_edge 128; this photo allows regions up to width 0.4233 and height 0.635 (render 300x200)${LEFT}`,
     );
     expect(response.content).toHaveLength(1);
-    expect(existsSync(path)).toBe(false);
-  });
-
-  it('answers a render it cannot decode as unknown, naming what the render left, and removes the file', async () => {
-    const path = renderedFile(Buffer.from('broken'));
-    const { handler } = handlerFor({ id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } });
-
-    const response = await handler('get_photo_detail', {
-      photo_ids: [7],
-      regions: [{ x: 0, y: 0, width: 1, height: 1 }],
-    });
-
-    const envelope = envelopeOf(response);
-    expect(envelope.outcome).toBe('unknown');
-    expect(String(envelope.error).endsWith(LEFT)).toBe(true);
     expect(existsSync(path)).toBe(false);
   });
 

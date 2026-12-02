@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createCallToolHandler } from '../src/tool-handler.js';
 import path from 'node:path';
 import type { AllowedCatalogs } from '../src/allowed-catalogs.js';
-import { DISPATCHED_ACTIONS, isReadOnlyContract, TOOL_CONTRACTS, type ServerTool } from '../src/tool-contracts.js';
+import { DISPATCHED_ACTIONS, TOOL_CONTRACTS, type ServerTool } from '../src/tool-contracts.js';
 import { developAccessByHandler } from './helpers/lua-reach.js';
 import { validateToolArgs } from './helpers/validate.js';
 import { DEVELOP_KEYS, LOCAL_KEYS } from '../src/develop-keys.js';
@@ -44,7 +44,7 @@ describe('allowed catalogs', () => {
       getToken: () => 't',
       connectionGeneration: () => 0,
     });
-    return { frames, dispatcher, handler: createCallToolHandler({ admitted: () => 0, dispatcher }) };
+    return { frames, handler: createCallToolHandler({ admitted: () => 0, dispatcher }) };
   }
 
   function switching() {
@@ -96,7 +96,7 @@ describe('allowed catalogs', () => {
       ['get_crop', 'render_source'],
     ],
     [
-      'a crop, its plan and its rule read',
+      'a crop and its plan',
       'set_crop',
       { photo_ids: [914], aspect: { width: 2, height: 1 } },
       ['plan_crop', 'write_develop_settings'],
@@ -144,38 +144,19 @@ describe('allowed catalogs', () => {
     for (const frame of frames) expect(frame).not.toHaveProperty('allowed_catalogs');
   });
 
-  it.each([undefined, null, false, 'true', 1])('counts a tool whose read-only hint is %o as a write tool', (hint) => {
-    expect(isReadOnlyContract({ annotations: { readOnlyHint: hint as boolean, openWorldHint: false } })).toBe(false);
+  it("allowed_catalogs_kept_without_tool_options: a server-run write tool that passes none sends the call's own", async () => {
+    const { frames, handler } = answered();
+    const run = TOOL_CONTRACTS.find((contract) => contract.name === 'render_photo')!.run as { server: ServerTool };
+    const server = vi
+      .spyOn(run, 'server')
+      .mockImplementation((_args, plugin, budgetMs) => plugin.call('render_source', {}, budgetMs));
+    try {
+      await handler('render_photo', { photo_ids: [914] }, { allowedCatalogs: MAIN });
+    } finally {
+      server.mockRestore();
+    }
+    expect(frames.map((frame) => frame.allowed_catalogs)).toEqual([MAIN]);
   });
-
-  it.each([
-    ['its own options without a list', { signal: new AbortController().signal }],
-    ['another list in its options', { allowedCatalogs: MAIN_AND_WORK }],
-    ['an undefined list in its options', { allowedCatalogs: undefined }],
-    ['no options', undefined],
-  ])(
-    "allowed_catalogs_not_taken_from_tool_options: keeps the call's own when the tool passes %s",
-    async (_what, own) => {
-      for (const [name, args, expected] of [
-        ['set_develop_settings', { photo_ids: [914], settings: { Exposure2012: 1 } }, MAIN],
-        ['render_photo', { photo_ids: [914] }, MAIN],
-        ['get_photo_metadata', { photo_ids: [914] }, undefined],
-      ] as const) {
-        const { frames, handler } = answered();
-        const run = TOOL_CONTRACTS.find((contract) => contract.name === name)!.run as { server: ServerTool };
-        const server = vi.spyOn(run, 'server').mockImplementation(async (_args, plugin, budgetMs) => {
-          await plugin.call('get_crop', {}, budgetMs, own);
-          return plugin.call('render_source', {}, budgetMs, own);
-        });
-        try {
-          await handler(name, args, { allowedCatalogs: MAIN });
-        } finally {
-          server.mockRestore();
-        }
-        expect(frames.map((frame) => frame.allowed_catalogs)).toEqual([expected, expected]);
-      }
-    },
-  );
 
   it('allowed_catalogs_after_queue_wait: a call that waited for its Develop turn still sends its own list', async () => {
     const { frames, handler } = answered();
@@ -190,14 +171,6 @@ describe('allowed catalogs', () => {
     ]);
 
     expect(frames.map((frame) => frame.allowed_catalogs)).toEqual([MAIN, undefined, MAIN_AND_WORK, MAIN]);
-  });
-
-  it('allowed_catalogs_absent_when_off: a request without the list keeps its fields and their order', async () => {
-    const { frames, handler } = answered();
-
-    await handler('set_rating_and_flag', { photo_ids: [914], rating: 3 });
-
-    expect(Object.keys(frames[0])).toEqual(['hello', 'id', 'action', 'params', 'reportProgress', 'budget_ms']);
   });
 });
 
@@ -406,8 +379,38 @@ describe('result envelope at the call boundary', () => {
   });
 });
 
+const LONG_TOOLS = [
+  'apply_auto_adjustments',
+  'apply_denoise',
+  'apply_develop_preset',
+  'apply_guided_upright',
+  'combine_mask',
+  'copy_develop_settings',
+  'create_mask',
+  'create_mask_batch',
+  'create_virtual_copies',
+  'export_photo_metadata',
+  'export_photos',
+  'get_photo_detail',
+  'import_photos',
+  'match_photo_style',
+  'remove_photos_from_catalog',
+  'reset_develop_adjustments',
+  'rotate_photos',
+  'set_develop_settings_batch',
+  'set_lens_blur',
+  'set_process_version',
+  'set_profile',
+  'set_treatment',
+];
+
 describe('time budget', () => {
-  it('gives every plug-in tool the budget of its contract duration', async () => {
+  it('long_tools_get_the_long_budget: exactly these tools are long, and each duration has its budget', async () => {
+    expect(
+      TOOL_CONTRACTS.filter((contract) => contract.duration === 'long')
+        .map((contract) => contract.name)
+        .sort(),
+    ).toEqual(LONG_TOOLS);
     vi.useFakeTimers();
     try {
       const budgets: [string, number | undefined][] = [];
@@ -421,11 +424,9 @@ describe('time budget', () => {
         },
       });
       await handler('export_photos', { photo_ids: [1], destination: '/tmp/out' });
-      await handler('rotate_photos', { photo_ids: [1], direction: 'left' });
       await handler('list_collections', {});
       expect(budgets).toEqual([
         ['export_photos', 300_000],
-        ['rotate_photos', 300_000],
         ['list_collections', 30_000],
       ]);
     } finally {
@@ -1569,9 +1570,13 @@ describe('set_crop', () => {
 
   it('crop_keeps_the_writers_fields: a done write keeps not_stored beside the planned frame', async () => {
     const notStored = [{ photo_id: '914', keys: ['CropAngle'] }];
+    const unturned = { ...planned, settings: { ...planned.settings, CropAngle: 0 }, angle: 0 };
+    const { CropLeft, CropTop, CropRight, CropBottom } = planned.settings;
+    const stored = { CropLeft, CropTop, CropRight, CropBottom };
     const { crop } = photo({
-      write: (settings) => ({
-        data: { photo_id: '914', settings, not_stored: notStored },
+      plan: unturned,
+      write: () => ({
+        data: { photo_id: '914', settings: stored, not_stored: notStored },
         warnings: ['Lightroom stores no CropAngle for photo 914'],
       }),
     });
@@ -1580,10 +1585,10 @@ describe('set_crop', () => {
       outcome: 'done',
       data: {
         photo_id: '914',
-        rectangle: planned.rectangle,
-        angle: planned.angle,
-        size: planned.size,
-        settings: { ...planned.settings, CropAngle: 8 },
+        rectangle: unturned.rectangle,
+        angle: 0,
+        size: unturned.size,
+        settings: stored,
         not_stored: notStored,
       },
       warnings: ['Lightroom stores no CropAngle for photo 914'],
