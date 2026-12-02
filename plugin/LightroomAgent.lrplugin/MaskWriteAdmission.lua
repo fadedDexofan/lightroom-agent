@@ -4,6 +4,7 @@ local LrPathUtils = import "LrPathUtils"
 local CatalogIdentity = require "CatalogIdentity"
 local Reply = require "Reply"
 local JSON = require "JSON"
+local JsonValue = require "JsonValue"
 local PluginFiles = require "PluginFiles"
 local RunningLightroom = require "RunningLightroom"
 
@@ -19,9 +20,11 @@ local function isThrowaway(catalog)
 end
 
 local function stringList(value)
-    if type(value) ~= "table" or #value == 0 then return nil end
-    for _, item in ipairs(value) do
-        if type(item) ~= "string" then return nil end
+    if type(value) ~= "table" then return nil end
+    local shape, count = JsonValue.shapeOf(value)
+    if shape ~= "array" then return nil end
+    for index = 1, count do
+        if type(value[index]) ~= "string" then return nil end
     end
     return value
 end

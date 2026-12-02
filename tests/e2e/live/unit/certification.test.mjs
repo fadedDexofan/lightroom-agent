@@ -530,6 +530,20 @@ test("the record names the running build, the exercised process versions, the ti
   );
 });
 
+test("a mask step whose read after the call holds no ProcessVersion is a failed step", () => {
+  const judged = evaluateStep({
+    name: "radial update",
+    added: 1,
+    answer: ok,
+    before: raw([]),
+    after: { settings: { MaskGroupBasedCorrections: [{}] } },
+    admission: admitted(),
+  });
+
+  assert.equal(judged.passed, false);
+  assert.match(judged.problem, /the read after the call holds no ProcessVersion/);
+});
+
 test("a stale static range keeps the mask record and fails the run, naming the key with both ranges", () => {
   const steps = [{ name: "linear create", passed: true, rendered: true, process_version: "15.4" }];
   const ranges = {

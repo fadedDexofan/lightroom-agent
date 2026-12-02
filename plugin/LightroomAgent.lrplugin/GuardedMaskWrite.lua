@@ -457,12 +457,10 @@ end
 local MASKS = {
     noun = "masks",
     readBackSeconds = READ_BACK_TIMEOUT_SECONDS,
-    restoreSeconds = READ_BACK_TIMEOUT_SECONDS,
     restoreTitle = "Restore masks",
     read = function(settings) return deepClone(settings.MaskGroupBasedCorrections or {}) end,
     restoreOf = function(previous) return { MaskGroupBasedCorrections = previous } end,
-    restoreProblems = function(_, previous, actual) return JsonValue.differences(previous, actual) end,
-    proves = function() return true end,
+    restoreProblems = function(previous, actual) return JsonValue.differences(previous, actual) end,
 }
 
 function GuardedMaskWrite.readEntries(catalog, photo) return (GuardedSettingsWrite.read(catalog, photo, MASKS)) end
@@ -477,7 +475,7 @@ function GuardedMaskWrite.inspect(catalog, photo)
 end
 
 function GuardedMaskWrite.restore(context, catalog, photo, previous, from, to)
-    return (GuardedSettingsWrite.restore(context, catalog, photo, MASKS, previous, from, to))
+    return GuardedSettingsWrite.restore(context, catalog, photo, MASKS, previous, from, to)
 end
 
 local function failAfterRollback(context, catalog, photo, previous, problems, mark)
@@ -520,7 +518,7 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
             if proposed == nil then return nil end
             return { MaskGroupBasedCorrections = proposed }
         end,
-        mismatches = function(_, actual) return spec.mismatches(proposed, actual) end,
+        mismatches = function(actual) return spec.mismatches(proposed, actual) end,
     })
     local mismatches = written.problems
     if #mismatches == 0 and proposed ~= nil and spec.readBackProblem then

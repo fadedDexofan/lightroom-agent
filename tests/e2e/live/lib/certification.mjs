@@ -265,7 +265,9 @@ function problemOf(
 }
 
 export function evaluateStep(step, thresholds = THRESHOLDS) {
-  const problem = problemOf(step, thresholds);
+  let problem = problemOf(step, thresholds);
+  if (!problem && typeof step.after?.settings?.ProcessVersion !== "string")
+    problem = "the read after the call holds no ProcessVersion";
   if (problem) return { name: step.name, passed: false, problem };
   const passed = {
     name: step.name,

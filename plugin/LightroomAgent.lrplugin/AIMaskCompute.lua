@@ -50,8 +50,6 @@ local function anyPending(entries)
     return false
 end
 
-AIMaskCompute.anyPending = anyPending
-
 function AIMaskCompute.outdated(photo)
     return LrTasks.pcall(function() return photo.needsUpdateAISettings and photo:needsUpdateAISettings() end)
 end
@@ -72,12 +70,10 @@ end
 
 local MAX_NAMED_KEYS = 10
 
-AIMaskCompute.MASK_KEYS = { MaskGroupBasedCorrections = true }
-
-function AIMaskCompute.changesSince(catalog, photo, settings, excluded)
+function AIMaskCompute.changesSince(catalog, photo, settings)
     local now
     catalog:withReadAccessDo(function() now = DevelopReadBack.saved(photo) end)
-    return SettingsChanges.between(settings, now, function(key) return excluded[key] == true end)
+    return SettingsChanges.between(settings, now, function(key) return key == "MaskGroupBasedCorrections" end)
 end
 
 function AIMaskCompute.changedMoreText(changes)
@@ -87,10 +83,9 @@ function AIMaskCompute.changedMoreText(changes)
 end
 
 function AIMaskCompute.restoreAndRefuse(context, catalog, photo, write, reason)
-    local restored, problem = write.restore()
-    if not restored then error(reason .. "; " .. write.unconfirmed(problem), 0) end
+    if not write.restore() then error(reason .. "; " .. write.unconfirmed, 0) end
     if #context.ledger:since(write.to) > 0 then
-        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings, write.excluded)
+        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings)
         if #changed > 0 then
             error(reason .. "; " .. write.removed .. ", but " .. AIMaskCompute.changedMoreText(changed), 0)
         end
@@ -220,11 +215,8 @@ function AIMaskCompute.run(context, catalog, photo, spec)
         write = {
             settings = applied.settings,
             to = to,
-            excluded = AIMaskCompute.MASK_KEYS,
             removed = "the new masks were removed",
-            unconfirmed = function()
-                return "the new masks could not be confirmed removed, check the photo's masks in Develop"
-            end,
+            unconfirmed = "the new masks could not be confirmed removed, check the photo's masks in Develop",
             restore = function() return GuardedMaskWrite.restore(context, catalog, photo, previous, from, to) end,
         }
     end

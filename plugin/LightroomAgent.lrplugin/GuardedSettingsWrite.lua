@@ -46,7 +46,7 @@ local function pollUntil(catalog, photo, part, seconds, problemsOf)
     local waited = 0
     while true do
         local actual = GuardedSettingsWrite.read(catalog, photo, part)
-        local problems = problemsOf(actual, waited)
+        local problems = problemsOf(actual)
         if #problems == 0 or waited >= seconds then return actual, problems end
         LrTasks.sleep(POLL_SECONDS)
         waited = waited + POLL_SECONDS
@@ -56,7 +56,7 @@ end
 function GuardedSettingsWrite.restore(context, catalog, photo, part, previous, from, to)
     to = to or context.ledger:mark()
     local beforeRestore = context.ledger:mark()
-    local wrote, writeError = LrTasks.pcall(
+    local wrote = LrTasks.pcall(
         CatalogWrite.developSettings,
         context,
         catalog,
@@ -64,18 +64,16 @@ function GuardedSettingsWrite.restore(context, catalog, photo, part, previous, f
         part.restoreTitle,
         function() return part.restoreOf(deepClone(previous)) end
     )
-    if not wrote then return false, tostring(writeError) end
-    local read, actual, problems = LrTasks.pcall(
+    if not wrote then return false end
+    local read, _, problems = LrTasks.pcall(
         pollUntil,
         catalog,
         photo,
         part,
-        part.restoreSeconds,
-        function(current, waited) return part.restoreProblems(photo, previous, current, waited) end
+        part.readBackSeconds,
+        function(current) return part.restoreProblems(previous, current) end
     )
-    if not read then return false, tostring(actual) end
-    if #problems > 0 then return false, GuardedSettingsWrite.describeProblems(problems) end
-    if not part.proves(previous) then return false, part.unproven end
+    if not (read and #problems == 0) then return false end
     context.ledger:undone(from, to)
     context.ledger:undone(beforeRestore)
     return true
@@ -109,14 +107,7 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
         result.actual, result.problems = previous, {}
         return result
     end
-    local read, actual, problems = LrTasks.pcall(
-        pollUntil,
-        catalog,
-        photo,
-        part,
-        part.readBackSeconds,
-        function(current) return spec.mismatches(payload, current) end
-    )
+    local read, actual, problems = LrTasks.pcall(pollUntil, catalog, photo, part, part.readBackSeconds, spec.mismatches)
     if not read then
         result.problems = { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
         return result
