@@ -1276,14 +1276,19 @@ local function waitForPanel(catalog, photo, shows)
 end
 
 local function revertAmount(context, catalog, photo, amount)
+    local problems = {}
     local called, problem = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "changeDenoiseAmount", amount)
-    local shown = DevelopSession.untilSwitch(
+    if not called then problems[#problems + 1] = "changing the amount back reported: " .. Reply.messageOf(problem) end
+    local read, shown = LrTasks.pcall(
         waitForPanel,
         catalog,
         photo,
         function(now) return now.denoiseAmount == amount end
     )
-    return shown, not called and Reply.messageOf(problem) or nil
+    if not read and not DevelopSession.isSwitch(shown) then
+        problems[#problems + 1] = "reading the panel after it reported: " .. Reply.messageOf(shown)
+    end
+    return read and shown, #problems > 0 and table.concat(problems, "; ") or nil
 end
 
 local function denoisePhoto(context, catalog, photo, amount)
@@ -1330,7 +1335,7 @@ local function denoisePhoto(context, catalog, photo, amount)
         error(
             "Lightroom did not confirm saving the Denoise change in time and may have saved it since;"
                 .. " read this photo's Denoise state before retrying"
-                .. (revertProblem and "; changing the amount back reported: " .. revertProblem or ""),
+                .. (revertProblem and "; " .. revertProblem or ""),
             0
         )
     end
