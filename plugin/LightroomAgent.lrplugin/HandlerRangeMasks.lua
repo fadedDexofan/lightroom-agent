@@ -4,7 +4,7 @@ local PhotoLookup = require "PhotoLookup"
 local GuardedMaskWrite = require "GuardedMaskWrite"
 local ImageFrame = require "ImageFrame"
 local Log = require "Log"
-local MaskValues = require "MaskValues"
+local MaskAddressing = require "MaskAddressing"
 local RangeMaskGeometry = require "RangeMaskGeometry"
 local Reply = require "Reply"
 
@@ -18,31 +18,20 @@ local function problemUnlessDepthMapFound(kind, component)
     return NO_DEPTH_MAP_PROBLEM
 end
 
-local function addRangeComponent(entries, request)
-    local component = RangeMaskGeometry.newComponent(request)
-    if request.maskId == nil then
-        local name = request.name or component.MaskName
-        entries[#entries + 1] = GuardedMaskWrite.newCorrection(name, { component })
-        MaskValues.storeAdjustments(entries[#entries], request.adjustments)
-        return { entry = #entries, component = 1 }
+local function sourceComponent(photo, entries, copy)
+    local maskIndex = GuardedMaskWrite.findCorrection(entries, copy.maskId)
+    local entryIndex, _, component = GuardedMaskWrite.findComponent(entries, copy.toolId)
+    if entryIndex ~= maskIndex then
+        Reply.refuse(
+            string.format(
+                "copy_sample_from: tool %s is not in mask %s on photo %s",
+                copy.toolId,
+                copy.maskId,
+                tostring(photo.localIdentifier)
+            )
+        )
     end
-    local index, entry = GuardedMaskWrite.findCorrection(entries, request.maskId)
-    if not index then Reply.refuse("Mask not found on this photo: " .. request.maskId) end
-    entry.CorrectionMasks[#entry.CorrectionMasks + 1] = component
-    return { entry = index, component = #entry.CorrectionMasks }
-end
-
-local function sourceComponent(entries, copy, label)
-    local _, entry = GuardedMaskWrite.findCorrection(entries, copy.maskId)
-    if not entry then
-        Reply.refuse(string.format("copy_sample_from: mask %s not found on photo %s", copy.maskId, label))
-    end
-    for _, component in ipairs(entry.CorrectionMasks or {}) do
-        if component.MaskID ~= nil and tostring(component.MaskID) == copy.toolId then return component end
-    end
-    Reply.refuse(
-        string.format("copy_sample_from: tool %s is not in mask %s on photo %s", copy.toolId, copy.maskId, label)
-    )
+    return component
 end
 
 local function resolveCopiedSample(catalog, photo, photoId, request, context)
@@ -52,7 +41,19 @@ local function resolveCopiedSample(catalog, photo, photoId, request, context)
         sourcePhoto = PhotoLookup.requireOne(LrApplication.activeCatalog(), copy.photoId)
     end
     local sourcePhotoId = tostring(sourcePhoto.localIdentifier)
-    local component = sourceComponent(GuardedMaskWrite.readEntries(catalog, sourcePhoto), copy, sourcePhotoId)
+    local sourceEntries = GuardedMaskWrite.readEntries(catalog, sourcePhoto)
+    local source = { photo = sourcePhoto, entries = sourceEntries, masks = { copy.maskId }, tools = { copy.toolId } }
+    local addresses = { source }
+    if request.maskId ~= nil then
+        if sourcePhotoId == photoId then
+            source.masks[2] = request.maskId
+        else
+            addresses[2] =
+                { photo = photo, entries = GuardedMaskWrite.readEntries(catalog, photo), masks = { request.maskId } }
+        end
+    end
+    MaskAddressing.require(addresses)
+    local component = sourceComponent(sourcePhoto, sourceEntries, copy)
     local sourceFrame = ImageFrame.forPhoto(catalog, sourcePhoto)
     local range, problem = RangeMaskGeometry.copiableColorRange(component, sourceFrame)
     if not range then Reply.refuse(string.format("copy_sample_from: tool %s %s", copy.toolId, problem)) end
@@ -101,7 +102,7 @@ function RangeMaskHandler.createRangeMask(args, context)
     local written = GuardedMaskWrite.apply(context, catalog, photo, {
         description = "Create range mask",
         build = function(entries)
-            location = addRangeComponent(entries, request)
+            location = MaskAddressing.place(photo, entries, RangeMaskGeometry.newComponent(request), request)
             return entries
         end,
         readBackProblem = function(actual)

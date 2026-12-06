@@ -1337,6 +1337,12 @@ describe("GuardedMaskWrite lookups", function()
         assert.is_nil(Guard.findComponent(entries, "T9"))
     end)
 
+    it("find_component_needs_a_present_tool_id: an unnamed component matches no tool id", function()
+        local unnamed = { correction("A", { linearComponent() }, { CorrectionID = "C1" }) }
+
+        assert.is_nil(Guard.findComponent(unnamed, "nil"))
+    end)
+
     it("builds a new correction with the fields Lightroom needs", function()
         local entry = Guard.newCorrection("Sky", { linearComponent() })
 

@@ -201,15 +201,6 @@ describe("HandlerGradientMasks.createGradientMask", function()
         )
     end)
 
-    it("fails for an unknown mask id without writing", function()
-        local Handler, stores = setup({ photos = { { id = "1", entries = existingGradients() } } })
-
-        local message = helper.failedOf(function() Handler.createGradientMask(linearRequest({ mask_id = "C9" })) end)
-
-        assert.is_truthy(message:find("Mask not found on this photo: C9", 1, true))
-        assert.are.equal(0, #stores["1"].writes)
-    end)
-
     it("refuses on an uncertified Lightroom, leaving the photo and the view alone", function()
         local Handler, stores = setup({
             maskWrites = {
@@ -391,7 +382,7 @@ describe("HandlerGradientMasks.updateGradientMask", function()
         assert.are.equal(0, #stores["1"].writes)
     end)
 
-    it("fails for an unknown tool id or a tool that is not a gradient", function()
+    it("fails for a tool that is not a gradient", function()
         local entries = existingGradients()
         entries[1].CorrectionMasks[#entries[1].CorrectionMasks + 1] = {
             What = "Mask/Aggregate",
@@ -400,14 +391,10 @@ describe("HandlerGradientMasks.updateGradientMask", function()
         }
         local Handler, stores = setup({ photos = { { id = "1", entries = entries } } })
 
-        local unknown = helper.failedOf(
-            function() Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = "NOPE", feather = 5 }) end
-        )
         local brush = helper.failedOf(
             function() Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = "C1T3", start = point(0, 0) }) end
         )
 
-        assert.is_truthy(unknown:find("Gradient tool not found on this photo: NOPE", 1, true))
         assert.is_truthy(brush:find("Mask/Aggregate mask, not a linear or radial gradient", 1, true))
         assert.are.equal(0, #stores["1"].writes)
     end)

@@ -2,8 +2,8 @@ local LrApplication = import "LrApplication"
 
 local AIMaskCompute = require "AIMaskCompute"
 local Log = require "Log"
+local MaskAddressing = require "MaskAddressing"
 local MaskTypes = require "MaskTypes"
-local MaskValues = require "MaskValues"
 local PhotoLookup = require "PhotoLookup"
 
 local MaskCombineHandler = {}
@@ -33,7 +33,7 @@ function MaskCombineHandler.combineMask(args, context)
         target = maskId,
         expected = 1,
         build = function(entries)
-            local _, entry = MaskValues.savedEntry(photo, entries, maskId)
+            local _, entry = MaskAddressing.mask(photo, entries, maskId)
             entry.CorrectionMasks[#entry.CorrectionMasks + 1] = MaskTypes.component(typeName, operation)
             return entries
         end,

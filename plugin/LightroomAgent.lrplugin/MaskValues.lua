@@ -4,6 +4,7 @@ local Contract = require "Contract"
 local GuardedMaskWrite = require "GuardedMaskWrite"
 local JsonValue = require "JsonValue"
 local LocalSliders = require "LocalSliders"
+local MaskAddressing = require "MaskAddressing"
 local MaskCurves = require "MaskCurves"
 local MaskPointColors = require "MaskPointColors"
 local Reply = require "Reply"
@@ -32,30 +33,6 @@ local IDENTITY_FIELDS = {
 }
 local COLORS_KEY = "LocalPointColors"
 local VARIANCE_KEY = "LocalColorVariance"
-
-local function savedIds(entries)
-    local ids = {}
-    for _, entry in ipairs(entries) do
-        if entry.CorrectionID ~= nil then ids[#ids + 1] = tostring(entry.CorrectionID) end
-    end
-    return #ids > 0 and table.concat(ids, ", ") or "none"
-end
-
-local function entryOf(photo, entries, maskId)
-    local index, entry = GuardedMaskWrite.findCorrection(entries, maskId)
-    if entry == nil then
-        Reply.refuse(
-            string.format(
-                "Mask %s is not in the saved settings of photo %s (saved masks: %s); a mask made in"
-                    .. " Develop in the last few seconds may not be saved yet",
-                tostring(maskId),
-                tostring(photo.localIdentifier),
-                savedIds(entries)
-            )
-        )
-    end
-    return index, entry
-end
 
 local DECODERS = {
     adjustments = function(entry)
@@ -108,23 +85,14 @@ local function kindsOf(change)
     return kinds
 end
 
-function MaskValues.storeAdjustments(entry, adjustments)
-    for _, slider in ipairs(LocalSliders.list) do
-        local value = adjustments and adjustments[slider.name]
-        if value ~= nil then entry[slider.stored] = LocalSliders.storedOf(slider, value) end
-    end
-end
-
 function MaskValues.read(catalog, photo, maskId, kinds)
-    local _, entry = entryOf(photo, GuardedMaskWrite.readEntries(catalog, photo), maskId)
+    local _, entry = MaskAddressing.mask(photo, GuardedMaskWrite.readEntries(catalog, photo), maskId)
     return decode(entry, kinds or ALL_KINDS)
 end
 
 function MaskValues.requireSaved(catalog, photo, maskId)
-    entryOf(photo, GuardedMaskWrite.readEntries(catalog, photo), maskId)
+    MaskAddressing.mask(photo, GuardedMaskWrite.readEntries(catalog, photo), maskId)
 end
-
-MaskValues.savedEntry = entryOf
 
 function MaskValues.adjustmentsOf(entry, requested)
     local all, picked = DECODERS.adjustments(entry), {}
@@ -444,13 +412,13 @@ local function submitEdits(context, catalog, photo, maskId, description, kinds, 
     local submitted = GuardedMaskWrite.submit(context, catalog, photo, {
         description = description,
         unchanged = function(entries)
-            local _, current = entryOf(photo, entries, maskId)
+            local _, current = MaskAddressing.mask(photo, entries, maskId)
             return #pending(current, editsFrom(entries)) == 0
         end,
         build = function(snapshot)
             local edits = editsFrom(snapshot)
             local entry
-            index, entry = entryOf(photo, snapshot, maskId)
+            index, entry = MaskAddressing.mask(photo, snapshot, maskId)
             before = GuardedMaskWrite.deepClone(entry)
             plan = planned(entry, pending(entry, edits))
             if #plan == 0 then return nil end
@@ -461,7 +429,7 @@ local function submitEdits(context, catalog, photo, maskId, description, kinds, 
         mismatches = function(expected, actual) return mismatchesOf(index, plan)(expected, actual) end,
     })
     if plan == nil then
-        local _, current = entryOf(photo, submitted.entries, maskId)
+        local _, current = MaskAddressing.mask(photo, submitted.entries, maskId)
         local values = writtenValues(current, kinds)
         return { before = values, after = values, written = {} }
     end
@@ -496,7 +464,7 @@ end
 
 function MaskValues.copy(context, catalog, photo, sourceId, targetId)
     return submitEdits(context, catalog, photo, targetId, COPY_STEP, {}, function(entries)
-        local _, source = entryOf(photo, entries, sourceId)
+        local _, source = MaskAddressing.mask(photo, entries, sourceId)
         return { copyEdit(sourceId, source) }
     end)
 end

@@ -5,7 +5,7 @@ local BrushStrokes = require "BrushStrokes"
 local GuardedMaskWrite = require "GuardedMaskWrite"
 local ImageFrame = require "ImageFrame"
 local Log = require "Log"
-local MaskValues = require "MaskValues"
+local MaskAddressing = require "MaskAddressing"
 local Reply = require "Reply"
 
 local BrushMaskHandler = {}
@@ -20,19 +20,6 @@ local function resultFor(photoId, entries, location, strokesAdded)
         strokes_added = strokesAdded,
         stroke_count = #component.Masks,
     }
-end
-
-local function addBrush(entries, request)
-    local component = BrushStrokes.newAggregate(request.strokes)
-    if request.maskId == nil then
-        entries[#entries + 1] = GuardedMaskWrite.newCorrection(request.name or component.MaskName, { component })
-        MaskValues.storeAdjustments(entries[#entries], request.adjustments)
-        return { entry = #entries, component = 1 }
-    end
-    local index, entry = GuardedMaskWrite.findCorrection(entries, request.maskId)
-    if not index then Reply.refuse("Mask not found on this photo: " .. request.maskId) end
-    entry.CorrectionMasks[#entry.CorrectionMasks + 1] = component
-    return { entry = index, component = #entry.CorrectionMasks }
 end
 
 function BrushMaskHandler.createBrushMask(args, context)
@@ -57,7 +44,7 @@ function BrushMaskHandler.createBrushMask(args, context)
     local written = GuardedMaskWrite.apply(context, catalog, photo, {
         description = "Create brush mask",
         build = function(entries)
-            location = addBrush(entries, request)
+            location = MaskAddressing.place(photo, entries, BrushStrokes.newAggregate(request.strokes), request)
             return entries
         end,
     })
@@ -77,9 +64,8 @@ function BrushMaskHandler.createBrushMask(args, context)
     return result
 end
 
-local function appendToBrush(entries, request)
-    local entryIndex, componentIndex, component = GuardedMaskWrite.findComponent(entries, request.toolId)
-    if not entryIndex then Reply.refuse("Brush tool not found on this photo: " .. request.toolId) end
+local function appendToBrush(photo, entries, request)
+    local entryIndex, componentIndex, component = MaskAddressing.tool(photo, entries, request.toolId)
     if not BrushStrokes.isBrush(component) then
         Reply.refuse(string.format("Tool %s is a %s mask, not a brush", request.toolId, tostring(component.What)))
     end
@@ -106,7 +92,7 @@ function BrushMaskHandler.addBrushStrokes(args, context)
     local written = GuardedMaskWrite.apply(context, catalog, photo, {
         description = "Add brush strokes",
         build = function(entries)
-            location = appendToBrush(entries, request)
+            location = appendToBrush(photo, entries, request)
             return entries
         end,
     })

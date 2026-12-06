@@ -18,6 +18,13 @@ function LocalSliders.storedOf(slider, value)
     return tonumber(string.format("%." .. places .. "f", value / slider.scale))
 end
 
+function LocalSliders.store(entry, values)
+    for _, slider in ipairs(LocalSliders.list) do
+        local value = values and values[slider.name]
+        if value ~= nil then entry[slider.stored] = LocalSliders.storedOf(slider, value) end
+    end
+end
+
 function LocalSliders.valueOf(slider, stored) return tonumber(string.format(REPORTED_DIGITS, stored * slider.scale)) end
 
 function LocalSliders.storedNeutralOf(stored)

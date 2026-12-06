@@ -5,7 +5,7 @@ local GradientGeometry = require "GradientGeometry"
 local GuardedMaskWrite = require "GuardedMaskWrite"
 local ImageFrame = require "ImageFrame"
 local Log = require "Log"
-local MaskValues = require "MaskValues"
+local MaskAddressing = require "MaskAddressing"
 local Reply = require "Reply"
 
 local GradientMaskHandler = {}
@@ -31,19 +31,9 @@ local function resultFor(photoId, entries, location, placement)
     }
 end
 
-local function addGradient(entries, request, placement)
+local function newGradient(request, placement)
     local storedGeometry = GradientGeometry.toStoredFrame(request.shape, request.geometry, placement.frame)
-    local component = GradientGeometry.newComponent(request.shape, storedGeometry, request.mode, placement.storedAspect)
-    if request.maskId == nil then
-        local name = request.name or component.MaskName
-        entries[#entries + 1] = GuardedMaskWrite.newCorrection(name, { component })
-        MaskValues.storeAdjustments(entries[#entries], request.adjustments)
-        return { entry = #entries, component = 1 }
-    end
-    local index, entry = GuardedMaskWrite.findCorrection(entries, request.maskId)
-    if not index then Reply.refuse("Mask not found on this photo: " .. request.maskId) end
-    entry.CorrectionMasks[#entry.CorrectionMasks + 1] = component
-    return { entry = index, component = #entry.CorrectionMasks }
+    return GradientGeometry.newComponent(request.shape, storedGeometry, request.mode, placement.storedAspect)
 end
 
 function GradientMaskHandler.createGradientMask(args, context)
@@ -61,7 +51,7 @@ function GradientMaskHandler.createGradientMask(args, context)
     local written = GuardedMaskWrite.apply(context, catalog, photo, {
         description = "Create gradient mask",
         build = function(entries)
-            location = addGradient(entries, request, placement)
+            location = MaskAddressing.place(photo, entries, newGradient(request, placement), request)
             return entries
         end,
     })
@@ -81,9 +71,8 @@ function GradientMaskHandler.createGradientMask(args, context)
     return result
 end
 
-local function reshapeGradient(entries, request, placement)
-    local entryIndex, componentIndex, component = GuardedMaskWrite.findComponent(entries, request.toolId)
-    if not entryIndex then Reply.refuse("Gradient tool not found on this photo: " .. request.toolId) end
+local function reshapeGradient(photo, entries, request, placement)
+    local entryIndex, componentIndex, component = MaskAddressing.tool(photo, entries, request.toolId)
     local shape, storedGeometry = GradientGeometry.geometryOf(component, placement.storedAspect)
     if not shape then
         Reply.refuse(
@@ -118,7 +107,7 @@ function GradientMaskHandler.updateGradientMask(args, context)
     local written = GuardedMaskWrite.apply(context, catalog, photo, {
         description = "Update gradient mask",
         build = function(entries)
-            location = reshapeGradient(entries, request, placement)
+            location = reshapeGradient(photo, entries, request, placement)
             return entries
         end,
     })

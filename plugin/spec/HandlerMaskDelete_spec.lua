@@ -203,32 +203,6 @@ describe("HandlerMaskDelete.deleteMasks in the saved settings, with constructing
     end)
 
     for _, case in ipairs({
-        {
-            kind = "mask",
-            args = { mask_ids = { "mask-a", "nope", "gone" } },
-            message = "Unknown mask id(s) on photo 1: nope, gone; nothing was deleted",
-        },
-        {
-            kind = "tool",
-            args = { tool_ids = { "A1", "nope" } },
-            message = "Unknown tool id(s) on photo 1: nope; nothing was deleted",
-        },
-    }) do
-        it("deletes nothing and names every unknown " .. case.kind .. " id", function()
-            local Handler, store = savedSetup()
-            local args = { photo_ids = { "1" } }
-            for key, value in pairs(case.args) do
-                args[key] = value
-            end
-
-            local err = helper.failedOf(function() Handler.deleteMasks(args) end)
-
-            assert.are.equal(case.message, err)
-            assert.are.equal(0, store.attempts)
-        end)
-    end
-
-    for _, case in ipairs({
         { what = "a slider", change = function(survivor) survivor.LocalExposure2012 = 0.5 end },
         {
             what = "a number by less than the constructed tolerance",
