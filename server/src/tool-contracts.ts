@@ -756,7 +756,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoMetadata) },
     description:
-      "Read 1-100 photos, field names in snake_case: rating (0 = unrated), flag and color_label in the set_rating_and_flag/set_color_label values, keywords/nested keyword_paths, EXIF, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/state_province/country/iso_country_code, copyright and accessibility alt_text/extended_description (omitted when empty); develop settings are read with get_develop_settings. photo_id and related ids are catalog-local strings. is_virtual_copy marks copies; optional virtual_copy holds master_photo_id and copy_name, or a master's copy_photo_ids. Optional folder stack holds position (top=1), is_collapsed, top_photo_id and ordered member_photo_ids.",
+      "Read 1-100 photos, field names in snake_case: uuid, path, filename, file_format, file_size, rating (0 = unrated), flag and color_label in the set_rating_and_flag/set_color_label values, keywords/nested keyword_paths, EXIF, capture_time (ISO 8601 as the file gives it) beside Lightroom's formatted date_time_original/date_time_digitized, dimensions and cropped_dimensions as width/height numbers, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/state_province/country/iso_country_code, copyright and accessibility alt_text/extended_description (omitted when empty); export_photo_metadata writes the same row. Develop settings are read with get_develop_settings. photo_id and related ids are catalog-local strings. is_virtual_copy marks copies; optional virtual_copy holds master_photo_id and copy_name, or a master's copy_photo_ids. Optional folder stack holds position (top=1), is_collapsed, top_photo_id and ordered member_photo_ids.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1593,7 +1593,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     run: { plugin: "HandlerExport.exportPhotoMetadata" },
-    description: `Export up to ${MAX_BULK_PHOTO_IDS} photos to disk JSON: file/capture time/dimensions/rating/flag/color_label/title/caption/GPS/location/keywords/keyword_paths (version 2 file, snake_case keys, string photo_id), no develop settings. Omitted photo_ids uses selection, or filmstrip if none. Prefer over per-photo get_photo_metadata. Returns exported count and destination; unknown IDs are not_found.`,
+    description: `Export up to ${MAX_BULK_PHOTO_IDS} photos to disk JSON: a version 3 file of version, count and photos, each entry the row get_photo_metadata returns without lens_profile; no develop settings. Omitted photo_ids uses selection, or filmstrip if none. Prefer over per-photo get_photo_metadata. Returns exported count and destination; unknown IDs are not_found.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

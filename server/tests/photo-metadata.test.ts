@@ -41,34 +41,42 @@ function handlerWith(answer: (action: string) => PluginResponse) {
 }
 
 describe('get_photo_metadata', () => {
-  it('reads the metadata alone when the lens profile is not asked', async () => {
-    const { handler, call } = handlerWith(() => records as PluginResponse);
-    const envelope = envelopeOf(await handler('get_photo_metadata', { photo_ids: [7, 9, '/missing.arw'] }));
-    expect(call.mock.calls.map(([action, params]) => [action, params])).toEqual([
-      ['read_photo_metadata', { photo_ids: [7, 9, '/missing.arw'] }],
-    ]);
-    expect(envelope.data).toEqual(records.result.data);
-    expect(envelope.not_found).toEqual(['/missing.arw']);
-  });
-
-  it('adds each found photo its lens profile, read for the found photos only, in request order', async () => {
-    const { handler, call } = handlerWith(
-      (action) => (action === 'read_photo_metadata' ? records : lens) as PluginResponse,
-    );
-    const envelope = envelopeOf(
-      await handler('get_photo_metadata', { photo_ids: [7, 9, '/missing.arw'], lens_profile: true }),
-    );
-    expect(call.mock.calls.map(([action, params]) => [action, params])).toEqual([
-      ['read_photo_metadata', { photo_ids: [7, 9, '/missing.arw'] }],
-      ['read_lens_profiles', { photo_ids: ['7', '9'] }],
-    ]);
-    expect(envelope.data).toEqual({
+  it.each([
+    {
+      asked: 'not asked',
+      args: { photo_ids: [7, 9, '/missing.arw'] },
+      actions: [['read_photo_metadata', { photo_ids: [7, 9, '/missing.arw'] }]],
+      photos: records.result.data.photos,
+    },
+    {
+      asked: 'asked, read for the found photos only, in request order',
+      args: { photo_ids: [7, 9, '/missing.arw'], lens_profile: true },
+      actions: [
+        ['read_photo_metadata', { photo_ids: [7, 9, '/missing.arw'] }],
+        ['read_lens_profiles', { photo_ids: ['7', '9'] }],
+      ],
       photos: [
         { photo_id: '7', rating: 3, lens_profile: lens.result.data.photos[0].lens_profile },
         { photo_id: '9', rating: 0, lens_profile: { enabled: false } },
       ],
-    });
+    },
+  ])('the_lens_profile_is_added_to_the_default_row_only_on_request: $asked', async ({ args, actions, photos }) => {
+    const { handler, call } = handlerWith(
+      (action) => (action === 'read_photo_metadata' ? records : lens) as PluginResponse,
+    );
+    const envelope = envelopeOf(await handler('get_photo_metadata', args));
+    expect(call.mock.calls.map(([action, params]) => [action, params])).toEqual(actions);
+    expect(envelope.data).toEqual({ photos });
     expect(envelope.not_found).toEqual(['/missing.arw']);
+  });
+
+  it('the_lens_profile_is_added_to_the_default_row_only_on_request: never to the metadata file', async () => {
+    const { handler, call } = handlerWith(() => ({ id: 'e', result: { data: {} } }) as PluginResponse);
+    const args = { photo_ids: [7], destination: '/tmp/m.json' };
+    expect(envelopeOf(await handler('export_photo_metadata', { ...args, lens_profile: true })).outcome).toBe('failed');
+    expect(call).not.toHaveBeenCalled();
+    await handler('export_photo_metadata', args);
+    expect(call.mock.calls.map(([action, params]) => [action, params])).toEqual([['export_photo_metadata', args]]);
   });
 
   it('fails each found photo, keeping its metadata, when the lens profile read fails as a whole', async () => {

@@ -1630,7 +1630,6 @@ describe("HandlerExport.exportPhotoMetadata", function()
         assert.is_nil(r.not_found)
 
         local data = readJson(out)
-        assert.are.equal(2, data.version)
         assert.are.equal(2, data.count)
         local a = data.photos[1]
         assert.are.equal("11", a.photo_id)
@@ -1657,6 +1656,15 @@ describe("HandlerExport.exportPhotoMetadata", function()
         assert.is_nil(b.gps)
         assert.is_nil(b.location)
         assert.are.same({}, b.keyword_paths)
+    end)
+
+    it("the_metadata_file_is_version_3: as its version field", function()
+        local _, Handler = setupMetadata({ photos = { photoOne() } })
+        local out = tempJson()
+
+        Handler.exportPhotoMetadata({ photo_ids = { 11 }, destination = out })
+
+        assert.are.equal(3, readJson(out).version)
     end)
 
     it("exports the current selection when photo_ids is omitted", function()
