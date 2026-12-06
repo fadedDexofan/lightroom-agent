@@ -58,6 +58,33 @@ describe("CatalogWrite.developSettings", function()
     end)
 end)
 
+describe("CatalogWrite.nativeDevelopSettings", function()
+    it("sends a native-backed write recorded before it is sent, kept when it raises", function()
+        local CatalogWrite, context = load()
+        local sent
+        local photo = {
+            applyDevelopSettings = function(_, ...)
+                sent = { ... }
+                error("raised after the submission", 0)
+            end,
+        }
+
+        assert.is_false(
+            pcall(
+                CatalogWrite.nativeDevelopSettings,
+                context,
+                catalogAnswering("executed"),
+                photo,
+                "Restore Spots",
+                function() return { RetouchAreas = {} } end
+            )
+        )
+
+        assert.are.same({ { RetouchAreas = {} }, "Restore Spots", false, true }, sent)
+        assert.are.same({ "Restore Spots" }, context.ledger:live())
+    end)
+end)
+
 describe("CatalogWrite's writes", function()
     for _, case in ipairs({
         {

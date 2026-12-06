@@ -43,22 +43,23 @@ function GuardedSettingsWrite.read(catalog, photo, part)
     return part.read(settings), settings
 end
 
-local function readOnce(catalog, photo, part)
-    if not part.rereadsUnreadable then return true, GuardedSettingsWrite.read(catalog, photo, part) end
-    return LrTasks.pcall(GuardedSettingsWrite.read, catalog, photo, part)
+local function readOnce(catalog, photo, part, read)
+    if not part.rereadsUnreadable then return true, read(catalog, photo, part) end
+    return LrTasks.pcall(read, catalog, photo, part)
 end
 
-local function pollUntil(catalog, photo, part, seconds, problemsOf)
-    local waited = 0
+local function pollUntil(catalog, photo, part, read, seconds, problemsOf)
+    local waited, lastSample = 0, nil
     while true do
-        local read, actual, settings = readOnce(catalog, photo, part)
+        local readable, actual, sample = readOnce(catalog, photo, part, read)
         local problems, final
-        if read then
-            problems, final = problemsOf(actual)
+        if readable then
+            lastSample = sample
+            problems, final = problemsOf(actual, sample)
         else
             actual, problems = nil, { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
         end
-        if #problems == 0 or final or waited >= seconds then return actual, problems, settings end
+        if #problems == 0 or final or waited >= seconds then return actual, problems, lastSample end
         LrTasks.sleep(POLL_SECONDS)
         waited = waited + POLL_SECONDS
     end
@@ -66,8 +67,10 @@ end
 
 function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
     local mark = context.ledger:mark()
+    local write = part.restoresNatively and part.restoresNatively(previous) and CatalogWrite.nativeDevelopSettings
+        or CatalogWrite.developSettings
     local wrote, writeError = LrTasks.pcall(
-        CatalogWrite.developSettings,
+        write,
         context,
         catalog,
         photo,
@@ -75,17 +78,18 @@ function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
         function() return part.restoreOf(deepClone(previous)) end
     )
     if not wrote then return { problem = tostring(writeError) } end
-    local read, actual, problems = LrTasks.pcall(
+    local read, actual, problems, sample = LrTasks.pcall(
         pollUntil,
         catalog,
         photo,
         part,
+        part.restoreRead,
         part.restoreSeconds,
-        function(current) return part.restoreProblems(photo, previous, current) end
+        function(current, sampled) return part.restoreProblems(previous, current, sampled) end
     )
     if not read then return { problem = tostring(actual) } end
-    if #problems > 0 then return { problem = GuardedSettingsWrite.describeProblems(problems) } end
-    return { proven = true, mark = mark }
+    if #problems > 0 then return { problem = GuardedSettingsWrite.describeProblems(problems), sample = sample } end
+    return { proven = true, mark = mark, sample = sample }
 end
 
 function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
@@ -127,7 +131,7 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
         end
     end
     local read, actual, problems, readSettings =
-        LrTasks.pcall(pollUntil, catalog, photo, part, part.readBackSeconds, spec.mismatches)
+        LrTasks.pcall(pollUntil, catalog, photo, part, GuardedSettingsWrite.read, part.readBackSeconds, spec.mismatches)
     if not read then
         result.problems = { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
     else
