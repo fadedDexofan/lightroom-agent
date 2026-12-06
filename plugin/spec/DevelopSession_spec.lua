@@ -186,6 +186,37 @@ describe("DevelopSession.run", function()
         assert.are.same({ ctx.first, ctx.second }, selected)
     end)
 
+    it("the_view_restore_skips_a_photo_that_left_the_catalog: the remaining photos are selected", function()
+        local DevelopSession, ctx = setup()
+        local removed = {}
+        local setSelected, batch = ctx.catalog.setSelectedPhotos, ctx.catalog.batchGetRawMetadata
+        ctx.catalog.setSelectedPhotos = function(self, photo, selection)
+            local kept = {}
+            for _, selected in ipairs(selection) do
+                if not removed[selected] then kept[#kept + 1] = selected end
+            end
+            setSelected(self, photo, kept)
+        end
+        ctx.catalog.batchGetRawMetadata = function(self, list, keys)
+            local raw = batch(self, list, keys)
+            for photo in pairs(removed) do
+                if raw[photo] then raw[photo].uuid = nil end
+            end
+            return raw
+        end
+        local context = helper.requestContext(nil, { title = "tool" })
+
+        DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
+            ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
+            removed[ctx.second] = true
+        end)
+
+        local active, selected = ctx.state()
+        assert.are.equal(ctx.first, active)
+        assert.are.same({ ctx.first }, selected)
+        assert.are.same({}, context.warnings)
+    end)
+
     for _, case in ipairs({
         { ending = "returns", body = function() end },
         { ending = "raises", body = function() error("controller failed", 0) end },
