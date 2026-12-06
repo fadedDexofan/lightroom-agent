@@ -131,6 +131,7 @@ local function setup(options)
         LrExportSession = function() error("listing, updating or deleting a spot exports nothing", 0) end,
     })
     package.loaded["spots/HandlerSpots"] = nil
+    package.loaded["spots/RemoveTool"] = nil
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/PhotoLookup"] = nil
     local handler = require "spots/HandlerSpots"
