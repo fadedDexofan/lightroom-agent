@@ -537,6 +537,12 @@ end
 
 -- Build a fake collection.
 -- opts (optional): smart = true for a smart collection.
+local lastCollectionId = 0
+local function nextCollectionId()
+    lastCollectionId = lastCollectionId + 1
+    return lastCollectionId
+end
+
 function M.fakeCollection(name, photos, opts)
     photos = photos or {}
     opts = opts or {}
@@ -544,6 +550,7 @@ function M.fakeCollection(name, photos, opts)
     local removedPhotos = {}
     local deleted = false
     return {
+        localIdentifier = nextCollectionId(),
         getName = function() return name end,
         isSmartCollection = function() return opts.smart == true end,
         getPhotos = function() return photos end,
@@ -575,7 +582,7 @@ function M.fakeCollectionSet(name, opts)
     opts = opts or {}
     local collections = opts.collections or {}
     local sets = opts.sets or {}
-    local set = {}
+    local set = { localIdentifier = nextCollectionId() }
     -- The catalog installs __readGuard on sets it creates, to model the SDK
     -- refusing reads in the transaction that created them.
     local function read(value)
@@ -640,6 +647,19 @@ function M.fakeCatalog(opts)
         if insideReadAccess then queriedInsideReadAccess = true end
         if insideWriteAccess then queriedInsideWriteAccess = true end
     end
+    local function deletable(set, siblings)
+        set.delete = function()
+            if not insideWriteAccess then error("delete outside withWriteAccessDo") end
+            removeValue(siblings, set)
+        end
+    end
+    local function deletableTree(sets)
+        for _, set in ipairs(sets) do
+            deletable(set, sets)
+            deletableTree(set:getChildCollectionSets())
+        end
+    end
+    deletableTree(collectionSets)
 
     local function photoMatches(photo, criterion)
         local crit = criterion.criteria
@@ -906,6 +926,7 @@ function M.fakeCatalog(opts)
                 end
             end
             setsCreatedInWrite[set] = true
+            deletable(set, siblings)
             table.insert(createdCollectionSets, set)
             table.insert(siblings, set)
             table.insert(undoInWrite, function()

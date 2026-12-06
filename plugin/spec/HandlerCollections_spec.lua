@@ -815,6 +815,266 @@ describe("HandlerCollections.deleteCollection", function()
             helper.failedOf(function() Handler.deleteCollection({ collection_name = "Nope" }) end)
         )
     end)
+
+    it("deletes collections only: a collection set's path is not found and the set stays", function()
+        local inner = helper.fakeCollectionSet("Inner")
+        local outer = helper.fakeCollectionSet("Outer", { sets = { inner } })
+        local catalog, Handler = setup({ collectionSets = { outer } })
+
+        for _, name in ipairs({ "Outer", "Outer / Inner" }) do
+            assert.are.equal(
+                "Collection not found: " .. name,
+                helper.failedOf(function(context) Handler.deleteCollection({ collection_name = name }, context) end)
+            )
+        end
+        assert.are.same({ outer }, catalog:getChildCollectionSets())
+        assert.are.same({ inner }, outer:getChildCollectionSets())
+    end)
+end)
+
+describe("HandlerCollections.deleteCollectionSet", function()
+    local function deleting(Handler, args)
+        return helper.outcomeOf(function(context) return Handler.deleteCollectionSet(args, context) end)
+    end
+
+    it("delete_collection_set_removes_an_empty_set: deletes the set its path names and names it", function()
+        local trips = helper.fakeCollectionSet("Trips")
+        helper.fakeCollectionSet("2026", { parent = trips })
+        local spain = helper.fakeCollectionSet("Spain", { parent = trips })
+        local catalog, Handler = setup({ collectionSets = { trips } })
+
+        local class, result = deleting(Handler, { path = "trips / 2026" })
+
+        assert.are.same({ "answered", { deleted_sets = { "Trips / 2026" }, deleted_collections = {} } }, {
+            class,
+            result.data,
+        })
+        assert.are.same({ spain }, trips:getChildCollectionSets())
+        assert.are.same({ trips }, catalog:getChildCollectionSets())
+    end)
+
+    it(
+        "delete_collection_set_removes_an_empty_set: answers unknown when the set is still there after the delete",
+        function()
+            local temp = helper.fakeCollectionSet("Temp")
+            local _, Handler = setup({ collectionSets = { temp } })
+            temp.delete = function() end
+
+            local class, message = deleting(Handler, { path = "Temp" })
+
+            assert.are.equal("unknown", class)
+            assert.truthy(message:find("Temp", 1, true))
+        end
+    )
+
+    it("delete_collection_set_removes_an_empty_set: refuses a path that names no set, deleting nothing", function()
+        local album = helper.fakeCollection("Album", {})
+        local trips = helper.fakeCollectionSet("Trips", { collections = { album } })
+        local catalog, Handler = setup({ collectionSets = { trips } })
+
+        for _, path in ipairs({ "Nope", "Trips / Nope", "Trips / Album" }) do
+            local class, message = deleting(Handler, { path = path, with_contents = true })
+            assert.are.equal("failed", class)
+            assert.truthy(message:find(path:match("[^/ ]+$"), 1, true))
+        end
+        assert.are.same({ trips }, catalog:getChildCollectionSets())
+        assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+
+    it(
+        "delete_collection_set_refuses_a_non_empty_set_unless_asked: refuses a set holding collections or sets",
+        function()
+            local album = helper.fakeCollection("Album", {})
+            local withCollection = helper.fakeCollectionSet("Albums", { collections = { album } })
+            local withSet = helper.fakeCollectionSet("Outer")
+            helper.fakeCollectionSet("Inner", { parent = withSet })
+            local catalog, Handler = setup({ collectionSets = { withCollection, withSet } })
+
+            for _, args in ipairs({ { path = "Albums" }, { path = "Outer", with_contents = false } }) do
+                local class, message = deleting(Handler, args)
+                assert.are.equal("failed", class)
+                assert.truthy(message:find("with_contents", 1, true))
+            end
+            assert.are.same({ withCollection, withSet }, catalog:getChildCollectionSets())
+            assert.is_false(album.isDeleted())
+        end
+    )
+
+    it(
+        "delete_collection_set_refuses_a_non_empty_set_unless_asked: with_contents deletes and lists everything inside",
+        function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
+            local madrid = helper.fakeCollection("Madrid", { p1, p2 })
+            local best = helper.fakeCollection("Best", { p1 }, { smart = true })
+            local trips = helper.fakeCollectionSet("Trips", { collections = { madrid } })
+            local spain = helper.fakeCollectionSet("Spain", { parent = trips, collections = { best } })
+            helper.fakeCollectionSet("Empty", { parent = spain })
+            local keep = helper.fakeCollection("Keep", { p2 })
+            local catalog, Handler = setup({ photos = { p1, p2 }, collections = { keep }, collectionSets = { trips } })
+
+            local class, result = deleting(Handler, { path = "Trips", with_contents = true })
+
+            assert.are.equal("answered", class)
+            assert.are.same({
+                deleted_sets = { "Trips", "Trips / Spain", "Trips / Spain / Empty" },
+                deleted_collections = {
+                    { name = "Trips / Madrid", is_smart = false, photo_count = 2 },
+                    { name = "Trips / Spain / Best", is_smart = true, photo_count = 1 },
+                },
+            }, result.data)
+            assert.are.same({}, catalog:getChildCollectionSets())
+            assert.are.same({ keep }, catalog:getChildCollections())
+        end
+    )
+
+    it(
+        "delete_collection_set_refuses_a_non_empty_set_unless_asked: refuses from the set's own children before reading anything inside them",
+        function()
+            local best = helper.fakeCollection("Best", {}, { smart = true })
+            best.getPhotos = function() error("counted photos of a set it refuses") end
+            local trips = helper.fakeCollectionSet("Trips", { collections = { best } })
+            local spain = helper.fakeCollectionSet("Spain", { parent = trips })
+            local catalog, Handler = setup({ collectionSets = { trips } })
+            spain.getChildCollections = function() error("read inside a child set") end
+            spain.getChildCollectionSets = spain.getChildCollections
+
+            local class, message = deleting(Handler, { path = "Trips" })
+
+            assert.are.equal("failed", class)
+            assert.truthy(message:find("with_contents", 1, true))
+            assert.are.same({ trips }, catalog:getChildCollectionSets())
+        end
+    )
+
+    it(
+        "delete_collection_set_refuses_a_non_empty_set_unless_asked: refuses a child added after the set was read",
+        function()
+            local temp = helper.fakeCollectionSet("Temp")
+            local catalog, Handler = setup({ collectionSets = { temp } })
+            local withWrite = catalog.withWriteAccessDo
+            catalog.withWriteAccessDo = function(...)
+                table.insert(temp.__childCollections(), helper.fakeCollection("Late", {}))
+                return withWrite(...)
+            end
+
+            local class, message = deleting(Handler, { path = "Temp" })
+
+            assert.are.equal("failed", class)
+            assert.truthy(message:find("with_contents", 1, true))
+            assert.are.same({ temp }, catalog:getChildCollectionSets())
+        end
+    )
+
+    for _, case in ipairs({
+        {
+            name = "a collection added inside",
+            change = function(spain) table.insert(spain.__childCollections(), helper.fakeCollection("Late", {})) end,
+        },
+        { name = "a collection removed", change = function(spain) table.remove(spain.__childCollections(), 1) end },
+        {
+            name = "a collection replaced by a namesake",
+            change = function(spain) spain.__childCollections()[1] = helper.fakeCollection("Best", {}) end,
+        },
+        {
+            name = "a set added inside",
+            change = function(spain) helper.fakeCollectionSet("Late", { parent = spain }) end,
+        },
+        {
+            name = "a set inside renamed",
+            change = function(spain)
+                spain.getName = function() return "España" end
+            end,
+        },
+        {
+            name = "the set replaced by a namesake",
+            change = function(spain, catalog)
+                catalog:getChildCollectionSets()[1] = helper.fakeCollectionSet("Trips", { sets = { spain } })
+            end,
+        },
+        {
+            name = "the set renamed in case only",
+            change = function(_, catalog)
+                catalog:getChildCollectionSets()[1].getName = function() return "TRIPS" end
+            end,
+        },
+    }) do
+        it(
+            "delete_collection_set_refuses_a_non_empty_set_unless_asked: refuses with_contents, deleting nothing, after "
+                .. case.name,
+            function()
+                local trips = helper.fakeCollectionSet("Trips")
+                local spain = helper.fakeCollectionSet(
+                    "Spain",
+                    { parent = trips, collections = { helper.fakeCollection("Best", {}) } }
+                )
+                local catalog, Handler = setup({ collectionSets = { trips } })
+                local withWrite = catalog.withWriteAccessDo
+                catalog.withWriteAccessDo = function(...)
+                    case.change(spain, catalog)
+                    return withWrite(...)
+                end
+
+                assert.are.equal("failed", (deleting(Handler, { path = "Trips", with_contents = true })))
+                assert.are.equal(1, #catalog:getChildCollectionSets())
+            end
+        )
+    end
+
+    it(
+        "delete_collection_set_refuses_a_non_empty_set_unless_asked: tells a removed collection from a set with the same number",
+        function()
+            local best = helper.fakeCollection("Best", {})
+            local trips = helper.fakeCollectionSet("Trips", { collections = { best } })
+            local spain = helper.fakeCollectionSet("Spain", { parent = trips })
+            best.localIdentifier = spain.localIdentifier
+            local catalog, Handler = setup({ collectionSets = { trips } })
+            local withWrite = catalog.withWriteAccessDo
+            catalog.withWriteAccessDo = function(...)
+                table.remove(trips.__childCollections(), 1)
+                return withWrite(...)
+            end
+
+            assert.are.equal("failed", (deleting(Handler, { path = "Trips", with_contents = true })))
+            assert.are.same({ trips }, catalog:getChildCollectionSets())
+        end
+    )
+
+    it(
+        "delete_collection_set_refuses_a_non_empty_set_unless_asked: refuses, deleting nothing, when Lightroom gives a member no local id",
+        function()
+            local best = helper.fakeCollection("Best", {})
+            best.localIdentifier = nil
+            local trips = helper.fakeCollectionSet("Trips", { collections = { best } })
+            local catalog, Handler = setup({ collectionSets = { trips } })
+
+            local class, message = deleting(Handler, { path = "Trips", with_contents = true })
+
+            assert.are.equal("failed", class)
+            assert.truthy(message:find("Trips / Best", 1, true))
+            assert.are.same({ trips }, catalog:getChildCollectionSets())
+        end
+    )
+
+    it(
+        "delete_collection_set_removes_an_empty_set: matches a non-ASCII name ignoring case as Lightroom does",
+        function()
+            local zurich = helper.fakeCollectionSet("Zürich")
+            local catalog = helper.fakeCatalog({ collectionSets = { zurich } })
+            helper.installImport({
+                LrApplication = { activeCatalog = function() return catalog end },
+                LrLogger = helper.defaultLrLogger(),
+                LrStringUtils = { lower = function(s) return (s:lower():gsub("Ü", "ü")) end },
+            })
+            package.loaded.HandlerCollections = nil
+            local Handler = require "HandlerCollections"
+
+            local class, result = deleting(Handler, { path = "ZÜRICH" })
+
+            assert.are.same({ "answered", { "Zürich" } }, { class, result.data.deleted_sets })
+            assert.are.same({}, catalog:getChildCollectionSets())
+        end
+    )
 end)
 
 describe("HandlerCollections.getCollectionPhotos", function()
