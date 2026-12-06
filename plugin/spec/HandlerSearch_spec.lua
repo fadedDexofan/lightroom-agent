@@ -366,3 +366,53 @@ describe("HandlerSearch.searchPhotos pagination", function()
         assert.are.equal("/p/101.jpg", r.photos[1].path)
     end)
 end)
+
+describe("HandlerSearch.photosByFileName", function()
+    local catalog, Handler
+
+    before_each(function()
+        local function photo(id, path, fileName)
+            return helper.fakePhoto({
+                id = id,
+                path = path,
+                fileName = fileName,
+                rating = 0,
+                dateTimeOriginal = "2024-06-01",
+            })
+        end
+        catalog = helper.fakeCatalog({
+            photos = {
+                photo("1", "/a/sunset.jpg", "sunset.jpg"),
+                photo("2", "/a/sunset.jpg.tif", "sunset.jpg.tif"),
+                photo("3", "/b/BEACH.JPG", "BEACH.JPG"),
+                photo("4", "/c/beach.jpg", "beach.jpg"),
+            },
+        })
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return catalog end },
+            LrLogger = helper.defaultLrLogger(),
+        })
+        package.loaded.HandlerSearch = nil
+        Handler = require "HandlerSearch"
+    end)
+
+    it("exact_file_names_match_whole_names_with_their_candidates: ignoring case, never by a part", function()
+        local result = Handler.photosByFileName({ file_names = { "SUNSET.JPG", "sunset", "beach.jpg", "dune.jpg" } })
+
+        local found = {}
+        for i, entry in ipairs(result.names) do
+            local candidates = {}
+            for j, candidate in ipairs(entry.candidates) do
+                candidates[j] = candidate.photo_id .. " " .. candidate.path
+            end
+            found[i] = { file_name = entry.file_name, candidates = candidates }
+        end
+        assert.are.same({
+            { file_name = "SUNSET.JPG", candidates = { "1 /a/sunset.jpg" } },
+            { file_name = "sunset", candidates = {} },
+            { file_name = "beach.jpg", candidates = { "3 /b/BEACH.JPG", "4 /c/beach.jpg" } },
+            { file_name = "dune.jpg", candidates = {} },
+        }, found)
+        assert.is_false(catalog.getQueriedInsideReadAccess())
+    end)
+end)

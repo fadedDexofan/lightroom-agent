@@ -56,6 +56,7 @@ return {
         read_develop_ranges = { "HandlerDevelopKeys", "ranges" },
         read_lens_profiles = { "HandlerLensProfile", "read" },
         read_photo_metadata = { "HandlerMetadata", "getPhotoMetadata" },
+        read_photos_by_file_name = { "HandlerSearch", "photosByFileName" },
         read_settings_by_input = { "HandlerRawDevelopSettings", "byInput" },
         remove_from_collection = { "HandlerCollections", "removeFromCollection" },
         remove_keyword_subtree = { "HandlerOrganization", "removeKeywordSubtree" },
@@ -411,5 +412,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.0",
-    BUILD = "9678e36e6144d008",
+    BUILD = "0f23c6a973b5f79f",
 }

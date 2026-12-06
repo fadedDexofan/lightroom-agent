@@ -3,6 +3,7 @@ local LrApplication = import "LrApplication"
 local Contract = require "Contract"
 local Log = require "Log"
 local Paging = require "Paging"
+local PathForms = require "PathForms"
 local PhotoStack = require "PhotoStack"
 local PhotoSummary = require "PhotoSummary"
 
@@ -132,6 +133,35 @@ function SearchHandler.searchPhotos(args, context)
         photos = results,
         has_more = page.has_more,
     }
+end
+
+function SearchHandler.photosByFileName(args)
+    local catalog = LrApplication.activeCatalog()
+    local wanted = {}
+    for _, name in ipairs(args.file_names) do
+        wanted[PathForms.folded(name)] = {}
+    end
+    local photos = catalog:getAllPhotos()
+    local fileNames = catalog:batchGetFormattedMetadata(photos, { "fileName" }) or {}
+    local matched = {}
+    for _, photo in ipairs(photos) do
+        local fileName = (fileNames[photo] or {}).fileName
+        local sameName = fileName and wanted[PathForms.folded(fileName)]
+        if sameName then
+            matched[#matched + 1] = photo
+            sameName[#sameName + 1] = #matched
+        end
+    end
+    local rows = PhotoSummary.rows(catalog, matched, true)
+    local names = {}
+    for i, name in ipairs(args.file_names) do
+        local candidates = {}
+        for j, index in ipairs(wanted[PathForms.folded(name)]) do
+            candidates[j] = rows[index]
+        end
+        names[i] = { file_name = name, candidates = candidates }
+    end
+    return { names = names }
 end
 
 return SearchHandler

@@ -19,7 +19,7 @@ import { configDir } from "./config-dir.js";
 import { sameIdentity } from "./build-identity.js";
 import { serverIdentityIn, type ServerIdentity } from "./server-identity.js";
 import { LineBuffer } from "./line-buffer.js";
-import type { ToolCallOptions, ToolProgress } from "./dispatcher.js";
+import { REQUEST_CANCELLED, type ToolCallOptions, type ToolProgress } from "./dispatcher.js";
 import { isReadOnlyTool } from "./tool-contracts.js";
 import { finishLost, refusedResponse, toolResponse, type ToolResponse } from "./tool-result.js";
 
@@ -444,7 +444,7 @@ export class BrokerClient {
   }
 
   callTool(name: string, args: unknown, options?: ToolCallOptions): Promise<ToolResponse> {
-    if (options?.signal?.aborted) return Promise.resolve(refusedResponse("Request cancelled"));
+    if (options?.signal?.aborted) return Promise.resolve(refusedResponse(REQUEST_CANCELLED));
     const sock = this.sock;
     if (!sock) return Promise.resolve(refusedResponse(NOT_CONNECTED_TO_OWNER_MESSAGE));
     if (this.refusal !== null) return Promise.resolve(refusedResponse(this.refusal));
