@@ -1,4 +1,5 @@
-if _G.LightroomAgent_State then require("PluginLoader").load("PluginInfoProvider").shutdown() end
+local state = _G.LightroomAgent_State
+if state and state.shutdown then state.shutdown() end
 
 return {
     LrShutdownFunction = function(doneFunction)

@@ -309,7 +309,7 @@ describe("PluginInfoProvider server task", function()
     end)
 
     it(
-        "modules_load_only_through_the_loader: require names only PluginLoader, and modules load at the top level outside the shutdown script",
+        "modules_load_only_through_the_loader: require names only PluginLoader, and modules load at the top level",
         function()
             local inside, required = {}, {}
             for _, name in ipairs(pluginModules()) do
@@ -325,9 +325,7 @@ describe("PluginInfoProvider server task", function()
                     end
                     local loads = code:match("%f[%w_]require%s*%(?%s*['\"]")
                         or code:match("%f[%w_]PluginLoader%.load%s*%(?%s*['\"]")
-                    if name ~= "PluginShutdown" and code:match("^%s+") and loads then
-                        inside[#inside + 1] = name .. ".lua:" .. number
-                    end
+                    if code:match("^%s+") and loads then inside[#inside + 1] = name .. ".lua:" .. number end
                 end
             end
             assert.are.same({ inside = {}, required = {} }, { inside = inside, required = required })
@@ -409,7 +407,7 @@ describe("PluginInfoProvider server task", function()
     end)
 
     it("exports only what Lightroom and the plug-in's own scripts read", function()
-        local entrypoints = { "resetForReload", "sectionsForTopOfDialog", "shutdown", "startServer" }
+        local entrypoints = { "resetForReload", "sectionsForTopOfDialog", "startServer" }
         local allowed = {}
         for _, key in ipairs(entrypoints) do
             allowed[key] = true
@@ -2297,7 +2295,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
 
         mod.startServer()
         logOpens = 0
-        mod.shutdown()
+        _G.LightroomAgent_State.shutdown()
 
         local state = _G.LightroomAgent_State
         assert.is_true(state.shuttingDown)
@@ -2315,7 +2313,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local mod = loadInfoProvider()
 
         mod.startServer()
-        mod.shutdown()
+        _G.LightroomAgent_State.shutdown()
 
         assert.is_not_nil(_G.LightroomAgent_State.requestSocket)
         assert.is_not_nil(_G.LightroomAgent_State.responseSocket)
@@ -2330,9 +2328,9 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
     it("is a cheap no-op when the server never started", function()
         local ops = {}
         installStubs(nil, nil, { socketOps = ops })
-        local mod = loadInfoProvider()
+        loadInfoProvider()
 
-        assert.has_no.errors(function() mod.shutdown() end)
+        assert.has_no.errors(function() _G.LightroomAgent_State.shutdown() end)
         assert.are.same({}, ops)
         assert.is_true(_G.LightroomAgent_State.shuttingDown)
     end)
@@ -2355,6 +2353,31 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         assert.is_false(state.running)
         assert.is_false(state.requestNeedsRebind)
     end)
+
+    it(
+        "shutdown_stops_without_loading: PluginShutdown.lua stops the running server where no module can load",
+        function()
+            installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {} })
+            loadInfoProvider().startServer()
+            local state = _G.LightroomAgent_State
+            local loader, importer = package.preload.PluginLoader, _G.import
+            finally(function()
+                package.preload.PluginLoader = loader
+                _G.import = importer
+            end)
+            package.loaded.PluginLoader = nil
+            package.preload.PluginLoader = function() error("no PluginLoader in the shutdown script", 0) end
+            _G.import = function(name) error("no " .. name .. " in the shutdown script", 0) end
+            _G._PLUGIN = nil
+
+            local done = false
+            dofile("plugin/LightroomAgent.lrplugin/PluginShutdown.lua").LrShutdownFunction(function() done = true end)
+
+            assert.is_true(done)
+            assert.is_true(state.shuttingDown)
+            assert.is_false(state.running)
+        end
+    )
 
     it("PluginShutdown.lua tolerates Lightroom omitting the callbacks", function()
         installStubs(nil, nil, { runTask = false })
@@ -2525,7 +2548,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {} })
         local mod = loadInfoProvider()
 
-        mod.shutdown()
+        _G.LightroomAgent_State.shutdown()
         mod.startServer()
 
         assert.is_false(_G.LightroomAgent_State.running)
@@ -2537,7 +2560,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local mod = loadInfoProvider()
 
         mod.startServer()
-        mod.shutdown()
+        _G.LightroomAgent_State.shutdown()
         pressPanelButton(mod, "Start Server")
 
         assert.is_false(_G.LightroomAgent_State.shuttingDown)
@@ -2549,7 +2572,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local mod = loadInfoProvider()
 
         mod.startServer()
-        mod.shutdown()
+        _G.LightroomAgent_State.shutdown()
         mod.resetForReload()
         mod.startServer()
 
