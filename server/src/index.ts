@@ -3,36 +3,36 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { PluginSocket } from "./plugin-socket.js";
-import { Dispatcher } from "./dispatcher.js";
-import { readToken, tokenFilePath } from "./token.js";
-import { requestPort, responsePort } from "./ports.js";
-import { parseToolsets, type Toolset } from "./toolsets.js";
-import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
-import { parseReadOnly } from "./read-only.js";
-import { ALLOWED_CATALOGS_SETTING, parseAllowedCatalogs, type AllowedCatalogs } from "./allowed-catalogs.js";
-import { createMcpServer } from "./create-server.js";
-import { createToolAccess } from "./tool-access.js";
-import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tool-handler.js";
-import { Bridge, type Leader } from "./bridge.js";
-import { brokerPath } from "./broker.js";
-import { parseCli, helpText } from "./cli.js";
+import { PluginSocket } from "./bridge/plugin-socket.js";
+import { Dispatcher } from "./bridge/dispatcher.js";
+import { readToken, tokenFilePath } from "./bridge/token.js";
+import { requestPort, responsePort } from "./bridge/ports.js";
+import { parseToolsets, type Toolset } from "./tools/toolsets.js";
+import { TIMEOUT_MS_BY_DURATION } from "./tools/tool-durations.js";
+import { parseReadOnly } from "./tools/read-only.js";
+import { ALLOWED_CATALOGS_SETTING, parseAllowedCatalogs, type AllowedCatalogs } from "./tools/allowed-catalogs.js";
+import { createMcpServer } from "./cli/create-server.js";
+import { createToolAccess } from "./tools/tool-access.js";
+import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tools/tool-handler.js";
+import { Bridge, type Leader } from "./bridge/bridge.js";
+import { brokerPath } from "./bridge/broker.js";
+import { parseCli, helpText } from "./cli/cli.js";
 import { VERSION } from "./version.js";
-import { ConnectionLossDeadline } from "./connection-loss.js";
-import { HEARTBEAT_INTERVAL_SECONDS, PluginLiveness } from "./plugin-liveness.js";
-import { confirmPairing, pairingOf, type Paired, type Pairing } from "./plugin-pairing.js";
-import { serverIdentity } from "./server-identity.js";
-import { refusedResponse } from "./tool-result.js";
-import { waitUntil } from "./wait-until.js";
-import { diagnoseUnresponsive, UnresponsiveReporter } from "./port-owner.js";
+import { ConnectionLossDeadline } from "./bridge/connection-loss.js";
+import { HEARTBEAT_INTERVAL_SECONDS, PluginLiveness } from "./bridge/plugin-liveness.js";
+import { confirmPairing, pairingOf, type Paired, type Pairing } from "./bridge/plugin-pairing.js";
+import { serverIdentity } from "./bridge/server-identity.js";
+import { refusedResponse } from "./tools/tool-result.js";
+import { waitUntil } from "./bridge/wait-until.js";
+import { diagnoseUnresponsive, UnresponsiveReporter } from "./bridge/port-owner.js";
 import {
   acquireInstanceLock,
   LockHeldError,
   lockHolder,
   lockHolderUnresponsive,
   type InstanceLock,
-} from "./instance-lock.js";
-import { admitLeader, describeInstall, installPlugin, presetsIncomplete } from "./install-plugin.js";
+} from "./bridge/instance-lock.js";
+import { admitLeader, describeInstall, installPlugin, presetsIncomplete } from "./install/install-plugin.js";
 
 const PING_TIMEOUT_MS = 10_000;
 const RESPONSE_CONNECT_SETTLE_MS = 200;

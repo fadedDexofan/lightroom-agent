@@ -1,5 +1,5 @@
-import type { ToolArgs } from '../../src/tool-contracts.js';
-import { CHECKED_CONTRACTS, validateToolArgs as validateContractArgs } from '../../src/validate-args.js';
+import type { ToolArgs } from '../../src/tools/contracts/contract.js';
+import { CHECKED_CONTRACTS, validateToolArgs as validateContractArgs } from '../../src/tools/validate-args.js';
 
 export function validateToolArgs(name: string, args: unknown): string | null {
   const checked = CHECKED_CONTRACTS.get(name);

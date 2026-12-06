@@ -1,9 +1,9 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { expectedIdentity, renderContractLua } from '../dist/contract-lua.js';
-import { manifestTools } from '../dist/manifest-tools.js';
-import { PLUGIN_BUILD_RECORD } from '../dist/plugin-pairing.js';
-import { writePortDefaults } from '../dist/ports.js';
+import { expectedIdentity, renderContractLua } from '../dist/bridge/contract-lua.js';
+import { manifestTools } from '../dist/tools/manifest-tools.js';
+import { PLUGIN_BUILD_RECORD } from '../dist/bridge/plugin-pairing.js';
+import { writePortDefaults } from '../dist/bridge/ports.js';
 
 const pluginDir = new URL('../../plugin/LightroomAgent.lrplugin/', import.meta.url);
 const identity = expectedIdentity(fileURLToPath(pluginDir));

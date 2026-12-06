@@ -48,6 +48,8 @@ node scripts/bump-version.mjs --check
 
 Add or change a test with every behaviour change, and show it failing before your change. Tests run without Lightroom.
 
+A change to a tool's name, schema, rules, description or run target changes `server/tests/fixtures/published-tools.json`: review its diff and rewrite it with `npx vitest run -u tests/tools/toolsets.test.ts` in `server/`.
+
 A change to how the plug-in writes masks, or to a develop key's range, needs evidence from a real Lightroom: the live kit in [tests/e2e/live](tests/e2e/live/README.md) builds a throwaway catalog for that. Never run it against your own catalog. If you cannot run it, say so in the pull request and describe what you observed.
 
 ## Commits and pull requests

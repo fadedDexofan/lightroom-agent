@@ -1,0 +1,269 @@
+import { findDuplicateGroups } from "../../catalog/duplicate-groups.js";
+import { getPhotoStats } from "../../catalog/photo-stats.js";
+import { DEFAULT_DETAIL_EDGE, getPhotoDetail, MAX_DETAIL_EDGE } from "../../export/photo-detail.js";
+import { getPhotoPreviewFiles, getPhotoPreviews, renderPreview } from "../../export/photo-preview.js";
+import { RENDITION_JPEG_QUALITY, renderPhoto } from "../../export/photo-render.js";
+import { batchStartLimitMs } from "../input-batch.js";
+import { MAX_IMAGE_BYTES, previewSizeSchema } from "../../export/preview-sizes.js";
+import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
+import { getPhotoMetadata } from "../../catalog/photo-metadata.js";
+import { type ToolContract, serverTool } from "./contract.js";
+import {
+  MAX_BULK_PHOTO_IDS,
+  MAX_METADATA_PHOTO_IDS,
+  photoIdSchema,
+  photoIdArray,
+  singlePhotoIds,
+  OUTDATED_AI_SETTINGS,
+  BATCH_START_LIMIT,
+  BULK_FOLDER_PROPERTIES,
+  bulkFolderIsAbsolute,
+  BULK_PHOTOS_ONCE,
+  BULK_FILES,
+} from "./shared.js";
+
+const NORMALIZED_REGION_PROPERTIES = {
+  x: { type: "number", minimum: 0, exclusiveMaximum: 1 },
+  y: { type: "number", minimum: 0, exclusiveMaximum: 1 },
+  width: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+  height: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+};
+
+const fitsFrame = (region: { x: number; y: number; width: number; height: number }) =>
+  region.x + region.width <= 1 && region.y + region.height <= 1;
+
+const NO_THUMBNAIL_IN_DEVELOP =
+  "The photo open in Develop gets no thumbnail, since Lightroom's thumbnail there can be stale or an enlarged low-resolution copy: it fails at once, naming render_photo; for that photo take one look before editing and one after, not one per step.";
+
+const PREVIEW_CACHE_ENLARGES =
+  "Lightroom's preview cache can answer with an enlargement of a smaller cached preview, most often on a cropped photo, without saying so; judge fine sharpness with get_photo_detail.";
+
+export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
+  {
+    name: "get_photo_metadata",
+    toolset: "core",
+    title: "Get photo metadata",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { server: serverTool(getPhotoMetadata) },
+    description:
+      "Read 1-100 photos, field names in snake_case: uuid, path, filename, file_format, file_size, rating (0 = unrated), flag and color_label in the set_rating_and_flag/set_color_label values, keywords/nested keyword_paths, EXIF, capture_time (ISO 8601 as the file gives it) beside Lightroom's formatted date_time_original/date_time_digitized, dimensions and cropped_dimensions as width/height numbers, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/state_province/country/iso_country_code, copyright and accessibility alt_text/extended_description (omitted when empty); export_photo_metadata writes the same row. Develop settings are read with get_develop_settings. photo_id and related ids are catalog-local strings. is_virtual_copy marks copies; optional virtual_copy holds master_photo_id and copy_name, or a master's copy_photo_ids. Optional folder stack holds position (top=1), is_collapsed, top_photo_id and ordered member_photo_ids.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          ...photoIdArray(
+            "1 to 100 photo IDs or file paths; returns photos in request order; unknown identifiers are not_found. Repeated identifiers produce repeated entries.",
+          ),
+          maxItems: MAX_METADATA_PHOTO_IDS,
+        },
+        lens_profile: {
+          type: "boolean",
+          description:
+            "Add lens_profile to each found photo: the lens profile in its saved develop settings, as Lightroom stores it: enabled (a boolean here; get_develop_settings returns the stored LensProfileEnable 0/1), setup (LensDefaults, Auto or Custom), name, filename, embedded, distortion_scale and vignetting_scale (0-200, 100 is the profile's own amount); a key the photo does not carry is left out; a photo with none of them gets {}. A photo whose group could not be read (the read failed, the photo left the catalog meanwhile, or the call got no Develop turn) keeps its metadata and is listed in failed, so the outcome is partial. Reading develop settings waits for the Develop calls before it, as every read of a photo's develop state does; without lens_profile this tool does not wait.",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_photo_preview",
+    toolset: "core",
+    alwaysLoad: true,
+    title: "Get photo preview",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { server: serverTool(renderPreview) },
+    description: `Lightroom-rendered JPEG with Develop edits (raw supported). region crops the rendered frame after develop crop/rotation: normalized x/y/width/height, origin top-left, x right, y down. width/height/bytes are actual; requested_size is the edge asked of Lightroom; scaled_by_server is true when the server scaled Lightroom's larger image down. Lightroom sometimes answers that it has no preview pixels for a photo, typically right after a change; the call asks again for about ${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s and, if it still has none, fails with that reason: ask again later. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} See size for cost/edge rules.`,
+    rules: [
+      {
+        text: "region must fit within the rendered frame (x + width and y + height at most 1)",
+        holds: (args) => {
+          const region = args.region as { x: number; y: number; width: number; height: number } | undefined;
+          return !region || fitsFrame(region);
+        },
+      },
+    ],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        size: previewSizeSchema(
+          "Longest edge returned: cull is 864, review 1728, sizes Lightroom 16.0 renders itself for 3:2 raws, so they usually arrive without resampling; numeric 64-2048 means exactly that edge; default cull, the frequent call. The server scales a larger Lightroom image down to this edge, at most 2000px, within 3.5 MiB; a smaller image is returned as Lightroom made it. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
+        ),
+        region: {
+          type: "object",
+          additionalProperties: false,
+          description:
+            "Rectangle within the rendered preview, including its develop crop and displayed orientation. Pixel bounds round outward. Region calls request a larger source by dividing size by the longest normalized side, capped at 2048; requested_size reports that source request. A source over 2000px is scaled to 2000px before the crop; otherwise its pixels are cut as Lightroom rendered them.",
+          properties: NORMALIZED_REGION_PROPERTIES,
+          required: ["x", "y", "width", "height"],
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_photo_detail",
+    toolset: "core",
+    title: "Get photo detail",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    duration: "long",
+    run: { server: serverTool(getPhotoDetail) },
+    description: `Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality 100, sRGB, output sharpening off, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render, apply_guided_upright (from before it opens the photo until it ends) or create_spot runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, crop_jpeg_quality (95), per region its pixel box in the render and the image (JPEG 95), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    rules: [
+      {
+        text: "every region must fit within the rendered frame (x + width and y + height at most 1)",
+        holds: (args) => (args.regions as { x: number; y: number; width: number; height: number }[]).every(fitsFrame),
+      },
+    ],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        regions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 4,
+          description:
+            "Rectangles in the displayed frame after develop crop and rotation, normalized like get_photo_preview's region; pixel bounds round outward",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: NORMALIZED_REGION_PROPERTIES,
+            required: ["x", "y", "width", "height"],
+          },
+        },
+        max_edge: {
+          type: "integer",
+          minimum: 64,
+          maximum: MAX_DETAIL_EDGE,
+          description: `Largest region edge in pixels (default ${DEFAULT_DETAIL_EDGE}). Keep it within what your model receives without downscaling; the server cannot know that limit.`,
+        },
+      },
+      required: ["photo_ids", "regions"],
+    },
+  },
+  {
+    name: "render_photo",
+    toolset: "core",
+    title: "Render photo",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: { server: serverTool(renderPhoto) },
+    description: `Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality ${RENDITION_JPEG_QUALITY}, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over ${MAX_IMAGE_BYTES / 1024 / 1024} MiB is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: "one Export history step", "the exported mark"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, apply_guided_upright (from before it opens the photo until it ends), create_spot or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        size: previewSizeSchema(
+          "Long edge of the rendition: cull is 864, review 1728, the default; numeric 64-2048 means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
+        ),
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_photo_previews",
+    toolset: "core",
+    title: "Get batch photo previews",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { server: serverTool(getPhotoPreviews) },
+    description: `Get JPEG thumbnails for 1–20 photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget 8 MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 20,
+          description: "Between 1 and 20 IDs or paths, in image order",
+        },
+        size: previewSizeSchema(
+          "Longest edge returned: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+        ),
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_photo_preview_files",
+    toolset: "core",
+    title: "Get photo preview files",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: { server: serverTool(getPhotoPreviewFiles) },
+    description: `Write JPEG thumbnails of up to ${MAX_BULK_PHOTO_IDS} photos to files instead of the reply, one <photo_id>.jpg per photo, to keep a large selection out of context. files lists photo_id, path, bytes, width, height, requested_size and scaled_by_server in input order; sizes and scaling as in get_photo_previews, with no total byte budget. A photo that cannot be rendered is failed, the others still get files. Photos not started within ${BATCH_START_LIMIT} are remaining; resend exactly those. A file that cannot be written stops the call, leaving that photo and the rest remaining, with the cause in the error. ${BULK_PHOTOS_ONCE} ${BULK_FILES} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    rules: [bulkFolderIsAbsolute],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Photo IDs or file paths, in file order"),
+        size: previewSizeSchema(
+          "Longest edge written: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+        ),
+        ...BULK_FOLDER_PROPERTIES,
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "find_duplicate_groups",
+    toolset: "core",
+    title: "Find duplicate groups",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { server: serverTool(findDuplicateGroups) },
+    description: `Group near-duplicates/bursts from up to 100 IDs/paths using 64-bit dHash of current JPEG previews (minimum edge 64) and raw capture time. Every pair must meet inclusive time_window_seconds (default 5) and max_hamming_distance (default 10). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives each photo's capture_time as get_photo_metadata does (ISO 8601 as the file gives it). No hash cache or catalog changes. At ${BATCH_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 100,
+          description: "Between 1 and 100 IDs or paths",
+        },
+        time_window_seconds: {
+          type: "number",
+          minimum: 0,
+          maximum: 86400,
+          description: "Maximum capture gap in seconds (default 5)",
+        },
+        max_hamming_distance: {
+          type: "integer",
+          minimum: 0,
+          maximum: 64,
+          description: "Maximum differing dHash bits (default 10)",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_photo_stats",
+    toolset: "core",
+    title: "Get photo statistics",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { server: serverTool(getPhotoStats) },
+    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction <=1, highlight_fraction >=254. sharpness: four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews); higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          type: "array",
+          items: photoIdSchema("Photo ID or file path"),
+          minItems: 1,
+          maxItems: 20,
+          description: "Between 1 and 20 photo IDs or file paths, in result order",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+];
