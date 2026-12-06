@@ -1124,11 +1124,23 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         { aiUpdate = "nothing", reason = pendingText },
         {
             aiUpdate = "error",
-            reason = "Lightroom found nothing for the preset's AI masks on photo 1 (an unnamed component)",
+            errorReason = 3,
+            reason = "Lightroom could not compute the preset's AI masks on photo 1"
+                .. " (an unnamed component: ErrorReason 3, another failure)",
         },
     }) do
-        it("answers unknown for a photo whose AI masks Lightroom did not compute (" .. case.aiUpdate .. ")", function()
+        local label = case.aiUpdate .. (case.errorReason and " " .. case.errorReason or "")
+        it("answers unknown for a photo whose AI masks Lightroom did not compute (" .. label .. ")", function()
             local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = case.aiUpdate })
+            if case.errorReason then
+                local compute = p1.updateAISettings
+                p1.updateAISettings = function(...)
+                    compute(...)
+                    for _, correction in ipairs(p1:getDevelopSettings().MaskGroupBasedCorrections) do
+                        correction.CorrectionMasks[1].ErrorReason = case.errorReason
+                    end
+                end
+            end
             local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
             local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
             local _, Handler = setup({ photos = { p1, p2 }, folders = { fakeFolder("User", { preset }) } })
@@ -1149,6 +1161,138 @@ describe("HandlerDevelop.applyDevelopPreset", function()
             assert.are.equal(1, p2.getRawMetadata(p2, "__aiUpdateCalls"))
         end)
     end
+
+    it(
+        "an_adaptive_preset_with_a_mask_that_found_nothing_is_done_with_a_warning: names exactly the empty masks"
+            .. " and leaves them as Lightroom did",
+        function()
+            local photo = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
+            photo.updateAISettings = function()
+                for _, correction in ipairs(photo:getDevelopSettings().MaskGroupBasedCorrections) do
+                    local component = correction.CorrectionMasks[1]
+                    if correction.CorrectionName == "Teeth" then
+                        component.InputDigest, component.ErrorReason = "input", 1
+                    else
+                        component.MaskDigest = "digest"
+                    end
+                end
+            end
+            local preset = fakePreset("Enhance Portrait", {
+                settings = {
+                    Exposure2012 = 1.0,
+                    MaskGroupBasedCorrections = {
+                        {
+                            CorrectionName = "Facial Skin",
+                            CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } },
+                        },
+                        { CorrectionName = "Teeth", CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } } },
+                    },
+                },
+            })
+            local _, Handler = setup({ photos = { photo }, folders = { fakeFolder("Adaptive: Portrait", { preset }) } })
+            local context = helper.requestContext()
+
+            local r = Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Enhance Portrait" }, context)
+
+            local masks = photo:getDevelopSettings().MaskGroupBasedCorrections
+            local teeth = masks[2]
+            assert.are.equal("Teeth", teeth.CorrectionName)
+            assert.are.equal(1, teeth.CorrectionMasks[1].ErrorReason)
+            assert.are.equal(2, #masks)
+            assert.is_nil(r.unknown)
+            assert.is_nil(r.failed)
+            assert.are.equal(1, r.data.applied)
+            assert.are.equal(1, r.data.ai_updated)
+            assert.are.same({
+                "Photo 1: Lightroom found nothing for the preset's AI masks "
+                    .. teeth.CorrectionID
+                    .. " (Teeth); they stay as empty masks, which delete_masks removes by mask id",
+            }, context.warnings)
+        end
+    )
+
+    it(
+        "an_adaptive_preset_with_a_mask_that_found_nothing_is_done_with_a_warning: names only the failed tools of a"
+            .. " mask that also holds a working tool",
+        function()
+            local photo = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "ok" })
+            photo.updateAISettings = function()
+                for _, correction in ipairs(photo:getDevelopSettings().MaskGroupBasedCorrections) do
+                    for _, component in ipairs(correction.CorrectionMasks) do
+                        if component.MaskName == "Body Skin" or component.MaskName == "Sky" then
+                            component.InputDigest, component.ErrorReason = "input", 1
+                        elseif component.What == "Mask/Image" then
+                            component.MaskDigest = "digest"
+                        end
+                    end
+                end
+            end
+            local preset = fakePreset("Skin and Sky", {
+                settings = {
+                    Exposure2012 = 1.0,
+                    MaskGroupBasedCorrections = {
+                        {
+                            CorrectionName = "Skin",
+                            CorrectionMasks = {
+                                { What = "Mask/Image", MaskID = "FACE", MaskName = "Facial Skin" },
+                                { What = "Mask/Image", MaskID = "BODY", MaskName = "Body Skin" },
+                            },
+                        },
+                        {
+                            CorrectionName = "Sky",
+                            CorrectionMasks = {
+                                { What = "Mask/Gradient", MaskID = "GRAD" },
+                                { What = "Mask/Image", MaskID = "SKY", MaskName = "Sky" },
+                            },
+                        },
+                    },
+                },
+            })
+            local _, Handler = setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
+            local context = helper.requestContext()
+
+            local r = Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Skin and Sky" }, context)
+
+            local masks = photo:getDevelopSettings().MaskGroupBasedCorrections
+            assert.is_nil(r.unknown)
+            assert.are.equal(1, r.data.applied)
+            assert.are.same({
+                "Photo 1: Lightroom found nothing for tools of the preset's AI masks: BODY (Body Skin) in mask "
+                    .. masks[1].CorrectionID
+                    .. " (Skin), SKY (Sky) in mask "
+                    .. masks[2].CorrectionID
+                    .. " (Sky); the other tools of those masks stay, and delete_masks removes the failed ones"
+                    .. " by these tool_ids",
+            }, context.warnings)
+        end
+    )
+
+    it(
+        "an_adaptive_preset_with_a_mask_that_found_nothing_is_done_with_a_warning: names an empty mask without an id"
+            .. " by its name or its place in list_masks",
+        function()
+            local photo = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "error" })
+            local preset = fakePreset("Unnamed", { settings = AI_MASK_SETTINGS })
+            preset.stores = {
+                Exposure2012 = 1.0,
+                MaskGroupBasedCorrections = {
+                    { CorrectionName = "Teeth", CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } } },
+                    { CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } } },
+                },
+            }
+            local _, Handler = setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
+            local context = helper.requestContext()
+
+            local r = Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Unnamed" }, context)
+
+            assert.is_nil(r.unknown)
+            assert.are.equal(1, r.data.applied)
+            assert.are.same({
+                'Photo 1: Lightroom found nothing for the preset\'s AI masks "Teeth", the mask at position 1 in'
+                    .. " list_masks; they stay as empty masks, which delete_masks removes by mask id",
+            }, context.warnings)
+        end
+    )
 
     it("answers unknown for a photo whose masks cannot be read after the preset and goes on with the next", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "ok" })

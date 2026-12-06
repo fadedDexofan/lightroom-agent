@@ -256,15 +256,75 @@ local function ownOf(spec, existing, after)
     return own, components
 end
 
+local function foundNothing(components)
+    for _, component in ipairs(components) do
+        if not AIMaskData.foundNothing(component) then return false end
+    end
+    return true
+end
+
+local function labelOf(id, name, otherwise)
+    if id == nil then return name and '"' .. name .. '"' or otherwise end
+    return tostring(id) .. (name and " (" .. name .. ")" or "")
+end
+
+local function warnFoundNothing(context, spec, after, own, photoId)
+    local owned, empty, emptyTools = {}, {}, {}
+    for _, entry in ipairs(own) do
+        owned[entry] = true
+    end
+    for index, entry in ipairs(after) do
+        if owned[entry] and AIMaskData.computeState(entry) == "failed" then
+            local mask = labelOf(
+                entry.CorrectionID,
+                entry.CorrectionName,
+                string.format("the mask at position %d in list_masks", #after - index + 1)
+            )
+            if foundNothing(entry.CorrectionMasks) then
+                empty[#empty + 1] = mask
+            else
+                for _, component in ipairs(entry.CorrectionMasks) do
+                    if AIMaskData.foundNothing(component) then
+                        emptyTools[#emptyTools + 1] = labelOf(component.MaskID, component.MaskName, "an unnamed tool")
+                            .. " in mask "
+                            .. mask
+                    end
+                end
+            end
+        end
+    end
+    if #empty > 0 then
+        context:warn(
+            string.format(
+                "Photo %s: Lightroom found nothing for %s %s; they stay as empty masks, which delete_masks removes"
+                    .. " by mask id",
+                photoId,
+                spec.subject,
+                table.concat(empty, ", ")
+            )
+        )
+    end
+    if #emptyTools > 0 then
+        context:warn(
+            string.format(
+                "Photo %s: Lightroom found nothing for tools of %s: %s; the other tools of those masks stay, and"
+                    .. " delete_masks removes the failed ones by these tool_ids",
+                photoId,
+                spec.subject,
+                table.concat(emptyTools, ", ")
+            )
+        )
+    end
+end
+
 local function failureText(spec, own, failedComponents, photoId)
-    local names, reasons, nothingFound = {}, {}, true
+    local names, reasons = {}, {}
     for _, component in ipairs(failedComponents) do
         local name = tostring(component.MaskName or component.MaskID or "an unnamed component")
         names[#names + 1] = name
         reasons[#reasons + 1] = name .. ": " .. AIMaskData.errorReasonText(component.ErrorReason)
-        if component.ErrorReason ~= 1 then nothingFound = false end
     end
-    if not nothingFound then
+    if not foundNothing(failedComponents) then
         return string.format(
             "Lightroom could not compute %s on photo %s (%s)",
             spec.subject,
@@ -333,7 +393,10 @@ function AIMaskCompute.run(context, catalog, photo, spec)
     for _, component in ipairs(components) do
         if AIMaskData.componentState(component) == "failed" then failedOwn[#failedOwn + 1] = component end
     end
-    if #failedOwn > 0 then fail(failureText(spec, own, failedOwn, photoId)) end
+    if #failedOwn > 0 then
+        if write or not foundNothing(failedOwn) then fail(failureText(spec, own, failedOwn, photoId)) end
+        warnFoundNothing(context, spec, after, own, photoId)
+    end
     warnAboutExisting(context, photoId, existing, after)
     return { own = own, components = components, previous = previous, settings = write and write.settings }
 end
