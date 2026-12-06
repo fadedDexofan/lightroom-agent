@@ -1,5 +1,5 @@
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
-import { reasonOf } from "./preview-item.js";
+import { reasonOf } from "./input-batch.js";
 import type { Input, ItemFailure, PluginReply } from "./tool-result.js";
 
 export interface PhotoMetadataArgs {

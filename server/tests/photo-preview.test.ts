@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { dataOf, envelopeOf } from './helpers/envelope.js';
 import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../src/tool-handler.js';
@@ -472,8 +476,252 @@ describe('get_photo_previews', () => {
   });
 });
 
+describe('get_photo_preview_files', () => {
+  function batch(answer: (id: unknown) => PluginResponse) {
+    const call = vi.fn(async (_action: string, params: unknown, _timeout?: number, _options?: unknown) =>
+      answer((params as { photo_ids: unknown[] }).photo_ids[0]),
+    );
+    return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), call };
+  }
+  type Written = { photo_id: string; path: string; bytes: number; width: number; height: number };
+  const filesOf = (data: unknown) => (data as { folder: string; files: Written[] }).files;
+  function withFolder(run: (folder: string) => Promise<void>) {
+    return async () => {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-files-test-'));
+      try {
+        await run(folder);
+      } finally {
+        fs.rmSync(folder, { recursive: true, force: true });
+      }
+    };
+  }
+
+  it(
+    'previews_written_to_files_answer_paths_and_sizes: each photo is one JPEG in the named folder, and the reply holds no image',
+    withFolder(async (folder) => {
+      const target = path.join(folder, 'cull');
+      const { handler, call } = batch((id) => rendered(halves(512, 256), id as number));
+      const result = await handler('get_photo_preview_files', { photo_ids: [3, 1], folder: target });
+      expect(call.mock.calls.map(([action, params]) => [action, params])).toEqual(
+        [3, 1].map((id) => ['render_preview', { photo_ids: [id], size: 256 }]),
+      );
+      expect(result.content).toHaveLength(1);
+      const envelope = envelopeOf(result);
+      expect(envelope.outcome).toBe('done');
+      expect((envelope.data as { folder: string }).folder).toBe(target);
+      const files = filesOf(envelope.data);
+      expect(files.map(({ photo_id, width, height }) => [photo_id, width, height])).toEqual([
+        ['3', 256, 128],
+        ['1', 256, 128],
+      ]);
+      for (const file of files) {
+        expect(path.dirname(file.path)).toBe(target);
+        expect(fs.statSync(file.path).size).toBe(file.bytes);
+        const decoded = jpeg.decode(fs.readFileSync(file.path));
+        expect([decoded.width, decoded.height]).toEqual([file.width, file.height]);
+      }
+      expect(fs.readdirSync(target).sort()).toEqual(files.map((file) => path.basename(file.path)).sort());
+    }),
+  );
+
+  it(
+    'previews_to_files_stop_at_the_budget_and_list_remaining: only the photos started in time get a file',
+    withFolder(async (folder) => {
+      vi.useFakeTimers();
+      try {
+        const { handler, call } = batch((id) => {
+          if (id === 2) vi.advanceTimersByTime(20_001);
+          return rendered(halves(32, 16), id as number);
+        });
+        const envelope = envelopeOf(await handler('get_photo_preview_files', { photo_ids: [1, 2, 3, 4], folder }));
+        expect(envelope.outcome).toBe('partial');
+        const files = filesOf(envelope.data);
+        expect(files.map((file) => file.photo_id)).toEqual(['1', '2']);
+        expect(fs.readdirSync(folder).sort()).toEqual(files.map((file) => path.basename(file.path)).sort());
+        expect(envelope.remaining).toEqual([3, 4]);
+        expect(call).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it(
+    'files_go_to_a_new_temporary_folder_per_call: without a folder each call gets its own, and a named folder keeps its files',
+    withFolder(async (folder) => {
+      const { handler } = batch((id) => rendered(halves(32, 16), id as number));
+      const folders: string[] = [];
+      try {
+        for (let i = 0; i < 2; i++) {
+          const before = new Set(fs.readdirSync(os.tmpdir()));
+          const data = dataOf(await handler('get_photo_preview_files', { photo_ids: [5] })) as { folder: string };
+          expect(path.dirname(data.folder)).toBe(os.tmpdir());
+          expect(path.basename(data.folder)).toMatch(/^lightroom-agent-/);
+          expect(before.has(path.basename(data.folder))).toBe(false);
+          folders.push(data.folder);
+          expect(filesOf(data).map((file) => path.dirname(file.path))).toEqual([data.folder]);
+        }
+        expect(folders[0]).not.toBe(folders[1]);
+
+        const kept = path.join(folder, '5.jpg');
+        fs.writeFileSync(kept, 'not ours');
+        const files = filesOf(dataOf(await handler('get_photo_preview_files', { photo_ids: [5], folder })));
+        expect(fs.readFileSync(kept, 'utf8')).toBe('not ours');
+        expect(files.map((file) => file.path)).toEqual([path.join(folder, '5-2.jpg')]);
+        expect(fs.statSync(files[0].path).size).toBe(files[0].bytes);
+      } finally {
+        for (const created of folders) fs.rmSync(created, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it(
+    'refuses a folder it cannot make before reading anything',
+    withFolder(async (folder) => {
+      const notAFolder = path.join(folder, 'taken');
+      fs.writeFileSync(notAFolder, 'not ours');
+      const { handler, call } = batch((id) => rendered(halves(32, 16), id as number));
+      const envelope = envelopeOf(await handler('get_photo_preview_files', { photo_ids: [1, 2], folder: notAFolder }));
+      expect(envelope.outcome).toBe('failed');
+      expect(envelope.error).toContain(notAFolder);
+      expect(fs.readFileSync(notAFolder, 'utf8')).toBe('not ours');
+      expect(call).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.each([
+    ['removes the file a write error cut short', false],
+    ['names the file a write error cut short when it cannot remove it', true],
+  ])('%s, leaving that photo and the rest remaining', async (_name, unlinkFails) => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'preview-files-test-'));
+    const open = fsp.open.bind(fsp);
+    const opened = vi.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof fsp.open>) => {
+      const handle = await open(...args);
+      if (path.basename(String(args[0])) === '2.jpg') {
+        handle.writeFile = async (data) => {
+          await handle.write(Buffer.from(data as Uint8Array).subarray(0, 10));
+          throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+        };
+      }
+      return handle;
+    });
+    const unlinked = unlinkFails
+      ? vi.spyOn(fsp, 'unlink').mockRejectedValue(new Error('EACCES: permission denied, unlink'))
+      : undefined;
+    try {
+      const { handler } = batch((id) => rendered(halves(32, 16), id as number));
+      const envelope = envelopeOf(await handler('get_photo_preview_files', { photo_ids: [1, 2, 3], folder }));
+      expect(filesOf(envelope.data).map((file) => file.photo_id)).toEqual(['1']);
+      expect(envelope.remaining).toEqual([2, 3]);
+      const partial = path.join(folder, '2.jpg');
+      expect(fs.existsSync(partial)).toBe(unlinkFails);
+      if (unlinkFails) {
+        expect(envelope.outcome).toBe('unknown');
+        expect(envelope.error).toContain(`written before this stopped: ${partial}`);
+        expect(envelope.warnings).toEqual([
+          `Stopped at 2: ENOSPC: no space left on device, write; the incomplete file ${partial} may remain: EACCES: permission denied, unlink`,
+        ]);
+      } else {
+        expect(envelope.outcome).toBe('partial');
+        expect(envelope.warnings).toEqual(['Stopped at 2: ENOSPC: no space left on device, write']);
+      }
+    } finally {
+      opened.mockRestore();
+      unlinked?.mockRestore();
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    'acts on a photo named twice once: a repeated input is not rendered again, a path after its id is rendered once more',
+    withFolder(async (folder) => {
+      const { handler, call } = batch((id) => rendered(halves(32, 16), id === '/photos/5.jpg' ? 5 : (id as number)));
+      const envelope = envelopeOf(
+        await handler('get_photo_preview_files', { photo_ids: [5, '/photos/5.jpg', 5, 6], folder }),
+      );
+      expect(envelope.outcome).toBe('done');
+      expect(filesOf(envelope.data).map((file) => path.basename(file.path))).toEqual(['5.jpg', '6.jpg']);
+      expect(fs.readdirSync(folder).sort()).toEqual(['5.jpg', '6.jpg']);
+      expect(call.mock.calls.map(([, params]) => (params as { photo_ids: unknown[] }).photo_ids[0])).toEqual([
+        5,
+        '/photos/5.jpg',
+        6,
+      ]);
+    }),
+  );
+
+  const freshTemporaryFolders = () =>
+    new Set(fs.readdirSync(os.tmpdir()).filter((name) => /^lightroom-agent-[A-Za-z0-9]{6}$/.test(name)));
+
+  it(
+    'makes no folder, temporary or named, when it writes no file',
+    withFolder(async (folder) => {
+      const before = freshTemporaryFolders();
+      const missing = path.join(folder, 'missing');
+      const { handler } = batch((id) => ({
+        id: 'p',
+        result: { failed: [{ photo_id: String(id), reason: 'offline' }] },
+      }));
+      expect(envelopeOf(await handler('get_photo_preview_files', { photo_ids: [1, 2] })).outcome).toBe('failed');
+      expect(envelopeOf(await handler('get_photo_preview_files', { photo_ids: [1], folder: missing })).outcome).toBe(
+        'failed',
+      );
+      expect(fs.existsSync(missing)).toBe(false);
+      expect([...freshTemporaryFolders()].filter((name) => !before.has(name))).toEqual([]);
+    }),
+  );
+
+  it('removes its empty temporary folder when the call is cancelled', async () => {
+    const before = freshTemporaryFolders();
+    const controller = new AbortController();
+    const open = fsp.open.bind(fsp);
+    const opened = vi.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof fsp.open>) => {
+      const handle = await open(...args);
+      handle.writeFile = async () => {
+        controller.abort();
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      };
+      return handle;
+    });
+    try {
+      const { handler } = batch((id) => rendered(halves(32, 16), id as number));
+      await handler('get_photo_preview_files', { photo_ids: [1, 2] }, { signal: controller.signal });
+    } finally {
+      opened.mockRestore();
+    }
+    expect([...freshTemporaryFolders()].filter((name) => !before.has(name))).toEqual([]);
+  });
+
+  it(
+    'counts the time spent on the folder against the budget',
+    withFolder(async (folder) => {
+      vi.useFakeTimers();
+      const stat = fsp.stat.bind(fsp);
+      const mkdir = fsp.mkdir.bind(fsp);
+      const stated = vi.spyOn(fsp, 'stat').mockImplementation(async (...args: Parameters<typeof fsp.stat>) => {
+        vi.advanceTimersByTime(20_001);
+        return stat(...args);
+      });
+      const made = vi.spyOn(fsp, 'mkdir').mockImplementation(async (...args: Parameters<typeof fsp.mkdir>) => {
+        vi.advanceTimersByTime(20_001);
+        return mkdir(...args);
+      });
+      try {
+        const { handler, call } = batch((id) => rendered(halves(32, 16), id as number));
+        const envelope = envelopeOf(await handler('get_photo_preview_files', { photo_ids: [1, 2], folder }));
+        expect(envelope.remaining).toEqual([1, 2]);
+        expect(call).not.toHaveBeenCalled();
+      } finally {
+        stated.mockRestore();
+        made.mockRestore();
+        vi.useRealTimers();
+      }
+    }),
+  );
+});
+
 describe('the batch preview tools', () => {
-  it.each(['get_photo_previews', 'find_duplicate_groups', 'get_photo_stats'])(
+  it.each(['get_photo_previews', 'get_photo_preview_files', 'find_duplicate_groups', 'get_photo_stats'])(
     '%s stops starting renders at the time its description names',
     async (name) => {
       const description = TOOL_CONTRACTS.find((tool) => tool.name === name)?.description ?? '';

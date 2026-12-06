@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createCallToolHandler } from '../src/tool-handler.js';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type { AllowedCatalogs } from '../src/allowed-catalogs.js';
 import { DISPATCHED_ACTIONS, TOOL_CONTRACTS, type ServerTool } from '../src/tool-contracts.js';
@@ -526,6 +529,29 @@ describe('Develop call queue', () => {
     finishLate();
     await second;
     expect(calls).toEqual(['write_develop_settings', 'write_develop_settings']);
+  });
+
+  it("reads a photo's setting names and their values within one Develop turn", async () => {
+    const { pending, handler } = gatedDispatcher();
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-file-test-'));
+    try {
+      const file = handler('get_develop_settings_file', { photo_ids: [1], folder });
+      await vi.waitFor(() => expect(pending).toHaveLength(1));
+      const other = handler(...develop(2));
+      pending[0].resolve({ id: 'n', result: { data: { photos: [{ photo_id: '1', keys: [{ name: 'A' }] }] } } });
+      await vi.waitFor(() => expect(pending).toHaveLength(2));
+      expect(pending.map((entry) => entry.action)).toEqual(['get_develop_settings', 'get_develop_settings']);
+      pending[1].resolve({
+        id: 'v',
+        result: { data: { photos: [{ photo_id: '1', settings: { A: 1 }, absent: [] }] } },
+      });
+      expect(envelopeOf(await file).outcome).toBe('done');
+      await vi.waitFor(() => expect(pending).toHaveLength(3));
+      pending[2].resolve({ id: 'r', error: 'stop' });
+      await other;
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it('sends the next Develop call only after the previous one answered, in arrival order', async () => {
@@ -1638,6 +1664,311 @@ describe('set_crop', () => {
   it('is pointed to from set_develop_settings for a crop stated in the displayed frame', () => {
     const tool = TOOL_CONTRACTS.find((contract) => contract.name === 'set_develop_settings');
     expect(tool?.description).toContain('set_crop');
+  });
+});
+
+describe('get_develop_settings_file', () => {
+  const STORED: Record<string, Record<string, unknown>> = {
+    '1': { Exposure2012: 0.5, Contrast2012: 10 },
+    '2': { Exposure2012: -1, ToneCurveName2012: 'Linear' },
+    '3': { Exposure2012: 0 },
+    '4': { Exposure2012: 2 },
+  };
+  function settingsOf(onRead: (id: string) => void = () => {}) {
+    const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+      const { photo_ids, keys } = params as { photo_ids: (string | number)[]; keys?: string[] };
+      const id = String(photo_ids[0]);
+      const stored = STORED[id];
+      if (!keys) {
+        return {
+          id: 's',
+          result: { data: { photos: [{ photo_id: id, keys: Object.keys(stored).map((name) => ({ name })) }] } },
+        };
+      }
+      onRead(id);
+      return {
+        id: 's',
+        result: {
+          data: {
+            photos: [
+              {
+                photo_id: id,
+                settings: Object.fromEntries(keys.filter((key) => key in stored).map((key) => [key, stored[key]])),
+                absent: keys.filter((key) => !(key in stored)),
+              },
+            ],
+          },
+        },
+      };
+    });
+    return { handler: makeHandler({ call }), call };
+  }
+  type Answer = { folder: string; file: { path: string; bytes: number }; photo_count: number };
+  async function inFolder(run: (folder: string) => Promise<void>) {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-file-test-'));
+    try {
+      await run(folder);
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  it('develop_settings_written_to_one_file: the listed keys, or every setting, of each photo in one JSON file', async () => {
+    await inFolder(async (folder) => {
+      const listed = settingsOf();
+      const envelope = envelopeOf(
+        await listed.handler('get_develop_settings_file', {
+          photo_ids: [2, 1],
+          keys: ['Exposure2012', 'ToneCurveName2012'],
+          folder,
+        }),
+      );
+      expect(envelope.outcome).toBe('done');
+      const answer = envelope.data as Answer;
+      expect(answer).toMatchObject({ folder, photo_count: 2 });
+      expect(path.dirname(answer.file.path)).toBe(folder);
+      expect(fs.statSync(answer.file.path).size).toBe(answer.file.bytes);
+      expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({
+        photos: [
+          { photo_id: '2', settings: { Exposure2012: -1, ToneCurveName2012: 'Linear' }, absent: [] },
+          { photo_id: '1', settings: { Exposure2012: 0.5 }, absent: ['ToneCurveName2012'] },
+        ],
+      });
+      expect(listed.call).toHaveBeenCalledTimes(2);
+
+      const whole = settingsOf();
+      const all = dataOf(await whole.handler('get_develop_settings_file', { photo_ids: [1, 2], folder })) as Answer;
+      expect(all.file.path).not.toBe(answer.file.path);
+      expect(JSON.parse(fs.readFileSync(all.file.path, 'utf8'))).toEqual({
+        photos: [
+          { photo_id: '1', settings: STORED['1'], absent: [] },
+          { photo_id: '2', settings: STORED['2'], absent: [] },
+        ],
+      });
+      expect(whole.call.mock.calls.map(([action, params]) => [action, params])).toEqual([
+        ['get_develop_settings', { photo_ids: [1] }],
+        ['get_develop_settings', { photo_ids: ['1'], keys: ['Exposure2012', 'Contrast2012'] }],
+        ['get_develop_settings', { photo_ids: [2] }],
+        ['get_develop_settings', { photo_ids: ['2'], keys: ['Exposure2012', 'ToneCurveName2012'] }],
+      ]);
+    });
+  });
+
+  it('a_settings_file_cut_short_by_the_budget_is_valid_and_lists_remaining: the file holds the photos read in time', async () => {
+    await inFolder(async (folder) => {
+      vi.useFakeTimers();
+      try {
+        const { handler, call } = settingsOf((id) => {
+          if (id === '2') vi.advanceTimersByTime(20_001);
+        });
+        const envelope = envelopeOf(
+          await handler('get_develop_settings_file', { photo_ids: [1, 2, 3, 4], keys: ['Exposure2012'], folder }),
+        );
+        expect(envelope.outcome).toBe('partial');
+        expect(envelope.remaining).toEqual([3, 4]);
+        const answer = envelope.data as Answer;
+        expect(answer.photo_count).toBe(2);
+        expect(fs.readdirSync(folder)).toEqual([path.basename(answer.file.path)]);
+        expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({
+          photos: [
+            { photo_id: '1', settings: { Exposure2012: 0.5 }, absent: [] },
+            { photo_id: '2', settings: { Exposure2012: -1 }, absent: [] },
+          ],
+        });
+        expect(call).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('writes a file of no photos when the budget stops before the first one is read', async () => {
+    await inFolder(async (folder) => {
+      vi.useFakeTimers();
+      try {
+        const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+          vi.advanceTimersByTime(20_001);
+          const id = (params as { photo_ids: number[] }).photo_ids[0];
+          return { id: 's', result: { failed: [{ photo_id: String(id), reason: 'no time left' }] } };
+        });
+        const envelope = envelopeOf(
+          await makeHandler({ call })('get_develop_settings_file', { photo_ids: [1, 2], keys: ['A'], folder }),
+        );
+        expect(envelope.remaining).toEqual([1, 2]);
+        const answer = envelope.data as Answer;
+        expect(answer).toMatchObject({ folder, photo_count: 0 });
+        expect(fs.statSync(answer.file.path).size).toBe(answer.file.bytes);
+        expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({ photos: [] });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('refuses a folder it cannot make before reading anything', async () => {
+    await inFolder(async (folder) => {
+      const notAFolder = path.join(folder, 'taken');
+      fs.writeFileSync(notAFolder, 'not ours');
+      const { handler, call } = settingsOf();
+      const envelope = envelopeOf(
+        await handler('get_develop_settings_file', { photo_ids: [1, 2], keys: ['Exposure2012'], folder: notAFolder }),
+      );
+      expect(envelope.outcome).toBe('failed');
+      expect(envelope.error).toContain(notAFolder);
+      expect(fs.readFileSync(notAFolder, 'utf8')).toBe('not ours');
+      expect(call).not.toHaveBeenCalled();
+    });
+  });
+
+  it('keeps what it read when the file cannot be written, leaving the read and unread photos remaining', async () => {
+    await inFolder(async (folder) => {
+      vi.useFakeTimers();
+      const opened = vi
+        .spyOn(fsp, 'open')
+        .mockRejectedValue(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' }));
+      try {
+        const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+          const id = (params as { photo_ids: number[] }).photo_ids[0];
+          if (id === 2) vi.advanceTimersByTime(20_001);
+          if (id === 9) return { id: 's', result: { not_found: [9] } };
+          if (id === 7) return { id: 's', result: { failed: [{ photo_id: '7', reason: 'unreadable' }] } };
+          return { id: 's', result: { data: { photos: [{ photo_id: String(id), settings: {}, absent: ['A'] }] } } };
+        });
+        const envelope = envelopeOf(
+          await makeHandler({ call })('get_develop_settings_file', {
+            photo_ids: [1, 9, 7, 2, 3],
+            keys: ['A'],
+            folder,
+          }),
+        );
+        expect(envelope.outcome).toBe('failed');
+        expect(envelope.data).toBeUndefined();
+        expect(envelope.not_found).toEqual([9]);
+        expect(envelope.failed).toEqual([{ photo_id: '7', reason: 'unreadable' }]);
+        expect(envelope.remaining).toEqual([1, 2, 3]);
+        expect(envelope.warnings).toEqual(['Stopped at the settings file: EACCES: permission denied, open']);
+        expect(fs.readdirSync(folder)).toEqual([]);
+      } finally {
+        opened.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('acts on a photo named twice once: a repeated input is not read again, a path after its id is read once more', async () => {
+    await inFolder(async (folder) => {
+      const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+        const input = (params as { photo_ids: unknown[] }).photo_ids[0];
+        const id = input === '/photos/1.cr2' ? '1' : String(input);
+        return { id: 's', result: { data: { photos: [{ photo_id: id, settings: { A: Number(id) }, absent: [] }] } } };
+      });
+      const answer = dataOf(
+        await makeHandler({ call })('get_develop_settings_file', {
+          photo_ids: [1, '/photos/1.cr2', 1, 2],
+          keys: ['A'],
+          folder,
+        }),
+      ) as Answer;
+      expect(answer.photo_count).toBe(2);
+      expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({
+        photos: [
+          { photo_id: '1', settings: { A: 1 }, absent: [] },
+          { photo_id: '2', settings: { A: 2 }, absent: [] },
+        ],
+      });
+      expect(call.mock.calls.map(([, params]) => (params as { photo_ids: unknown[] }).photo_ids[0])).toEqual([
+        1,
+        '/photos/1.cr2',
+        2,
+      ]);
+    });
+  });
+
+  const freshTemporaryFolders = () =>
+    new Set(fs.readdirSync(os.tmpdir()).filter((name) => /^lightroom-agent-[A-Za-z0-9]{6}$/.test(name)));
+
+  it('writes no file and makes no folder when no photo can be read', async () => {
+    await inFolder(async (folder) => {
+      const before = freshTemporaryFolders();
+      const missing = path.join(folder, 'missing');
+      const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+        const id = (params as { photo_ids: number[] }).photo_ids[0];
+        return id === 1
+          ? { id: 's', result: { not_found: [1] } }
+          : { id: 's', error: 'The open catalog is not in LIGHTROOM_AGENT_ALLOWED_CATALOGS', effect: 'none' };
+      });
+      const handler = makeHandler({ call });
+      for (const args of [{}, { folder: missing }]) {
+        const envelope = envelopeOf(
+          await handler('get_develop_settings_file', { photo_ids: [1, 2], keys: ['A'], ...args }),
+        );
+        expect(envelope.outcome).toBe('failed');
+        expect(envelope.data).toBeUndefined();
+        expect(envelope.not_found).toEqual([1]);
+      }
+      expect(fs.existsSync(missing)).toBe(false);
+      expect([...freshTemporaryFolders()].filter((name) => !before.has(name))).toEqual([]);
+    });
+  });
+
+  it('leaves no temporary folder when the call is cancelled', async () => {
+    const before = freshTemporaryFolders();
+    const controller = new AbortController();
+    const call = vi.fn(async (): Promise<PluginResponse> => {
+      controller.abort();
+      return { id: 's', result: { data: { photos: [{ photo_id: '1', settings: {}, absent: ['A'] }] } } };
+    });
+    await createCallToolHandler({ admitted: () => 0, dispatcher: { call } })(
+      'get_develop_settings_file',
+      { photo_ids: [1, 2], keys: ['A'] },
+      { signal: controller.signal },
+    );
+    expect([...freshTemporaryFolders()].filter((name) => !before.has(name))).toEqual([]);
+  });
+
+  it('counts the time spent on the folder against the budget', async () => {
+    await inFolder(async (folder) => {
+      vi.useFakeTimers();
+      const stat = fsp.stat.bind(fsp);
+      const mkdir = fsp.mkdir.bind(fsp);
+      const stated = vi.spyOn(fsp, 'stat').mockImplementation(async (...args: Parameters<typeof fsp.stat>) => {
+        vi.advanceTimersByTime(20_001);
+        return stat(...args);
+      });
+      const made = vi.spyOn(fsp, 'mkdir').mockImplementation(async (...args: Parameters<typeof fsp.mkdir>) => {
+        vi.advanceTimersByTime(20_001);
+        return mkdir(...args);
+      });
+      try {
+        const { handler, call } = settingsOf();
+        const envelope = envelopeOf(
+          await handler('get_develop_settings_file', { photo_ids: [1, 2], keys: ['Exposure2012'], folder }),
+        );
+        expect(envelope.remaining).toEqual([1, 2]);
+        expect(call).not.toHaveBeenCalled();
+      } finally {
+        stated.mockRestore();
+        made.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('stops at a photo Lightroom had no time to start, leaving it and the rest remaining', async () => {
+    await inFolder(async (folder) => {
+      const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+        const id = (params as { photo_ids: number[] }).photo_ids[0];
+        if (id === 2) return { id: 's', result: { remaining: [2] } };
+        return { id: 's', result: { data: { photos: [{ photo_id: String(id), settings: {}, absent: ['A'] }] } } };
+      });
+      const envelope = envelopeOf(
+        await makeHandler({ call })('get_develop_settings_file', { photo_ids: [1, 2, 3], keys: ['A'], folder }),
+      );
+      expect(envelope.remaining).toEqual([2, 3]);
+      expect(envelope.warnings).toEqual(['Stopped at 2: Lightroom had no time left to start it']);
+      expect((envelope.data as Answer).photo_count).toBe(1);
+      expect(call).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

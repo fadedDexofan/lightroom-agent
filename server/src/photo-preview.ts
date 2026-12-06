@@ -1,16 +1,10 @@
+import { BulkFolder } from "./bulk-files.js";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
-import {
-  batchReply,
-  jpegOf,
-  previewBatch,
-  previewItem,
-  reasonOf,
-  type PreviewItem,
-  type RenderedPreview,
-} from "./preview-item.js";
+import { batchReply, inputBatch, oncePerPhoto, reasonOf, type InputBatch } from "./input-batch.js";
+import { jpegOf, previewBatch, previewItem, type PreviewItem, type RenderedPreview } from "./preview-item.js";
 import { cutPixels, decodeJpeg, encodeWithin, pixelBox, scaleToEdge, type NormalizedRegion } from "./rendered-image.js";
-import type { Input, OnePhoto, PluginReply } from "./tool-result.js";
+import type { Input, ItemFailure, OnePhoto, PluginReply } from "./tool-result.js";
 
 export interface PreviewArgs {
   photo_ids: OnePhoto;
@@ -23,6 +17,10 @@ export interface PreviewBatchArgs {
   size?: PreviewSize;
 }
 
+export interface PreviewFilesArgs extends PreviewBatchArgs {
+  folder?: string;
+}
+
 interface FittedPreview {
   photo_id: string;
   requested_size: number;
@@ -30,7 +28,7 @@ interface FittedPreview {
   height: number;
   bytes: number;
   scaled_by_server: boolean;
-  image: { mime_type: "image/jpeg"; data: string };
+  encoded: Buffer;
 }
 
 const DEFAULT_SIZE = PREVIEW_SIZES.cull;
@@ -57,8 +55,12 @@ function fitted(
     height: image.height,
     bytes: encoded.length,
     scaled_by_server: scaled,
-    image: { mime_type: "image/jpeg", data: encoded.toString("base64") },
+    encoded,
   };
+}
+
+function inline({ encoded, ...preview }: FittedPreview) {
+  return { ...preview, image: { mime_type: "image/jpeg", data: encoded.toString("base64") } };
 }
 
 function fitPreview(preview: RenderedPreview, edge: number): FittedPreview {
@@ -74,6 +76,19 @@ function fitPreview(preview: RenderedPreview, edge: number): FittedPreview {
   return fitted(preview, edge, scaled, encoded, scaled !== image);
 }
 
+function fitOrFail(
+  preview: RenderedPreview,
+  edge: number,
+  fail: (failure: ItemFailure) => void,
+): FittedPreview | undefined {
+  try {
+    return fitPreview(preview, edge);
+  } catch (error) {
+    fail({ photo_id: preview.photo_id, reason: reasonOf(error) });
+    return undefined;
+  }
+}
+
 function cropPreview(preview: RenderedPreview, region: NormalizedRegion, requestedSize: number): FittedPreview {
   const decoded = decodeJpeg(jpegOf(preview));
   const source = Math.max(decoded.width, decoded.height) > MAX_EDGE ? scaleToEdge(decoded, MAX_EDGE) : decoded;
@@ -87,9 +102,9 @@ function partsOf(item: PreviewItem, fit: (preview: RenderedPreview) => FittedPre
   if ("notFound" in item) return { result: { not_found: [item.notFound] } };
   if ("failed" in item) return { result: { failed: [item.failed] } };
   try {
-    return { result: { data: fit(item.preview) } };
+    return { result: { data: inline(fit(item.value)) } };
   } catch (error) {
-    return { result: { failed: [{ photo_id: item.preview.photo_id, reason: reasonOf(error) }] } };
+    return { result: { failed: [{ photo_id: item.value.photo_id, reason: reasonOf(error) }] } };
   }
 }
 
@@ -122,7 +137,7 @@ export async function getPhotoPreviews(
   options?: CallOptions,
 ): Promise<PluginReply> {
   const edge = previewEdge(args.size ?? DEFAULT_BATCH_SIZE);
-  const previews: FittedPreview[] = [];
+  const previews: ReturnType<typeof inline>[] = [];
   let bytes = 0;
   const batch = await previewBatch(
     dispatcher,
@@ -130,17 +145,47 @@ export async function getPhotoPreviews(
     { action: "render_preview", size: edge, budgetMs },
     options,
     (rendered, fail) => {
-      let preview: FittedPreview;
-      try {
-        preview = fitPreview(rendered, edge);
-      } catch (error) {
-        fail({ photo_id: rendered.photo_id, reason: reasonOf(error) });
-        return;
-      }
+      const preview = fitOrFail(rendered, edge, fail);
+      if (!preview) return;
       if (bytes + preview.bytes > BATCH_BUDGET_BYTES) return false;
       bytes += preview.bytes;
-      previews.push(preview);
+      previews.push(inline(preview));
     },
   );
   return batchReply(batch, previews.length ? { previews } : undefined);
+}
+
+export async function getPhotoPreviewFiles(
+  args: PreviewFilesArgs,
+  dispatcher: Pick<Dispatcher, "call">,
+  budgetMs: number,
+  options?: CallOptions,
+): Promise<PluginReply> {
+  const started = performance.now();
+  const edge = previewEdge(args.size ?? DEFAULT_BATCH_SIZE);
+  let output: BulkFolder;
+  try {
+    output = await BulkFolder.open(args.folder);
+  } catch (error) {
+    return { error: reasonOf(error), effect: "none" };
+  }
+  const files: (Omit<FittedPreview, "encoded"> & { path: string })[] = [];
+  const once = oncePerPhoto<RenderedPreview>(
+    (input, timeoutMs) => previewItem(dispatcher, { action: "render_preview", input, size: edge }, timeoutMs, options),
+    async (rendered, fail) => {
+      const preview = fitOrFail(rendered, edge, fail);
+      if (!preview) return;
+      const { encoded, ...described } = preview;
+      const written = await output.write(preview.photo_id, "jpg", encoded);
+      files.push({ ...described, ...written });
+    },
+  );
+  let batch: InputBatch;
+  try {
+    batch = await inputBatch(args.photo_ids, budgetMs - (performance.now() - started), options, once.read, once.accept);
+  } catch (error) {
+    await output.dropIfUnused();
+    throw error;
+  }
+  return output.reply(batch, files.length ? { folder: await output.folder(), files } : undefined);
 }

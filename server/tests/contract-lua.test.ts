@@ -24,9 +24,9 @@ describe('constants shared with the plug-in', () => {
 
 describe('preview reply reserve', () => {
   it('reaches the plug-in from the one constant the server adds to a preview timeout', async () => {
-    const { PREVIEW_REPLY_RESERVE_MS } = await import('../src/preview-item.js');
+    const { BATCH_REPLY_RESERVE_MS } = await import('../src/input-batch.js');
     expect(renderContractLua(expectedIdentity(PLUGIN_DIR))).toContain(
-      `PREVIEW_REPLY_RESERVE_SECONDS = ${PREVIEW_REPLY_RESERVE_MS / 1000}`,
+      `PREVIEW_REPLY_RESERVE_SECONDS = ${BATCH_REPLY_RESERVE_MS / 1000}`,
     );
   });
 });
