@@ -70,7 +70,7 @@ local function plainSessions(sessions)
 end
 
 local function assertNamesAiRemedy(reason)
-    for _, part in ipairs({ "AI settings are out of date", "update the photo's AI settings in Lightroom" }) do
+    for _, part in ipairs({ "AI settings are out of date", "update_ai_settings" }) do
         assert.truthy(reason:find(part, 1, true), reason)
     end
     assert.is_nil(reason:find("written before this stopped", 1, true))
@@ -1504,6 +1504,20 @@ describe("HandlerExport.exportPhotos and AI settings", function()
         assert.are.equal(1, ai.asked)
         assert.is_false(catalog.getQueriedInsideReadAccess())
         assert.is_false(catalog.getQueriedInsideWriteAccess())
+    end)
+
+    it("the_out_of_date_refusal_names_update_ai_settings: and a raising check still exports with a warning", function()
+        local run = exportAll({
+            photoOf("1", nil, "/a.jpg", { stale = true }),
+            photoOf("2", nil, "/b.jpg", { answer = function() error("the query failed", 0) end }),
+        })
+
+        assert.are.equal(1, #(run.reply.failed or {}))
+        assert.are.equal("1", run.reply.failed[1].photo_id)
+        assert.truthy(run.reply.failed[1].reason:find("update_ai_settings", 1, true), run.reply.failed[1].reason)
+        assert.are.same({ { photo_id = "2", path = "/out/b.jpg" } }, run.reply.data.files)
+        assert.are.equal(1, #(run.reply.warnings or {}))
+        assert.truthy(run.reply.warnings[1]:find("the query failed", 1, true), run.reply.warnings[1])
     end)
 
     it("stale_photo_frees_the_lock: lets the next call export", function()

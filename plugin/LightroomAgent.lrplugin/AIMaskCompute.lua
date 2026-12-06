@@ -50,8 +50,15 @@ local function anyPending(entries)
     return false
 end
 
-function AIMaskCompute.outdated(photo)
-    return LrTasks.pcall(function() return photo.needsUpdateAISettings and photo:needsUpdateAISettings() end)
+function AIMaskCompute.freshness(photo)
+    if photo.needsUpdateAISettings == nil then
+        return "unanswered", "this Lightroom offers no needsUpdateAISettings on the photo"
+    end
+    local asked, answer = LrTasks.pcall(function() return photo:needsUpdateAISettings() end)
+    if not asked then return "raised", Reply.messageOf(answer) end
+    if answer == true then return "outdated" end
+    if answer == false then return "current" end
+    return "unanswered", "needsUpdateAISettings answered " .. tostring(answer) .. ", neither true nor false"
 end
 
 function AIMaskCompute.settle(context, catalog, photo, settledNow)
@@ -74,6 +81,78 @@ function AIMaskCompute.changesSince(catalog, photo, settings)
     local now
     catalog:withReadAccessDo(function() now = DevelopReadBack.saved(photo) end)
     return SettingsChanges.between(settings, now, function(key) return key == "MaskGroupBasedCorrections" end)
+end
+
+local function requireSettled(context, compute, photoId, computeError, unsettled, waitFor)
+    if not compute.settled then
+        error(
+            string.format(
+                "%s%s, so nothing more was written to it. Do not write to this photo until %s: a write while"
+                    .. " Lightroom still computes can freeze Lightroom.",
+                computeError and computeError .. "; " or "",
+                unsettled,
+                waitFor
+            ),
+            0
+        )
+    end
+    if computeError then
+        context:warn(
+            string.format(
+                "Photo %s: %s; nothing on the photo was still computing afterwards, so the call judged"
+                    .. " the photo as it stands",
+                photoId,
+                computeError
+            )
+        )
+    end
+end
+
+local function currentNow(catalog, photo)
+    local state, detail = AIMaskCompute.freshness(photo)
+    if state ~= "current" and state ~= "outdated" then
+        error(
+            string.format(
+                "Could not ask Lightroom whether the AI settings of photo %s are out of date: %s",
+                tostring(photo.localIdentifier),
+                detail
+            ),
+            0
+        )
+    end
+    local settings
+    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
+    return state == "current" and not anyPending(settings.MaskGroupBasedCorrections or {}), settings
+end
+
+function AIMaskCompute.update(context, catalog, photo)
+    local photoId = tostring(photo.localIdentifier)
+    local current, before = currentNow(catalog, photo)
+    if current then return false end
+    local compute = AIMaskCompute.settle(context, catalog, photo, function() return currentNow(catalog, photo) end)
+    local computeError = compute.error
+        and "Lightroom could not update the AI settings of photo "
+            .. photoId
+            .. ": "
+            .. Reply.messageOf(compute.error)
+    if not compute.entered then error(computeError, 0) end
+    requireSettled(
+        context,
+        compute,
+        photoId,
+        computeError,
+        string.format(
+            "Photo %s still reads out of date or has an AI mask computing %d s after Update AI Settings",
+            photoId,
+            Contract.AI_MASK_COMPUTE_WAIT_SECONDS
+        ),
+        "Lightroom has finished computing"
+    )
+    local changes = SettingsChanges.between(before, compute.value)
+    if #changes > 0 then
+        context:warn(string.format("Photo %s: Update AI Settings changed %s", photoId, SettingsChanges.listed(changes)))
+    end
+    return true
 end
 
 function AIMaskCompute.changedMoreText(changes)
@@ -231,30 +310,19 @@ function AIMaskCompute.run(context, catalog, photo, spec)
     local computeError = compute.error
         and "Lightroom could not compute " .. spec.subject .. ": " .. Reply.messageOf(compute.error)
     if not compute.entered then fail(computeError) end
-    local after, pending = compute.value, not compute.settled
-    if pending then
-        error(
-            string.format(
-                "%sLightroom has not finished computing the AI masks of photo %s within %d s, so nothing more"
-                    .. " was written to it. Do not write to this photo until its masks show in Develop: a write while"
-                    .. " Lightroom still computes can freeze Lightroom.",
-                computeError and computeError .. "; " or "",
-                photoId,
-                Contract.AI_MASK_COMPUTE_WAIT_SECONDS
-            ),
-            0
-        )
-    end
-    if computeError then
-        context:warn(
-            string.format(
-                "Photo %s: %s; nothing on the photo was still computing afterwards, so the call judged"
-                    .. " the photo as it stands",
-                photoId,
-                computeError
-            )
-        )
-    end
+    requireSettled(
+        context,
+        compute,
+        photoId,
+        computeError,
+        string.format(
+            "Lightroom has not finished computing the AI masks of photo %s within %d s",
+            photoId,
+            Contract.AI_MASK_COMPUTE_WAIT_SECONDS
+        ),
+        "its masks show in Develop"
+    )
+    local after = compute.value
     local existing = spec.replaces and {} or previous
     local own, components = ownOf(spec, existing, after)
     local kept = spec.target and #components or #own

@@ -85,6 +85,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   reset_develop_adjustments: 'destructive',
   apply_denoise: 'destructive',
   apply_auto_adjustments: 'destructive',
+  update_ai_settings: 'destructive',
   list_masks: 'read-only',
   list_spots: 'read-only',
   update_spot: 'destructive',
@@ -490,7 +491,7 @@ describe('createMcpServer', () => {
       ],
       render_photo: [
         'AI settings Lightroom reports as out of date is failed',
-        'update them in Lightroom, then call again',
+        'run update_ai_settings on it, then call again',
         'Updating may visibly change the photos.',
         'a timeout while the dialog is open is unknown',
         'not re-encoded',

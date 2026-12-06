@@ -922,7 +922,7 @@ describe("HandlerGuidedUpright.apply", function()
 
         assert.are.equal("failed", class)
         contains(problem, OUTDATED)
-        contains(problem, "update the photo's AI settings in Lightroom")
+        contains(problem, "update_ai_settings")
         assert.are.same({}, world.events)
         assert.are.same({}, world.context.ledger:live())
         for folder in pairs(world.folders) do

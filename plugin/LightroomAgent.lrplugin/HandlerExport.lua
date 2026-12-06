@@ -310,20 +310,20 @@ local function renderSession(context, exportSession, plan, photoId, files)
 end
 
 local function requireCurrentAISettings(context, photo)
-    local asked, outdated = AIMaskCompute.outdated(photo)
-    if not asked then
+    local state, detail = AIMaskCompute.freshness(photo)
+    if state == "raised" then
         context:warn(
             string.format(
                 "Could not check whether the AI settings of photo %s are out of date, so its export was not stopped: %s",
                 tostring(photo.localIdentifier),
-                Reply.messageOf(outdated)
+                detail
             )
         )
-    elseif outdated == true then
+    elseif state == "outdated" then
         Reply.refuse(
             "Lightroom reports that this photo's AI settings are out of date. Exporting it could wait on"
-                .. " Lightroom's AI Updates Recommended dialog, so this export was not started: update the"
-                .. " photo's AI settings in Lightroom, then call again"
+                .. " Lightroom's AI Updates Recommended dialog, so this export was not started: run"
+                .. " update_ai_settings on the photo, then call again"
         )
     end
 end

@@ -474,6 +474,7 @@ describe('validateToolArgs', () => {
     ['copy_develop_settings', 'photo_ids', { source_photo_id: 1 }],
     ['match_photo_style', 'photo_ids', { reference_photo_id: 1 }],
     ['delete_empty_masks', 'photo_ids', {}],
+    ['update_ai_settings', 'photo_ids', {}],
   ])('%s takes 1 to 1000 %s', (name, field, args) => {
     const ids = (count: number) => Array.from({ length: count }, (_, i) => i + 2);
     expect(validateToolArgs(name, { ...args, [field]: ids(1) })).toBeNull();
