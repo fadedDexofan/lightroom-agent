@@ -19,7 +19,7 @@ For any crop you judge, record the render size and the crop's pixel box, and the
    - a second or third region only when the verdict depends on it: the other subject in an interaction, a bright edge where fringing is suspected, a smooth area to judge noise.
 
    Typical eye boxes are 400 to 1024 px. Done when every marked frame has its crops, with render size and pixel boxes recorded.
-3. **Decide the technical gate at delivery scale.** The crop shows the render at 1:1; the destination shows it at s = delivery long edge ÷ render long edge. Crisp at 1:1: passes, and stays usable for a tighter crop. Soft at 1:1: reduce the saved crop by s (any image tool that resamples) and judge again; it passes only if the criterion holds there, recorded as "passes at delivery scale only", and any tighter crop or format variant needs a new check. Soft at delivery scale: fails. (Untested as a rule.)
+3. **Decide the technical gate at delivery scale.** Before judging an eye-led crop, check that its box holds the eye; if it does not, place the box again rather than judge the wrong place. The crop shows the render at 1:1; the destination shows it at s = delivery long edge ÷ render long edge. Crisp at 1:1: passes, and stays usable for a tighter crop. Soft at 1:1: reduce the saved crop by s (any image tool that resamples) and judge again; it passes only if the criterion holds there, recorded as "passes at delivery scale only", and any tighter crop or format variant needs a new check. Soft at delivery scale: fails. (Untested as a rule.)
 4. **Sequences.** Compare the frames' detail crops side by side; they share the 1:1 scale, so magnification matches when subject distance is similar. For a short selection, the default in a **weak sequence** (most frames questionable) is the best one or two that pass the technical gate, and none when none passes; when most frames are good, keep every variation that differs in gaze, behaviour, shape, interaction or setting. An archive or documentary brief may keep more: agree the rule with the person. Similarity alone does not make a good frame expendable.
 
 The detail render has no output sharpening, so a sharpened export looks slightly crisper. When `get_photo_detail` is unavailable, leave fine sharpness unverified and say so: in a read-only session exports are blocked too, and a refusal for another reason needs its cause checked first. In a writable session where the person allows exports, one full-resolution export cut without resampling gives the same evidence.
@@ -31,12 +31,16 @@ Compare subject detail, a smooth area, the focus planes and the sharpest nearby 
 | Observation | Candidate explanation and the decisive comparison |
 | --- | --- |
 | Random fine luminance or colour variation over real structure | Noise: compare a smooth area and the structure before and after NR |
-| Smooth transitions, missing fine structure, no direction | Defocus: compare focus planes and a sharper neighbour |
+| Smooth transitions, missing fine structure, no direction | Defocus: compare focus planes and a sharper neighbour; a soft subject against a sharper plane just behind it shows back-focus |
 | Directional traces, doubled edges | Camera or subject motion: does the surrounding share the direction? |
 | Sharp eye, progressively soft near and far anatomy | Depth of field: does the required content still read? |
 | Low contrast behind foreground mesh, leaves or flare | Obstruction or scatter: compare positions and the baseline rather than assume a focus error |
 
-These are clues, not certain classifications. **For selection the cause does not matter:** critical detail that is soft at delivery scale fails whatever the cause. Diagnose the cause for capture lessons and for the one correctable case, a contrast veil from obstruction or flare that Dehaze or local contrast may reduce. Do not blame a lens from one photograph. Shutter speed in EXIF is a cheap prior for which frames to check first (slower than about 1/500–1/1000 s for a perched bird, 1/2000 s for action), never proof either way.
+These are clues, not certain classifications. The comparison with the plane behind the subject is a visual diagnostic, never a gate: as a measured ratio of eye to background sharpness it ranked bird frames worse than chance. **For selection the cause does not matter:** critical detail that is soft at delivery scale fails whatever the cause, unless a correction within [the recovery limits](#what-softness-can-be-recovered) makes it pass on the corrected render. Diagnose the cause for capture lessons and for what a correction can reach, such as a contrast veil from obstruction or flare that Dehaze or local contrast may reduce. Do not blame a lens from one photograph. Shutter speed in EXIF is a cheap prior for which frames to check first, never proof either way; [wildlife](../genres/wildlife.md#cull-the-moment) gives the priors for birds.
+
+## What softness can be recovered
+
+A slight softness of a few pixels can be recovered; wing smear of tens of pixels cannot. Generative restorers invent detail, which only some destinations allow ([SKILL.md](../../SKILL.md#the-destination-decides-which-edits-are-allowed)). Never promise to rescue a frame.
 
 ## Two gates
 
