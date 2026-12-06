@@ -517,8 +517,9 @@ describe('get_photo_preview_files', () => {
       ]);
       for (const file of files) {
         expect(path.dirname(file.path)).toBe(target);
-        expect(fs.statSync(file.path).size).toBe(file.bytes);
-        const decoded = jpeg.decode(fs.readFileSync(file.path));
+        const written = fs.readFileSync(file.path);
+        expect(written.length).toBe(file.bytes);
+        const decoded = jpeg.decode(written);
         expect([decoded.width, decoded.height]).toEqual([file.width, file.height]);
       }
       expect(fs.readdirSync(target).sort()).toEqual(files.map((file) => path.basename(file.path)).sort());
