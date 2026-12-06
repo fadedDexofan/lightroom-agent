@@ -2,10 +2,10 @@ local LrApplication = import "LrApplication"
 local LrTasks = import "LrTasks"
 
 local CatalogWrite = require "CatalogWrite"
-local Contract = require "Contract"
 local KeywordTree = require "KeywordTree"
 local Reply = require "Reply"
 local Log = require "Log"
+local Paging = require "Paging"
 
 local KeywordsHandler = {}
 
@@ -17,9 +17,6 @@ local KeywordsHandler = {}
 -- bare path strings instead of one object per keyword.
 function KeywordsHandler.listKeywords(args)
     local catalog = LrApplication.activeCatalog()
-
-    local limit = args.limit or Contract.DEFAULT_PAGE_LIMIT
-    local offset = args.offset or 0
 
     local parentParts = nil
     if args.parent ~= nil then parentParts = KeywordTree.split(args.parent) end
@@ -38,6 +35,7 @@ function KeywordsHandler.listKeywords(args)
         return false
     end
 
+    local window = Paging.window(args)
     local total = 0
     local slice = {}
 
@@ -54,27 +52,28 @@ function KeywordsHandler.listKeywords(args)
             if query and not matches(name, synonyms) then return end
 
             total = total + 1
-            if total > offset and #slice < limit then
-                if pathsOnly then
-                    table.insert(slice, path)
-                else
-                    table.insert(slice, {
-                        path = path,
-                        name = name,
-                        synonyms = synonyms,
-                        include_on_export = attributes.includeOnExport,
-                    })
-                end
+            if not window:holds(total) then return end
+            if pathsOnly then
+                table.insert(slice, path)
+            else
+                table.insert(slice, {
+                    path = path,
+                    name = name,
+                    synonyms = synonyms,
+                    include_on_export = attributes.includeOnExport,
+                })
             end
         end)
     end)
 
-    Log.info(string.format("Found %d keywords, returning %d (offset=%d, limit=%d)", total, #slice, offset, limit))
+    local page = window:over(total)
+
+    Log.info(string.format("Found %d keywords, returning %d", page.count, #slice))
 
     return {
-        count = total,
+        count = page.count,
         keywords = slice,
-        has_more = (offset + #slice) < total,
+        has_more = page.has_more,
     }
 end
 

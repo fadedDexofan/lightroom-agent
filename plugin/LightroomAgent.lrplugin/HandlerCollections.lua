@@ -1,7 +1,7 @@
 local LrApplication = import "LrApplication"
 
 local CatalogWrite = require "CatalogWrite"
-local Contract = require "Contract"
+local Paging = require "Paging"
 local PhotoLookup = require "PhotoLookup"
 local Reply = require "Reply"
 local Log = require "Log"
@@ -13,9 +13,6 @@ local CollectionsHandler = {}
 function CollectionsHandler.listCollections(args)
     local catalog = LrApplication.activeCatalog()
     local all = {}
-
-    local limit = args.limit or Contract.DEFAULT_PAGE_LIMIT
-    local offset = args.offset or 0
 
     catalog:withReadAccessDo(function()
         for _, collection in ipairs(catalog:getChildCollections()) do
@@ -44,22 +41,18 @@ function CollectionsHandler.listCollections(args)
         end
     end)
 
-    local total = #all
-    local last = math.min(offset + limit, total)
-    local slice = {}
-    for i = offset + 1, last do
-        local entry = all[i]
+    local page = Paging.page(all, args)
+    for _, entry in ipairs(page.items) do
         entry.photo_count = #(entry.collection:getPhotos() or {})
         entry.collection = nil
-        table.insert(slice, entry)
     end
 
-    Log.info(string.format("Found %d collections, returning %d (offset=%d, limit=%d)", total, #slice, offset, limit))
+    Log.info(string.format("Found %d collections, returning %d", page.count, #page.items))
 
     return {
-        count = total,
-        collections = slice,
-        has_more = (offset + #slice) < total,
+        count = page.count,
+        collections = page.items,
+        has_more = page.has_more,
     }
 end
 
@@ -342,9 +335,6 @@ end
 -- Returns a page of a collection's photos, regular or smart, in the shape
 -- search_photos uses.
 function CollectionsHandler.getCollectionPhotos(args)
-    local limit = args.limit or Contract.DEFAULT_PAGE_LIMIT
-    local offset = args.offset or 0
-
     local catalog = LrApplication.activeCatalog()
 
     local collection
@@ -353,27 +343,15 @@ function CollectionsHandler.getCollectionPhotos(args)
     -- OUTSIDE withReadAccessDo: a smart collection's getPhotos() runs a
     -- catalog search, and a query that yields inside the read gate deadlocks
     -- on Windows (#134/#124), as getTargetPhotos and findPhotos do.
-    local photos = collection:getPhotos() or {}
-    local total = #photos
+    local page = Paging.page(collection:getPhotos() or {}, args)
+    local results = PhotoSummary.rows(catalog, page.items, args.include_path == true)
 
-    local last = math.min(offset + limit, total)
-    local results = PhotoSummary.page(catalog, photos, offset + 1, last, args.include_path == true)
-
-    Log.info(
-        string.format(
-            "Collection %s has %d photos, returning %d (offset=%d, limit=%d)",
-            args.collection_name,
-            total,
-            #results,
-            offset,
-            limit
-        )
-    )
+    Log.info(string.format("Collection %s has %d photos, returning %d", args.collection_name, page.count, #results))
 
     return {
-        count = total,
+        count = page.count,
         photos = results,
-        has_more = (offset + #results) < total,
+        has_more = page.has_more,
     }
 end
 

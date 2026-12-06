@@ -312,7 +312,7 @@ describe("HandlerSearch.searchPhotos pagination", function()
 
     before_each(function()
         local photos = {}
-        for i = 1, 250 do
+        for i = 1, 150 do
             table.insert(
                 photos,
                 helper.fakePhoto({
@@ -333,37 +333,18 @@ describe("HandlerSearch.searchPhotos pagination", function()
         Handler = require "HandlerSearch"
     end)
 
-    it("caps to 100 by default and signals has_more", function()
-        local r = Handler.searchPhotos({})
-        assert.are.equal(250, r.count)
-        assert.are.equal(100, #r.photos)
-        assert.is_true(r.has_more)
-        assert.are.equal("1", r.photos[1].photo_id)
-        assert.are.equal("100", r.photos[100].photo_id)
-    end)
-
-    it("respects explicit limit up to total", function()
-        local r = Handler.searchPhotos({ limit = 500 })
-        assert.are.equal(250, r.count)
-        assert.are.equal(250, #r.photos)
-        assert.is_false(r.has_more)
-    end)
-
-    it("paginates via offset", function()
-        local r = Handler.searchPhotos({ limit = 50, offset = 100 })
-        assert.are.equal(250, r.count)
-        assert.are.equal(50, #r.photos)
-        assert.are.equal("101", r.photos[1].photo_id)
-        assert.are.equal("150", r.photos[50].photo_id)
-        assert.is_true(r.has_more)
-    end)
-
-    it("returns empty slice past the end without erroring", function()
-        local r = Handler.searchPhotos({ offset = 1000 })
-        assert.are.equal(250, r.count)
-        assert.are.equal(0, #r.photos)
-        assert.is_false(r.has_more)
-    end)
+    for _, case in ipairs(helper.pageCases()) do
+        it("pages_by_limit_and_offset: " .. case.name, function()
+            assert.are.same(
+                case.page,
+                helper.pageOf(
+                    Handler.searchPhotos(case.args),
+                    "photos",
+                    function(row) return tonumber(row.photo_id) end
+                )
+            )
+        end)
+    end
 
     it("reads a page's metadata in one batch call per kind", function()
         local calls = {}

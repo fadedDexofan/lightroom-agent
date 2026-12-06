@@ -67,32 +67,24 @@ describe("HandlerSelection.getSelectedPhotos", function()
         assert.are.same(r, full)
     end)
 
-    it("paginates via limit and offset", function()
-        local photos = {}
-        for i = 1, 250 do
-            table.insert(photos, helper.fakePhoto({ id = tostring(i), fileName = "p" .. i .. ".jpg" }))
-        end
-        setup({ photos = photos })
+    for _, case in ipairs(helper.pageCases()) do
+        it("pages_by_limit_and_offset: " .. case.name, function()
+            local photos = {}
+            for i = 1, 150 do
+                table.insert(photos, helper.fakePhoto({ id = tostring(i), fileName = "p" .. i .. ".jpg" }))
+            end
+            setup({ photos = photos })
 
-        local r = Handler.getSelectedPhotos({ limit = 50, offset = 100 })
-        assert.are.equal(250, r.count)
-        assert.are.equal(50, #r.photos)
-        assert.are.equal("101", r.photos[1].photo_id)
-        assert.is_true(r.has_more)
-    end)
-
-    it("caps to 100 by default", function()
-        local photos = {}
-        for i = 1, 150 do
-            table.insert(photos, helper.fakePhoto({ id = tostring(i), fileName = "p.jpg" }))
-        end
-        setup({ photos = photos })
-
-        local r = Handler.getSelectedPhotos({})
-        assert.are.equal(150, r.count)
-        assert.are.equal(100, #r.photos)
-        assert.is_true(r.has_more)
-    end)
+            assert.are.same(
+                case.page,
+                helper.pageOf(
+                    Handler.getSelectedPhotos(case.args),
+                    "photos",
+                    function(row) return tonumber(row.photo_id) end
+                )
+            )
+        end)
+    end
 
     it("returns empty when nothing is targeted", function()
         setup({ photos = {}, targetPhotos = {} })

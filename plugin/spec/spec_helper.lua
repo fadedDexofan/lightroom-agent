@@ -39,6 +39,37 @@ function M.leafName(path) return (path:match("([^/]*)$")) end
 
 function M.removeExtension(path) return (path:gsub("%.[^./]*$", "")) end
 
+local function range(first, last)
+    local values = {}
+    for value = first, last do
+        values[#values + 1] = value
+    end
+    return values
+end
+
+function M.pageCases()
+    local function case(name, args, first, last, hasMore)
+        return { name = name, args = args, page = { count = 150, ids = range(first, last), has_more = hasMore } }
+    end
+    return {
+        case("no limit takes the default 100", {}, 1, 100, true),
+        case("limit 0 counts", { limit = 0 }, 1, 0, true),
+        case("limit 0 at a nonzero offset", { limit = 0, offset = 149 }, 1, 0, true),
+        case("a nonzero offset", { limit = 20, offset = 100 }, 101, 120, true),
+        case("a nonzero offset to the end", { offset = 100 }, 101, 150, false),
+        case("a limit past the total", { limit = 500 }, 1, 150, false),
+        case("an offset past the end", { offset = 1000 }, 1, 0, false),
+    }
+end
+
+function M.pageOf(result, itemsKey, idOf)
+    local ids = {}
+    for i, item in ipairs(result[itemsKey]) do
+        ids[i] = idOf(item)
+    end
+    return { count = result.count, ids = ids, has_more = result.has_more }
+end
+
 function M.installImport(modules)
     package.loaded.CatalogWrite = nil
     package.loaded.ExportNames = nil

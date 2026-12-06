@@ -23,6 +23,7 @@ local GuardedMaskWrite = require "GuardedMaskWrite"
 local HandlerSnapshots = require "HandlerSnapshots"
 local Log = require "Log"
 local MaskWriteAdmission = require "MaskWriteAdmission"
+local Paging = require "Paging"
 local JSON = require "JSON"
 local JsonValue = require "JsonValue"
 local Reply = require "Reply"
@@ -211,15 +212,14 @@ local function presetMatches(entry, tokens)
 end
 
 function DevelopHandler.listDevelopPresets(args)
-    local limit = args.limit or Contract.DEFAULT_PAGE_LIMIT
-    local offset = args.offset or 0
     local tokens = args.query and queryTokens(args.query)
-    local out = {}
+    local window = Paging.window(args)
     local count = 0
+    local out = {}
     for _, entry in ipairs(allDevelopPresetEntries()) do
         if (not args.folder or entry.folder == args.folder) and (not tokens or presetMatches(entry, tokens)) then
             count = count + 1
-            if count > offset and #out < limit then
+            if window:holds(count) then
                 table.insert(out, {
                     name = entry.name,
                     folder = entry.folder,
@@ -229,13 +229,14 @@ function DevelopHandler.listDevelopPresets(args)
             end
         end
     end
+    local page = window:over(count)
 
     Log.info(string.format("Listed %d develop presets", #out))
 
     return {
         presets = out,
-        count = count,
-        has_more = offset + #out < count,
+        count = page.count,
+        has_more = page.has_more,
     }
 end
 

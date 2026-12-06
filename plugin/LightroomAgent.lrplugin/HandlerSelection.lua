@@ -1,16 +1,13 @@
 local LrApplication = import "LrApplication"
 
-local Contract = require "Contract"
 local Log = require "Log"
+local Paging = require "Paging"
 local PhotoSummary = require "PhotoSummary"
 
 local SelectionHandler = {}
 
 function SelectionHandler.getSelectedPhotos(args)
     local catalog = LrApplication.activeCatalog()
-
-    local limit = args.limit or Contract.DEFAULT_PAGE_LIMIT
-    local offset = args.offset or 0
 
     -- Acquire the target set OUTSIDE withReadAccessDo. getTargetPhotos() reads
     -- the live view selection, which yields to the UI thread; called from
@@ -19,18 +16,17 @@ function SelectionHandler.getSelectedPhotos(args)
     -- server timeout (issues #134, #124).
     Log.info("getSelectedPhotos: requesting target photos")
     local matches = catalog:getTargetPhotos() or {}
-    local total = #matches
-    Log.info(string.format("getSelectedPhotos: getTargetPhotos returned %d", total))
+    Log.info(string.format("getSelectedPhotos: getTargetPhotos returned %d", #matches))
 
-    local last = math.min(offset + limit, total)
-    local results = PhotoSummary.page(catalog, matches, offset + 1, last, args.include_path == true)
+    local page = Paging.page(matches, args)
+    local results = PhotoSummary.rows(catalog, page.items, args.include_path == true)
 
-    Log.info(string.format("getSelectedPhotos: returning %d (offset=%d, limit=%d)", #results, offset, limit))
+    Log.info(string.format("getSelectedPhotos: returning %d", #results))
 
     return {
-        count = total,
+        count = page.count,
         photos = results,
-        has_more = (offset + #results) < total,
+        has_more = page.has_more,
     }
 end
 

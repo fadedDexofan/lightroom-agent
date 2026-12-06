@@ -29,12 +29,4 @@ function PhotoSummary.rows(catalog, photos, includePath)
     return rows
 end
 
-function PhotoSummary.page(catalog, photos, first, last, includePath)
-    local slice = {}
-    for i = first, last do
-        slice[#slice + 1] = photos[i]
-    end
-    return PhotoSummary.rows(catalog, slice, includePath)
-end
-
 return PhotoSummary

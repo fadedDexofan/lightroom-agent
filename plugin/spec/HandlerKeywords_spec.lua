@@ -73,15 +73,24 @@ describe("HandlerKeywords.listKeywords", function()
         assert.are.same({}, r.keywords[1].synonyms)
     end)
 
-    it("paginates with limit and offset", function()
-        local _, Handler = setup(tree())
+    for _, case in ipairs(helper.pageCases()) do
+        it("pages_by_limit_and_offset: " .. case.name, function()
+            local keywords = {}
+            for i = 1, 150 do
+                keywords[i] = helper.fakeKeyword(string.format("k%03d", i))
+            end
+            local _, Handler = setup(keywords)
 
-        local r = Handler.listKeywords({ limit = 2, offset = 1 })
-
-        assert.are.equal(6, r.count)
-        assert.is_true(r.has_more)
-        assert.are.same({ "Places|asia", "Places|Europe" }, paths(r))
-    end)
+            assert.are.same(
+                case.page,
+                helper.pageOf(
+                    Handler.listKeywords(case.args),
+                    "keywords",
+                    function(kw) return tonumber(kw.path:sub(2)) end
+                )
+            )
+        end)
+    end
 
     it("lists only the descendants of parent", function()
         local _, Handler = setup(tree())
