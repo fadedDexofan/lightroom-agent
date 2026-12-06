@@ -6,6 +6,7 @@ local LrTasks = import "LrTasks"
 
 local Contract = require "Contract"
 local PhotoLookup = require "PhotoLookup"
+local PhotoRecord = require "PhotoRecord"
 local Log = require "Log"
 local Reply = require "Reply"
 
@@ -100,11 +101,14 @@ end
 local function preview(photo, args, deadline) return previewOf(photo, thumbnailOf(photo, args.size, deadline)) end
 
 local function duplicatePreview(photo, _, deadline)
-    local captureTime
-    LrApplication.activeCatalog()
-        :withReadAccessDo(function() captureTime = photo:getRawMetadata("dateTimeOriginal") end)
-    if type(captureTime) ~= "number" then error("No raw capture time", 0) end
+    local captureSeconds, captureTime
+    LrApplication.activeCatalog():withReadAccessDo(function()
+        captureSeconds = photo:getRawMetadata("dateTimeOriginal")
+        captureTime = PhotoRecord.captureTimeOf(photo)
+    end)
+    if type(captureSeconds) ~= "number" then error("No raw capture time", 0) end
     local result = previewOf(photo, thumbnailOf(photo, DUPLICATE_SIZE, deadline))
+    result.capture_seconds = captureSeconds
     result.capture_time = captureTime
     return result
 end

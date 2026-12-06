@@ -4,6 +4,7 @@ local PhotoStack = require "PhotoStack"
 
 local PhotoRecord = {}
 
+local CAPTURE_TIME_KEY = "dateTimeOriginalISO8601"
 local RAW_KEYS = PhotoStack.withRawKeys(PhotoMarks.withRawKeys({
     "uuid",
     "path",
@@ -14,7 +15,7 @@ local RAW_KEYS = PhotoStack.withRawKeys(PhotoMarks.withRawKeys({
     "stackInFolderMembers",
     "altTextAccessibility",
     "extDescrAccessibility",
-    "dateTimeOriginalISO8601",
+    CAPTURE_TIME_KEY,
     "dimensions",
     "croppedDimensions",
     "keywords",
@@ -57,6 +58,8 @@ local FORMATTED_KEYS = {
     "country",
     "isoCountryCode",
 }
+
+function PhotoRecord.captureTimeOf(photo) return photo:getRawMetadata(CAPTURE_TIME_KEY) end
 
 function PhotoRecord.nonEmptyText(value)
     if value == "" then return nil end
@@ -140,7 +143,7 @@ local function rowOf(photo, r, f, readKeywords)
             alt_text = PhotoRecord.nonEmptyText(r.altTextAccessibility),
             extended_description = PhotoRecord.nonEmptyText(r.extDescrAccessibility),
         }),
-        capture_time = r.dateTimeOriginalISO8601,
+        capture_time = r[CAPTURE_TIME_KEY],
         date_time_original = f.dateTimeOriginal,
         date_time_digitized = f.dateTimeDigitized,
         dimensions = sizeOf(r.dimensions),
