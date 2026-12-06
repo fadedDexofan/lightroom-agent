@@ -78,6 +78,15 @@ local function recordAndCall(context, what, fn, ...)
     return fn(...)
 end
 
+function CatalogWrite.nativeDevelopSettings(context, catalog, photo, title, settingsFor)
+    CatalogWrite.run(
+        context,
+        catalog,
+        title,
+        function() recordAndCall(context, title, photo.applyDevelopSettings, photo, settingsFor(), title, false, true) end
+    )
+end
+
 function CatalogWrite.invoke(context, what, fn, ...)
     DevelopSession.commitPendingEdits()
     return recordAndCall(context, what, fn, ...)

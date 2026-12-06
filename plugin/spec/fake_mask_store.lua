@@ -270,10 +270,11 @@ local function landSpots(state, written, opts, writeNumber)
     end
 end
 
-local function storeSpots(state, written, opts)
+local function storeSpots(state, written, opts, native)
     state.spotWrites[#state.spotWrites + 1] = clone(written)
     state.events[#state.events + 1] = "write"
-    if not state.processed then
+    if native then state.nativeWrites[#state.nativeWrites + 1] = clone(written) end
+    if not state.processed and not native then
         state.unprocessed = { written = clone(written), number = #state.spotWrites }
         for key in pairs(SPOT_KEYS) do
             if written[key] ~= nil then state.settings[key] = clone(written[key]) end
@@ -339,6 +340,7 @@ function FakeMaskStore.attach(photo, opts)
         writesOutsideGate = 0,
         settings = clone(opts.settings or {}),
         spotWrites = {},
+        nativeWrites = {},
         processed = opts.resolved == true,
         spotOpts = opts,
         exports = 0,
@@ -409,14 +411,17 @@ function FakeMaskStore.attach(photo, opts)
             return spotsStale(state, ai)
         end
     end
-    photo.applyDevelopSettings = function(_, settings)
+    photo.applyDevelopSettings = function(_, settings, _, _, native)
         if not state.insideWrite then state.writesOutsideGate = state.writesOutsideGate + 1 end
         state.attempts = state.attempts + 1
         if opts.rejectWrite and opts.rejectWrite(state.attempts) then error("write rejected") end
         for key, value in pairs(settings) do
             if key ~= "MaskGroupBasedCorrections" and not SPOT_KEYS[key] then state.settings[key] = clone(value) end
         end
-        if settings.RetouchAreas ~= nil or settings.RetouchInfo ~= nil then storeSpots(state, settings, opts) end
+        if settings.RetouchAreas ~= nil or settings.RetouchInfo ~= nil then
+            storeSpots(state, settings, opts, native == true)
+        end
+        if native and opts.nativeRaises then error("the native write raised", 0) end
         if settings.MaskGroupBasedCorrections == nil then return end
         local writeNumber = #state.writes + 1
         local written = clone(settings.MaskGroupBasedCorrections)

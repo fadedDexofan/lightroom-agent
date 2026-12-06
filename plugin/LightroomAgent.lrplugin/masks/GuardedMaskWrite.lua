@@ -466,7 +466,8 @@ local MASKS = {
     restoreTitle = "Restore masks",
     read = function(settings) return deepClone(settings.MaskGroupBasedCorrections or {}) end,
     restoreOf = function(previous) return { MaskGroupBasedCorrections = previous } end,
-    restoreProblems = function(_, previous, actual) return JsonValue.differences(previous, actual) end,
+    restoreRead = function(catalog, photo, part) return GuardedSettingsWrite.read(catalog, photo, part) end,
+    restoreProblems = function(previous, actual) return JsonValue.differences(previous, actual) end,
 }
 
 function GuardedMaskWrite.readEntries(catalog, photo) return (GuardedSettingsWrite.read(catalog, photo, MASKS)) end
