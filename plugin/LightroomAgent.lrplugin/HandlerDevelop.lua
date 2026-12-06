@@ -696,7 +696,7 @@ local function copyMasks(context, catalog, photo, masks, aiMasks)
     write.subject = "the copied AI masks"
     write.replaces = true
     local computed = AIMaskCompute.run(context, catalog, photo, write)
-    return computed.previous, AIMaskCompute.changesSince(catalog, photo, computed.settings)
+    return computed.previous, AIMaskCompute.changesSince(catalog, photo, computed.settings, AIMaskCompute.MASK_KEYS)
 end
 
 local function replaceMasks(context, catalog, photo, target, masks, aiMasks, processVersion)
@@ -862,7 +862,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
         local safe, reason = LrTasks.pcall(
             MaskWriteAdmission.requireAdmitted,
             MaskWriteAdmission.status(catalog),
-            sourceSettings.ProcessVersion
+            sourceSettings.ProcessVersion,
+            "masks"
         )
         if not safe then
             Reply.refuse(

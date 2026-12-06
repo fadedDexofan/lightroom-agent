@@ -120,13 +120,15 @@ describe("MaskWriteAdmission.status", function()
     end)
 end)
 
-local function decideWith(Admission, at, processVersion) return Admission.decide(Admission.status(at), processVersion) end
+local function decideWith(Admission, at, processVersion, family)
+    return Admission.decide(Admission.status(at), processVersion, family or "masks")
+end
 
 describe("MaskWriteAdmission.decide", function()
     it("admits the running build for a process version its certification exercised", function()
         local Admission = load({ [CERTIFICATION_FILE] = certification(RUNNING_BUILD) })
 
-        assert.is_true(Admission.decide(Admission.status(catalog), "15.3").admitted)
+        assert.is_true(Admission.decide(Admission.status(catalog), "15.3", "masks").admitted)
     end)
 
     it("refuses without a certification and says how to certify", function()
@@ -164,11 +166,72 @@ describe("MaskWriteAdmission.decide", function()
     end)
 end)
 
+describe("MaskWriteAdmission.decide for spots", function()
+    local function withSpots(build, spots) return certification(build):gsub("}$", ',"spots":' .. spots .. "}") end
+
+    it("refuses spots on a record without passed spot steps and still admits masks", function()
+        local Admission = load({ [CERTIFICATION_FILE] = certification(RUNNING_BUILD) })
+
+        local spots = Admission.decide(Admission.status(catalog), "15.4", "spots")
+
+        assert.is_false(spots.admitted)
+        assert.is_truthy(spots.reason:find("holds no passed spot steps", 1, true))
+        assert.is_true(Admission.decide(Admission.status(catalog), "15.4", "masks").admitted)
+    end)
+
+    it("admits spots only for the process versions its spot steps passed on", function()
+        local Admission =
+            load({ [CERTIFICATION_FILE] = withSpots(RUNNING_BUILD, '{"process_versions":["15.4"],"checks":["x"]}') })
+
+        assert.is_true(Admission.decide(Admission.status(catalog), "15.4", "spots").admitted)
+        local older = Admission.decide(Admission.status(catalog), "15.3", "spots")
+        assert.is_false(older.admitted)
+        assert.is_truthy(older.reason:find("certified: 15.4)", 1, true))
+        assert.is_true(Admission.decide(Admission.status(catalog), "15.3", "masks").admitted)
+    end)
+
+    it("admits no spot write from a spot version list with a hole or a non-string, naming why", function()
+        for _, list in ipairs({ '["15.4",null,17]', '["15.4",17]', "[]", '"15.4"' }) do
+            local Admission = load({
+                [CERTIFICATION_FILE] = withSpots(RUNNING_BUILD, '{"process_versions":' .. list .. ',"checks":["x"]}'),
+            })
+
+            local spots = Admission.decide(Admission.status(catalog), "15.4", "spots")
+
+            assert.is_false(spots.admitted, list)
+            assert.is_truthy(spots.reason:find("spots.process_versions is not a list of process versions", 1, true))
+            assert.is_true(Admission.decide(Admission.status(catalog), "15.4", "masks").admitted)
+        end
+    end)
+
+    it("names spot creation when the build is not the certified one", function()
+        local Admission = load({
+            [CERTIFICATION_FILE] = withSpots("16.0.0 build 7654321", '{"process_versions":["15.4"],"checks":["x"]}'),
+        })
+
+        local spots = Admission.decide(Admission.status(catalog), "15.4", "spots")
+
+        assert.is_truthy(spots.reason:find("is not certified for creating spots", 1, true), spots.reason)
+    end)
+
+    it("refuses spots under a record for another build and admits them on the throwaway catalog", function()
+        local other = load({
+            [CERTIFICATION_FILE] = withSpots("16.0.0 build 7654321", '{"process_versions":["15.4"],"checks":["x"]}'),
+        })
+        assert.is_false(other.decide(other.status(catalog), "15.4", "spots").admitted)
+
+        local Admission = load({ [THROWAWAY_MARKER] = "{}" })
+        assert.is_true(Admission.decide(Admission.status(throwaway), "11.0", "spots").admitted)
+    end)
+end)
+
 describe("MaskWriteAdmission.requireAdmitted", function()
     it("refuses with the decision's reason and leaves what was written to the outcome", function()
         local Admission = load({ [CERTIFICATION_FILE] = certification(RUNNING_BUILD) })
 
-        local refusal = helper.failedOf(function() Admission.requireAdmitted(Admission.status(catalog), "11.0") end)
+        local refusal = helper.failedOf(
+            function() Admission.requireAdmitted(Admission.status(catalog), "11.0", "masks") end
+        )
 
         assert.is_truthy(refusal:find("process version (11.0)", 1, true))
         assert.is_nil(refusal:find("othing was", 1, true))
@@ -177,6 +240,6 @@ describe("MaskWriteAdmission.requireAdmitted", function()
     it("returns quietly when the write is admitted", function()
         local Admission = load({ [CERTIFICATION_FILE] = certification(RUNNING_BUILD) })
 
-        assert.has_no.errors(function() Admission.requireAdmitted(Admission.status(catalog), "15.4") end)
+        assert.has_no.errors(function() Admission.requireAdmitted(Admission.status(catalog), "15.4", "masks") end)
     end)
 end)

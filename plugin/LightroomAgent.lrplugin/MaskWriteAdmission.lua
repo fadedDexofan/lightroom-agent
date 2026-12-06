@@ -43,10 +43,16 @@ local function readCertification()
     then
         return nil, "the certification file " .. path .. " is not a certification record"
     end
+    local spots = type(record.spots) == "table" and stringList(record.spots.process_versions) or nil
     return {
         version = lightroom.version,
         build = lightroom.build,
         process_versions = record.process_versions,
+        spot_process_versions = spots,
+        spot_problem = record.spots ~= nil
+                and spots == nil
+                and "spots.process_versions is not a list of process versions"
+            or nil,
         certified_at = record.certified_at,
         checks = stringList(record.checks) or {},
     }
@@ -57,6 +63,25 @@ local function contains(list, value)
         if item == value then return true end
     end
     return false
+end
+
+local function uncertifiedReason(status, subject)
+    local build = status.running.build
+    if build == nil then
+        return string.format(
+            "Lightroom Classic %s reports no build number, so no certification can name it.",
+            status.running.version
+        )
+    end
+    return string.format(
+        "Lightroom Classic %s (%s) is not certified for %s (certified: %s). Run `%s`"
+            .. " on the live kit's throwaway catalog to certify it.",
+        status.running.version,
+        build,
+        subject,
+        status.certified and status.certified.build or status.problem or "none",
+        CERTIFY_COMMAND
+    )
 end
 
 function MaskWriteAdmission.status(catalog)
@@ -70,49 +95,69 @@ function MaskWriteAdmission.status(catalog)
     local build = status.running.build
     status.admitted = status.throwaway_catalog or (build ~= nil and certified ~= nil and certified.build == build)
     if status.admitted then return status end
-    if build == nil then
-        status.reason = string.format(
-            "Lightroom Classic %s reports no build number, so no certification can name it.",
-            status.running.version
-        )
-    else
-        status.reason = string.format(
-            "Lightroom Classic %s (%s) is not certified for writing mask geometry (certified: %s). Run `%s`"
-                .. " on the live kit's throwaway catalog to certify it.",
-            status.running.version,
-            build,
-            certified and certified.build or problem or "none",
-            CERTIFY_COMMAND
-        )
-    end
+    status.problem = problem
+    status.reason = uncertifiedReason(status, "writing mask geometry")
     return status
 end
 
-function MaskWriteAdmission.decide(status, processVersion)
-    if
-        not status.admitted
-        or status.throwaway_catalog
-        or contains(status.certified.process_versions, tostring(processVersion))
-    then
-        return status
-    end
+local function unexercisedReason(status, processVersion, certified)
+    return string.format(
+        "The photo's process version (%s) was not exercised by the certification of Lightroom Classic %s"
+            .. " (certified: %s).",
+        tostring(processVersion),
+        status.running.version,
+        table.concat(certified, ", ")
+    )
+end
+
+local FAMILIES = {
+    masks = {
+        subject = "writing mask geometry",
+        refusal = function(status, processVersion)
+            local certified = status.certified.process_versions
+            if contains(certified, tostring(processVersion)) then return nil end
+            return unexercisedReason(status, processVersion, certified)
+        end,
+    },
+    spots = {
+        subject = "creating spots",
+        refusal = function(status, processVersion)
+            local certified = status.certified.spot_process_versions
+            if certified == nil then
+                return string.format(
+                    "The certification of Lightroom Classic %s holds no passed spot steps%s, so it does not admit"
+                        .. " creating spots. Run `%s` on the live kit's throwaway catalog to certify them.",
+                    status.running.version,
+                    status.certified.spot_problem and " (" .. status.certified.spot_problem .. ")" or "",
+                    CERTIFY_COMMAND
+                )
+            end
+            if contains(certified, tostring(processVersion)) then return nil end
+            return unexercisedReason(status, processVersion, certified)
+        end,
+    },
+}
+
+local function refused(status, reason)
     local decision = {}
     for key, value in pairs(status) do
         decision[key] = value
     end
     decision.admitted = false
-    decision.reason = string.format(
-        "The photo's process version (%s) was not exercised by the certification of Lightroom Classic %s"
-            .. " (certified: %s).",
-        tostring(processVersion),
-        status.running.version,
-        table.concat(status.certified.process_versions, ", ")
-    )
+    decision.reason = reason
     return decision
 end
 
-function MaskWriteAdmission.requireAdmitted(status, processVersion)
-    local decision = MaskWriteAdmission.decide(status, processVersion)
+function MaskWriteAdmission.decide(status, processVersion, family)
+    if status.throwaway_catalog then return status end
+    if not status.admitted then return refused(status, uncertifiedReason(status, FAMILIES[family].subject)) end
+    local reason = FAMILIES[family].refusal(status, processVersion)
+    if reason then return refused(status, reason) end
+    return status
+end
+
+function MaskWriteAdmission.requireAdmitted(status, processVersion, family)
+    local decision = MaskWriteAdmission.decide(status, processVersion, family)
     if not decision.admitted then Reply.refuse(decision.reason) end
 end
 

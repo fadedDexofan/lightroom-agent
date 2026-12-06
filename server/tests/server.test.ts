@@ -95,6 +95,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   list_spots: 'read-only',
   update_spot: 'destructive',
   delete_spot: 'destructive',
+  create_spot: 'additive',
   create_gradient_mask: 'destructive',
   update_gradient_mask: 'destructive',
   create_brush_mask: 'additive',

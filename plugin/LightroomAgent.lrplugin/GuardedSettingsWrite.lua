@@ -42,21 +42,30 @@ function GuardedSettingsWrite.read(catalog, photo, part)
     return part.read(settings), settings
 end
 
+local function readOnce(catalog, photo, part)
+    if not part.rereadsUnreadable then return true, GuardedSettingsWrite.read(catalog, photo, part) end
+    return LrTasks.pcall(GuardedSettingsWrite.read, catalog, photo, part)
+end
+
 local function pollUntil(catalog, photo, part, seconds, problemsOf)
     local waited = 0
     while true do
-        local actual = GuardedSettingsWrite.read(catalog, photo, part)
-        local problems = problemsOf(actual)
-        if #problems == 0 or waited >= seconds then return actual, problems end
+        local read, actual, settings = readOnce(catalog, photo, part)
+        local problems, final
+        if read then
+            problems, final = problemsOf(actual)
+        else
+            actual, problems = nil, { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
+        end
+        if #problems == 0 or final or waited >= seconds then return actual, problems, settings end
         LrTasks.sleep(POLL_SECONDS)
         waited = waited + POLL_SECONDS
     end
 end
 
-function GuardedSettingsWrite.restore(context, catalog, photo, part, previous, from, to)
-    to = to or context.ledger:mark()
-    local beforeRestore = context.ledger:mark()
-    local wrote = LrTasks.pcall(
+function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
+    local mark = context.ledger:mark()
+    local wrote, writeError = LrTasks.pcall(
         CatalogWrite.developSettings,
         context,
         catalog,
@@ -64,19 +73,19 @@ function GuardedSettingsWrite.restore(context, catalog, photo, part, previous, f
         part.restoreTitle,
         function() return part.restoreOf(deepClone(previous)) end
     )
-    if not wrote then return false end
-    local read, _, problems = LrTasks.pcall(
+    if not wrote then return { problem = tostring(writeError) } end
+    local read, actual, problems = LrTasks.pcall(
         pollUntil,
         catalog,
         photo,
         part,
-        part.readBackSeconds,
-        function(current) return part.restoreProblems(previous, current) end
+        part.restoreSeconds,
+        function(current) return part.restoreProblems(photo, previous, current) end
     )
-    if not (read and #problems == 0) then return false end
-    context.ledger:undone(from, to)
-    context.ledger:undone(beforeRestore)
-    return true
+    if not read then return { problem = tostring(actual) } end
+    if #problems > 0 then return { problem = GuardedSettingsWrite.describeProblems(problems) } end
+    if not part.proves(previous) then return { problem = part.unproven } end
+    return { proven = true, mark = mark }
 end
 
 function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
@@ -100,6 +109,7 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
     if not wrote and not sent then error(writeError, 0) end
     local result = { previous = previous, settings = settings, mark = mark }
     if not wrote then
+        result.rejected = true
         result.problems = { "Lightroom rejected the write: " .. tostring(writeError) }
         return result
     end
@@ -107,12 +117,23 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
         result.actual, result.problems = previous, {}
         return result
     end
-    local read, actual, problems = LrTasks.pcall(pollUntil, catalog, photo, part, part.readBackSeconds, spec.mismatches)
+    result.written = context.ledger:mark()
+    if spec.trigger then
+        local triggered, problem = LrTasks.pcall(spec.trigger)
+        if triggered then
+            result.triggerProblem = problem
+        else
+            result.triggerProblem = tostring(problem)
+        end
+    end
+    local read, actual, problems, readSettings =
+        LrTasks.pcall(pollUntil, catalog, photo, part, part.readBackSeconds, spec.mismatches)
     if not read then
         result.problems = { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
-        return result
+    else
+        result.actual, result.problems, result.readSettings = actual, problems, readSettings
     end
-    result.actual, result.problems = actual, problems
+    if #result.problems > 0 and result.triggerProblem then table.insert(result.problems, 1, result.triggerProblem) end
     return result
 end
 

@@ -90,7 +90,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(34);
+    expect(single.length).toBe(35);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -179,6 +179,38 @@ describe('apply_guided_upright', () => {
       expect(problemOf([guide, outside])).toContain('guides');
     }
     expect(problemOf([guide, { start: guide.start }])).toContain('guides');
+  });
+});
+
+describe('create_spot', () => {
+  const heal = { photo_ids: [914], type: 'heal', position: { x: 0.4, y: 0.4 }, size: 0.04, source: { x: 0.6, y: 0.6 } };
+  const remove = { photo_ids: [914], type: 'remove', position: { x: 0.4, y: 0.4 }, size: 0.04 };
+  const problemOf = (args: Record<string, unknown>) => validateToolArgs('create_spot', args);
+
+  it('create_spot_refuses_bad_arguments: takes a size, feather and opacity in range and positions inside the frame', () => {
+    expect(problemOf(heal)).toBeNull();
+    expect(problemOf({ ...heal, opacity: 0, feather: 0 })).toBeNull();
+    expect(problemOf({ ...heal, size: 0.5, opacity: 1, feather: 1 })).toBeNull();
+    expect(problemOf({ ...remove, opacity: 0.5 })).toBeNull();
+    for (const [name, value] of [
+      ['size', 0],
+      ['size', 0.51],
+      ['opacity', -0.01],
+      ['opacity', 1.01],
+      ['feather', -0.01],
+      ['feather', 1.01],
+      ['position', { x: 1.01, y: 0.4 }],
+      ['position', { x: 0.4, y: -0.01 }],
+      ['source', { x: -0.01, y: 0.6 }],
+      ['source', { x: 0.6, y: 1.01 }],
+      ['type', 'clone'],
+    ] as const) {
+      expect(problemOf({ ...heal, [name]: value })).toContain(name);
+    }
+    expect(problemOf({ ...heal, source: undefined })).toContain('source');
+    expect(problemOf({ ...remove, source: { x: 0.6, y: 0.6 } })).toContain('source');
+    expect(problemOf({ ...remove, feather: 0.2 })).toContain('feather');
+    expect(problemOf({ ...heal, size: undefined })).toContain('size');
   });
 });
 

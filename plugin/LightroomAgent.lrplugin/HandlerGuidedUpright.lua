@@ -3,6 +3,7 @@ local LrFileUtils = import "LrFileUtils"
 local LrTasks = import "LrTasks"
 
 local CatalogWrite = require "CatalogWrite"
+local Contract = require "Contract"
 local DecimalText = require "DecimalText"
 local DevelopReadBack = require "DevelopReadBack"
 local DevelopSession = require "DevelopSession"
@@ -32,7 +33,6 @@ local RESET_KEYS = { "CropAngle", "PerspectiveVertical" }
 local GUIDES_TITLE = "Write Guided Upright guides"
 local RESTORE_TITLE = "Restore geometry before Guided Upright"
 
-local RENDITION_EDGE = 864
 local GUIDES_SETTLE_SECONDS = 1.5
 local RESTORE_SECONDS = CatalogWrite.WAIT_SECONDS
     + 2 * DevelopReadBack.WRITE_SETTLE_SECONDS
@@ -73,12 +73,10 @@ local function imageDataOf(content)
 end
 
 local function renderedImage(context, photo, run)
-    local render, problem = HandlerExport.render(context, photo, run, RENDITION_EDGE)
+    local render, problem = HandlerExport.render(context, photo, run, Contract.INTERNAL_RENDITION_EDGE)
     if not render then error(problem, 0) end
     local read, content = LrTasks.pcall(LrFileUtils.readFile, render.path)
-    if not HandlerExport.discardRender(context, render) then
-        context:warn("Could not remove the render folder " .. render.created)
-    end
+    HandlerExport.discardRender(context, render)
     if not read then error(content, 0) end
     return imageDataOf(content)
 end

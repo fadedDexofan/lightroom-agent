@@ -3,7 +3,7 @@ import { treeDigest } from "./build-identity.js";
 import { DEVELOP_KEYS, LOCAL_KEYS, WHITE_BALANCE_KEYS, transfersStyle } from "./develop-keys.js";
 import { EXPORT_SETTINGS } from "./export-settings.js";
 import { DETAIL_RENDER_FOLDER } from "./photo-detail.js";
-import { RENDITION_JPEG_QUALITY } from "./photo-render.js";
+import { INTERNAL_RENDITION_EDGE, RENDITION_JPEG_QUALITY } from "./photo-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "./ports.js";
 import { BATCH_REPLY_RESERVE_MS } from "./input-batch.js";
@@ -111,6 +111,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     PREVIEW_REPLY_RESERVE_SECONDS: BATCH_REPLY_RESERVE_MS / 1000,
     DETAIL_RENDER_FOLDER,
     RENDITION_JPEG_QUALITY,
+    INTERNAL_RENDITION_EDGE,
     DEFAULT_PAGE_LIMIT,
     CATALOG_WRITE_WAIT_SECONDS,
     AI_MASK_COMPUTE_WAIT_SECONDS,

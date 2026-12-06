@@ -530,6 +530,132 @@ test("the record names the running build, the exercised process versions, the ti
   );
 });
 
+const spotsRead = (spots, processVersion = "15.4") => ({
+  settings: { ProcessVersion: processVersion, ...(spots ? { RetouchAreas: spots } : {}) },
+});
+const spotRendered = (changed = 0.02, share = 0.9) => ({
+  check: "changes_within",
+  measured: { changed, share_in_region: share },
+});
+const clicked = { SpotType: "heal", Seed: 2, Masks: [{ MaskID: "A" }] };
+const healed = { SpotType: "heal", Seed: 0, Masks: [{ MaskID: "B" }] };
+const removed = { SpotType: "heal_patchmatch", pm_patch: "P", Masks: [{ MaskID: "C" }] };
+const spotStep = (name, after, overrides = {}) => ({
+  name,
+  answer: ok,
+  before: spotsRead([clicked]),
+  after: spotsRead([clicked, after]),
+  rendered: spotRendered(),
+  ...overrides,
+});
+
+test("a spot step passes only with one new spot of its kind, a Remove's patch, the old spots kept and its render", () => {
+  assert.equal(evaluateStep(spotStep("spot heal", healed)).passed, true);
+  assert.equal(evaluateStep(spotStep("spot remove", removed)).passed, true);
+  for (const [step, problem] of [
+    [spotStep("spot heal", healed, { after: spotsRead([clicked]) }), /expected 1 spot added, found 0/],
+    [spotStep("spot remove", { ...removed, pm_patch: undefined }), /holds no computed patch/],
+    [spotStep("spot remove", { ...removed, pm_patch: "" }), /holds no computed patch/],
+    [spotStep("spot heal", removed), /expected a heal spot/],
+    [spotStep("spot heal", healed, { after: spotsRead([{ ...clicked, Seed: 0 }, healed]) }), /already there changed/],
+    [spotStep("spot heal", healed, { rendered: spotRendered(0.001) }), /changes_within failed/],
+    [spotStep("spot heal", healed, { rendered: undefined }), /no changes_within render check/],
+  ]) {
+    const judged = evaluateStep(step);
+    assert.equal(judged.passed, false);
+    assert.match(judged.problem, problem);
+  }
+});
+
+test("a spot step with incomplete evidence is a failed step that says what is missing", () => {
+  const read = (overrides) => evaluateStep(spotStep("spot heal", healed, overrides));
+  for (const [overrides, problem] of [
+    [{ before: undefined }, /recorded no read before the call/],
+    [{ after: undefined }, /recorded no read after the call/],
+    [{ answer: undefined }, /recorded no answer/],
+    [{ after: { settings: { RetouchAreas: [clicked, healed] } } }, /holds no ProcessVersion/],
+    [
+      { rendered: { check: "region_means_kept", measured: { region_mean_change: 0, rest_mean_change: 0 } } },
+      /recorded no changes_within render check \(it recorded region_means_kept\)/,
+    ],
+  ]) {
+    const judged = read(overrides);
+    assert.equal(judged.passed, false);
+    assert.match(judged.problem, problem);
+  }
+});
+
+test("a spot step whose evidence cannot be judged is a failed step with a reason, never a pass or a throw", () => {
+  const read = (overrides, after = healed) => evaluateStep(spotStep("spot heal", after, overrides));
+  for (const [judged, problem] of [
+    [read({ rendered: { check: "changes_within" } }), /changes_within render check holds no numeric measurements/],
+    [read({ after: spotsRead([clicked, null]) }), /the read after the call holds a spot that is not an entry/],
+    [read({ answer: {} }), /recorded no successful answer/],
+    [
+      read({ before: { settings: { ProcessVersion: "15.4", RetouchAreas: { a: 1 } } } }),
+      /RetouchAreas before the call is not a list/,
+    ],
+  ]) {
+    assert.equal(judged.passed, false);
+    assert.match(judged.problem, problem);
+  }
+});
+
+test("a spot step passes only on a done answer and readable settings rows", () => {
+  const read = (overrides, after = healed) => evaluateStep(spotStep("spot heal", after, overrides));
+  for (const [judged, problem] of [
+    [
+      read({
+        answer: { isError: false, outcome: "failed", envelope: { outcome: "failed", error: "reply unavailable" } },
+      }),
+      /the answer's outcome was failed, not done/,
+    ],
+    [read({ answer: { isError: false } }), /the answer's outcome was missing, not done/],
+    [read({ before: { settings: "unavailable" } }), /the read before the call holds no settings/],
+    [read({ after: { settings: ["15.4"] } }), /the read after the call holds no settings/],
+  ]) {
+    assert.equal(judged.passed, false);
+    assert.match(judged.problem, problem);
+  }
+  assert.equal(read({ before: spotsRead(undefined), after: spotsRead([healed]) }).passed, true);
+});
+
+test("an error the spot judge did not foresee is its failed step, naming the error", () => {
+  const unreadable = {
+    settings: {
+      ProcessVersion: "15.4",
+      get RetouchAreas() {
+        throw new Error("the row cannot be read");
+      },
+    },
+  };
+
+  const judged = evaluateStep(spotStep("spot heal", healed, { after: unreadable }));
+
+  assert.equal(judged.passed, false);
+  assert.match(judged.problem, /the spot step could not be judged: the row cannot be read/);
+});
+
+test("a malformed spot step leaves the mask record written", () => {
+  const mask = {
+    name: "linear create",
+    added: 1,
+    answer: ok,
+    before: raw([]),
+    after: raw([{}]),
+    admission: admitted(),
+  };
+  const { steps } = judgeRun([
+    mask,
+    spotStep("spot heal", healed, { rendered: { check: "changes_within" } }),
+    spotStep("spot remove", removed),
+  ]);
+  const result = certificationResult(status, steps, new Date("2026-11-12T10:00:00Z"));
+
+  assert.deepEqual(result.record.checks, ["linear create"]);
+  assert.match(result.record.spot_failures.join("; "), /spot heal: /);
+});
+
 test("a mask step whose read after the call holds no ProcessVersion is a failed step", () => {
   const judged = evaluateStep({
     name: "radial update",
@@ -542,6 +668,45 @@ test("a mask step whose read after the call holds no ProcessVersion is a failed 
 
   assert.equal(judged.passed, false);
   assert.match(judged.problem, /the read after the call holds no ProcessVersion/);
+});
+
+test("the record admits spots only when both spot steps passed on one process version and keeps masks either way", () => {
+  const masks = [{ name: "linear create", passed: true, rendered: true, process_version: "15.4" }];
+  const passed = (name, processVersion = "15.4") => ({
+    name,
+    passed: true,
+    process_version: processVersion,
+    spot: true,
+  });
+  const record = (steps) => certificationResult(status, steps, new Date("2026-11-12T10:00:00Z"));
+
+  const both = record([...masks, passed("spot heal"), passed("spot remove")]);
+  assert.deepEqual(both.record.spots, { process_versions: ["15.4"], checks: ["spot heal", "spot remove"] });
+  assert.deepEqual([both.record.checks, both.record.process_versions, both.exitCode], [["linear create"], ["15.4"], 0]);
+
+  const old = record(masks);
+  assert.deepEqual([old.record.spots, old.record.spot_failures, old.exitCode], [undefined, undefined, 0]);
+
+  for (const [steps, failure] of [
+    [[passed("spot heal")], /spot remove: did not run/],
+    [[passed("spot heal"), { name: "spot remove", passed: false, problem: "x", spot: true }], /spot remove: x/],
+    [[passed("spot heal", "15.4"), passed("spot remove", "15.3")], /different process versions \(15.4, 15.3\)/],
+    [
+      [passed("spot heal"), passed("spot remove"), { name: "spot heal", passed: false, problem: "y", spot: true }],
+      /spot heal: y/,
+    ],
+  ]) {
+    const result = record([...masks, ...steps]);
+    assert.equal(result.record.spots, undefined);
+    assert.deepEqual(result.record.checks, ["linear create"]);
+    assert.match(result.record.spot_failures.join("; "), failure);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.lines.join("\n"), /admits no spot writes/);
+  }
+  assert.equal(
+    judgeRun([spotStep("spot heal", healed), spotStep("spot remove", removed)]).steps.every((step) => step.spot),
+    true,
+  );
 });
 
 test("a stale static range keeps the mask record and fails the run, naming the key with both ranges", () => {

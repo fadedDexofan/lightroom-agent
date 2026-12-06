@@ -171,6 +171,157 @@ function FakeMaskStore.combineFieldsOf(component)
     return { component.MaskBlendMode, component.MaskValue, component.MaskInverted }
 end
 
+local SPOT_KEYS = { RetouchAreas = true, RetouchInfo = true }
+local PATCH_FIELDS = {
+    "pm_black_level",
+    "pm_search_bottom",
+    "pm_search_left",
+    "pm_search_right",
+    "pm_search_top",
+    "pm_target_bottom",
+    "pm_target_left",
+    "pm_target_right",
+    "pm_target_top",
+    "pm_whole_image_bottom",
+    "pm_whole_image_left",
+    "pm_whole_image_right",
+    "pm_whole_image_top",
+}
+
+function FakeMaskStore.derivedSpotInfo(areas)
+    local info = {}
+    for index, entry in ipairs(areas) do
+        info[index] = {
+            Method = entry.Method,
+            centerX = entry.centerX,
+            centerY = entry.centerY,
+            opacity = entry.opacity,
+            radius = entry.radius,
+            sourceState = entry.sourceState,
+            sourceX = entry.sourceX,
+            sourceY = entry.sourceY,
+            spotType = entry.spotType,
+        }
+    end
+    return info
+end
+
+local function lightroomProcessesSpots(written, counter)
+    local stored = clone(written)
+    for _, entry in ipairs(stored) do
+        local ellipse = entry.Masks[1]
+        if ellipse.MaskID == nil then
+            counter.next = counter.next + 1
+            ellipse.MaskID = "SPOT-" .. counter.next
+            ellipse.MaskSyncID = "SPOTSYNC" .. counter.next
+            entry.Seed = 0
+            entry.spotType, entry.sourceState = entry.SpotType, entry.SourceState
+            entry.centerX, entry.centerY, entry.radius = ellipse.X, ellipse.Y, ellipse.SizeX
+            entry.opacity, entry.seed = entry.Opacity, 0
+            entry.sourceX, entry.sourceY = entry.SourceX or 0, entry.OffsetY or 0
+            if entry.SpotType == "heal_patchmatch" then
+                entry.Method = "poisson"
+                entry.pm_source_type, entry.pm_version = "full", 327680
+                for _, field in ipairs(PATCH_FIELDS) do
+                    entry[field] = 0
+                end
+            end
+        end
+    end
+    return stored
+end
+
+local function rebuiltFromInfo(info)
+    local areas = {}
+    for index, derived in ipairs(info) do
+        areas[index] = {
+            SpotType = derived.spotType,
+            Method = "poisson",
+            Seed = 1,
+            Masks = { { What = "Mask/Ellipse", X = derived.centerX, Y = derived.centerY, MaskID = "REBUILT" .. index } },
+        }
+    end
+    return areas
+end
+
+local function landSpots(state, written, opts, writeNumber)
+    local areas, info = written.RetouchAreas, written.RetouchInfo
+    local stored
+    if areas == nil then
+        stored = state.settings.RetouchAreas
+    elseif next(areas) ~= nil then
+        stored = lightroomProcessesSpots(areas, state.counter)
+    elseif (info ~= nil and next(info) == nil) or next(state.settings.RetouchInfo or {}) == nil then
+        stored = nil
+    else
+        stored = rebuiltFromInfo(state.settings.RetouchInfo)
+    end
+    if opts.transformSpots then stored = opts.transformSpots(stored, writeNumber) end
+    state.settings.RetouchAreas = stored
+    state.settings.RetouchInfo = stored and FakeMaskStore.derivedSpotInfo(stored) or nil
+    if opts.transformSpotInfo then
+        state.settings.RetouchInfo = opts.transformSpotInfo(state.settings.RetouchInfo, writeNumber)
+    end
+    state.spotStale = (opts.aiState or {}).aiContent == true and stored ~= nil
+    if opts.processingChanges then
+        for key, value in pairs(opts.processingChanges) do
+            state.settings[key] = clone(value)
+        end
+    end
+end
+
+local function storeSpots(state, written, opts)
+    state.spotWrites[#state.spotWrites + 1] = clone(written)
+    state.events[#state.events + 1] = "write"
+    if not state.processed then
+        state.unprocessed = { written = clone(written), number = #state.spotWrites }
+        for key in pairs(SPOT_KEYS) do
+            if written[key] ~= nil then state.settings[key] = clone(written[key]) end
+        end
+        return
+    end
+    state.spotEcho = {
+        areas = clone(written.RetouchAreas ~= nil and written.RetouchAreas or state.settings.RetouchAreas),
+        info = clone(written.RetouchInfo ~= nil and written.RetouchInfo or state.settings.RetouchInfo),
+        left = opts.spotEchoReads or 1,
+    }
+    landSpots(state, written, opts, #state.spotWrites)
+end
+
+function FakeMaskStore.processSpots(state)
+    state.processed = true
+    local pending = state.unprocessed
+    if pending == nil then return end
+    state.unprocessed = nil
+    landSpots(state, pending.written, state.spotOpts, pending.number)
+end
+
+local function spotsStale(state, ai)
+    if ai.alwaysStaleAfterWrite and #state.spotWrites > 0 then return true end
+    if state.staleCountdown > 0 then
+        state.staleCountdown = state.staleCountdown - 1
+        return true
+    end
+    if state.spotStale then return true end
+    if ai.currentWithoutPatch then return false end
+    for _, entry in ipairs(state.settings.RetouchAreas or {}) do
+        local ellipse = type(entry.Masks) == "table" and entry.Masks[1] or {}
+        if entry.SpotType == "heal_patchmatch" and entry.pm_patch == nil and ellipse.MaskID ~= nil then return true end
+    end
+    return false
+end
+
+function FakeMaskStore.computeSpots(state, patches)
+    for _, entry in ipairs(state.settings.RetouchAreas or {}) do
+        if entry.SpotType == "heal_patchmatch" and entry.pm_patch == nil and patches ~= false then
+            entry.pm_patch = "PATCH" .. tostring(entry.Masks[1].MaskID)
+            entry.pm_input_digest, entry.pm_local_input_digest = FakeMaskStore.DIGEST, FakeMaskStore.DIGEST
+        end
+    end
+    state.spotStale = false
+    state.staleCountdown = (state.aiState or {}).staleReadsAfterCompute or 0
+end
+
 function FakeMaskStore.attach(photo, opts)
     opts = opts or {}
     local state = {
@@ -187,7 +338,21 @@ function FakeMaskStore.attach(photo, opts)
         readsInsideWrite = 0,
         writesOutsideGate = 0,
         settings = clone(opts.settings or {}),
+        spotWrites = {},
+        processed = opts.resolved == true,
+        spotOpts = opts,
+        exports = 0,
+        events = {},
+        staleCountdown = 0,
+        asked = 0,
+        aiState = opts.aiState,
     }
+    if opts.spots then
+        state.settings.RetouchAreas = clone(opts.spots)
+        if opts.retouchInfo ~= false then
+            state.settings.RetouchInfo = clone(opts.retouchInfo or FakeMaskStore.derivedSpotInfo(opts.spots))
+        end
+    end
     state.settings.ProcessVersion = opts.processVersion or "15.4"
     for _, entry in ipairs(state.entries) do
         local number = tostring(entry.CorrectionID):match("^C(%d+)$")
@@ -215,6 +380,7 @@ function FakeMaskStore.attach(photo, opts)
     end
     state.seenIds = storedIds(state.entries)
     photo.getDevelopSettings = function()
+        state.events[#state.events + 1] = "read"
         if not state.insideRead and not state.insideWrite then state.readsOutsideGate = state.readsOutsideGate + 1 end
         state.reads = state.reads + 1
         if state.insideWrite then state.readsInsideWrite = state.readsInsideWrite + 1 end
@@ -227,15 +393,30 @@ function FakeMaskStore.attach(photo, opts)
         if #source > 0 or (opts.writtenEmptyKept and #state.writes > 0) then
             settings.MaskGroupBasedCorrections = clone(source)
         end
+        local echo = state.spotEcho
+        if echo and echo.left > 0 then
+            echo.left = echo.left - 1
+            settings.RetouchAreas, settings.RetouchInfo = clone(echo.areas), clone(echo.info)
+        end
         return settings
+    end
+    local ai = opts.aiState
+    if ai and ai.query ~= "missing" then
+        photo.needsUpdateAISettings = function()
+            state.asked = state.asked + 1
+            if ai.query == "raises" then error("the AI query failed", 0) end
+            if ai.answer then return ai.answer() end
+            return spotsStale(state, ai)
+        end
     end
     photo.applyDevelopSettings = function(_, settings)
         if not state.insideWrite then state.writesOutsideGate = state.writesOutsideGate + 1 end
         state.attempts = state.attempts + 1
         if opts.rejectWrite and opts.rejectWrite(state.attempts) then error("write rejected") end
         for key, value in pairs(settings) do
-            if key ~= "MaskGroupBasedCorrections" then state.settings[key] = clone(value) end
+            if key ~= "MaskGroupBasedCorrections" and not SPOT_KEYS[key] then state.settings[key] = clone(value) end
         end
+        if settings.RetouchAreas ~= nil or settings.RetouchInfo ~= nil then storeSpots(state, settings, opts) end
         if settings.MaskGroupBasedCorrections == nil then return end
         local writeNumber = #state.writes + 1
         local written = clone(settings.MaskGroupBasedCorrections)
@@ -303,6 +484,7 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
         local photo = helper.fakePhoto({
             id = spec.id,
             path = "/" .. spec.id .. ".jpg",
+            fileFormat = spec.fileFormat,
             orientation = spec.orientation or "AB",
             dimensions = not spec.noDimensions and (spec.dimensions or { width = 3000, height = 2000 }) or nil,
         })
@@ -333,6 +515,7 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
             calls.getAllMasks = calls.getAllMasks + 1
             return FakeMaskStore.maskListOf(storeOf[active].entries)
         end,
+        getAllSpots = function() return clone(storeOf[active].settings.RetouchAreas or {}) end,
         selectMask = function(id) selectedMask = id end,
         getSelectedMask = function() return selectedMask end,
         getRange = function(name)
@@ -347,6 +530,79 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
 
     helper.admitMaskWrites(opts.maskWrites)
 
+    local disk = { files = {}, folders = {} }
+    local function renderOf(photo) return storeOf[photo].spotOpts.render or {} end
+    local renders = {
+        LrDate = { currentTime = function() return 0 end },
+        LrFileUtils = {
+            exists = function(path)
+                if path == "/tmp" or disk.folders[path] then return "directory" end
+                return disk.files[path] and "file" or false
+            end,
+            files = function(directory)
+                local found = {}
+                for path in pairs(disk.files) do
+                    if path:sub(1, #directory + 1) == directory .. "/" then found[#found + 1] = path end
+                end
+                local index = 0
+                return function()
+                    index = index + 1
+                    return found[index]
+                end
+            end,
+            directoryEntries = function()
+                return function() end
+            end,
+            delete = function(path)
+                if opts.renderDeleteRaises then error("the render folder could not be deleted", 0) end
+                if opts.renderFolderStays then return end
+                disk.files[path], disk.folders[path] = nil, nil
+            end,
+            createAllDirectories = function(path)
+                if opts.renderFolderRaises then error("the render folder could not be made", 0) end
+                disk.folders["/tmp/lightroom-agent-detail"] = true
+                disk.folders[path] = true
+            end,
+        },
+        LrPathUtils = {
+            parent = function(path) return path:match("^(.+)/[^/]+$") end,
+            child = function(directory, name) return directory .. "/" .. name end,
+            leafName = function(path) return path:match("[^/]+$") end,
+            getStandardFilePath = function() return "/tmp" end,
+        },
+        LrExportSession = function(session)
+            local photo = session.photosToExport[1]
+            local render = renderOf(photo)
+            if render.constructorRaises then error("the export session could not be made", 0) end
+            return {
+                doExportOnCurrentTask = function()
+                    local store = storeOf[photo]
+                    store.exports = store.exports + 1
+                    store.events[#store.events + 1] = "export"
+                    if render.exportRaises then error("the export failed", 0) end
+                    if render.processes ~= false then FakeMaskStore.processSpots(store) end
+                end,
+                renditions = function()
+                    local given = false
+                    return function()
+                        if given then return nil end
+                        given = true
+                        return 1,
+                            {
+                                waitForRender = function()
+                                    if render.noFile then return false, "the rendition could not be written" end
+                                    local path = session.exportSettings.LR_export_destinationPathPrefix .. "/1.jpg"
+                                    disk.files[path] = "jpeg"
+                                    return true, path
+                                end,
+                            }
+                    end
+                end,
+            }
+        end,
+    }
+    calls.disk = disk
+
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {
@@ -360,6 +616,10 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
         LrSelection = { selectNone = function() active = nil end },
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
+        LrDate = renders.LrDate,
+        LrFileUtils = renders.LrFileUtils,
+        LrPathUtils = renders.LrPathUtils,
+        LrExportSession = renders.LrExportSession,
     })
     for _, name in ipairs(modules) do
         package.loaded[name] = nil
@@ -373,10 +633,12 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
         "MaskValues",
         "MaskSelection",
         "LocalSliders",
+        "ExportPresets",
+        "HandlerExport",
     }) do
         package.loaded[name] = nil
     end
-    return require(handlerName), stores, calls, catalog
+    return require(handlerName), stores, calls, catalog, photos
 end
 
 return FakeMaskStore

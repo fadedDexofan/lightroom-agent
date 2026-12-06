@@ -77,10 +77,16 @@ end
 
 local MAX_NAMED_KEYS = 10
 
-function AIMaskCompute.changesSince(catalog, photo, settings)
+AIMaskCompute.MASK_KEYS = { MaskGroupBasedCorrections = true }
+
+function AIMaskCompute.changesBetween(settings, now, excluded)
+    return SettingsChanges.between(settings, now, function(key) return excluded[key] == true end)
+end
+
+function AIMaskCompute.changesSince(catalog, photo, settings, excluded)
     local now
     catalog:withReadAccessDo(function() now = DevelopReadBack.saved(photo) end)
-    return SettingsChanges.between(settings, now, function(key) return key == "MaskGroupBasedCorrections" end)
+    return AIMaskCompute.changesBetween(settings, now, excluded)
 end
 
 local function requireSettled(context, compute, photoId, computeError, unsettled, waitFor)
@@ -108,21 +114,31 @@ local function requireSettled(context, compute, photoId, computeError, unsettled
     end
 end
 
-local function currentNow(catalog, photo)
+function AIMaskCompute.sample(catalog, photo)
     local state, detail = AIMaskCompute.freshness(photo)
-    if state ~= "current" and state ~= "outdated" then
+    if state ~= "current" and state ~= "outdated" then return { state = state, detail = detail } end
+    local settings
+    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
+    return {
+        state = state,
+        settings = settings,
+        settled = state == "current" and not anyPending(settings.MaskGroupBasedCorrections or {}),
+    }
+end
+
+local function currentNow(catalog, photo)
+    local sampled = AIMaskCompute.sample(catalog, photo)
+    if sampled.settings == nil then
         error(
             string.format(
                 "Could not ask Lightroom whether the AI settings of photo %s are out of date: %s",
                 tostring(photo.localIdentifier),
-                detail
+                sampled.detail
             ),
             0
         )
     end
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return state == "current" and not anyPending(settings.MaskGroupBasedCorrections or {}), settings
+    return sampled.settled, sampled.settings
 end
 
 function AIMaskCompute.update(context, catalog, photo)
@@ -155,16 +171,19 @@ function AIMaskCompute.update(context, catalog, photo)
     return true
 end
 
-function AIMaskCompute.changedMoreText(changes)
-    return "Update AI Settings also changed "
+function AIMaskCompute.changedByText(changer, changes)
+    return changer
+        .. " also changed "
         .. SettingsChanges.listed(changes, MAX_NAMED_KEYS)
         .. " on the photo, which is not rolled back"
 end
 
+function AIMaskCompute.changedMoreText(changes) return AIMaskCompute.changedByText("Update AI Settings", changes) end
+
 function AIMaskCompute.restoreAndRefuse(context, catalog, photo, write, reason)
     if not write.restore() then error(reason .. "; " .. write.unconfirmed, 0) end
     if #context.ledger:since(write.to) > 0 then
-        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings)
+        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings, AIMaskCompute.MASK_KEYS)
         if #changed > 0 then
             error(reason .. "; " .. write.removed .. ", but " .. AIMaskCompute.changedMoreText(changed), 0)
         end

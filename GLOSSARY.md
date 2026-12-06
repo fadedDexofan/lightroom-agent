@@ -34,6 +34,12 @@ A write of the photo's mask array through Lightroom's undocumented mask setting,
 
 - Avoid: raw mask write, direct write
 
+### Spot
+
+One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. The entries `create_spot` writes each hold one ellipse. Lightroom derives `RetouchInfo` from `RetouchAreas`. `create_spot` adds one through a guarded write of `RetouchAreas` and a render that makes Lightroom process it; `list_spots` gives its 1-based index, the order of `RetouchAreas`.
+
+- Avoid: spot removal (Lightroom's old panel name), retouch
+
 ### Pinned format
 
 The exact set of keys and value types a guarded write accepts for each kind of mask component it constructs or changes. Entries a write leaves alone are Lightroom's own data: they are not checked against it, only required to read back exactly.
@@ -42,7 +48,7 @@ The exact set of keys and value types a guarded write accepts for each kind of m
 
 ### Mask-write admission
 
-The decision, taken before a write that constructs a mask changes anything, whether it may be made in the open catalog on the running Lightroom build. It concerns the build, the catalog and the photo's process version, not the content of the write.
+The decision, taken before a write that constructs a mask or a spot changes anything, whether it may be made in the open catalog on the running Lightroom build. It concerns the build, the catalog and the photo's process version, not the content of the write. Masks and spots are decided apart: a spot needs a record whose spot steps passed for the photo's process version.
 
 - Avoid: version gate, tested versions
 
@@ -54,7 +60,7 @@ A passed run of the live kit's mask suite on the throwaway catalog of this machi
 
 ### Certification record
 
-The file a certification leaves on this machine, naming the Lightroom version and build, the process versions exercised and the checks that passed. Admission reads it; nothing else writes it.
+The file a certification leaves on this machine, naming the Lightroom version and build, the process versions exercised and the checks that passed, and, when both spot steps passed on one process version, that version under `spots`. Admission reads it; nothing else writes it.
 
 ### Catalog identity
 

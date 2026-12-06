@@ -9,7 +9,8 @@ local HandlerMaskAdmission = {}
 local function photoAdmission(catalog, photoId, status)
     local photo = PhotoLookup.requireOne(catalog, photoId)
     local state = GuardedMaskWrite.inspect(catalog, photo)
-    local decision = MaskWriteAdmission.decide(status, state.process_version)
+    local decision = MaskWriteAdmission.decide(status, state.process_version, "masks")
+    local spots = MaskWriteAdmission.decide(status, state.process_version, "spots")
     return {
         photo_id = tostring(photo.localIdentifier),
         process_version = state.process_version,
@@ -17,6 +18,7 @@ local function photoAdmission(catalog, photoId, status)
         schema_problems = state.schema_problems,
         admitted = decision.admitted,
         reason = decision.reason,
+        spots = { admitted = spots.admitted, reason = spots.reason },
     }
 end
 

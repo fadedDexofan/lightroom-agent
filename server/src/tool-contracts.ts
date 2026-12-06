@@ -27,7 +27,7 @@ import { describeDevelopKeys } from "./describe-develop-keys.js";
 import { setDevelopSettings, setDevelopSettingsBatch } from "./develop-write.js";
 import { getDevelopSettingsFile } from "./develop-settings-file.js";
 import { getPhotoPreviewFiles, getPhotoPreviews, renderPreview } from "./photo-preview.js";
-import { RENDITION_JPEG_QUALITY, renderPhoto } from "./photo-render.js";
+import { INTERNAL_RENDITION_EDGE, RENDITION_JPEG_QUALITY, renderPhoto } from "./photo-render.js";
 import { batchStartLimitMs } from "./input-batch.js";
 import { MAX_IMAGE_BYTES, previewSizeSchema } from "./preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
@@ -450,6 +450,16 @@ const eraseHasNoDensity: ArgumentRule = {
     !(args.strokes as { erase?: boolean; density?: number }[]).some(
       (stroke) => stroke.erase === true && stroke.density !== undefined,
     ),
+};
+
+const healNeedsSource: ArgumentRule = {
+  text: 'type "heal" needs source: Lightroom does not search for a source when a Heal is written',
+  holds: (args) => args.type !== "heal" || args.source !== undefined,
+};
+
+const removeTakesNoSourceOrFeather: ArgumentRule = {
+  text: 'type "remove" takes no source or feather: Lightroom computes the patch and stores no feather for a Remove',
+  holds: (args) => args.type !== "remove" || (args.source === undefined && args.feather === undefined),
 };
 
 const maskIdSchema = (description: string) => ({
@@ -904,7 +914,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     run: { server: serverTool(getPhotoDetail) },
-    description: `Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality 100, sRGB, output sharpening off, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render, or apply_guided_upright (from before it opens the photo until it ends), runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, crop_jpeg_quality (95), per region its pixel box in the render and the image (JPEG 95), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    description: `Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality 100, sRGB, output sharpening off, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render, apply_guided_upright (from before it opens the photo until it ends) or create_spot runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, crop_jpeg_quality (95), per region its pixel box in the render and the image (JPEG 95), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
     rules: [
       {
         text: "every region must fit within the rendered frame (x + width and y + height at most 1)",
@@ -945,7 +955,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Render photo",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     run: { server: serverTool(renderPhoto) },
-    description: `Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality ${RENDITION_JPEG_QUALITY}, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over ${MAX_IMAGE_BYTES / 1024 / 1024} MiB is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: "one Export history step", "the exported mark"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, apply_guided_upright (from before it opens the photo until it ends) or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    description: `Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality ${RENDITION_JPEG_QUALITY}, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over ${MAX_IMAGE_BYTES / 1024 / 1024} MiB is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: "one Export history step", "the exported mark"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, apply_guided_upright (from before it opens the photo until it ends), create_spot or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -1656,7 +1666,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     run: { plugin: "HandlerExport.exportPhotos" },
-    description: `Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. In a call for several photos, when an earlier one has a photo's file name (letter case ignored), that photo's name gets _ and its copy name, or _ and its photo id if it has no copy name or that name is taken too; in such a call, a photo whose id name is also taken, or whose file name Lightroom does not give, is failed and not exported. Names are kept apart only within one call: resending remaining or failed photos into the same folder can replace a file of the first call (overwrite) or leave a photo out (skip), so resend into a new folder. To keep names apart, a call for several photos reads each photo's file name from Lightroom before exporting it; for a preset that exports to the desktop into a subfolder that did not exist, that read created the empty subfolder (seen once on Lightroom Classic 16.0.1, macOS; a missing subfolder beside the source photos was not created). When every photo of such a call then fails, the answer says nothing was written although that empty folder stays. While apply_guided_upright (from before it opens the photo until it ends), get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. ${OUTDATED_AI_SETTINGS} The check comes before on_existing skip, so it also fails a photo whose file already exists. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.`,
+    description: `Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. In a call for several photos, when an earlier one has a photo's file name (letter case ignored), that photo's name gets _ and its copy name, or _ and its photo id if it has no copy name or that name is taken too; in such a call, a photo whose id name is also taken, or whose file name Lightroom does not give, is failed and not exported. Names are kept apart only within one call: resending remaining or failed photos into the same folder can replace a file of the first call (overwrite) or leave a photo out (skip), so resend into a new folder. To keep names apart, a call for several photos reads each photo's file name from Lightroom before exporting it; for a preset that exports to the desktop into a subfolder that did not exist, that read created the empty subfolder (seen once on Lightroom Classic 16.0.1, macOS; a missing subfolder beside the source photos was not created). When every photo of such a call then fails, the answer says nothing was written although that empty folder stays. While apply_guided_upright (from before it opens the photo until it ends), create_spot, get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. ${OUTDATED_AI_SETTINGS} The check comes before on_existing skip, so it also fails a photo whose file already exists. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.`,
     rules: [
       { text: "give destination or export_preset", holds: anyGiven("destination", "export_preset") },
       {
@@ -2550,12 +2560,12 @@ export const TOOL_CONTRACTS: ToolContract[] = [
   {
     name: "list_spots",
     toolset: "develop",
-    title: "List Remove spots",
+    title: "List spots",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "drives",
     run: { plugin: "HandlerSpots.list" },
     description:
-      "List Remove spots: count, 1-based index and complete SDK params including nested fields. Indices shift after deletion. Preserves the active tool.",
+      "List the photo's Remove, Heal and other spots: count, 1-based index (the order create_spot's index refers to) and complete SDK params including nested fields. Indices shift after deletion. Preserves the active tool.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2609,6 +2619,45 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "create_spot",
+    toolset: "develop",
+    title: "Create Remove or Heal spot",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    develop: "settings",
+    duration: "long",
+    run: { plugin: "HandlerSpots.create" },
+    description: `Add one Remove or Heal spot to one photo by writing it into the photo's saved settings, without opening Develop (needs spot-write admission, which get_mask_write_admission reports; shared coordinate rules apply). Read position, source and size off a fresh preview: size is the spot's radius as a fraction of the preview's longer edge. A Heal copies from source, which it needs (Lightroom does not search for one when a Heal is written); feather 0..1 (default 0.2) and opacity 0..1 (default 1). A Remove takes no source or feather. Lightroom processes a written spot only when the photo is rendered or opened in Develop, so the call renders it once at ${INTERNAL_RENDITION_EDGE} px by a temporary export that it deletes unread; a finished render leaves one Export history step and the exported mark on the photo (left_on_photo). A Remove then gets its patch from one Update AI Settings, which the call runs and waits for; a Heal runs it too when it leaves the photo's AI settings out of date, as beside an AI mask or Lens Blur. Keys outside the two spot keys that changed while the spot was processed or computed are named in a warning. Refused before anything is written: while another of this plug-in's exports runs (export_photos, render_photo, get_photo_detail, apply_guided_upright); with too little time left; a photo whose AI settings are already out of date (run update_ai_settings first) or whose AI state Lightroom does not report; a Remove on anything but a camera raw; a Heal on anything but a camera raw or a JPEG (DNG, TIFF, PNG, PSD, HEIC and video were not tested); a photo that holds object-aware Remove areas (RemoveAreas), which this tool does not handle; an existing brushed, object-aware or non-circular spot, which it does not handle either; an existing spot Lightroom has not settled yet, as right after a click in its Remove tool (call again a few seconds later); a crop or orientation change while the call waited for the catalog (read the position from a fresh preview). The call waits until Lightroom has processed the new spot, then requires every value it wrote, and every existing spot byte for byte, after the write and after the compute. Otherwise it writes the previous spots back. The call is failed only when the photo had none, they are gone again with its AI settings current, nothing else changed and no export ran; when an export ran it is unknown, saying the spots were restored and what the export left; a restore over existing spots or one no read proves is unknown: read list_spots before writing to the photo. AI settings still out of date ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute: unknown, and nothing more is written; write nothing to the photo until Lightroom has finished. A landed Heal whose AI state Lightroom cannot report stops the call at once: unknown, no compute, and the Heal stays in place. A done result whose render did not finish (refused, failed or never started) carries a warning that the spot is in place: calling again would add a second spot. For a failed or unknown result, the reason says whether the previous spots were restored or the restore could not be confirmed. Whether undo_last_step after this call undoes the spot or the render's export is not verified. Returns index (list_spots' index), count, type, position, size, opacity, feather and source read back in the preview frame, params (the entry as saved in the photo's settings), ai_settings_updated and left_on_photo.`,
+    rules: [healNeedsSource, removeTakesNoSourceOrFeather],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        type: {
+          type: "string",
+          enum: ["remove", "heal"],
+          description: "remove: Lightroom fills the spot from around it; heal: copies from source and blends",
+        },
+        position: normalizedPoint("Centre of the spot in the preview"),
+        size: {
+          type: "number",
+          exclusiveMinimum: 0,
+          maximum: 0.5,
+          description: "Radius of the spot as a fraction of the preview's longer edge (not pixels)",
+        },
+        opacity: { type: "number", minimum: 0, maximum: 1, description: "Spot opacity (default 1)" },
+        feather: {
+          type: "number",
+          minimum: 0,
+          maximum: 1,
+          description: "Heal only: edge softness, 0 hard to 1 soft (default 0.2)",
+        },
+        source: normalizedPoint("Heal only: centre of the area the Heal copies from, in the preview"),
+      },
+      required: ["photo_ids", "type", "position", "size"],
+    },
+  },
+  {
     name: "list_masks",
     toolset: "masks",
     title: "List masks",
@@ -2634,7 +2683,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     develop: "reads",
     run: { plugin: "HandlerMaskAdmission.get" },
     description:
-      "Whether guarded mask writes are admitted here: running Lightroom version/build, certified build/time/checks, throwaway-catalog flag, refusal reason. photo_ids (one photo) adds its process version, mask count and where the existing masks leave the tested format (reported only: a guarded write leaves those masks as Lightroom stored them). No Develop.",
+      "Whether guarded mask writes are admitted here: running Lightroom version/build, certified build/time/checks, throwaway-catalog flag, refusal reason. photo_ids (one photo) adds its process version, mask count and where the existing masks leave the tested format (reported only: a guarded write leaves those masks as Lightroom stored them), and spots: whether a certification admits create_spot for that photo's process version and why not (the photo's format is checked only by create_spot). No Develop.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
