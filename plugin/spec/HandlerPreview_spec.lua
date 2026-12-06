@@ -39,8 +39,9 @@ local function setup(photos, onSleep, view)
 end
 
 describe("HandlerPreview.renderPreview", function()
-    it("reads duplicate capture seconds raw and opens no write gate", function()
-        local meta = { id = "1", path = "/a.nef", dateTimeOriginal = 12345 }
+    it("reads duplicate capture seconds and the file's capture time raw and opens no write gate", function()
+        local meta =
+            { id = "1", path = "/a.nef", dateTimeOriginal = 12345, dateTimeOriginalISO8601 = "2016-03-13T15:03:39" }
         local photo = previewPhoto(meta, function(_, _, _, cb) cb("JPEGDATA") end)
         photo.getFormattedMetadata = function() error("formatted capture time must not be read") end
         local catalog, Handler = setup({ photo })
@@ -51,7 +52,8 @@ describe("HandlerPreview.renderPreview", function()
             if key == "uuid" then return "uuid-1" end
         end
         local second = Handler.renderDuplicatePreview({ photo_ids = { "1" } }).data
-        assert.are.equal(1, second.capture_time - first.capture_time)
+        assert.are.equal("2016-03-13T15:03:39", first.capture_time)
+        assert.are.equal(1, second.capture_seconds - first.capture_seconds)
         assert.are.same({ 64, 64 }, meta.__requested)
     end)
 

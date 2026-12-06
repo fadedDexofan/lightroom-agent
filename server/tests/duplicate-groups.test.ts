@@ -21,7 +21,14 @@ const forward = image(),
 function preview(id: number, time: number = id, data = forward): PluginResponse {
   return {
     id: 'test',
-    result: { data: { photo_id: String(id), capture_time: time, image: { mime_type: 'image/jpeg', data } } },
+    result: {
+      data: {
+        photo_id: String(id),
+        capture_seconds: time,
+        capture_time: new Date(Date.UTC(2016, 2, 13, 15, 0, time)).toISOString().slice(0, 19),
+        image: { mime_type: 'image/jpeg', data },
+      },
+    },
   };
 }
 function failed(id: number, reason: string): PluginResponse {
@@ -32,7 +39,7 @@ function handler(call: (action: string, args: unknown, timeoutMs?: number) => Pr
 }
 interface Result {
   groups: { photo_ids: string[] }[];
-  photos: { photo_id: string; capture_time: number }[];
+  photos: { photo_id: string; capture_time: string }[];
 }
 
 describe('duplicate groups', () => {
@@ -41,7 +48,7 @@ describe('duplicate groups', () => {
     const call = handler(async (_action, args) => preview((args as { photo_ids: number[] }).photo_ids[0], 1, full));
     const response = await call('find_duplicate_groups', { photo_ids: [1] });
     expect(envelopeOf(response).failed).toBeUndefined();
-    expect((dataOf(response) as Result).photos).toEqual([{ photo_id: '1', capture_time: 1 }]);
+    expect((dataOf(response) as Result).photos).toEqual([{ photo_id: '1', capture_time: '2016-03-13T15:00:01' }]);
   });
 
   it('signals require both nearby capture time and similar content', async () => {
@@ -54,7 +61,7 @@ describe('duplicate groups', () => {
     const result = dataOf(response) as Result;
     expect(envelopeOf(response).outcome).toBe('done');
     expect(result.groups).toEqual([{ photo_ids: ['1', '2'] }]);
-    expect(result.photos[0]).toEqual({ photo_id: '1', capture_time: 1 });
+    expect(result.photos[0]).toEqual({ photo_id: '1', capture_time: '2016-03-13T15:00:01' });
     expect(response.content).toHaveLength(1);
   });
 
@@ -96,6 +103,34 @@ describe('duplicate groups', () => {
     expect(envelope.remaining).toEqual([3, 4]);
     expect(envelope.error).toContain('Plugin request timed out');
     expect(envelope.warnings).toBeUndefined();
+  });
+
+  it('duplicate_groups_report_capture_time_as_iso_text: photos carry capture_time as get_photo_metadata reads it, groups and remaining unchanged', async () => {
+    const times: Record<number, { seconds: number; iso: string }> = {
+      1: { seconds: 100, iso: '2016-03-13T15:03:39' },
+      2: { seconds: 102, iso: '2016-03-13T15:03:41.25+01:00' },
+      3: { seconds: 900, iso: '2016-03-13T15:16:59' },
+    };
+    const call = handler(async (action, args) => {
+      const ids = (args as { photo_ids: number[] }).photo_ids;
+      if (action === 'read_photo_metadata') {
+        const photos = ids.map((id) => ({ photo_id: String(id), capture_time: times[id].iso }));
+        return { id: 'test', result: { data: { photos } } };
+      }
+      const id = ids[0];
+      if (id === 4) throw new Error('Plugin request timed out');
+      const { seconds, iso } = times[id];
+      const image = { mime_type: 'image/jpeg', data: forward };
+      return {
+        id: 'test',
+        result: { data: { photo_id: String(id), capture_seconds: seconds, capture_time: iso, image } },
+      };
+    });
+    const grouped = envelopeOf(await call('find_duplicate_groups', { photo_ids: [1, 2, 3, 4] }));
+    const metadata = dataOf(await call('get_photo_metadata', { photo_ids: [1, 2, 3] })) as Pick<Result, 'photos'>;
+    expect((grouped.data as Result).photos).toEqual(metadata.photos);
+    expect((grouped.data as Result).groups).toEqual([{ photo_ids: ['1', '2'] }]);
+    expect(grouped.remaining).toEqual([4]);
   });
 
   it('deduplicates ids and applies inclusive caller thresholds to every pair', async () => {

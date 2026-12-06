@@ -11,7 +11,8 @@ export interface DuplicateGroupArgs {
 }
 interface Sample {
   photo_id: string;
-  capture_time: number;
+  capture_seconds: number;
+  capture_time?: string;
   hash: boolean[];
 }
 
@@ -47,7 +48,8 @@ export async function findDuplicateGroups(
     options,
     (preview, fail) => {
       const { photo_id } = preview;
-      const capture_time = preview.capture_time as number;
+      const capture_seconds = preview.capture_seconds as number;
+      const capture_time = preview.capture_time as string | undefined;
       let hash: boolean[];
       try {
         hash = hashPreview(jpegOf(preview));
@@ -56,11 +58,11 @@ export async function findDuplicateGroups(
         return;
       }
       if (samples.some((group) => group.some((member) => member.photo_id === photo_id))) return;
-      const sample: Sample = { photo_id, capture_time, hash };
+      const sample: Sample = { photo_id, capture_seconds, capture_time, hash };
       const group = samples.find((group) =>
         group.every(
           (member) =>
-            Math.abs(member.capture_time - sample.capture_time) <= window &&
+            Math.abs(member.capture_seconds - sample.capture_seconds) <= window &&
             member.hash.reduce((sum, bit, i) => sum + Number(bit !== sample.hash[i]), 0) <= distance,
         ),
       );

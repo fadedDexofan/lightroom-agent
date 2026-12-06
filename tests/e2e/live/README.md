@@ -176,7 +176,7 @@ Each script checks one area in the open throwaway catalog, prints a pass or FAIL
 
 ## Other checks
 
-- `duplicate-groups.mjs`: `find_duplicate_groups` groups the two raw samples at their capture gap and leaves `wide_plain` out; ratings, flags, keywords and collections stay unchanged.
+- `duplicate-groups.mjs`: `find_duplicate_groups` reports the two raw samples' `capture_time` as `get_photo_metadata` does, groups them at their capture gap and leaves `wide_plain` out; ratings, flags, keywords and collections stay unchanged.
 - `photo-stats.mjs [ramp id] [plain id]`: `get_photo_stats` on `ramp256` (each quarter holds 25 % of the histogram within 5 points) and `wide_plain` (mean 110 within 4, no clipping). Pass your own ramp and grey photos when the shared fixtures have edits.
 - `ai-metadata.mjs write`, then `verify` after Reload Plug-in and again after a Lightroom restart, then `clear`. Keywords, title and caption must stay unchanged. The metadata provider registers a schema in the catalog, so run it only in the throwaway catalog, and restore the original plug-in with Lightroom closed before reopening your own catalog.
 - `export-presets.mjs`: writes its own presets beside `User Presets` and checks numbering, size overrides and units, skipped and unwritable exports, parallel calls, malformed presets, the quality override with a file size limit, the same preset in two scopes, non-ASCII names and Windows line ends. It removes its presets and exports. By hand: when Lightroom reports `arw_14bit`'s AI settings as out of date (`photo:needsUpdateAISettings()` returns true first), the photo must be `failed`, naming the update, with no file written and no "AI Updates Recommended" dialog.
