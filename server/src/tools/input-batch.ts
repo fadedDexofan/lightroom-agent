@@ -87,7 +87,7 @@ export async function inputBatch<T>(
 }
 
 export function oncePerPhoto<T extends { photo_id: string }>(
-  read: Read<T>,
+  read: (input: Input, timeoutMs: number, written: (photoId: string) => boolean) => ReturnType<Read<T>>,
   accept: Accept<T>,
 ): { read: Read<T>; accept: Accept<T> } {
   const inputs = new Set<string>();
@@ -97,7 +97,7 @@ export function oncePerPhoto<T extends { photo_id: string }>(
       const key = String(input);
       if (inputs.has(key) || photos.has(key)) return Promise.resolve({ repeated: input });
       inputs.add(key);
-      return read(input, timeoutMs);
+      return read(input, timeoutMs, (photoId) => photos.has(photoId));
     },
     accept: (value, fail, input) => {
       if (photos.has(value.photo_id)) return;

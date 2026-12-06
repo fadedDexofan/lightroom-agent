@@ -160,6 +160,22 @@ describe('create_develop_preset values', () => {
     expect(problemOf({ Temperature: 5500, Tint: 10, WhiteBalance: 'As Shot' })).toContain('WhiteBalance "Custom"');
   });
 
+  it('preset_rule_refusal_names_the_rounded_value: a rule broken only after rounding names the value it was judged on', () => {
+    expect(problemOf({ GlowStyle: 2, Glow: 0.4 })).toContain('Glow 0.4 -> 0');
+    expect(problemOf({ DefringePurpleHueLo: 40, DefringePurpleHueHi: 49.4 })).toContain(
+      'DefringePurpleHueHi 49.4 -> 49',
+    );
+    expect(problemOf({ GlowStyle: 2, Glow: 0 })).not.toContain('->');
+  });
+
+  it('preset_rule_judges_reused_args_afresh: an args object given again with a changed value is judged on that value', () => {
+    const values: Record<string, unknown> = { GlowStyle: 2, Glow: 1 };
+    const args = { preset_name: 'look v1', values };
+    expect(validateToolArgs('create_develop_preset', args)).toBeNull();
+    values.Glow = 0.4;
+    expect(validateToolArgs('create_develop_preset', args)).toContain(ruleOf('GlowStyle'));
+  });
+
   it('create_develop_preset_values_judge_target_dependent_rules_on_the_values_alone: asks companions in the same values', () => {
     expect(problemOf({ GrayMixerRed: 20 })).toContain('ConvertToGrayscale true');
     expect(problemOf({ GrayMixerRed: 20 })).not.toContain('set_treatment');
