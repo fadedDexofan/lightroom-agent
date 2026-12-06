@@ -15,16 +15,21 @@ import {
   isPointCurve,
   keepsWrittenWith,
   keysRefusedFor,
+  labelsKeepTheirValues,
+  labelsNeedText,
   localAdjustmentsSchema,
   pointCurveRuleText,
   pointCurveSchema,
+  roundToPrecision,
+  ruleOnPhotoText,
+  rulesBrokenBy,
   writtenElsewhereText,
   writtenWithText,
 } from "./develop-keys.js";
 import { exportSettingsSchema } from "./export-settings.js";
 import { setCrop } from "./crop.js";
 import { describeDevelopKeys } from "./describe-develop-keys.js";
-import { setDevelopSettings, setDevelopSettingsBatch } from "./develop-write.js";
+import { createDevelopPreset, setDevelopSettings, setDevelopSettingsBatch } from "./develop-write.js";
 import { getDevelopSettingsFile } from "./develop-settings-file.js";
 import { getPhotoPreviewFiles, getPhotoPreviews, renderPreview } from "./photo-preview.js";
 import { INTERNAL_RENDITION_EDGE, RENDITION_JPEG_QUALITY, renderPhoto } from "./photo-render.js";
@@ -119,11 +124,7 @@ const WRITTEN_ELSEWHERE = writtenElsewhereText(DEVELOP_KEYS.filter((key) => key.
 const WRITTEN_WITH = writtenWithText();
 const settingsOf = (args: ToolArgs) => (args.settings ?? {}) as Record<string, unknown>;
 
-const developSettingsRules: readonly ArgumentRule[] = [
-  {
-    text: `settings must leave out the keys another tool writes: ${WRITTEN_ELSEWHERE}`,
-    holds: (args) => keysRefusedFor("set_develop_settings", Object.keys(settingsOf(args))).length === 0,
-  },
+const developValueRules: readonly ArgumentRule[] = [
   {
     text: `${WRITTEN_WITH}: leave the label out or give that one`,
     holds: (args) => keepsWrittenWith(settingsOf(args)),
@@ -133,6 +134,52 @@ const developSettingsRules: readonly ArgumentRule[] = [
     holds: (args) =>
       CURVE_KEYS.every((key) => settingsOf(args)[key] === undefined || isPointCurve(settingsOf(args)[key])),
   },
+];
+
+const developSettingsRules: readonly ArgumentRule[] = [
+  {
+    text: `settings must leave out the keys another tool writes: ${WRITTEN_ELSEWHERE}`,
+    holds: (args) => keysRefusedFor("set_develop_settings", Object.keys(settingsOf(args))).length === 0,
+  },
+  ...developValueRules,
+];
+
+const valuesOf = (args: ToolArgs) => (args.values ?? {}) as Record<string, unknown>;
+const WHITE_BALANCE_PAIR = DEVELOP_KEYS.filter((key) => key.writtenWith !== undefined).map((key) => key.name);
+
+const valueDevelopRules: readonly ArgumentRule[] = DEVELOP_RULES.map((rule) => {
+  const companions = rule.reads.filter((key) => !rule.triggers.includes(key));
+  const given = companions.length
+    ? `: a preset has no photo, so give ${companions.join(" and ")} in the same values`
+    : "";
+  return {
+    text: `in values, ${rule.text}${given}`,
+    holds: (args) => !rulesBrokenBy(roundToPrecision(valuesOf(args)).settings).includes(rule),
+  };
+});
+
+const presetRules: readonly ArgumentRule[] = [
+  {
+    text: "give photo_ids with settings to capture from a photo, or values, not both",
+    holds: (args) =>
+      args.values === undefined
+        ? args.photo_ids !== undefined && args.settings !== undefined
+        : args.photo_ids === undefined && args.settings === undefined,
+  },
+  ...developValueRules.map((rule) => ({
+    text: `in values, ${rule.text}`,
+    holds: (args: ToolArgs) => rule.holds({ settings: args.values }),
+  })),
+  {
+    text: `in values, ${WHITE_BALANCE_PAIR.join(" and ")} go together: give both or neither`,
+    holds: (args) =>
+      [0, WHITE_BALANCE_PAIR.length].includes(WHITE_BALANCE_PAIR.filter((key) => key in valuesOf(args)).length),
+  },
+  {
+    text: `in values, ${labelsNeedText()}: without them it holds no white balance to apply`,
+    holds: (args) => labelsKeepTheirValues(valuesOf(args)),
+  },
+  ...valueDevelopRules,
 ];
 
 const eachPhotoRule = (rule: ArgumentRule): ArgumentRule => ({
@@ -592,7 +639,7 @@ const collectionNameSchema = {
     "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
 };
 
-const developSettingsProperty = developSettingsSchema();
+const developSettingsProperty = developSettingsSchema(DEVELOP_KEYS, "set_develop_settings");
 
 const developSettingKeyItems = developKeyNamesSchema();
 
@@ -679,6 +726,7 @@ export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "render_duplicate_preview", plugin: "HandlerPreview.renderDuplicatePreview" },
   { name: "render_source", plugin: "HandlerExport.renderSource" },
   { name: "read_settings_by_input", plugin: "HandlerRawDevelopSettings.byInput", develop: "reads" },
+  { name: "write_develop_preset", plugin: "HandlerDevelop.createDevelopPreset", develop: "reads" },
   { name: "write_develop_settings", plugin: "HandlerDevelop.setDevelopSettings", develop: "settings" },
   { name: "write_develop_settings_batch", plugin: "HandlerDevelop.setDevelopSettingsBatch", develop: "settings" },
   { name: "plan_crop", plugin: "HandlerCrop.plan", develop: "reads" },
@@ -1830,14 +1878,13 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Create develop preset",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerDevelop.createDevelopPreset" },
-    description:
-      "Capture selected settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. A list with PerspectiveUpright is refused for a source in Guided Upright, because a preset cannot hold its guides: leave that key out. Returns preset identity/file, visible_in_develop:false and a checkpoint note.",
+    run: { server: serverTool(createDevelopPreset) },
+    description: `Save Develop settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Give either photo_ids with settings, to capture those keys from a source photo, or values, develop keys with the values to save, which needs no photo. A settings list with PerspectiveUpright is refused for a source in Guided Upright, because a preset cannot hold its guides: leave that key out. Values are checked before anything is written: each key's kind and range in the settings schema, and a number finer than Lightroom keeps is rounded to that precision with a warning naming it. A preset has no photo, so the develop rules below are judged on the rounded values alone. ${WHITE_BALANCE_PAIR.join(" and ")} go together (${WRITTEN_WITH}, which the preset stores with them); their range is not checked, because it depends on the photo the preset is applied to. Returns preset identity/file, visible_in_develop:false and a checkpoint note.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: singlePhotoIds("The source photo: one ID or file path"),
+        photo_ids: singlePhotoIds("The source photo: one ID or file path; give it with settings"),
         preset_name: {
           type: "string",
           minLength: 1,
@@ -1851,9 +1898,15 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           uniqueItems: true,
           description: "Explicit SDK setting keys from set_develop_settings to capture from the source photo",
         },
+        values: {
+          ...developSettingsSchema(),
+          description:
+            'SDK setting key/value pairs to save without a source photo (e.g., {"Exposure2012": 0.5, "ConvertToGrayscale": true, "GrayMixerBlue": -30})',
+        },
       },
-      required: ["photo_ids", "preset_name", "settings"],
+      required: ["preset_name"],
     },
+    rules: presetRules,
   },
   {
     name: "export_develop_preset",
@@ -1968,7 +2021,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { server: serverTool(setDevelopSettings) },
-    description: `Set Develop settings directly on a photo by Lightroom SDK name; each key's kind and range are in the settings schema. The Crop* keys are in the frame Lightroom stores, not as the photo is displayed: read the frame with get_crop and set it with set_crop. A value outside its range in the settings schema is refused before anything is written (Lightroom would otherwise clamp it or reset the setting to its default). Temperature and Tint have no fixed range there: read the photo's live range with describe_develop_keys and keep the value inside it. A number finer than Lightroom keeps is rounded to that precision before the write and a warning names it. Returns photo_id and the stored settings. ${DEVELOP_READ_BACK} When settings give Temperature or Tint without the label the rules below name, the tool adds that label in the same write, reads it back and returns it like a key you named. White balance has these limits: ${WHITE_BALANCE_LIMITS}. A DNG counts as raw, and on a kind that is not raw or is unknown a label alone is written. On one DNG that Lightroom exported from a JPEG (its main image is linear data), a written Temperature and Tint were stored, but once the photo was opened in Develop it read IncrementalTemperature 3 and IncrementalTint -1 with neither value (Lightroom Classic 16.0.1): check such a DNG on a render. This is checked in the write gate, on the kind and stored settings read there, and a photo it refuses gets nothing written, its other keys included. A label other than Custom or As Shot, written without values, changed only the label on the one raw it was tried on, and "Auto" on one JPEG changed the label and AutoWhiteVersion while its increments and its render stayed, so for Lightroom's automatic white balance use apply_auto_adjustments. "As Shot" alone on a JPEG reset its increments to 0/0 (Lightroom Classic 16.0.1). Point curves via ToneCurvePV2012, ToneCurvePV2012Red, ToneCurvePV2012Green and ToneCurvePV2012Blue, at most 16 points; a written curve replaces any extended (HDR) curve of that channel, and the read-back compares the curve Lightroom renders, its extended one first. Color Grading: the shadow and highlight wheels' hue and saturation are stored under the SplitToning names, balance as SplitToningBalance. Checked against the values being written and those already stored, refused before writing: ${DEVELOP_RULES.map((rule) => rule.text).join("; ")}.`,
+    description: `Set Develop settings directly on a photo by Lightroom SDK name; each key's kind and range are in the settings schema. The Crop* keys are in the frame Lightroom stores, not as the photo is displayed: read the frame with get_crop and set it with set_crop. A value outside its range in the settings schema is refused before anything is written (Lightroom would otherwise clamp it or reset the setting to its default). Temperature and Tint have no fixed range there: read the photo's live range with describe_develop_keys and keep the value inside it. A number finer than Lightroom keeps is rounded to that precision before the write and a warning names it. Returns photo_id and the stored settings. ${DEVELOP_READ_BACK} When settings give Temperature or Tint without the label the rules below name, the tool adds that label in the same write, reads it back and returns it like a key you named. White balance has these limits: ${WHITE_BALANCE_LIMITS}. A DNG counts as raw, and on a kind that is not raw or is unknown a label alone is written. On one DNG that Lightroom exported from a JPEG (its main image is linear data), a written Temperature and Tint were stored, but once the photo was opened in Develop it read IncrementalTemperature 3 and IncrementalTint -1 with neither value (Lightroom Classic 16.0.1): check such a DNG on a render. This is checked in the write gate, on the kind and stored settings read there, and a photo it refuses gets nothing written, its other keys included. A label other than Custom or As Shot, written without values, changed only the label on the one raw it was tried on, and "Auto" on one JPEG changed the label and AutoWhiteVersion while its increments and its render stayed, so for Lightroom's automatic white balance use apply_auto_adjustments. "As Shot" alone on a JPEG reset its increments to 0/0 (Lightroom Classic 16.0.1). Point curves via ToneCurvePV2012, ToneCurvePV2012Red, ToneCurvePV2012Green and ToneCurvePV2012Blue, at most 16 points; a written curve replaces any extended (HDR) curve of that channel, and the read-back compares the curve Lightroom renders, its extended one first. Color Grading: the shadow and highlight wheels' hue and saturation are stored under the SplitToning names, balance as SplitToningBalance. Checked against the values being written and those already stored, refused before writing: ${DEVELOP_RULES.map(ruleOnPhotoText).join("; ")}.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

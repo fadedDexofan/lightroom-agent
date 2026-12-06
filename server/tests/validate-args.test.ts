@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Ajv } from 'ajv';
 import { validateToolArgs } from './helpers/validate.js';
+import { DEVELOP_RULES } from '../src/develop-keys.js';
 import { PHOTO_ID_PATTERN, TOOL_CONTRACTS } from '../src/tool-contracts.js';
 
 const OLD_PHOTO_NAMES = new Set(['photo_id', 'source_id', 'target_ids', 'reference_id']);
@@ -96,7 +97,10 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
       expect([name, ids.minItems]).toEqual([name, 1]);
       const required = (contract.inputSchema.required ?? []) as string[];
-      expect([name, required.includes('photo_ids')]).toEqual([name, name !== 'get_mask_write_admission']);
+      expect([name, required.includes('photo_ids')]).toEqual([
+        name,
+        !['get_mask_write_admission', 'create_develop_preset'].includes(name),
+      ]);
     }
   });
 });
@@ -119,6 +123,56 @@ describe('copy_develop_settings profile unit', () => {
     expect(
       validateToolArgs('copy_develop_settings', { source_photo_id: 1, photo_ids: [2], settings: ['CameraProfile'] }),
     ).toContain('use "profile" to copy the profile');
+  });
+});
+
+describe('create_develop_preset values', () => {
+  const problemOf = (values: Record<string, unknown>, source: Record<string, unknown> = {}) =>
+    validateToolArgs('create_develop_preset', { preset_name: 'look v1', values, ...source });
+  const ruleOf = (trigger: string) => DEVELOP_RULES.find((rule) => rule.triggers.includes(trigger))!.text;
+
+  it('create_develop_preset_values_are_checked: refuses a value out of range, a source with values and a broken rule', () => {
+    expect(
+      problemOf({ Exposure2012: 0.5, ToneCurvePV2012: [0, 0, 64, 48, 255, 255], GlowStyle: 2, Glow: 20 }),
+    ).toBeNull();
+    expect(problemOf({ Exposure2012: 6 })).toContain('values.Exposure2012');
+    expect(problemOf({ Contrast2012: -101 })).toContain('values.Contrast2012');
+    for (const source of [
+      { photo_ids: [914], settings: ['Exposure2012'] },
+      { photo_ids: [914] },
+      { settings: ['Exposure2012'] },
+    ]) {
+      const problem = problemOf({ Exposure2012: 0.5 }, source);
+      expect(problem).toContain('photo_ids');
+      expect(problem).toContain('values');
+    }
+    expect(validateToolArgs('create_develop_preset', { preset_name: 'look v1' })).toContain('values');
+    expect(problemOf({ GlowStyle: 2, Glow: 0 })).toContain(ruleOf('GlowStyle'));
+    expect(problemOf({ Glow: 20, GlowStyle: 1, GlowDirection: 45 })).toContain(ruleOf('GlowDirection'));
+    expect(problemOf({ CropLeft: 0.5, CropRight: 0.5 })).toContain(ruleOf('CropLeft'));
+    expect(problemOf({ CropLeft: 0.6, CropRight: 0.4 })).toContain(ruleOf('CropLeft'));
+    expect(problemOf({ CropLeft: 0.4, CropRight: 0.6 })).toBeNull();
+    expect(problemOf({ GlowStyle: 2, Glow: 0.4 })).toContain(ruleOf('GlowStyle'));
+    expect(problemOf({ DefringePurpleHueLo: 40, DefringePurpleHueHi: 49.6 })).toBeNull();
+    expect(problemOf({ DefringePurpleHueLo: 40, DefringePurpleHueHi: 49.4 })).toContain(ruleOf('DefringePurpleHueLo'));
+    expect(problemOf({ ToneCurvePV2012: [0, 0, 128, 120, 200, 255] })).toContain('ToneCurvePV2012');
+    expect(problemOf({ Temperature: 5500, Tint: 10, WhiteBalance: 'As Shot' })).toContain('WhiteBalance "Custom"');
+  });
+
+  it('create_develop_preset_values_judge_target_dependent_rules_on_the_values_alone: asks companions in the same values', () => {
+    expect(problemOf({ GrayMixerRed: 20 })).toContain('ConvertToGrayscale true');
+    expect(problemOf({ GrayMixerRed: 20 })).not.toContain('set_treatment');
+    expect(problemOf({ GrayMixerRed: 20 })).toContain('give ConvertToGrayscale');
+    expect(problemOf({ GrayMixerRed: 20, ConvertToGrayscale: true })).toBeNull();
+    expect(problemOf({ GrayMixerRed: 20, ConvertToGrayscale: false })).toContain('ConvertToGrayscale');
+    expect(problemOf({ Temperature: 5500 })).toContain('Tint');
+    expect(problemOf({ Tint: 10 })).toContain('Temperature');
+    expect(problemOf({ Temperature: 5500, Tint: 10 })).toBeNull();
+    expect(problemOf({ Temperature: 60000, Tint: -500, WhiteBalance: 'Custom' })).toBeNull();
+    expect(problemOf({ Temperature: 5500, Tint: '10' })).toContain('values.Tint');
+    expect(problemOf({ WhiteBalance: 'Custom' })).toContain('Temperature and Tint');
+    expect(problemOf({ WhiteBalance: 'As Shot' })).toBeNull();
+    expect(problemOf({ WhiteBalance: 'Auto' })).toBeNull();
   });
 });
 

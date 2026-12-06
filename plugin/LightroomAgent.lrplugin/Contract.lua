@@ -12,7 +12,6 @@ return {
         copy_develop_settings = { "HandlerDevelop", "copyDevelopSettings" },
         create_brush_mask = { "HandlerBrushMasks", "createBrushMask" },
         create_collection = { "HandlerCollections", "createCollection" },
-        create_develop_preset = { "HandlerDevelop", "createDevelopPreset" },
         create_develop_snapshot = { "HandlerSnapshots", "create" },
         create_gradient_mask = { "HandlerGradientMasks", "createGradientMask" },
         create_mask = { "HandlerMaskCreate", "createMask" },
@@ -88,6 +87,7 @@ return {
         update_ai_settings = { "HandlerAiSettings", "updateAISettings" },
         update_gradient_mask = { "HandlerGradientMasks", "updateGradientMask" },
         update_spot = { "HandlerSpots", "update" },
+        write_develop_preset = { "HandlerDevelop", "createDevelopPreset" },
         write_develop_settings = { "HandlerDevelop", "setDevelopSettings" },
         write_develop_settings_batch = { "HandlerDevelop", "setDevelopSettingsBatch" },
     },
@@ -414,5 +414,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.0",
-    BUILD = "8a5ba251a480bdb4",
+    BUILD = "bdb9172fef25532d",
 }

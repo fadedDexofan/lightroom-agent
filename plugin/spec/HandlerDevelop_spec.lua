@@ -520,6 +520,49 @@ describe("HandlerDevelop.createDevelopPreset", function()
         }, state.pluginPresets[1]:getSetting())
     end)
 
+    it(
+        "create_develop_preset_from_values_holds_those_values: with curves as written and Custom white balance",
+        function()
+            local _, Handler, state = setup({ photos = {} })
+            local context = helper.requestContext()
+
+            local class, r = helper.outcomeOf(
+                function()
+                    return Handler.createDevelopPreset({
+                        preset_name = "Computed v1",
+                        values = {
+                            Exposure2012 = 0.5,
+                            ConvertToGrayscale = true,
+                            GrayMixerRed = 20,
+                            ToneCurvePV2012 = { 0, 0, 64, 58, 255, 255 },
+                            Temperature = 5500,
+                            Tint = 10,
+                        },
+                    }, context)
+                end,
+                context
+            )
+
+            assert.are.equal("answered", class)
+            assert.is_false(r.data.visible_in_develop)
+            assert.are.equal("plugin", r.data.scope)
+            assert.are.same({
+                Exposure2012 = 0.5,
+                ConvertToGrayscale = true,
+                GrayMixerRed = 20,
+                ToneCurvePV2012 = { 0, 0, 64, 58, 255, 255 },
+                ExtendedToneCurvePV2012 = { 0, 0, 64, 58, 255, 255 },
+                Temperature = 5500,
+                Tint = 10,
+                WhiteBalance = "Custom",
+            }, state.pluginPresets[1]:getSetting())
+
+            Handler.createDevelopPreset({ preset_name = "Contrast v1", values = { Contrast2012 = 12 } })
+
+            assert.are.same({ Contrast2012 = 12 }, state.pluginPresets[2]:getSetting())
+        end
+    )
+
     it("resolves the source photo OUTSIDE the read-access gate", function()
         local photo = helper.fakePhoto({
             id = "7",
