@@ -471,14 +471,56 @@ describe("HandlerOrganization.setKeywords", function()
             assert.are.equal(1, catalog.getWriteAccessCount())
         end)
 
+        it("set_keywords_refuses_an_ambiguous_name_with_the_one_text: lists the paths that share the name", function()
+            local europe = helper.fakeKeyword("Europe")
+            local places = helper.fakeKeyword("Places")
+            helper.fakeKeyword("Europe", { parent = places })
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
+            local catalog, Handler = setup({ photos = { p1 }, keywords = { europe, places } })
+
+            assert.are.equal(
+                "Keywords not resolved (create_missing is false): "
+                    .. "Keyword is ambiguous, give its path: Europe (Europe, Places|Europe)",
+                helper.failedOf(
+                    function()
+                        Handler.setKeywords({ photo_ids = { "1" }, add_keywords = { "Europe" }, create_missing = false })
+                    end
+                )
+            )
+            assert.are.equal(0, catalog.getWriteAccessCount())
+        end)
+
+        it("refuses a name that became ambiguous before the write with the one text", function()
+            local europe = helper.fakeKeyword("Europe")
+            local places = helper.fakeKeyword("Places")
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
+            local catalog, Handler = setup({ photos = { p1 }, keywords = { europe, places } })
+            local write = catalog.withWriteAccessDo
+            catalog.withWriteAccessDo = function(...)
+                helper.fakeKeyword("Europe", { parent = places })
+                return write(...)
+            end
+
+            assert.are.equal(
+                "Keyword is ambiguous, give its path: Europe (Europe, Places|Europe)",
+                helper.failedOf(
+                    function()
+                        Handler.setKeywords({ photo_ids = { "1" }, add_keywords = { "Europe" }, create_missing = false })
+                    end
+                )
+            )
+            assert.are.same({}, added(p1))
+        end)
+
         it("rejects unknown and ambiguous keywords without writing anything", function()
             local t = tree()
             local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
             local catalog, Handler = setup({ photos = { p1 }, keywords = t.top })
 
             assert.are.equal(
-                "Keywords not resolved (create_missing is false): not found: Places|Asia; "
-                    .. "not found: winter; ambiguous: portrait (Orientation|portrait, Type|portrait)",
+                "Keywords not resolved (create_missing is false): Keyword not found: Places|Asia; "
+                    .. "Keyword not found: winter; "
+                    .. "Keyword is ambiguous, give its path: portrait (Orientation|portrait, Type|portrait)",
                 helper.failedOf(
                     function()
                         Handler.setKeywords({

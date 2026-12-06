@@ -360,7 +360,7 @@ describe("HandlerKeywords.renameKeyword", function()
         )
     end)
 
-    it("refuses to guess between keywords that share a name", function()
+    it("rename_keyword_refuses_an_ambiguous_name_with_the_one_text: lists the paths that share the name", function()
         local europe = helper.fakeKeyword("Europe")
         local places = helper.fakeKeyword("Places")
         local nested = helper.fakeKeyword("Europe", { parent = places })

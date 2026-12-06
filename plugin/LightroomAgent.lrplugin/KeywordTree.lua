@@ -159,7 +159,7 @@ function KeywordTree.walk(catalog, root, visit)
 end
 
 -- Every keyword, at any depth, whose own name is `name`.
-function KeywordTree.findByName(catalog, name)
+local function findByName(catalog, name)
     local folded = KeywordTree.fold(name)
     local matches = {}
     KeywordTree.walk(catalog, nil, function(keyword, path, attributes)
@@ -168,6 +168,26 @@ function KeywordTree.findByName(catalog, name)
         end
     end)
     return matches
+end
+
+function KeywordTree.find(catalog, nameOrPath)
+    if KeywordTree.isPath(nameOrPath) then
+        local parts = KeywordTree.split(nameOrPath)
+        local keyword = KeywordTree.resolve(catalog, parts)
+        if not keyword then return nil, "Keyword not found: " .. KeywordTree.join(parts) end
+        return keyword
+    end
+    local name = trim(nameOrPath)
+    local matches = findByName(catalog, name)
+    if #matches == 0 then return nil, "Keyword not found: " .. name end
+    if #matches > 1 then
+        local paths = {}
+        for _, match in ipairs(matches) do
+            paths[#paths + 1] = match.path
+        end
+        return nil, "Keyword is ambiguous, give its path: " .. name .. " (" .. table.concat(paths, ", ") .. ")"
+    end
+    return matches[1].keyword
 end
 
 return KeywordTree
