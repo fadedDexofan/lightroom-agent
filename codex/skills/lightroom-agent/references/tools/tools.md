@@ -135,3 +135,22 @@ Not settable and not to be invented: legacy `ChromaticAberrationR/B` and `Defrin
 - `set_rating_and_flag` (rating 0–5, flag `pick`, `reject` or `none`), `set_color_label` (`red`, `yellow`, `green`, `blue`, `purple`, `none`). Reads report the same words.
 - `set_ai_metadata` stores a private score and reason per photo in the catalog, invisible to IPTC, keywords and exports: the place for your reasons. Read `get_ai_metadata` before replacing earlier notes.
 - `set_keywords` with a dedicated parent (such as `AI Keywords`) keeps a tagging batch removable with `remove_keyword_subtree`.
+
+## Tasks that stay in Lightroom's window
+
+No tool in any toolset does these, because the plug-in has no route to them (Lightroom Classic 16.0.1); do not look for one:
+
+- Photo Merge: a panorama, an HDR or an HDR panorama from several photos.
+- Laying out and producing a print, a book, a slideshow export or a web gallery.
+- Naming a face or confirming a suggested name.
+- Dismissing a Lightroom dialog that is already open.
+- The HDR display toggles: preview for SDR display and visualize HDR ranges.
+- A Raw Details or Super Resolution result as a new DNG photo; Lightroom now applies both to the original.
+
+Ask the person before doing one. With their consent and a computer-use tool in your client, do it in Lightroom's window; otherwise tell them what to click, step by step. In the window:
+
+- Check that Lightroom is the frontmost app before each click or keystroke, and never send keys without seeing where they go.
+- Do not wait on a native dialog (a file chooser, a system prompt): hand it to the person.
+- A button can write: answering AI Updates Recommended updates the photo. The [ground rules](../../SKILL.md#ground-rules) on the person's word apply to window steps as to tools.
+
+Check the result with the tools, not with a screenshot: find a new photo (a merge, an enhanced DNG) in its folder with `get_folder_photos` and render it; read a changed photo with `get_develop_settings` or `get_photo_metadata` and look at a fresh render. Where no tool reads the result, tell the person it was not checked.

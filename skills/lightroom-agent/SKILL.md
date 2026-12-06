@@ -63,5 +63,6 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 - Birds and animals: [wildlife](references/genres/wildlife.md). Buildings, cities, landscapes, Upright: [architecture and landscape](references/genres/architecture-landscape.md). People, products, food: [portrait and product](references/genres/portrait-product.md).
 - Looks, Color Grading, Glow, black and white, building and saving a preset: [looks and presets](references/workflow/looks.md).
 - Preparing photos for a named destination, formats, export settings: [publishing](references/workflow/publishing.md).
+- A task no tool does (Photo Merge, print, book, slideshow, web gallery, faces, an open dialog, the HDR display toggles, an enhanced DNG): [Lightroom's window](references/tools/tools.md#tasks-that-stay-in-lightrooms-window).
 
 The references carry their findings inline; their sources are provenance, not required reading. Observations marked "observed on Lightroom Classic 16.0" were made on that version and can change with Lightroom updates; recheck with `describe_develop_keys` and a render when a result surprises you.
