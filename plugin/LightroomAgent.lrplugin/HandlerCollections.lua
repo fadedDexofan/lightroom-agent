@@ -1,4 +1,5 @@
 local LrApplication = import "LrApplication"
+local LrStringUtils = import "LrStringUtils"
 
 local CatalogWrite = require "CatalogWrite"
 local Paging = require "Paging"
@@ -10,66 +11,67 @@ local SearchHandler = require "HandlerSearch"
 
 local CollectionsHandler = {}
 
-function CollectionsHandler.listCollections(args)
-    local catalog = LrApplication.activeCatalog()
-    local all = {}
-
-    catalog:withReadAccessDo(function()
-        for _, collection in ipairs(catalog:getChildCollections()) do
-            table.insert(all, {
+local function contentsOf(parent, prefix)
+    local contents = { collections = {}, sets = {} }
+    local function add(node, nodePrefix)
+        for _, collection in ipairs(node:getChildCollections()) do
+            table.insert(contents.collections, {
                 collection = collection,
-                name = collection:getName(),
+                name = nodePrefix .. collection:getName(),
                 is_smart = collection:isSmartCollection(),
             })
         end
-
-        local function addCollectionsFromSet(collSet, prefix)
-            for _, coll in ipairs(collSet:getChildCollections()) do
-                table.insert(all, {
-                    collection = coll,
-                    name = prefix .. coll:getName(),
-                    is_smart = coll:isSmartCollection(),
-                })
-            end
-            for _, childSet in ipairs(collSet:getChildCollectionSets()) do
-                addCollectionsFromSet(childSet, prefix .. childSet:getName() .. " / ")
-            end
+        for _, set in ipairs(node:getChildCollectionSets()) do
+            local path = nodePrefix .. set:getName()
+            table.insert(contents.sets, { set = set, path = path })
+            add(set, path .. " / ")
         end
+    end
+    add(parent, prefix)
+    return contents
+end
 
-        for _, set in ipairs(catalog:getChildCollectionSets()) do
-            addCollectionsFromSet(set, set:getName() .. " / ")
-        end
-    end)
+local function withPhotoCounts(rows)
+    local counted = {}
+    for i, row in ipairs(rows) do
+        counted[i] = { name = row.name, is_smart = row.is_smart, photo_count = #(row.collection:getPhotos() or {}) }
+    end
+    return counted
+end
+
+function CollectionsHandler.listCollections(args)
+    local catalog = LrApplication.activeCatalog()
+    local all
+
+    catalog:withReadAccessDo(function() all = contentsOf(catalog, "").collections end)
 
     local page = Paging.page(all, args)
-    for _, entry in ipairs(page.items) do
-        entry.photo_count = #(entry.collection:getPhotos() or {})
-        entry.collection = nil
-    end
+    local collections = withPhotoCounts(page.items)
 
     Log.info(string.format("Found %d collections, returning %d", page.count, #page.items))
 
     return {
         count = page.count,
-        collections = page.items,
+        collections = collections,
         has_more = page.has_more,
     }
 end
 
 -- Splits a collection set path on the " / " separator listCollections uses.
-local function splitSetPath(path)
+local function splitSetPath(argument, path)
     local names = {}
     local rest = path
     while true do
         local first, last = rest:find(" / ", 1, true)
         local name = first and rest:sub(1, first - 1) or rest
-        if name:match("^%s*$") then Reply.refuse("parent contains an empty collection set name: " .. path) end
+        if name:match("^%s*$") then Reply.refuse(argument .. " contains an empty collection set name: " .. path) end
         -- Edge spaces or slashes come from a malformed separator ("A /",
         -- "A / /B"); the set would exist but its path could not be read back.
         if name:match("^[%s/]") or name:match("[%s/]$") then
             Reply.refuse(
                 string.format(
-                    "parent has a malformed collection set name '%s'; separate sets with ' / ': %s",
+                    "%s has a malformed collection set name '%s'; separate sets with ' / ': %s",
+                    argument,
                     name,
                     path
                 )
@@ -84,44 +86,44 @@ end
 -- Lightroom compares sibling names ignoring case, and collections and
 -- collection sets under one parent share those names.
 local function findNamed(items, name)
-    local wanted = name:lower()
+    local wanted = LrStringUtils.lower(name)
     for _, item in ipairs(items) do
-        if item:getName():lower() == wanted then return item end
+        if LrStringUtils.lower(item:getName()) == wanted then return item end
     end
     return nil
+end
+
+local function existingSets(catalog, argument, setNames)
+    local found = {}
+    local parent = catalog
+    for i, setName in ipairs(setNames) do
+        local set = findNamed(parent:getChildCollectionSets(), setName)
+        if not set then
+            if findNamed(parent:getChildCollections(), setName) then
+                Reply.refuse(string.format("%s '%s' names a collection, not a collection set", argument, setName))
+            end
+            return found
+        end
+        setNames[i] = set:getName()
+        found[i] = set
+        parent = set
+    end
+    return found
 end
 
 local function createCollection(args, context, searchDesc)
     local catalog = LrApplication.activeCatalog()
     local collectionName = args.name
-    local setNames = args.parent and splitSetPath(args.parent) or {}
-    local parentSet = nil
-    local existingLevels = 0
-    local problem = nil
+    local setNames = args.parent and splitSetPath("parent", args.parent) or {}
+    local existing = {}
 
     -- Existing sets are reused under their stored names: asking Lightroom to
     -- create "trips" beside "Trips" fails with "name is not unique".
     if setNames[1] then
-        catalog:withReadAccessDo(function()
-            local sets = catalog:getChildCollectionSets()
-            local collections = catalog:getChildCollections()
-            for i, setName in ipairs(setNames) do
-                local found = findNamed(sets, setName)
-                if not found then
-                    if findNamed(collections, setName) then
-                        problem = string.format("parent '%s' names a collection, not a collection set", setName)
-                    end
-                    break
-                end
-                setNames[i] = found:getName()
-                parentSet = found
-                existingLevels = i
-                sets = found:getChildCollectionSets()
-                collections = found:getChildCollections()
-            end
-        end)
+        catalog:withReadAccessDo(function() existing = existingSets(catalog, "parent", setNames) end)
     end
-    if problem then Reply.refuse(problem) end
+    local existingLevels = #existing
+    local parentSet = existing[existingLevels]
 
     local parentPath = table.concat(setNames, " / ")
     local path = setNames[1] and (parentPath .. " / " .. collectionName) or collectionName
@@ -374,6 +376,101 @@ function CollectionsHandler.deleteCollection(args, context)
     )
 
     return { photo_count = photoCount }
+end
+
+local function findOneSet(catalog, setNames, path)
+    local found = existingSets(catalog, "path", setNames)
+    if #found < #setNames then Reply.refuse("Collection set not found: " .. path) end
+    return found[#found]
+end
+
+local function requireEmpty(set, path)
+    local collections, sets = #set:getChildCollections(), #set:getChildCollectionSets()
+    if collections + sets > 0 then
+        Reply.refuse(
+            string.format(
+                "Collection set %s is not empty (collections: %d, collection sets: %d); give with_contents true to delete everything inside it",
+                path,
+                collections,
+                sets
+            )
+        )
+    end
+end
+
+local function inventoryOf(set, path)
+    local contents = contentsOf(set, path .. " / ")
+    local members = {}
+    local function add(kind, object, memberPath)
+        if object.localIdentifier == nil then
+            Reply.refuse(
+                "Lightroom gave no local id for "
+                    .. memberPath
+                    .. ", so what collection set "
+                    .. path
+                    .. " holds cannot be checked before deleting; nothing was deleted"
+            )
+        end
+        members[kind .. " " .. object.localIdentifier] = memberPath
+    end
+    add("set", set, path)
+    for _, row in ipairs(contents.collections) do
+        add("collection", row.collection, row.name)
+    end
+    for _, entry in ipairs(contents.sets) do
+        add("set", entry.set, entry.path)
+    end
+    return contents, members
+end
+
+local function sameMembers(listed, now)
+    for id, path in pairs(listed) do
+        if now[id] ~= path then return false end
+    end
+    for id in pairs(now) do
+        if listed[id] == nil then return false end
+    end
+    return true
+end
+
+function CollectionsHandler.deleteCollectionSet(args, context)
+    local catalog = LrApplication.activeCatalog()
+    local setNames = splitSetPath("path", args.path)
+    local path, contents, members
+    catalog:withReadAccessDo(function()
+        local set = findOneSet(catalog, setNames, args.path)
+        path = table.concat(setNames, " / ")
+        if not args.with_contents then requireEmpty(set, path) end
+        contents, members = inventoryOf(set, path)
+    end)
+    local collections = withPhotoCounts(contents.collections)
+
+    CatalogWrite.run(context, catalog, "Delete Collection Set", function()
+        local set = findOneSet(catalog, setNames, args.path)
+        local pathNow = table.concat(setNames, " / ")
+        if not args.with_contents then requireEmpty(set, pathNow) end
+        local _, now = inventoryOf(set, pathNow)
+        if not sameMembers(members, now) then
+            Reply.refuse(
+                "What collection set "
+                    .. path
+                    .. " holds changed after it was listed, so nothing was deleted; call again to list it anew"
+            )
+        end
+        CatalogWrite.call(context, set, "delete")
+    end)
+
+    local gone
+    catalog:withReadAccessDo(function() gone = #existingSets(catalog, "path", setNames) < #setNames end)
+    if not gone then Reply.refuse("Collection set " .. path .. " is still in the catalog after the delete") end
+
+    local sets = { path }
+    for _, entry in ipairs(contents.sets) do
+        table.insert(sets, entry.path)
+    end
+    Log.info(string.format("Deleted collection set: %s (%d collections)", path, #collections))
+
+    return { deleted_sets = sets, deleted_collections = collections }
 end
 
 return CollectionsHandler

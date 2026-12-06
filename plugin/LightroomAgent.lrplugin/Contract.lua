@@ -21,6 +21,7 @@ return {
         create_smart_collection = { "HandlerCollections", "createSmartCollection" },
         create_virtual_copies = { "HandlerVirtualCopies", "create" },
         delete_collection = { "HandlerCollections", "deleteCollection" },
+        delete_collection_set = { "HandlerCollections", "deleteCollectionSet" },
         delete_develop_snapshot = { "HandlerSnapshots", "delete" },
         delete_empty_masks = { "HandlerMaskDelete", "deleteEmptyMasks" },
         delete_masks = { "HandlerMaskDelete", "deleteMasks" },
@@ -410,5 +411,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.0",
-    BUILD = "2e84d1fb97fd3138",
+    BUILD = "9b6157dc40e824d2",
 }

@@ -1319,6 +1319,32 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "delete_collection_set",
+    toolset: "core",
+    title: "Delete collection set",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: { plugin: "HandlerCollections.deleteCollectionSet" },
+    description:
+      "Delete a collection set by its path; photos stay in the catalog. A set holding collections or sets is refused, deleting nothing, unless with_contents is true, which deletes everything inside it. If the set or any set or collection inside it is added, removed, replaced or renamed between listing and deleting, nothing is deleted and the call is refused. Returns deleted_sets (paths, the set first) and deleted_collections (name, is_smart, and photo_count, read before the delete, as list_collections lists them).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        path: {
+          type: "string",
+          pattern: "\\S",
+          description:
+            "Collection set path, levels separated by ' / ' as in list_collections names (e.g. 'Trips / 2026'), matching names ignoring case as Lightroom does. An empty set holds no collection, so list_collections does not show it.",
+        },
+        with_contents: {
+          type: "boolean",
+          description: "Default false. When true, the collections and sets inside the set are deleted with it.",
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
     name: "set_keywords",
     toolset: "core",
     title: "Set keywords",
