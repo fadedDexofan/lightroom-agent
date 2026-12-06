@@ -24,8 +24,10 @@ end
 
 function AIMaskData.isComputed(key) return COMPUTED[key] == true end
 
+local NOTHING_FOUND = 1
+
 local ERROR_REASONS = {
-    [1] = "no result",
+    [NOTHING_FOUND] = "no result",
     [2] = "model unavailable or not loaded",
     [3] = "another failure",
     [4] = "model could not be downloaded",
@@ -35,6 +37,8 @@ function AIMaskData.errorReasonText(reason)
     local meaning = ERROR_REASONS[reason]
     return "ErrorReason " .. tostring(reason) .. (meaning and ", " .. meaning or "")
 end
+
+function AIMaskData.foundNothing(component) return component.ErrorReason == NOTHING_FOUND end
 
 function AIMaskData.containsAIMasks(settings)
     local groups = type(settings) == "table" and settings.MaskGroupBasedCorrections

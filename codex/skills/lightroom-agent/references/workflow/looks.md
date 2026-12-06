@@ -57,7 +57,7 @@ Tune the look on the representative through Lightroom's render, then save only t
 - A preset the person can see in the Develop panel is made in Lightroom's own New Preset dialog, ticking only the look's groups; File > Import Develop Profiles and Presets imports a compatible preset file; check that it appears in Develop afterwards.
 - Before calling a preset done: apply it to test copies (`apply_develop_preset`, with `dry_run` first), read back the persisted settings and look at the renders. Report how far you validated it: saved; imported and visible in Lightroom; rendered and judged on named photos; portable within a stated scope (a typical frame, an extreme of the expected light and an expected failure case). A preset that needs major rescue on most targets is badly scoped: divide it by light instead of adding exceptions.
 - `list_develop_presets` with `query` keeps presets whose folder or name holds every word, so `sky` finds Lightroom's built-in Adaptive: Sky group (built-in groups are folders). Apply or read one by the `uuid` it lists: that is Lightroom's own id for the preset, not the UUID written in its `.xmp` file.
-- A preset with AI masks recomputes them on each target, and a target whose masks fail keeps the preset and is `unknown` ([masks](../tools/masks.md#ai-masks-judged-on-the-photo)); verify their edges per image.
+- A preset with AI masks recomputes them on each target, and a target whose masks fail keeps the preset and is `unknown`; a mask or tool Lightroom found nothing for stays and is named in a warning ([masks](../tools/masks.md#ai-masks-judged-on-the-photo)); verify their edges per image.
 
 ## Sources
 
