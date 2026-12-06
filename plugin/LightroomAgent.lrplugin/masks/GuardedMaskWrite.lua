@@ -239,7 +239,7 @@ end
 
 local function newId() return LrUUID.generateUUID():upper() end
 
-local function requireNamed(entries)
+function GuardedMaskWrite.firstUnnamed(entries)
     for index, entry in ipairs(entries) do
         local mask = string.format('mask %d ("%s")', index, tostring(entry.CorrectionName))
         local unnamed = entry.CorrectionID == nil and mask or nil
@@ -248,11 +248,15 @@ local function requireNamed(entries)
                 unnamed = "a tool of " .. mask
             end
         end
-        if unnamed ~= nil then
-            Reply.refuse(
-                unnamed .. " has no id yet; Lightroom names a mask a few seconds after it is written; call again"
-            )
-        end
+        if unnamed ~= nil then return unnamed end
+    end
+    return nil
+end
+
+local function requireNamed(entries)
+    local unnamed = GuardedMaskWrite.firstUnnamed(entries)
+    if unnamed ~= nil then
+        Reply.refuse(unnamed .. " has no id yet; Lightroom names a mask a few seconds after it is written; call again")
     end
 end
 

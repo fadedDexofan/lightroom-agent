@@ -10,8 +10,9 @@ import {
   labelsNeedText,
   roundToPrecision,
   rulesBrokenBy,
+  type DevelopRule,
 } from "../../develop/develop-keys.js";
-import { createDevelopPreset } from "../../develop/develop-write.js";
+import { createDevelopPreset, roundingNote } from "../../develop/develop-write.js";
 import { PROFILE_UNIT } from "../lightroom-tables.js";
 import { type InputSchema, type ToolContract, type ToolArgs, type ArgumentRule, serverTool } from "./contract.js";
 import {
@@ -35,6 +36,13 @@ const valuesOf = (args: ToolArgs) => (args.values ?? {}) as Record<string, unkno
 
 const WHITE_BALANCE_PAIR = DEVELOP_KEYS.filter((key) => key.writtenWith !== undefined).map((key) => key.name);
 
+function roundedReadsOf(args: ToolArgs, rule: DevelopRule): ReturnType<typeof roundToPrecision> {
+  const values = valuesOf(args);
+  return roundToPrecision(
+    Object.fromEntries(rule.reads.filter((key) => key in values).map((key) => [key, values[key]])),
+  );
+}
+
 const valueDevelopRules: readonly ArgumentRule[] = DEVELOP_RULES.map((rule) => {
   const companions = rule.reads.filter((key) => !rule.triggers.includes(key));
   const given = companions.length
@@ -42,7 +50,8 @@ const valueDevelopRules: readonly ArgumentRule[] = DEVELOP_RULES.map((rule) => {
     : "";
   return {
     text: `in values, ${rule.text}${given}`,
-    holds: (args) => !rulesBrokenBy(roundToPrecision(valuesOf(args)).settings).includes(rule),
+    holds: (args) => !rulesBrokenBy({ ...valuesOf(args), ...roundedReadsOf(args, rule).settings }).includes(rule),
+    where: (args) => roundingNote(roundedReadsOf(args, rule).rounded)[0],
   };
 });
 
@@ -173,7 +182,7 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "reads",
     run: { server: serverTool(createDevelopPreset) },
-    description: `Save Develop settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Give either photo_ids with settings, to capture those keys from a source photo, or values, develop keys with the values to save, which needs no photo. A settings list with PerspectiveUpright is refused for a source in Guided Upright, because a preset cannot hold its guides: leave that key out. Values are checked before anything is written: each key's kind and range in the settings schema, and a number finer than Lightroom keeps is rounded to that precision with a warning naming it. A preset has no photo, so the develop rules below are judged on the rounded values alone. ${WHITE_BALANCE_PAIR.join(" and ")} go together (${WRITTEN_WITH}, which the preset stores with them); their range is not checked, because it depends on the photo the preset is applied to. Returns preset identity/file, visible_in_develop:false and a checkpoint note.`,
+    description: `Save Develop settings as a versioned plugin Develop checkpoint, hidden from Develop; export for handoff. Give either photo_ids with settings, to capture those keys from a source photo, or values, develop keys with the values to save, which needs no photo. A settings list with PerspectiveUpright is refused for a source in Guided Upright, because a preset cannot hold its guides: leave that key out. Values are checked before anything is written: each key's kind and range in the settings schema, and a number finer than Lightroom keeps is rounded to that precision with a warning naming it. A preset has no photo, so the develop rules below are judged on the rounded values alone, and a refusal names each value of the broken rule that rounding changed. ${WHITE_BALANCE_PAIR.join(" and ")} go together (${WRITTEN_WITH}, which the preset stores with them); their range is not checked, because it depends on the photo the preset is applied to. Returns preset identity/file, visible_in_develop:false and a checkpoint note.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -238,7 +247,7 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "settings",
     run: { plugin: "develop/HandlerDevelop.applyDevelopPreset" },
-    description: `Apply an exact Develop preset; provide preset_uuid or preset_name. Returns applied (the photos the read-back confirmed), resolved preset identity and ai_updated (the confirmed photos whose preset AI masks Lightroom finished updating, including those where it found nothing for some), and no data when the read-back confirmed no photo; unknown photos are not_found. With AI masks, each photo's AI masks are computed right after the preset is applied to it, and a photo starts only while the time budget still covers its apply, an AI compute wait of up to ${AI_MASK_COMPUTE_WAIT_SECONDS} s and the read-back; the preset's own masks are the entries that were not on the photo before the apply (a reapplied preset replaces its mask with a new one, so it is judged too): a photo where anything is still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute, or whose preset AI masks Lightroom could not compute, keeps the preset, has nothing rolled back and is unknown with the reason: check its masks in Develop before writing to it. When every failed preset AI tool is one Lightroom found nothing for, the photo is done and everything stays as Lightroom left it: a warning names each mask with no other tool by mask id (delete_masks mask_ids removes it) and, in a mask that also holds a working tool, each failed tool by tool id (delete_masks tool_ids removes only that tool). An existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the preset, is named in a warning and does not decide. Earlier versions refuse an AI preset before writing; non-AI presets apply normally. A photo whose apply stopped is failed when nothing was written to it (a busy catalog) and unknown otherwise, naming what was written; the photos after it are still applied. Photos not reached within the time budget are listed in remaining; resend exactly those. ${DEVELOP_READ_BACK}`,
+    description: `Apply an exact Develop preset; provide preset_uuid or preset_name. Returns applied (the photos the read-back confirmed), resolved preset identity and ai_updated (the confirmed photos whose preset AI masks Lightroom finished updating, including those where it found nothing for some), and no data when the read-back confirmed no photo; unknown photos are not_found. With AI masks, each photo's AI masks are computed right after the preset is applied to it, and a photo starts only while the time budget still covers its apply, an AI compute wait of up to ${AI_MASK_COMPUTE_WAIT_SECONDS} s and the read-back; the preset's own masks are the entries that were not on the photo before the apply (a reapplied preset replaces its mask with a new one, so it is judged too): a photo where anything is still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute, or whose preset AI masks Lightroom could not compute, keeps the preset, has nothing rolled back and is unknown with the reason: check its masks in Develop before writing to it. When every failed preset AI tool is one Lightroom found nothing for, the photo is done and everything stays as Lightroom left it: a warning names each mask with no other tool by mask id (delete_masks mask_ids removes it) and, in a mask that also holds a working tool, each failed tool by tool id (delete_masks tool_ids removes only that tool); a mask or tool without an id is named by its name, or a mask by its list_masks position, in a warning of its own that offers no delete_masks, and while the photo holds one, the delete_masks advice for the others applies once Lightroom has given every mask and tool an id. An existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the preset, is named in a warning and does not decide. Earlier versions refuse an AI preset before writing; non-AI presets apply normally. A photo whose apply stopped is failed when nothing was written to it (a busy catalog) and unknown otherwise, naming what was written; the photos after it are still applied. Photos not reached within the time budget are listed in remaining; resend exactly those. ${DEVELOP_READ_BACK}`,
     rules: [presetSelectorRule],
     inputSchema: {
       type: "object",

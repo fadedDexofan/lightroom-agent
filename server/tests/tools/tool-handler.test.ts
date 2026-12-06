@@ -1980,6 +1980,81 @@ describe('get_develop_settings_file', () => {
     });
   });
 
+  it('settings_file_reads_a_photo_once: a second path to a photo already written is looked up, not read again', async () => {
+    await inFolder(async (folder) => {
+      const resolved: Record<string, string> = { '/photos/a.cr2': '1', '/photos/./a.cr2': '1', '/photos/b.cr2': '2' };
+      const { call } = settingsOf();
+      const resolving = vi.fn(async (action: string, params: unknown) => {
+        const { photo_ids, keys } = params as { photo_ids: string[]; keys?: string[] };
+        return call(action, { photo_ids: [resolved[photo_ids[0]] ?? photo_ids[0]], ...(keys ? { keys } : {}) });
+      });
+      const answer = dataOf(
+        await makeHandler({ call: resolving })('get_develop_settings_file', {
+          photo_ids: ['/photos/a.cr2', '/photos/./a.cr2', '/photos/b.cr2'],
+          folder,
+        }),
+      ) as Answer;
+      expect(answer.photo_count).toBe(2);
+      expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({
+        photos: [
+          { photo_id: '1', settings: STORED['1'], absent: [] },
+          { photo_id: '2', settings: STORED['2'], absent: [] },
+        ],
+      });
+      expect(resolving.mock.calls.map(([, params]) => params)).toEqual([
+        { photo_ids: ['/photos/a.cr2'] },
+        { photo_ids: ['1'], keys: ['Exposure2012', 'Contrast2012'] },
+        { photo_ids: ['/photos/./a.cr2'] },
+        { photo_ids: ['/photos/b.cr2'] },
+        { photo_ids: ['2'], keys: ['Exposure2012', 'ToneCurveName2012'] },
+      ]);
+    });
+  });
+
+  it('settings_file_not_written_before_first_dispatch: a batch that sent no read leaves no file', async () => {
+    await inFolder(async (folder) => {
+      const call = vi.fn(async (): Promise<PluginResponse> => {
+        throw new PluginNotSentError('Failed to send request to plugin (socket dropped)');
+      });
+      const envelope = envelopeOf(
+        await makeHandler({ call })('get_develop_settings_file', { photo_ids: [1, 2], keys: ['A'], folder }),
+      );
+      expect(envelope.remaining).toEqual([1, 2]);
+      expect(envelope.error).toContain('Stopped at 1: Failed to send request to plugin (socket dropped)');
+      expect(envelope.data).toBeUndefined();
+      expect(fs.readdirSync(folder)).toEqual([]);
+    });
+  });
+
+  it('settings_file_not_written_when_the_request_cannot_be_prepared: an unreadable token sends nothing and leaves no file', async () => {
+    await inFolder(async (folder) => {
+      const sent: string[] = [];
+      const dispatcher = new Dispatcher({
+        send: (line) => {
+          sent.push(line);
+          return true;
+        },
+        getToken: () => {
+          throw new Error("ENOENT: no such file or directory, open '/missing/token'");
+        },
+        log: () => {},
+        connectionGeneration: () => 0,
+      });
+      const envelope = envelopeOf(
+        await createCallToolHandler({ admitted: () => 0, dispatcher })('get_develop_settings_file', {
+          photo_ids: [1],
+          keys: ['A'],
+          folder,
+        }),
+      );
+      expect(sent).toEqual([]);
+      expect(envelope.outcome).toBe('failed');
+      expect(envelope.error).toContain("ENOENT: no such file or directory, open '/missing/token'");
+      expect(envelope.remaining).toEqual([1]);
+      expect(fs.readdirSync(folder)).toEqual([]);
+    });
+  });
+
   const freshTemporaryFolders = () =>
     new Set(fs.readdirSync(os.tmpdir()).filter((name) => /^lightroom-agent-[A-Za-z0-9]{6}$/.test(name)));
 

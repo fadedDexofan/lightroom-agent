@@ -164,7 +164,9 @@ export class Dispatcher {
       });
     } catch (err) {
       cleanup();
-      throw err;
+      throw new PluginNotSentError(
+        `The request to the plugin could not be prepared: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
 
     if (!this.send(payload)) {

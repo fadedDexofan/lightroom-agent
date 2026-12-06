@@ -150,8 +150,11 @@ local function setup(opts)
     })
     local Store = require "fake_mask_store"
     local function storedMasks(photo) return (photo:getDevelopSettings() or {}).MaskGroupBasedCorrections or {} end
+    package.loaded["masks/GuardedMaskWrite"] = nil
+    local realGuard = require "masks/GuardedMaskWrite"
     package.loaded["masks/GuardedMaskWrite"] = not opts.realGuard
             and (opts.guardedMaskWrite or {
+                firstUnnamed = realGuard.firstUnnamed,
                 apply = function(context, _, photo, spec)
                     local settings = Store.clone(photo:getDevelopSettings() or {})
                     local previous = Store.clone(storedMasks(photo))
@@ -1228,9 +1231,12 @@ describe("HandlerDevelop.applyDevelopPreset", function()
                     MaskGroupBasedCorrections = {
                         {
                             CorrectionName = "Facial Skin",
-                            CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } },
+                            CorrectionMasks = { { What = "Mask/Image", MaskID = "FACE", MaskSubType = 3 } },
                         },
-                        { CorrectionName = "Teeth", CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } } },
+                        {
+                            CorrectionName = "Teeth",
+                            CorrectionMasks = { { What = "Mask/Image", MaskID = "TEETH", MaskSubType = 3 } },
+                        },
                     },
                 },
             })
@@ -1313,16 +1319,31 @@ describe("HandlerDevelop.applyDevelopPreset", function()
     )
 
     it(
-        "an_adaptive_preset_with_a_mask_that_found_nothing_is_done_with_a_warning: names an empty mask without an id"
-            .. " by its name or its place in list_masks",
+        "nothing_found_warning_without_ids_offers_no_delete_by_id: names an empty mask or a failed tool without an id"
+            .. " by its name or its place in list_masks, and points only those with an id to delete_masks, once every"
+            .. " entry has one",
         function()
             local photo = helper.fakePhoto({ id = "1", path = "/a.jpg", aiUpdate = "error" })
             local preset = fakePreset("Unnamed", { settings = AI_MASK_SETTINGS })
             preset.stores = {
                 Exposure2012 = 1.0,
                 MaskGroupBasedCorrections = {
+                    {
+                        CorrectionID = "FACE",
+                        CorrectionName = "Face",
+                        CorrectionMasks = { { What = "Mask/Image", MaskID = "FACE-TOOL", MaskSubType = 3 } },
+                    },
                     { CorrectionName = "Teeth", CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } } },
                     { CorrectionMasks = { { What = "Mask/Image", MaskSubType = 3 } } },
+                    {
+                        CorrectionID = "SKY",
+                        CorrectionName = "Sky",
+                        CorrectionMasks = {
+                            { What = "Mask/Gradient", MaskID = "GRAD" },
+                            { What = "Mask/Image", MaskID = "SKY-TOOL", MaskName = "Sky" },
+                            { What = "Mask/Image", MaskName = "Clouds" },
+                        },
+                    },
                 },
             }
             local _, Handler = setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
@@ -1333,8 +1354,16 @@ describe("HandlerDevelop.applyDevelopPreset", function()
             assert.is_nil(r.unknown)
             assert.are.equal(1, r.data.applied)
             assert.are.same({
-                'Photo 1: Lightroom found nothing for the preset\'s AI masks "Teeth", the mask at position 1 in'
-                    .. " list_masks; they stay as empty masks, which delete_masks removes by mask id",
+                "Photo 1: Lightroom found nothing for the preset's AI masks FACE (Face); they stay as empty masks,"
+                    .. " which delete_masks removes by mask id once Lightroom has given every mask and tool on the"
+                    .. " photo an id",
+                'Photo 1: Lightroom found nothing for the preset\'s AI masks "Teeth", the mask at position 2 in'
+                    .. " list_masks; they stay as empty masks",
+                "Photo 1: Lightroom found nothing for tools of the preset's AI masks: SKY-TOOL (Sky) in mask SKY (Sky);"
+                    .. " the other tools of those masks stay, and delete_masks removes the failed ones by these tool_ids"
+                    .. " once Lightroom has given every mask and tool on the photo an id",
+                'Photo 1: Lightroom found nothing for tools of the preset\'s AI masks: "Clouds" in mask SKY (Sky);'
+                    .. " the other tools of those masks stay",
             }, context.warnings)
         end
     )

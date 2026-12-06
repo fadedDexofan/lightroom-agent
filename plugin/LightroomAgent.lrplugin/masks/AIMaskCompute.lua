@@ -289,9 +289,14 @@ local function labelOf(id, name, otherwise)
 end
 
 local function warnFoundNothing(context, spec, after, own, photoId)
-    local owned, empty, emptyTools = {}, {}, {}
+    local owned = {}
     for _, entry in ipairs(own) do
         owned[entry] = true
+    end
+    local empty, emptyTools = { named = {}, unnamed = {} }, { named = {}, unnamed = {} }
+    local function add(lists, id, label)
+        local list = id == nil and lists.unnamed or lists.named
+        list[#list + 1] = label
     end
     for index, entry in ipairs(after) do
         if owned[entry] and AIMaskData.computeState(entry) == "failed" then
@@ -301,40 +306,32 @@ local function warnFoundNothing(context, spec, after, own, photoId)
                 string.format("the mask at position %d in list_masks", #after - index + 1)
             )
             if foundNothing(entry.CorrectionMasks) then
-                empty[#empty + 1] = mask
+                add(empty, entry.CorrectionID, mask)
             else
                 for _, component in ipairs(entry.CorrectionMasks) do
                     if AIMaskData.foundNothing(component) then
-                        emptyTools[#emptyTools + 1] = labelOf(component.MaskID, component.MaskName, "an unnamed tool")
-                            .. " in mask "
-                            .. mask
+                        add(
+                            emptyTools,
+                            component.MaskID,
+                            labelOf(component.MaskID, component.MaskName, "an unnamed tool") .. " in mask " .. mask
+                        )
                     end
                 end
             end
         end
     end
-    if #empty > 0 then
-        context:warn(
-            string.format(
-                "Photo %s: Lightroom found nothing for %s %s; they stay as empty masks, which delete_masks removes"
-                    .. " by mask id",
-                photoId,
-                spec.subject,
-                table.concat(empty, ", ")
-            )
-        )
+    local function warn(list, text)
+        if #list > 0 then context:warn(string.format(text, photoId, spec.subject, table.concat(list, ", "))) end
     end
-    if #emptyTools > 0 then
-        context:warn(
-            string.format(
-                "Photo %s: Lightroom found nothing for tools of %s: %s; the other tools of those masks stay, and"
-                    .. " delete_masks removes the failed ones by these tool_ids",
-                photoId,
-                spec.subject,
-                table.concat(emptyTools, ", ")
-            )
-        )
-    end
+    local masksText = "Photo %s: Lightroom found nothing for %s %s; they stay as empty masks"
+    local toolsText = "Photo %s: Lightroom found nothing for tools of %s: %s; the other tools of those masks stay"
+    local once = GuardedMaskWrite.firstUnnamed(after)
+            and " once Lightroom has given every mask and tool on the photo an id"
+        or ""
+    warn(empty.named, masksText .. ", which delete_masks removes by mask id" .. once)
+    warn(empty.unnamed, masksText)
+    warn(emptyTools.named, toolsText .. ", and delete_masks removes the failed ones by these tool_ids" .. once)
+    warn(emptyTools.unnamed, toolsText)
 end
 
 local function failureText(spec, own, failedComponents, photoId)
