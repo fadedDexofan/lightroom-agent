@@ -731,6 +731,7 @@ function PluginInfoProvider.sectionsForTopOfDialog(f, propertyTable)
     return {
         {
             title = "Lightroom Agent Server Status",
+            bind_to_object = propertyTable,
             f:static_text {
                 title = statusText,
                 fill_horizontal = 1,

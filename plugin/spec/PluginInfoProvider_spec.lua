@@ -93,7 +93,7 @@ local function installStubs(prefs, asyncTasks, opts)
             end,
         },
         LrPrefs = { prefsForPlugin = function() return prefs or {} end },
-        LrView = { bind = function() end },
+        LrView = { bind = function(binding) return type(binding) == "table" and binding or { key = binding } end },
         LrUUID = { generateUUID = function() return "0000-0000" end },
         LrPathUtils = {
             child = function(a, b) return a .. "/" .. b end,
@@ -336,6 +336,67 @@ describe("PluginInfoProvider server task", function()
         local binds = serving()
 
         assert.are.same({ 50001, 50002 }, { binds[1].port, binds[2].port })
+    end)
+
+    it("plugin_manager_fields_are_bound_to_the_property_table: saved values shown, typed port saved", function()
+        local prefs = { requestPort = 50011, responsePort = 50012, autoStartServer = false }
+        local binds = {}
+        installStubs(prefs, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds })
+        local mod = loadInfoProvider()
+        local values, observers = {}, {}
+        local properties = setmetatable({
+            addObserver = function(_, key, observer) observers[key] = observer end,
+        }, {
+            __index = values,
+            __newindex = function(self, key, value)
+                values[key] = value
+                if observers[key] then observers[key](self, key, value) end
+            end,
+        })
+        local factory = setmetatable({}, {
+            __index = function(_, kind)
+                return function(_, args)
+                    args.kind = kind
+                    return args
+                end
+            end,
+        })
+        local controls = {}
+        local function collect(view, object)
+            object = view.bind_to_object or object
+            local label
+            for _, child in ipairs(view) do
+                if child.kind == "static_text" then label = child.title end
+                if type(child.value) == "table" then
+                    controls[child.kind == "checkbox" and child.title or label] = {
+                        object = child.value.bind_to_object or child.bind_to_object or object,
+                        key = child.value.key,
+                    }
+                end
+                collect(child, object)
+            end
+        end
+        for _, section in ipairs(mod.sectionsForTopOfDialog(factory, properties)) do
+            collect(section, nil)
+        end
+
+        local shown = {}
+        for label, control in pairs(controls) do
+            assert.are.equal(properties, control.object, label .. " is not bound to the section's property table")
+            shown[label] = control.object[control.key]
+        end
+        assert.are.same({
+            ["Auto-start server on Lightroom launch"] = false,
+            ["Request port:"] = 50011,
+            ["Response port:"] = 50012,
+        }, shown)
+
+        local requestField = controls["Request port:"]
+        requestField.object[requestField.key] = 50021
+        pressPanelButton(mod, "Start Server")
+
+        assert.are.equal(50021, prefs.requestPort)
+        assert.are.same({ 50021, 50012 }, { binds[1].port, binds[2].port })
     end)
 
     it("exports only what Lightroom and the plug-in's own scripts read", function()
