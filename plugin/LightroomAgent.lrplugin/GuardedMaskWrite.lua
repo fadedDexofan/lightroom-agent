@@ -567,7 +567,9 @@ end
 function GuardedMaskWrite.findComponent(entries, toolId)
     for entryIndex, entry in ipairs(entries) do
         for componentIndex, component in ipairs(entry.CorrectionMasks or {}) do
-            if tostring(component.MaskID) == tostring(toolId) then return entryIndex, componentIndex, component end
+            if component.MaskID ~= nil and tostring(component.MaskID) == tostring(toolId) then
+                return entryIndex, componentIndex, component
+            end
         end
     end
     return nil

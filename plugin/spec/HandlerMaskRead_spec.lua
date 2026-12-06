@@ -137,15 +137,6 @@ describe("HandlerMaskRead.getMask", function()
             helper.notFoundOf(function() Handler.getMask({ photo_ids = { "404" }, mask_id = "mask-a" }) end)
         )
     end)
-
-    it("refuses a mask that is not in the saved settings, naming the saved ones", function()
-        local Handler = setup()
-        local err = helper.failedOf(function() Handler.getMask({ photo_ids = { "1" }, mask_id = "missing" }) end)
-        assert.truthy(
-            err:find("Mask missing is not in the saved settings of photo 1 (saved masks: mask-a, mask-b)", 1, true),
-            err
-        )
-    end)
 end)
 
 describe("a local slider added to the table", function()

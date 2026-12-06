@@ -4,6 +4,7 @@ local CatalogWrite = require "CatalogWrite"
 local GuardedMaskWrite = require "GuardedMaskWrite"
 local JsonValue = require "JsonValue"
 local Log = require "Log"
+local MaskAddressing = require "MaskAddressing"
 local Reply = require "Reply"
 local PhotoLookup = require "PhotoLookup"
 
@@ -26,54 +27,21 @@ local function parseTarget(args)
     return { kind = kind, ids = uniqueIds(args[kind]) }
 end
 
-local function listUnknown(ids, isKnown)
-    local unknown = {}
-    for _, id in ipairs(ids) do
-        if not isKnown(id) then unknown[#unknown + 1] = id end
-    end
-    return unknown
-end
-
 local function componentsOf(entry)
     return type(entry) == "table" and type(entry.CorrectionMasks) == "table" and entry.CorrectionMasks or {}
 end
 
 local function idOf(value) return value ~= nil and tostring(value) or nil end
 
-local function planDeletion(entries, target, photoId)
-    local maskIds, toolIds = {}, {}
-    for _, entry in ipairs(entries) do
-        if idOf(entry.CorrectionID) then maskIds[idOf(entry.CorrectionID)] = true end
-        for _, component in ipairs(componentsOf(entry)) do
-            if idOf(component.MaskID) then toolIds[idOf(component.MaskID)] = true end
-        end
-    end
+local function planDeletion(photo, entries, target)
     local removeMask, removeTool = {}, {}
     if target.kind == "mask_ids" then
-        local unknown = listUnknown(target.ids, function(id) return maskIds[id] end)
-        if #unknown > 0 then
-            Reply.refuse(
-                "Unknown mask id(s) on photo "
-                    .. photoId
-                    .. ": "
-                    .. table.concat(unknown, ", ")
-                    .. "; nothing was deleted"
-            )
-        end
+        MaskAddressing.require({ { photo = photo, entries = entries, masks = target.ids } })
         for _, id in ipairs(target.ids) do
             removeMask[id] = true
         end
     elseif target.kind == "tool_ids" then
-        local unknown = listUnknown(target.ids, function(id) return toolIds[id] end)
-        if #unknown > 0 then
-            Reply.refuse(
-                "Unknown tool id(s) on photo "
-                    .. photoId
-                    .. ": "
-                    .. table.concat(unknown, ", ")
-                    .. "; nothing was deleted"
-            )
-        end
+        MaskAddressing.require({ { photo = photo, entries = entries, tools = target.ids } })
         for _, id in ipairs(target.ids) do
             removeTool[id] = true
         end
@@ -117,9 +85,9 @@ function MaskDeleteHandler.deleteMasks(args, context)
     local plan
     local submitted = GuardedMaskWrite.submit(context, catalog, photo, {
         description = "Delete Masks",
-        unchanged = function(entries) return nothingDeleted(planDeletion(entries, target, photoId)) end,
+        unchanged = function(entries) return nothingDeleted(planDeletion(photo, entries, target)) end,
         build = function(entries)
-            plan = planDeletion(entries, target, photoId)
+            plan = planDeletion(photo, entries, target)
             if nothingDeleted(plan) then return nil end
             return plan.kept
         end,

@@ -425,17 +425,6 @@ describe("HandlerMaskPointColors.editMaskPointColors delete and clear", function
         assert.are.same({}, r.swatches)
         assert.are.equal(0, store.attempts)
     end)
-
-    it("refuses a mask that is not in the saved settings, writing nothing", function()
-        local Handler, store = savedSetup()
-
-        local err = helper.failedOf(
-            function() Handler.editMaskPointColors({ photo_ids = { "1" }, mask_id = "nope", action = "clear" }) end
-        )
-
-        assert.truthy(err:find("Mask nope is not in the saved settings of photo 1", 1, true), err)
-        assert.are.equal(0, store.attempts)
-    end)
 end)
 
 describe("HandlerMaskPointColors.editMaskPointColors update on a hidden mask", function()

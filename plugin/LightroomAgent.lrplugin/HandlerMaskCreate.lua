@@ -1,21 +1,14 @@
 local LrApplication = import "LrApplication"
 
 local AIMaskCompute = require "AIMaskCompute"
-local GuardedMaskWrite = require "GuardedMaskWrite"
 local HandlerAiMasks = require "HandlerAiMasks"
 local Log = require "Log"
+local MaskAddressing = require "MaskAddressing"
 local MaskTypes = require "MaskTypes"
 local MaskValues = require "MaskValues"
 local PhotoLookup = require "PhotoLookup"
 
 local MaskCreateHandler = {}
-
-local function newEntry(typeName, values)
-    local entry =
-        GuardedMaskWrite.newCorrection(MaskTypes.SPECS[typeName].label, { MaskTypes.component(typeName, "add") })
-    MaskValues.storeAdjustments(entry, values)
-    return entry
-end
 
 function MaskCreateHandler.createAIMask(context, catalog, photo, typeName, values)
     local own = AIMaskCompute.run(context, catalog, photo, {
@@ -23,7 +16,8 @@ function MaskCreateHandler.createAIMask(context, catalog, photo, typeName, value
         subject = "the " .. typeName .. " mask",
         expected = 1,
         build = function(entries)
-            entries[#entries + 1] = newEntry(typeName, values)
+            entries[#entries + 1] =
+                MaskAddressing.newMask(MaskTypes.SPECS[typeName].label, MaskTypes.component(typeName, "add"), values)
             return entries
         end,
     }).own[1]

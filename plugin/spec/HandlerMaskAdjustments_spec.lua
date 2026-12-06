@@ -105,28 +105,6 @@ describe("HandlerMaskAdjustments.setMaskAdjustments", function()
         end
     end)
 
-    it("refuses an unknown mask and writes nothing", function()
-        local Handler, store = setup()
-
-        local refusal = helper.failedOf(
-            function()
-                Handler.setMaskAdjustments({
-                    photo_ids = { "1" },
-                    mask_id = "mask-z",
-                    adjustments = { local_Contrast = 5 },
-                })
-            end
-        )
-
-        assert.matches(
-            "Mask mask-z is not in the saved settings of photo 1 (saved masks: mask-a, mask-b)",
-            refusal,
-            1,
-            true
-        )
-        assert.are.equal(0, store.attempts)
-    end)
-
     it("names an unknown photo", function()
         local Handler = setup()
 

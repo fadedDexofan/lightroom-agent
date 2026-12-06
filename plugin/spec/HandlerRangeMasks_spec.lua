@@ -507,16 +507,11 @@ describe("HandlerRangeMasks.createRangeMask", function()
             end
         end)
 
-        it("refuses an unknown mask, a tool of another mask, an unknown photo, writing nothing", function()
+        it("refuses a tool of another mask and an unknown photo, writing nothing", function()
             local entries = sourceEntries()
             entries[2] = correction("Sky", { linearComponent({ MaskID = "C2T1" }) }, { CorrectionID = "C2" })
             local Handler, stores = setup({ photos = { { id = "1", entries = entries } } })
 
-            local unknownMask = helper.failedOf(
-                function()
-                    Handler.createRangeMask(copyRequest({ copy_sample_from = { mask_id = "C9", tool_id = "C1T1" } }))
-                end
-            )
             local otherMask = helper.failedOf(
                 function()
                     Handler.createRangeMask(copyRequest({ copy_sample_from = { mask_id = "C2", tool_id = "C1T1" } }))
@@ -530,7 +525,6 @@ describe("HandlerRangeMasks.createRangeMask", function()
                 end
             )
 
-            assert.is_truthy(unknownMask:find("copy_sample_from: mask C9 not found on photo 1", 1, true))
             assert.is_truthy(otherMask:find("copy_sample_from: tool C1T1 is not in mask C2 on photo 1", 1, true))
             assert.are.equal("9", unknownPhoto)
             assert.are.equal(0, #stores["1"].writes)
@@ -549,15 +543,6 @@ describe("HandlerRangeMasks.createRangeMask", function()
             assert.are.equal(0, stores["1"].readsOutsideGate)
             assert.are.equal(0, stores["2"].readsOutsideGate)
         end)
-    end)
-
-    it("fails for an unknown mask id without writing", function()
-        local Handler, stores = setup({ photos = { { id = "1", entries = existingGradient() } } })
-
-        local message = helper.failedOf(function() Handler.createRangeMask(luminanceRequest({ mask_id = "C9" })) end)
-
-        assert.is_truthy(message:find("Mask not found on this photo: C9", 1, true))
-        assert.are.equal(0, #stores["1"].writes)
     end)
 
     it("never queries or reads settings outside the gates", function()

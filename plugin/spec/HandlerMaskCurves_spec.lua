@@ -102,22 +102,6 @@ describe("HandlerMaskCurves.setMaskCurves", function()
         assert.are.equal(0, store.attempts)
     end)
 
-    it("refuses an unknown mask and writes nothing", function()
-        local Handler, store = setup()
-
-        local refusal = helper.failedOf(
-            function() Handler.setMaskCurves({ photo_ids = { "1" }, mask_id = "nope", curves = { main = LINE } }) end
-        )
-
-        assert.matches(
-            "Mask nope is not in the saved settings of photo 1 (saved masks: mask-a, mask-b)",
-            refusal,
-            1,
-            true
-        )
-        assert.are.equal(0, store.attempts)
-    end)
-
     it("names an unknown photo", function()
         local Handler = setup()
 

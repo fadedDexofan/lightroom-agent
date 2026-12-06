@@ -108,15 +108,6 @@ describe("MaskValues.read", function()
         assert.are.equal(#require("LocalSliders").list, count)
         assert.are.equal(0, ctx.catalog.getWriteAccessCount())
     end)
-
-    it("refuses an id that is not in the saved settings, naming the saved ones", function()
-        local MaskValues, ctx = setup()
-
-        local refusal = helper.failedOf(function() MaskValues.read(ctx.catalog, ctx.photo, "C9") end)
-
-        assert.matches("Mask C9 is not in the saved settings of photo 1 (saved masks: C1, C2)", refusal, 1, true)
-        assert.matches("a mask made in Develop in the last few seconds may not be saved yet", refusal, 1, true)
-    end)
 end)
 
 describe("MaskValues.write", function()

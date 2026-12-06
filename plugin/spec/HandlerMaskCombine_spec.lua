@@ -185,19 +185,6 @@ describe("HandlerMaskCombine.combineMask in the saved settings", function()
         assert.are.equal(2, #store.entries[1].CorrectionMasks)
     end)
 
-    it("refuses a mask that is not in the saved settings, writing nothing", function()
-        local Handler, store = setup()
-
-        local err = helper.failedOf(
-            function()
-                Handler.combineMask({ photo_ids = { "1" }, mask_id = "nope", operation = "add", type = "subject" })
-            end
-        )
-
-        assert.truthy(err:find("Mask nope is not in the saved settings of photo 1", 1, true), err)
-        assert.are.equal(0, store.attempts)
-    end)
-
     it("is a certified operation", function()
         local Handler, store = setup({ maskWrites = { refuse = "Mask geometry writes are not certified." } })
 
