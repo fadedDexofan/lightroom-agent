@@ -74,19 +74,19 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "MaskValues",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "LocalSliders",
-        "JsonValue",
-        "CatalogWrite",
-        "DevelopSession",
+        "masks/MaskValues",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/LocalSliders",
+        "shared/JsonValue",
+        "catalog/CatalogWrite",
+        "develop/DevelopSession",
     }) do
         package.loaded[name] = nil
     end
     local ctx = { store = store, catalog = catalog, photo = photo }
     function ctx.readsInsideWrite() return readInsideWrite end
-    return require "MaskValues", ctx
+    return require "masks/MaskValues", ctx
 end
 
 describe("MaskValues.read", function()
@@ -105,7 +105,7 @@ describe("MaskValues.read", function()
         for _ in pairs(values.adjustments) do
             count = count + 1
         end
-        assert.are.equal(#require("LocalSliders").list, count)
+        assert.are.equal(#require("masks/LocalSliders").list, count)
         assert.are.equal(0, ctx.catalog.getWriteAccessCount())
     end)
 end)
@@ -370,7 +370,7 @@ describe("MaskValues.write", function()
 
         assert.are.equal(0.125, ctx.store.entries[1].LocalExposure2012)
         local refusal = helper.failedOf(function()
-            require("GuardedMaskWrite").apply(helper.requestContext(), ctx.catalog, ctx.photo, {
+            require("masks/GuardedMaskWrite").apply(helper.requestContext(), ctx.catalog, ctx.photo, {
                 description = "Create gradient mask",
                 build = function(entries) return entries end,
             })

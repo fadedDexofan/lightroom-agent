@@ -99,8 +99,8 @@ end
 local CASES = {
     {
         name = "radial create and rotation update",
-        handler = "HandlerGradientMasks",
-        modules = { "GradientGeometry" },
+        handler = "masks/HandlerGradientMasks",
+        modules = { "masks/GradientGeometry" },
         photos = { { id = "1" } },
         run = function(Handler)
             local created = Handler.createGradientMask(withRadial({ adjustments = { local_Exposure = 2 } }))
@@ -109,8 +109,8 @@ local CASES = {
     },
     {
         name = "radial add outside create and feather update",
-        handler = "HandlerGradientMasks",
-        modules = { "GradientGeometry" },
+        handler = "masks/HandlerGradientMasks",
+        modules = { "masks/GradientGeometry" },
         photos = { { id = "1" } },
         run = function(Handler)
             local created = Handler.createGradientMask(withRadial({ area = "outside" }))
@@ -119,8 +119,8 @@ local CASES = {
     },
     {
         name = "linear create and end update",
-        handler = "HandlerGradientMasks",
-        modules = { "GradientGeometry" },
+        handler = "masks/HandlerGradientMasks",
+        modules = { "masks/GradientGeometry" },
         photos = { { id = "1" } },
         run = function(Handler)
             local created = Handler.createGradientMask({
@@ -135,8 +135,8 @@ local CASES = {
     },
     {
         name = "gradients on a turned photo, defaults and an intersected component",
-        handler = "HandlerGradientMasks",
-        modules = { "GradientGeometry" },
+        handler = "masks/HandlerGradientMasks",
+        modules = { "masks/GradientGeometry" },
         photos = { { id = "1", orientation = "BC" } },
         run = function(Handler)
             local linear = Handler.createGradientMask({
@@ -161,8 +161,8 @@ local CASES = {
     },
     {
         name = "brush create and erase stroke",
-        handler = "HandlerBrushMasks",
-        modules = { "BrushStrokes", "ImageFrame" },
+        handler = "masks/HandlerBrushMasks",
+        modules = { "masks/BrushStrokes", "develop/ImageFrame" },
         photos = { { id = "1" } },
         run = function(Handler)
             local created = Handler.createBrushMask({
@@ -179,8 +179,8 @@ local CASES = {
     },
     {
         name = "brush feather, density and flow on a turned photo",
-        handler = "HandlerBrushMasks",
-        modules = { "BrushStrokes", "ImageFrame" },
+        handler = "masks/HandlerBrushMasks",
+        modules = { "masks/BrushStrokes", "develop/ImageFrame" },
         photos = { { id = "1", orientation = "BC" } },
         run = function(Handler)
             Handler.createBrushMask({
@@ -200,8 +200,8 @@ local CASES = {
     },
     {
         name = "luminance, color and depth ranges",
-        handler = "HandlerRangeMasks",
-        modules = { "ImageFrame", "RangeMaskGeometry" },
+        handler = "masks/HandlerRangeMasks",
+        modules = { "develop/ImageFrame", "masks/RangeMaskGeometry" },
         photos = { { id = "1", transformWrite = lightroomFillsDepthInfo } },
         run = function(Handler)
             Handler.createRangeMask({
@@ -229,8 +229,8 @@ local CASES = {
     },
     {
         name = "ranges on a turned photo and a sample copied from another photo",
-        handler = "HandlerRangeMasks",
-        modules = { "ImageFrame", "RangeMaskGeometry" },
+        handler = "masks/HandlerRangeMasks",
+        modules = { "develop/ImageFrame", "masks/RangeMaskGeometry" },
         photos = { { id = "1", orientation = "BC" }, { id = "2", entries = { lightroomColorRange() } } },
         run = function(Handler)
             local luminance = Handler.createRangeMask({

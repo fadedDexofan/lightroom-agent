@@ -1,4 +1,5 @@
-local JSON = require "JSON"
+require "spec_helper"
+local JSON = require "shared/JSON"
 
 describe("JSON", function()
     it("escapes Windows path backslashes when encoding strings", function()

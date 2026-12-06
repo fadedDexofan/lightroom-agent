@@ -29,11 +29,12 @@ local function setup()
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.DevelopSession = nil
-    package.loaded.CatalogWrite = nil
-    local ctx = { catalog = catalog, first = first, second = second, events = events, write = require "CatalogWrite" }
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["catalog/CatalogWrite"] = nil
+    local ctx =
+        { catalog = catalog, first = first, second = second, events = events, write = require "catalog/CatalogWrite" }
     function ctx.state() return active, selected end
-    return require "DevelopSession", ctx
+    return require "develop/DevelopSession", ctx
 end
 
 describe("DevelopSession.openPhoto", function()
@@ -70,8 +71,8 @@ describe("DevelopSession.requireCropToolClosed", function()
             },
             LrDevelopController = controller,
         })
-        package.loaded.DevelopSession = nil
-        local DevelopSession = require "DevelopSession"
+        package.loaded["develop/DevelopSession"] = nil
+        local DevelopSession = require "develop/DevelopSession"
         return DevelopSession.requireCropToolClosed, calls
     end
 
@@ -114,7 +115,7 @@ describe("DevelopSession.readBack", function()
             ctx.catalog:setSelectedPhotos(ctx[activeAfter], { ctx[activeAfter] })
             return read(...)
         end, "shown")
-        return ok, ok and value or require("Reply").messageOf(value), reads
+        return ok, ok and value or require("shared/Reply").messageOf(value), reads
     end
 
     it("answers what the read returns while its photo stays active", function()
@@ -357,9 +358,9 @@ describe("DevelopSession source steps", function()
             LrTasks = { pcall = pcall, sleep = function(seconds) now.t = now.t + seconds end },
             LrLogger = helper.defaultLrLogger(),
         })
-        package.loaded.PhotoSources = nil
-        package.loaded.DevelopSession = nil
-        local DevelopSession = require "DevelopSession"
+        package.loaded["catalog/PhotoSources"] = nil
+        package.loaded["develop/DevelopSession"] = nil
+        local DevelopSession = require "develop/DevelopSession"
         local context = helper.requestContext(nil, { title = "tool" })
         local function open(list)
             local opened = {}

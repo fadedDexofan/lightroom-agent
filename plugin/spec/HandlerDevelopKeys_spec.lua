@@ -8,8 +8,13 @@ local function setup(opts)
             { id = "1", masks = { ["mask-a"] = { local_Exposure = 0 }, ["mask-b"] = { local_Exposure = 0 } } },
             { id = "2", masks = { ["mask-a"] = { local_Exposure = 0 } }, selectedMask = "mask-a" },
         },
-        modules = { "HandlerDevelopKeys", "DevelopSession", "MaskSelection", "RunningLightroom" },
-        handler = "HandlerDevelopKeys",
+        modules = {
+            "develop/HandlerDevelopKeys",
+            "develop/DevelopSession",
+            "masks/MaskSelection",
+            "shared/RunningLightroom",
+        },
+        handler = "develop/HandlerDevelopKeys",
         version = { major = 16, minor = 0, revision = 0, build = 202611041403 },
         onSleep = opts.onSleep,
         extend = function(controller, state)

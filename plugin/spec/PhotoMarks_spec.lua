@@ -31,8 +31,8 @@ describe("PhotoMarks.of", function()
 
     before_each(function()
         helper.installImport({})
-        package.loaded.PhotoMarks = nil
-        PhotoMarks = require "PhotoMarks"
+        package.loaded["catalog/PhotoMarks"] = nil
+        PhotoMarks = require "catalog/PhotoMarks"
     end)
 
     it("reads rating, flag and color label in the vocabulary of the write tools and the search filter", function()

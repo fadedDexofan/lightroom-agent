@@ -42,19 +42,19 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskAdmission",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "CatalogIdentity",
-        "MaskWriteAdmission",
-        "RunningLightroom",
-        "PluginFiles",
-        "PhotoLookup",
-        "Log",
+        "masks/HandlerMaskAdmission",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "catalog/CatalogIdentity",
+        "masks/MaskWriteAdmission",
+        "shared/RunningLightroom",
+        "bridge/PluginFiles",
+        "catalog/PhotoLookup",
+        "shared/Log",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskAdmission", state
+    return require "masks/HandlerMaskAdmission", state
 end
 
 describe("HandlerMaskAdmission.get", function()

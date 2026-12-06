@@ -844,22 +844,64 @@ describe("plug-in actions that touch a photo's develop state", () => {
   );
 
   it('are found through the helper modules a handler reads with, and catalog work is not', () => {
-    expect([...accessOf('HandlerCrop.read')]).toEqual(['reads']);
-    expect([...accessOf('HandlerMasks.listMasks')]).toEqual(['reads']);
-    expect([...accessOf('HandlerDevelop.resetDevelopAdjustments')]).toContain('session');
-    expect([...accessOf('HandlerTreatment.set')]).toContain('writes');
-    expect([...accessOf('HandlerUndo.undoLastStep')]).toEqual(['writes']);
-    expect([...accessOf('HandlerVirtualCopies.create')]).toContain('writes');
-    expect([...accessOf('HandlerRotate.rotate')]).toContain('writes');
-    expect([...accessOf('HandlerSpots.update')]).toContain('writes');
-    expect([...accessOf('HandlerOrganization.setRatingAndFlag')]).toEqual([]);
-    expect([...accessOf('HandlerCollections.listCollections')]).toEqual([]);
-    expect([...accessOf('HandlerPreview.renderPreview')]).toEqual([]);
+    expect([...accessOf('develop/HandlerCrop.read')]).toEqual(['reads']);
+    expect([...accessOf('masks/HandlerMasks.listMasks')]).toEqual(['reads']);
+    expect([...accessOf('develop/HandlerDevelop.resetDevelopAdjustments')]).toContain('session');
+    expect([...accessOf('develop/HandlerTreatment.set')]).toContain('writes');
+    expect([...accessOf('catalog/HandlerUndo.undoLastStep')]).toEqual(['writes']);
+    expect([...accessOf('catalog/HandlerVirtualCopies.create')]).toContain('writes');
+    expect([...accessOf('develop/HandlerRotate.rotate')]).toContain('writes');
+    expect([...accessOf('spots/HandlerSpots.update')]).toContain('writes');
+    expect([...accessOf('catalog/HandlerOrganization.setRatingAndFlag')]).toEqual([]);
+    expect([...accessOf('catalog/HandlerCollections.listCollections')]).toEqual([]);
+    expect([...accessOf('export/HandlerPreview.renderPreview')]).toEqual([]);
   });
 
   it('resolve every dispatched handler to a function the scan has read', () => {
-    expect(defines('HandlerDevelop.noSuchHandler')).toBe(false);
+    expect(defines('develop/HandlerDevelop.noSuchHandler')).toBe(false);
     expect(DISPATCHED_ACTIONS.filter((action) => !defines(action.plugin)).map((action) => action.plugin)).toEqual([]);
+  });
+
+  it('scans_follow_the_loader_into_subfolders: finds Develop reached through the loader and a misplaced SDK write', () => {
+    const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'lua-reach-'));
+    try {
+      const write = (file: string, lines: string[]) => {
+        fs.mkdirSync(path.dirname(path.join(plugin, file)), { recursive: true });
+        fs.writeFileSync(path.join(plugin, file), `${lines.join('\n')}\n`);
+      };
+      write('develop/DevelopSession.lua', [
+        'local DevelopSession = {}',
+        'function DevelopSession.run(work) return work() end',
+        'return DevelopSession',
+      ]);
+      write('develop/HandlerReset.lua', [
+        'local PluginLoader = require "PluginLoader"',
+        'local DevelopSession = PluginLoader.load "develop/DevelopSession"',
+        'local HandlerReset = {}',
+        'function HandlerReset.reset() return DevelopSession.run(function() end) end',
+        'return HandlerReset',
+      ]);
+      write('catalog/PhotoNotes.lua', [
+        'local PhotoNotes = {}',
+        'function PhotoNotes.note(photo) photo:applyDevelopSettings({}) end',
+        'return PhotoNotes',
+      ]);
+      write('catalog/HandlerNotes.lua', [
+        'local PluginLoader = require "PluginLoader"',
+        'local PhotoNotes = PluginLoader.load("catalog/PhotoNotes")',
+        'local HandlerNotes = {}',
+        'function HandlerNotes.note(args) PhotoNotes.note(args.photo) end',
+        'return HandlerNotes',
+      ]);
+
+      const scan = developAccessByHandler(plugin);
+
+      expect(scan.defines('develop/HandlerReset.reset')).toBe(true);
+      expect([...scan.accessOf('develop/HandlerReset.reset')]).toEqual(['session']);
+      expect([...scan.accessOf('catalog/HandlerNotes.note')]).toEqual(['writes']);
+    } finally {
+      fs.rmSync(plugin, { recursive: true, force: true });
+    }
   });
 
   it('run in the Develop queue: every action whose handler reads, writes or opens Develop is marked', () => {

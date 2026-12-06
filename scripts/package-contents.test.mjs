@@ -7,7 +7,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EDITED_LUA = "PathForms.lua";
+const EDITED_LUA = "shared/PathForms.lua";
 const EDIT = `\n-- packed edit ${process.pid}\n`;
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "package-contents-"));

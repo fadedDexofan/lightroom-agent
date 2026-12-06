@@ -9,8 +9,8 @@ local function setup(photos)
         LrTasks = { pcall = pcall },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerMetadata = nil
-    return catalog, require "HandlerMetadata"
+    package.loaded["catalog/HandlerMetadata"] = nil
+    return catalog, require "catalog/HandlerMetadata"
 end
 
 describe("HandlerMetadata.getPhotoMetadata", function()
@@ -479,16 +479,19 @@ describe("HandlerMetadata.getPhotoMetadata", function()
             },
             LrPathUtils = { parent = function(path) return (path:match("^(.*)/[^/]*$")) end },
         })
-        package.loaded.HandlerMetadata = nil
-        package.loaded.HandlerExport = nil
+        package.loaded["catalog/HandlerMetadata"] = nil
+        package.loaded["export/HandlerExport"] = nil
         local base = os.tmpname()
         os.remove(base)
         local out = base .. ".json"
 
-        local row = require("HandlerMetadata").getPhotoMetadata({ photo_ids = { 8 } }).data.photos[1]
-        require("HandlerExport").exportPhotoMetadata({ photo_ids = { 8 }, destination = out }, helper.requestContext())
+        local row = require("catalog/HandlerMetadata").getPhotoMetadata({ photo_ids = { 8 } }).data.photos[1]
+        require("export/HandlerExport").exportPhotoMetadata(
+            { photo_ids = { 8 }, destination = out },
+            helper.requestContext()
+        )
         local file = assert(io.open(out, "r"))
-        local entry = require("JSON"):decode(file:read("*a")).photos[1]
+        local entry = require("shared/JSON"):decode(file:read("*a")).photos[1]
         file:close()
         os.remove(out)
 

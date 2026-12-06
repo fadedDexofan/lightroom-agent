@@ -22,11 +22,11 @@ local function load(files, versionTable)
             getStandardFilePath = function() return HOME end,
         },
     })
-    package.loaded.CatalogIdentity = nil
-    package.loaded.MaskWriteAdmission = nil
-    package.loaded.PluginFiles = nil
-    package.loaded.RunningLightroom = nil
-    return require "MaskWriteAdmission"
+    package.loaded["catalog/CatalogIdentity"] = nil
+    package.loaded["masks/MaskWriteAdmission"] = nil
+    package.loaded["bridge/PluginFiles"] = nil
+    package.loaded["shared/RunningLightroom"] = nil
+    return require "masks/MaskWriteAdmission"
 end
 
 local THROWAWAY_CATALOG = HOME .. "/Pictures/lragent-live-1/lragent-live-1.lrcat"

@@ -119,7 +119,7 @@ function M.build(opts)
     for _, name in ipairs(opts.modules) do
         package.loaded[name] = nil
     end
-    for _, name in ipairs({ "GuardedMaskWrite", "GuardedSettingsWrite", "MaskValues" }) do
+    for _, name in ipairs({ "masks/GuardedMaskWrite", "develop/GuardedSettingsWrite", "masks/MaskValues" }) do
         package.loaded[name] = nil
     end
     ctx.Handler = require(opts.handler)

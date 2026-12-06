@@ -8,12 +8,12 @@ local function setup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerOrganization = nil
+    package.loaded["catalog/HandlerOrganization"] = nil
     -- A fresh KeywordTree too: its top-level index outlives a call, and each
     -- spec has its own catalog.
-    package.loaded.KeywordTree = nil
-    KeywordTree = require "KeywordTree"
-    return catalog, require "HandlerOrganization"
+    package.loaded["catalog/KeywordTree"] = nil
+    KeywordTree = require "catalog/KeywordTree"
+    return catalog, require "catalog/HandlerOrganization"
 end
 
 describe("HandlerOrganization.setRatingAndFlag rating path", function()

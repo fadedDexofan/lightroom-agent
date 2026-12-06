@@ -150,7 +150,7 @@ local function setup(opts)
     })
     local Store = require "fake_mask_store"
     local function storedMasks(photo) return (photo:getDevelopSettings() or {}).MaskGroupBasedCorrections or {} end
-    package.loaded.GuardedMaskWrite = not opts.realGuard
+    package.loaded["masks/GuardedMaskWrite"] = not opts.realGuard
             and (opts.guardedMaskWrite or {
                 apply = function(context, _, photo, spec)
                     local settings = Store.clone(photo:getDevelopSettings() or {})
@@ -170,19 +170,21 @@ local function setup(opts)
                 readEntries = function(_, photo) return Store.clone(storedMasks(photo)) end,
             })
         or nil
-    package.loaded.AIMaskCompute = nil
-    package.loaded.MaskWriteAdmission = opts.maskWriteAdmission
+    package.loaded["masks/AIMaskCompute"] = nil
+    package.loaded["masks/MaskWriteAdmission"] = opts.maskWriteAdmission
         or { status = function() return {} end, requireAdmitted = function() end }
-    package.loaded.HandlerDevelop = nil
-    package.loaded.DevelopSession = nil
-    package.loaded.DevelopBatch = nil
-    package.loaded.DevelopReadBack = nil
-    package.loaded.SettingsPaste = nil
-    package.loaded.WhiteBalance = nil
-    return catalog, require "HandlerDevelop", {
-        pluginPresets = pluginPresets,
-        copies = copies,
-    }
+    package.loaded["develop/HandlerDevelop"] = nil
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["develop/DevelopBatch"] = nil
+    package.loaded["develop/DevelopReadBack"] = nil
+    package.loaded["develop/SettingsPaste"] = nil
+    package.loaded["develop/WhiteBalance"] = nil
+    return catalog,
+        require "develop/HandlerDevelop",
+        {
+            pluginPresets = pluginPresets,
+            copies = copies,
+        }
 end
 
 describe("HandlerDevelop.listDevelopPresets", function()
@@ -1342,7 +1344,7 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
         local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
         local _, Handler = setup({ photos = { p1, p2 }, folders = { fakeFolder("User", { preset }) } })
-        local guarded = package.loaded.GuardedMaskWrite
+        local guarded = package.loaded["masks/GuardedMaskWrite"]
         local readEntries = guarded.readEntries
         guarded.readEntries = function(catalog, photo)
             if photo.localIdentifier == "1" and photo:getRawMetadata("__aiUpdateCalls") then
@@ -1372,7 +1374,7 @@ describe("HandlerDevelop.applyDevelopPreset", function()
             local p3 = helper.fakePhoto({ id = "3", path = "/c.jpg", aiUpdate = "ok" })
             local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
             local _, Handler = setup({ photos = { p1, p2, p3 }, folders = { fakeFolder("User", { preset }) } })
-            local guarded = package.loaded.GuardedMaskWrite
+            local guarded = package.loaded["masks/GuardedMaskWrite"]
             local readEntries = guarded.readEntries
             guarded.readEntries = function(catalog, photo)
                 if photo.localIdentifier == "2" then error("Lightroom returned mask data that is not a list", 0) end
@@ -2723,7 +2725,7 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
             assert.are.equal(1, #warnings)
             assert.matches("photo 11, 12", warnings[1])
             assert.matches("already matched or Lightroom did not apply the paste", warnings[1])
-            local reply = require("Reply").outcome(true, r, context)
+            local reply = require("shared/Reply").outcome(true, r, context)
             assert.is_nil(reply.error)
             assert.is_nil(reply.result.written)
             assert.matches("pasteSettings", table.concat(context.ledger:live(), ","))
@@ -3176,7 +3178,7 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
             ids[i] = tostring(100000 + i)
             photos[#photos + 1] = jpgTarget(ids[i])
         end
-        local encode = function(value) return require("JSON"):encode(value) end
+        local encode = function(value) return require("shared/JSON"):encode(value) end
         local function previewOnto(settings, ranges)
             local targets, targetIds = { rawSource() }, {}
             for _, range in ipairs(ranges) do
@@ -3726,7 +3728,7 @@ describe("HandlerDevelop white-balance laws", function()
 
             local class, reason = ROUTES[route](target, { Temperature = 3500, ToneCurvePV2012 = curve }, {
                 arrange = function()
-                    local WhiteBalance = require "WhiteBalance"
+                    local WhiteBalance = require "develop/WhiteBalance"
                     local refusal = WhiteBalance.refusal
                     WhiteBalance.refusal = function(kind, stored, written)
                         judged[#judged + 1] = written
@@ -4773,7 +4775,7 @@ describe("HandlerDevelop.setDevelopSettings", function()
         },
     }) do
         it("set_error_envelope: answers a call error with no effect when " .. case.what, function()
-            local Reply = require "Reply"
+            local Reply = require "shared/Reply"
             local arranged, photo =
                 case.arrange(helper.fakePhoto({ id = "1", path = "/a.jpg", developSettings = { Exposure2012 = 0 } }))
             local _, Handler = setup({ photos = { photo }, writeAccessAborts = arranged.writeAccessAborts })
@@ -6407,7 +6409,7 @@ describe("HandlerDevelop batch dry runs", function()
             ids[i] = "/missing/" .. string.rep("a", 200) .. tostring(i) .. ".jpg"
         end
         local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true }).data
-        assert.is_true(#require("JSON"):encode(r) <= 20000)
+        assert.is_true(#require("shared/JSON"):encode(r) <= 20000)
         assert.are.equal(200, r.missing_count)
         assert.are.equal(200, #r.missing_indices)
         assert.is_true(r.missing_truncated)
@@ -6435,7 +6437,7 @@ describe("HandlerDevelop batch dry runs", function()
 
         local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true })
 
-        assert.is_true(#require("JSON"):encode(r.data) <= 20000)
+        assert.is_true(#require("shared/JSON"):encode(r.data) <= 20000)
         assert.are.equal(500, r.data.missing_count)
         assert.is_true(r.data.targets > 5)
         assert.are.equal(r.data.targets, #r.data.profiles_left)
@@ -6456,7 +6458,7 @@ describe("HandlerDevelop batch dry runs", function()
         end
         local _, Handler = setup({ photos = photos })
         local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = ids, dry_run = true }).data
-        assert.is_true(#require("JSON"):encode(r) <= 20000)
+        assert.is_true(#require("shared/JSON"):encode(r) <= 20000)
         assert.are.equal(5, #r.details)
         assert.is_true(r.detail_truncated)
         assert.are.equal(200, r.setting_totals.Exposure2012)
@@ -6665,8 +6667,8 @@ describe("develop writes read back after Lightroom normalises them", function()
 end)
 
 describe("copy replies carry data only for the copies their read-back confirmed", function()
-    local JSON = require "JSON"
-    local Reply = require "Reply"
+    local JSON = require "shared/JSON"
+    local Reply = require "shared/Reply"
 
     local function storingPhoto(id, stored, normalise)
         local photo = helper.fakePhoto({ id = id, path = "/" .. id .. ".jpg", developSettings = stored })
@@ -6917,7 +6919,7 @@ describe("develop settings batches stop within their budget", function()
                 { name = "preset with AI masks", reserve = 60, source = {}, run = preset("Subject") },
                 { name = "style match", reserve = 30, source = { Exposure2012 = 1 }, run = match },
             }
-            package.loaded.HandlerSnapshots = { createVerified = function() return { name = "s" } end }
+            package.loaded["develop/HandlerSnapshots"] = { createVerified = function() return { name = "s" } end }
             for _, case in ipairs(cases) do
                 for _, budget in ipairs({ case.reserve - 0.5, case.reserve + 0.5 }) do
                     local target =
@@ -6948,7 +6950,7 @@ describe("develop settings batches stop within their budget", function()
                     end
                 end
             end
-            package.loaded.HandlerSnapshots = nil
+            package.loaded["develop/HandlerSnapshots"] = nil
         end
     )
 
@@ -6967,7 +6969,7 @@ describe("develop settings batches stop within their budget", function()
                 return Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11", "12" } }, context)
             end,
         }
-        package.loaded.HandlerSnapshots = { createVerified = function() return { name = "s" } end }
+        package.loaded["develop/HandlerSnapshots"] = { createVerified = function() return { name = "s" } end }
         for name, run in pairs(runs) do
             local reference = helper.fakePhoto({ id = "10", path = "/r.jpg", developSettings = { Exposure2012 = 1 } })
             local reads = { ["11"] = 0, ["12"] = 0 }
@@ -6989,7 +6991,7 @@ describe("develop settings batches stop within their budget", function()
             assert.are.same({ "12" }, r.remaining, name)
             assert.are.equal(0, reads["12"], name)
         end
-        package.loaded.HandlerSnapshots = nil
+        package.loaded["develop/HandlerSnapshots"] = nil
     end)
 
     it("computes each photo's AI masks before applying the preset to the next photo", function()
@@ -7043,7 +7045,7 @@ describe("a full copy writes masks only through the guarded mask write", functio
         local accepted = helper.fakePhoto({ id = "11", path = "/a.jpg", developSettings = { Exposure2012 = 0 } })
         local refused = helper.fakePhoto({ id = "12", path = "/b.jpg", developSettings = { Exposure2012 = 0 } })
         local guarded = {}
-        local Reply = require "Reply"
+        local Reply = require "shared/Reply"
         local _, Handler = setup({
             photos = { source, accepted, refused },
             guardedMaskWrite = {
@@ -7083,7 +7085,7 @@ describe("a full copy writes masks only through the guarded mask write", functio
         })
         local stored = { WhiteBalance = "As Shot" }
         local target = helper.fakePhoto({ id = "11", path = "/t.cr2", fileFormat = "RAW", developSettings = stored })
-        local Reply = require "Reply"
+        local Reply = require "shared/Reply"
         local _, Handler = setup({
             photos = { source, target },
             guardedMaskWrite = {
@@ -7226,7 +7228,7 @@ describe("apply_develop_preset refuses a preset whose settings cannot be read", 
 end)
 
 describe("a full copy replaces the target's masks and admits them under the process version it writes", function()
-    local Reply = require "Reply"
+    local Reply = require "shared/Reply"
 
     local function recordingAdmission(log, refusal)
         local admissions = 0
@@ -7244,7 +7246,7 @@ describe("a full copy replaces the target's masks and admits them under the proc
         opts = opts or {}
         return {
             precheck = function(catalog, photo, _, processVersion)
-                local Admission = require "MaskWriteAdmission"
+                local Admission = require "masks/MaskWriteAdmission"
                 Admission.requireAdmitted(Admission.status(catalog), processVersion)
                 log[#log + 1] = "ids " .. tostring(photo.localIdentifier)
                 if opts.unnamed then Reply.refuse('mask 1 ("A") has no id yet') end
@@ -7480,7 +7482,7 @@ describe("a full copy replaces the target's masks and admits them under the proc
 end)
 
 describe("a full copy refuses, before its first write to a target, what the guarded mask write would refuse", function()
-    local Reply = require "Reply"
+    local Reply = require "shared/Reply"
     local Store = require "fake_mask_store"
 
     local function colorRange(points)

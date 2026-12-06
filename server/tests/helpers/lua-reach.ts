@@ -31,8 +31,8 @@ const DEVELOP_WRITES = new Set([
   'createVirtualCopies',
   'pasteSettings',
 ]);
-const SESSION = 'DevelopSession.run';
-const CONTROLLER_WRITE = 'CatalogWrite.develop';
+const SESSION = 'develop/DevelopSession.run';
+const CONTROLLER_WRITE = 'catalog/CatalogWrite.develop';
 
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
@@ -122,9 +122,10 @@ function readModule(file: string, source: string): Module {
   const tokens = tokenize(source);
   const requires = new Map<string, string>();
   tokens.forEach((token, at) => {
-    if (token.text !== 'require' || tokens[at - 1]?.text !== '=') return;
+    const loads = [tokens[at - 3]?.text, tokens[at - 2]?.text, tokens[at - 1]?.text, token.text].join(' ');
+    if (loads !== '= PluginLoader . load') return;
     const literal = tokens[at + 1]?.kind === 'string' ? tokens[at + 1] : tokens[at + 2];
-    if (literal?.kind === 'string') requires.set(tokens[at - 2].text, literal.text);
+    if (literal?.kind === 'string') requires.set(tokens[at - 4].text, literal.text);
   });
   const returned = [...tokens].reverse().findIndex((token) => token.text === 'return' && token.column === 0);
   const table = returned < 0 ? null : (tokens[tokens.length - returned]?.text ?? null);
@@ -193,9 +194,10 @@ export interface DevelopAccessScan {
 
 export function developAccessByHandler(pluginDir: string): DevelopAccessScan {
   const modules = fs
-    .readdirSync(pluginDir)
+    .readdirSync(pluginDir, { recursive: true, encoding: 'utf8' })
+    .map((name) => name.split(path.sep).join('/'))
     .filter((name) => name.endsWith('.lua') && name !== 'Contract.lua')
-    .map((name) => readModule(path.basename(name, '.lua'), fs.readFileSync(path.join(pluginDir, name), 'utf8')));
+    .map((name) => readModule(name.slice(0, -'.lua'.length), fs.readFileSync(path.join(pluginDir, name), 'utf8')));
   const { nodes, edges, access } = graphOf(modules);
   const accessOf = (handler: string) => {
     const reached = new Set<DevelopAccess>();

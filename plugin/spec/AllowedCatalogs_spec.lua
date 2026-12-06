@@ -1,6 +1,6 @@
 local helper = require "spec_helper"
 
-local JSON = dofile("plugin/LightroomAgent.lrplugin/JSON.lua")
+local JSON = dofile("plugin/LightroomAgent.lrplugin/shared/JSON.lua")
 
 local function windowsLeafName(path) return (path:match("([^\\]*)$")) end
 local function windowsRemoveExtension(path) return (path:gsub("%.[^.\\]*$", "")) end
@@ -19,17 +19,17 @@ local function load(catalog, platform)
             removeExtension = windows and windowsRemoveExtension or helper.removeExtension,
         },
     })
-    for _, name in ipairs({ "AllowedCatalogs", "CatalogIdentity" }) do
+    for _, name in ipairs({ "bridge/AllowedCatalogs", "catalog/CatalogIdentity" }) do
         package.loaded[name] = nil
     end
-    return require "AllowedCatalogs"
+    return require "bridge/AllowedCatalogs"
 end
 
 describe("AllowedCatalogs.requireOpenCatalogIn", function()
     after_each(function()
         _G.WIN_ENV = nil
-        package.loaded.AllowedCatalogs = nil
-        package.loaded.CatalogIdentity = nil
+        package.loaded["bridge/AllowedCatalogs"] = nil
+        package.loaded["catalog/CatalogIdentity"] = nil
     end)
 
     local file = assert(io.open("server/tests/fixtures/allowed-catalogs.json", "r"))

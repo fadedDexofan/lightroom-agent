@@ -39,17 +39,17 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskAdjustments",
-        "MaskValues",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "LocalSliders",
-        "DevelopSession",
-        "MaskSelection",
+        "masks/HandlerMaskAdjustments",
+        "masks/MaskValues",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/LocalSliders",
+        "develop/DevelopSession",
+        "masks/MaskSelection",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskAdjustments", store, modules
+    return require "masks/HandlerMaskAdjustments", store, modules
 end
 
 describe("HandlerMaskAdjustments.setMaskAdjustments", function()
@@ -179,7 +179,7 @@ end)
 
 describe("LocalSliders", function()
     it("lists unique local_ names with the stored field Lightroom writes", function()
-        local LocalSliders = require "LocalSliders"
+        local LocalSliders = require "masks/LocalSliders"
         local seen = {}
 
         for _, slider in ipairs(LocalSliders.list) do

@@ -35,18 +35,18 @@ local function savedSetup()
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskPointColors",
-        "HandlerMaskRead",
-        "MaskPointColors",
-        "MaskValues",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "MaskSelection",
-        "DevelopSession",
+        "masks/HandlerMaskPointColors",
+        "masks/HandlerMaskRead",
+        "masks/MaskPointColors",
+        "masks/MaskValues",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/MaskSelection",
+        "develop/DevelopSession",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskPointColors", store, modules
+    return require "masks/HandlerMaskPointColors", store, modules
 end
 
 describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings", function()
@@ -459,7 +459,7 @@ describe("HandlerMaskPointColors.editMaskPointColors stored number text", functi
     end
 
     local function readSwatches()
-        return require("HandlerMaskRead").getMask({
+        return require("masks/HandlerMaskRead").getMask({
             photo_ids = { "1" },
             mask_id = "mask-a",
             kinds = { "point_colors" },

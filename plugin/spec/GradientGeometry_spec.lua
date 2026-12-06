@@ -24,8 +24,8 @@ end
 describe("GradientGeometry.parseCreate", function()
     before_each(function()
         helper.installImport({})
-        package.loaded.GradientGeometry = nil
-        GradientGeometry = require "GradientGeometry"
+        package.loaded["masks/GradientGeometry"] = nil
+        GradientGeometry = require "masks/GradientGeometry"
     end)
 
     it("parses a linear gradient into start and end", function()
@@ -65,8 +65,8 @@ end)
 describe("GradientGeometry.parseUpdate", function()
     before_each(function()
         helper.installImport({})
-        package.loaded.GradientGeometry = nil
-        GradientGeometry = require "GradientGeometry"
+        package.loaded["masks/GradientGeometry"] = nil
+        GradientGeometry = require "masks/GradientGeometry"
     end)
 
     it("collects only the fields that were given", function()
@@ -80,8 +80,8 @@ end)
 describe("GradientGeometry stored form", function()
     before_each(function()
         helper.installImport({})
-        package.loaded.GradientGeometry = nil
-        GradientGeometry = require "GradientGeometry"
+        package.loaded["masks/GradientGeometry"] = nil
+        GradientGeometry = require "masks/GradientGeometry"
     end)
 
     it("stores a linear gradient with the full effect at start and none at end", function()
@@ -276,8 +276,8 @@ local SHAPES_BY_ASPECT = {
 describe("GradientGeometry radial rotation", function()
     before_each(function()
         helper.installImport({})
-        package.loaded.GradientGeometry = nil
-        GradientGeometry = require "GradientGeometry"
+        package.loaded["masks/GradientGeometry"] = nil
+        GradientGeometry = require "masks/GradientGeometry"
     end)
 
     for _, aspect in ipairs({ PHOTO_ASPECT, 1, 1 / PHOTO_ASPECT }) do
@@ -413,10 +413,10 @@ describe("GradientGeometry frame conversion", function()
 
     before_each(function()
         helper.installImport({})
-        package.loaded.GradientGeometry = nil
-        package.loaded.ImageFrame = nil
-        GradientGeometry = require "GradientGeometry"
-        ImageFrame = require "ImageFrame"
+        package.loaded["masks/GradientGeometry"] = nil
+        package.loaded["develop/ImageFrame"] = nil
+        GradientGeometry = require "masks/GradientGeometry"
+        ImageFrame = require "develop/ImageFrame"
     end)
 
     local function frameOf(orientation, settings)

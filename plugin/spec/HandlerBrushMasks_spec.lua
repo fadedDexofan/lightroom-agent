@@ -7,7 +7,9 @@ local paint = Store.paint
 
 local function point(x, y) return { x = x, y = y } end
 
-local function setup(opts) return Store.guardedHandler("HandlerBrushMasks", { "BrushStrokes", "ImageFrame" }, opts) end
+local function setup(opts)
+    return Store.guardedHandler("masks/HandlerBrushMasks", { "masks/BrushStrokes", "develop/ImageFrame" }, opts)
+end
 
 local function stroke(overrides)
     local value = { points = { point(0.2, 0.3), point(0.3, 0.3) } }

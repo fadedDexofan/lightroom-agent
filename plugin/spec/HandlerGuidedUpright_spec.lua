@@ -279,13 +279,13 @@ local function setup(opts)
         end,
     })
     for _, name in ipairs({
-        "DevelopSession",
-        "PhotoSources",
-        "DevelopReadBack",
-        "ImageFrame",
-        "ExportPresets",
-        "HandlerExport",
-        "HandlerGuidedUpright",
+        "develop/DevelopSession",
+        "catalog/PhotoSources",
+        "develop/DevelopReadBack",
+        "develop/ImageFrame",
+        "export/ExportPresets",
+        "export/HandlerExport",
+        "develop/HandlerGuidedUpright",
     }) do
         package.loaded[name] = nil
     end
@@ -294,7 +294,7 @@ local function setup(opts)
     function world.call(guides)
         return helper.outcomeOf(
             function()
-                return require("HandlerGuidedUpright").apply(
+                return require("develop/HandlerGuidedUpright").apply(
                     { photo_ids = { "1" }, guides = guides or FACADE_GUIDES },
                     context
                 )
@@ -739,7 +739,7 @@ describe("HandlerGuidedUpright.apply", function()
 
     it("guided_upright_takes_the_export_lock_first: names the export when both are held", function()
         local world = setup()
-        local DevelopSession, HandlerExport = require "DevelopSession", require "HandlerExport"
+        local DevelopSession, HandlerExport = require "develop/DevelopSession", require "export/HandlerExport"
         local class, problem
 
         HandlerExport.withExportLock("export_photos", function()
@@ -1018,7 +1018,7 @@ describe("HandlerGuidedUpright.apply", function()
 
     it("guided_upright_refuses_a_busy_develop_session: with nothing written", function()
         local world = setup()
-        local DevelopSession = require "DevelopSession"
+        local DevelopSession = require "develop/DevelopSession"
         local class, problem
 
         DevelopSession.run(helper.requestContext(nil, { title = "apply_denoise" }), nil, nil, function()

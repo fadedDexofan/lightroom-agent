@@ -44,9 +44,9 @@ local function setup(settingsById)
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerRawDevelopSettings = nil
-    package.loaded.JSON = nil
-    return require "HandlerRawDevelopSettings", inside
+    package.loaded["develop/HandlerRawDevelopSettings"] = nil
+    package.loaded["shared/JSON"] = nil
+    return require "develop/HandlerRawDevelopSettings", inside
 end
 
 describe("HandlerRawDevelopSettings.get", function()
@@ -172,7 +172,7 @@ describe("HandlerRawDevelopSettings.get", function()
         assert.are.same({ 1 }, second.settings.DepthMapInfo)
         assert.are.same({ "MaskGroupBasedCorrections" }, second.absent)
         assert.are.same({ "404" }, reply.not_found)
-        local JSON = require "JSON"
+        local JSON = require "shared/JSON"
         assert.are.same(MASKS, JSON:decode(JSON:encode(reply.data)).photos[1].settings.MaskGroupBasedCorrections)
     end)
 
@@ -198,7 +198,7 @@ describe("HandlerRawDevelopSettings.get", function()
         assert.are.equal("number", settings.NotANumber["$lua"])
         assert.are.same({ level = { ["$lua"] = "number", value = tostring(math.huge) } }, settings.Infinite)
         assert.are.same({ ["$lua"] = "function", value = tostring(fn) }, settings.Callable)
-        assert.is_true(pcall(function() return require("JSON"):encode(settings) end))
+        assert.is_true(pcall(function() return require("shared/JSON"):encode(settings) end))
     end)
 
     it("leaves the photos that no longer fit the reply size remaining, and fails a photo too big alone", function()
@@ -223,7 +223,7 @@ describe("HandlerRawDevelopSettings.get", function()
 
     describe("budget on 1 MB of settings data", function()
         local LIMIT = 1000000
-        local function dataSize(reply) return #require("JSON"):encode(reply.data) end
+        local function dataSize(reply) return #require("shared/JSON"):encode(reply.data) end
         local function get(settingsById, ids)
             local Handler = setup(settingsById)
             return Handler.get({ photo_ids = ids, keys = { "Big" } }, helper.requestContext())

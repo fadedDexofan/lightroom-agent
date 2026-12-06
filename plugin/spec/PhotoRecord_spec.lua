@@ -5,8 +5,8 @@ describe("PhotoRecord", function()
 
     before_each(function()
         helper.installImport({})
-        package.loaded.PhotoRecord = nil
-        PhotoRecord = require "PhotoRecord"
+        package.loaded["catalog/PhotoRecord"] = nil
+        PhotoRecord = require "catalog/PhotoRecord"
     end)
 
     local function rowsOf(photos) return PhotoRecord.rows(helper.fakeCatalog({ photos = photos }), photos) end

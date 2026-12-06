@@ -57,19 +57,19 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskCreate",
-        "HandlerAiMasks",
-        "AIMaskCompute",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "MaskTypes",
-        "MaskValues",
-        "DevelopSession",
+        "masks/HandlerMaskCreate",
+        "masks/HandlerAiMasks",
+        "masks/AIMaskCompute",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/MaskTypes",
+        "masks/MaskValues",
+        "develop/DevelopSession",
     }) do
         package.loaded[name] = nil
     end
     calls.catalog, calls.photo = catalog, photo
-    return require "HandlerMaskCreate", store, calls
+    return require "masks/HandlerMaskCreate", store, calls
 end
 
 local SEEDS = {
@@ -322,7 +322,7 @@ describe("AIMaskCompute.run putting a full copy's target back when Lightroom fin
         it("restores the target's own masks holding " .. case.held .. " exactly", function()
             local _, store, calls = setup({ entries = { case.entry }, nothingFound = true })
             local own = Store.clone(store.entries)
-            local AIMaskCompute = require "AIMaskCompute"
+            local AIMaskCompute = require "masks/AIMaskCompute"
             local copied = Store.correction("Subject 1", { Store.clone(SEEDS.subject) })
 
             local class, message = helper.outcomeOf(function(context)

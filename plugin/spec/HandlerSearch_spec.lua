@@ -35,8 +35,8 @@ describe("HandlerSearch.searchPhotos", function()
             LrLogger = helper.defaultLrLogger(),
         })
 
-        package.loaded.HandlerSearch = nil
-        Handler = require "HandlerSearch"
+        package.loaded["catalog/HandlerSearch"] = nil
+        Handler = require "catalog/HandlerSearch"
     end)
 
     it("returns all photos when no filters given", function()
@@ -77,7 +77,7 @@ describe("HandlerSearch.searchPhotos", function()
             })
         end
         catalog = helper.fakeCatalog({ photos = photos })
-        local JSON = require "JSON"
+        local JSON = require "shared/JSON"
 
         local slim = JSON:encode(Handler.searchPhotos({}))
         local full = JSON:encode(Handler.searchPhotos({ include_path = true }))
@@ -329,8 +329,8 @@ describe("HandlerSearch.searchPhotos pagination", function()
             LrApplication = { activeCatalog = function() return catalog end },
             LrLogger = helper.defaultLrLogger(),
         })
-        package.loaded.HandlerSearch = nil
-        Handler = require "HandlerSearch"
+        package.loaded["catalog/HandlerSearch"] = nil
+        Handler = require "catalog/HandlerSearch"
     end)
 
     for _, case in ipairs(helper.pageCases()) do
@@ -392,8 +392,8 @@ describe("HandlerSearch.photosByFileName", function()
             LrApplication = { activeCatalog = function() return catalog end },
             LrLogger = helper.defaultLrLogger(),
         })
-        package.loaded.HandlerSearch = nil
-        Handler = require "HandlerSearch"
+        package.loaded["catalog/HandlerSearch"] = nil
+        Handler = require "catalog/HandlerSearch"
     end)
 
     it("exact_file_names_match_whole_names_with_their_candidates: ignoring case, never by a part", function()

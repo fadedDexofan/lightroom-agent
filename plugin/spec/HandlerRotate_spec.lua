@@ -123,11 +123,11 @@ describe("HandlerRotate", function()
             LrSelection = { selectNone = function() end },
             LrTasks = { pcall = pcall, sleep = sleep },
         })
-        package.loaded.DevelopSession = nil
-        package.loaded.PhotoBatch = nil
-        package.loaded.DevelopBatch = nil
-        package.loaded.HandlerRotate = nil
-        Handler = require "HandlerRotate"
+        package.loaded["develop/DevelopSession"] = nil
+        package.loaded["catalog/PhotoBatch"] = nil
+        package.loaded["develop/DevelopBatch"] = nil
+        package.loaded["develop/HandlerRotate"] = nil
+        Handler = require "develop/HandlerRotate"
     end
 
     local function rotate(ids, direction, context)

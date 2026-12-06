@@ -7,8 +7,8 @@ local function setup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerCollections = nil
-    return catalog, require "HandlerCollections"
+    package.loaded["catalog/HandlerCollections"] = nil
+    return catalog, require "catalog/HandlerCollections"
 end
 
 describe("HandlerCollections.listCollections", function()
@@ -368,7 +368,7 @@ describe("HandlerCollections.createSmartCollection", function()
         assert.are.equal("Review", r.path)
         assert.is_nil(r.message)
         assert.is_true(created:isSmartCollection())
-        assert.are.same(require("HandlerSearch").buildSearchDesc(args), created:getSearchDescription())
+        assert.are.same(require("catalog/HandlerSearch").buildSearchDesc(args), created:getSearchDescription())
         assert.is_true(Handler.listCollections({}).collections[1].is_smart)
     end)
 
@@ -1066,8 +1066,8 @@ describe("HandlerCollections.deleteCollectionSet", function()
                 LrLogger = helper.defaultLrLogger(),
                 LrStringUtils = { lower = function(s) return (s:lower():gsub("Ü", "ü")) end },
             })
-            package.loaded.HandlerCollections = nil
-            local Handler = require "HandlerCollections"
+            package.loaded["catalog/HandlerCollections"] = nil
+            local Handler = require "catalog/HandlerCollections"
 
             local class, result = deleting(Handler, { path = "ZÜRICH" })
 

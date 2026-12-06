@@ -810,7 +810,7 @@ test("the record replaces the file whole and leaves no temporary file", () => {
 
 test("the plug-in admits the catalog the kit marks, by the same marker file name", () => {
   const admission = fs.readFileSync(
-    path.join(REPO_ROOT, "plugin", "LightroomAgent.lrplugin", "MaskWriteAdmission.lua"),
+    path.join(REPO_ROOT, "plugin", "LightroomAgent.lrplugin", "masks", "MaskWriteAdmission.lua"),
     "utf8",
   );
 

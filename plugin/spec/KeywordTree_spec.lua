@@ -4,8 +4,8 @@ local helper = require "spec_helper"
 local function setup(keywords)
     local catalog = helper.fakeCatalog({ keywords = keywords })
     helper.installImport({})
-    package.loaded.KeywordTree = nil
-    return catalog, require "KeywordTree"
+    package.loaded["catalog/KeywordTree"] = nil
+    return catalog, require "catalog/KeywordTree"
 end
 
 describe("KeywordTree.childIndex", function()

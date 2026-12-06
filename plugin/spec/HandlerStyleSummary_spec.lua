@@ -1,5 +1,5 @@
 local helper = require "spec_helper"
-local JSON = require "JSON"
+local JSON = require "shared/JSON"
 
 describe("HandlerStyleSummary", function()
     local catalog, Handler
@@ -18,8 +18,8 @@ describe("HandlerStyleSummary", function()
     local function load(photos)
         catalog = helper.fakeCatalog({ photos = photos })
         helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
-        package.loaded.HandlerStyleSummary = nil
-        Handler = require "HandlerStyleSummary"
+        package.loaded["develop/HandlerStyleSummary"] = nil
+        Handler = require "develop/HandlerStyleSummary"
     end
 
     it("summarizes numeric settings with odd and even medians", function()

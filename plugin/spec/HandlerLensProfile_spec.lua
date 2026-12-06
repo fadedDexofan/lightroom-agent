@@ -17,8 +17,8 @@ local function setup(settingsById)
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerLensProfile = nil
-    return catalog, require "HandlerLensProfile", inside
+    package.loaded["develop/HandlerLensProfile"] = nil
+    return catalog, require "develop/HandlerLensProfile", inside
 end
 
 describe("HandlerLensProfile.read", function()

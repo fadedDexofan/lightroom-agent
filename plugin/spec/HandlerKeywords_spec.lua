@@ -18,8 +18,8 @@ local function setup(keywords, opts)
             end,
         },
     })
-    package.loaded.HandlerKeywords = nil
-    return catalog, require "HandlerKeywords"
+    package.loaded["catalog/HandlerKeywords"] = nil
+    return catalog, require "catalog/HandlerKeywords"
 end
 
 -- zebra
@@ -150,13 +150,13 @@ describe("HandlerKeywords.listKeywords", function()
             -- Stand-in for Lightroom's Unicode-aware lower.
             LrStringUtils = { lower = function(s) return (s:lower():gsub("Ü", "ü")) end },
         })
-        package.loaded.HandlerKeywords = nil
-        package.loaded.KeywordTree = nil
-        local Handler = require "HandlerKeywords"
+        package.loaded["catalog/HandlerKeywords"] = nil
+        package.loaded["catalog/KeywordTree"] = nil
+        local Handler = require "catalog/HandlerKeywords"
 
         local r = Handler.listKeywords({ query = "ZÜRICH" })
 
-        package.loaded.KeywordTree = nil
+        package.loaded["catalog/KeywordTree"] = nil
         assert.are.same({ "Zürich" }, paths(r))
     end)
 

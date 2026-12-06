@@ -1,5 +1,5 @@
 local helper = require "spec_helper"
-local Reply = require "Reply"
+local Reply = require "shared/Reply"
 
 local function writing(fn)
     return function()

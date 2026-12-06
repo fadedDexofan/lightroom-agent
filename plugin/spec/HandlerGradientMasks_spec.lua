@@ -8,7 +8,7 @@ local correction = Store.correction
 
 local function point(x, y) return { x = x, y = y } end
 
-local function setup(opts) return Store.guardedHandler("HandlerGradientMasks", { "GradientGeometry" }, opts) end
+local function setup(opts) return Store.guardedHandler("masks/HandlerGradientMasks", { "masks/GradientGeometry" }, opts) end
 
 local function linearRequest(overrides)
     local args = { photo_ids = { "1" }, shape = "linear", start = point(0.5, 0.2), ["end"] = point(0.5, 0.6) }
@@ -914,7 +914,7 @@ describe("gradients on a cropped and straightened photo", function()
         }))
 
         local component = stores["1"].writes[1][1].CorrectionMasks[1]
-        local _, stored = require("GradientGeometry").geometryOf(component, 1.5)
+        local _, stored = require("masks/GradientGeometry").geometryOf(component, 1.5)
         local displayedWidth = 1155 * math.cos(math.rad(8)) + 800 * math.sin(math.rad(8))
         local displayedHeight = -1155 * math.sin(math.rad(8)) + 800 * math.cos(math.rad(8))
         assert.is_true(math.abs(stored.rotation - 38) < 1e-4)

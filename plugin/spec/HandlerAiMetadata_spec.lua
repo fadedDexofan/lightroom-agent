@@ -37,8 +37,8 @@ local function setup(count)
         return stored
     end
     helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
-    package.loaded.HandlerAiMetadata = nil
-    return require "HandlerAiMetadata", photos, stored, writes, catalog, batches
+    package.loaded["catalog/HandlerAiMetadata"] = nil
+    return require "catalog/HandlerAiMetadata", photos, stored, writes, catalog, batches
 end
 
 describe("HandlerAiMetadata", function()
