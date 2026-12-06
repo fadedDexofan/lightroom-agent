@@ -1,7 +1,6 @@
 local LrApplication = import "LrApplication"
 
 local PhotoRecord = require "PhotoRecord"
-local PhotoStack = require "PhotoStack"
 local PhotoLookup = require "PhotoLookup"
 local PhotoWrites = require "PhotoWrites"
 local Log = require "Log"
@@ -18,131 +17,9 @@ local TEXT_FIELDS = {
     { arg = "rights_usage_terms", key = "rightsUsageTerms" },
     { arg = "copyright_info_url", key = "copyrightInfoUrl" },
     { arg = "creator_url", key = "creatorUrl" },
-    { arg = "alt_text", key = "altTextAccessibility", accessibility = true },
-    { arg = "extended_description", key = "extDescrAccessibility", accessibility = true },
+    { arg = "alt_text", key = "altTextAccessibility" },
+    { arg = "extended_description", key = "extDescrAccessibility" },
 }
-
-local ACCESSIBILITY_KEYS = {}
-for _, field in ipairs(TEXT_FIELDS) do
-    if field.accessibility then ACCESSIBILITY_KEYS[#ACCESSIBILITY_KEYS + 1] = field.key end
-end
-local RAW_KEYS = PhotoRecord.rawKeys(PhotoStack.withRawKeys({
-    "path",
-    "fileFormat",
-    "isVirtualCopy",
-    "masterPhoto",
-    "virtualCopies",
-    "stackInFolderMembers",
-}))
-local FORMATTED_KEYS = PhotoRecord.formattedKeys({
-    "fileName",
-    "title",
-    "caption",
-    "headline",
-    "copyName",
-    "dateTimeOriginal",
-    "dateTimeDigitized",
-    "cameraMake",
-    "cameraModel",
-    "cameraSerialNumber",
-    "lens",
-    "isoSpeedRating",
-    "focalLength",
-    "focalLength35mm",
-    "aperture",
-    "shutterSpeed",
-    "exposureBias",
-    "exposureProgram",
-    "meteringMode",
-    "flash",
-    "dimensions",
-    "fileSize",
-    "artist",
-    "software",
-    "creator",
-    "copyright",
-    "copyrightState",
-    "rightsUsageTerms",
-    "copyrightInfoUrl",
-    "creatorUrl",
-})
-
-local function photoIdOf(photo) return photo and tostring(photo.localIdentifier) end
-
-local function photoIds(photos)
-    if not photos or #photos == 0 then return nil end
-    local ids = {}
-    for i, photo in ipairs(photos) do
-        ids[i] = photoIdOf(photo)
-    end
-    return ids
-end
-
-local function virtualCopyMetadata(r, f)
-    if r.isVirtualCopy == true then
-        return PhotoRecord.nonEmptyGroup({
-            master_photo_id = photoIdOf(r.masterPhoto),
-            copy_name = PhotoRecord.nonEmptyText(f.copyName),
-        })
-    end
-    return PhotoRecord.nonEmptyGroup({ copy_photo_ids = photoIds(r.virtualCopies) })
-end
-
-local function rawRows(catalog, photos)
-    local keys = {}
-    for _, list in ipairs({ RAW_KEYS, ACCESSIBILITY_KEYS }) do
-        for _, key in ipairs(list) do
-            keys[#keys + 1] = key
-        end
-    end
-    return catalog:batchGetRawMetadata(photos, keys) or {}
-end
-
-local function photoRecord(photo, r, f, readKeywords)
-    return PhotoRecord.merged({
-        photo_id = photoIdOf(photo),
-        is_virtual_copy = r.isVirtualCopy == true,
-        virtual_copy = virtualCopyMetadata(r, f),
-        stack = PhotoStack.of(r, r.isInStackInFolder and r.stackInFolderMembers),
-        path = r.path,
-        filename = f.fileName,
-        title = f.title,
-        caption = f.caption,
-        headline = f.headline,
-        accessibility = PhotoRecord.nonEmptyGroup({
-            alt_text = PhotoRecord.nonEmptyText(r.altTextAccessibility),
-            extended_description = PhotoRecord.nonEmptyText(r.extDescrAccessibility),
-        }),
-        date_time_original = f.dateTimeOriginal,
-        date_time_digitized = f.dateTimeDigitized,
-        camera_make = f.cameraMake,
-        camera_model = f.cameraModel,
-        camera_serial_number = f.cameraSerialNumber,
-        lens = f.lens,
-        iso_speed_rating = f.isoSpeedRating,
-        focal_length = f.focalLength,
-        focal_length_35mm = f.focalLength35mm,
-        aperture = f.aperture,
-        shutter_speed = f.shutterSpeed,
-        exposure_bias = f.exposureBias,
-        exposure_program = f.exposureProgram,
-        metering_mode = f.meteringMode,
-        flash = f.flash,
-        dimensions = f.dimensions,
-        file_size = f.fileSize,
-        file_format = r.fileFormat,
-        artist = f.artist,
-        software = f.software,
-        copyright = PhotoRecord.nonEmptyGroup({
-            creator = f.creator,
-            notice = f.copyright,
-            status = f.copyrightState,
-            rights_usage_terms = f.rightsUsageTerms,
-            info_url = f.copyrightInfoUrl,
-            creator_url = f.creatorUrl,
-        }),
-    }, PhotoRecord.shared(r, f, readKeywords))
-end
 
 function MetadataHandler.getPhotoMetadata(args)
     local catalog = LrApplication.activeCatalog()
@@ -156,15 +33,7 @@ function MetadataHandler.getPhotoMetadata(args)
             missing[#missing + 1] = entry.id
         end
     end
-    local raw = #found > 0 and rawRows(catalog, found) or {}
-    local formatted = #found > 0 and (catalog:batchGetFormattedMetadata(found, FORMATTED_KEYS) or {}) or {}
-    local photos = {}
-    catalog:withReadAccessDo(function()
-        local readKeywords = PhotoRecord.keywordReader()
-        for i, photo in ipairs(found) do
-            photos[i] = photoRecord(photo, raw[photo] or {}, formatted[photo] or {}, readKeywords)
-        end
-    end)
+    local photos = #found > 0 and PhotoRecord.rows(catalog, found) or {}
 
     Log.info(string.format("Retrieved metadata for %d photos (%d ids not found)", #photos, #missing))
     return Reply.parts({

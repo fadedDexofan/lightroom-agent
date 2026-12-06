@@ -398,6 +398,158 @@ describe("HandlerMetadata.getPhotoMetadata", function()
 
         assert.is_false(catalog.getQueriedInsideReadAccess())
     end)
+
+    it("the_metadata_read_and_the_version_3_file_carry_one_complete_row: field for field", function()
+        local top = helper.fakePhoto({ id = 7 })
+        local photo = helper.fakePhoto({
+            id = 8,
+            uuid = "UUID-8",
+            path = "/p/a.dng",
+            fileName = "a.dng",
+            fileFormat = "DNG",
+            fileSize = "24.1 MB",
+            isVirtualCopy = true,
+            masterPhoto = top,
+            copyName = "Copy 1",
+            isInStackInFolder = true,
+            stackPositionInFolder = 2,
+            stackInFolderIsCollapsed = false,
+            topOfStackInFolderContainingPhoto = top,
+            title = "A title",
+            caption = "A caption",
+            headline = "A headline",
+            altTextAccessibility = "A red barn",
+            extDescrAccessibility = "A barn beside a field",
+            dateTimeOriginalISO8601 = "2016-03-13T15:03:39",
+            dateTimeOriginal = "13/03/2016 15:03:39",
+            dateTimeDigitized = "13/03/2016 15:03:40",
+            dimensions = { width = 3648, height = 5472 },
+            croppedDimensions = { width = 3000, height = 4500 },
+            cameraMake = "Canon",
+            cameraModel = "Canon EOS R5",
+            cameraSerialNumber = "012345",
+            lens = "RF24-70mm F2.8 L IS USM",
+            isoSpeedRating = "ISO 400",
+            focalLength = "35 mm",
+            focalLength35mm = "35 mm",
+            aperture = "f / 4.0",
+            shutterSpeed = "1/250 sec",
+            exposureBias = "-0.3 EV",
+            exposureProgram = "Aperture priority",
+            meteringMode = "Pattern",
+            flash = "Did not fire",
+            artist = "Jane Doe",
+            software = "Firmware 1.8",
+            creator = "Jane Doe",
+            copyright = "© Jane Doe",
+            copyrightState = "Copyrighted",
+            rightsUsageTerms = "All rights reserved",
+            copyrightInfoUrl = "https://example.com/rights",
+            creatorUrl = "https://example.com",
+            rating = 4,
+            pickStatus = 1,
+            colorNameForLabel = "red",
+            keywords = { helper.fakeKeyword("Paris", { parent = helper.fakeKeyword("Places") }) },
+            gps = { latitude = 48.85, longitude = 2.35 },
+            gpsAltitude = 35,
+            location = "Île de la Cité",
+            city = "Paris",
+            stateProvince = "Île-de-France",
+            country = "France",
+            isoCountryCode = "FR",
+        })
+        photo:setRawMetadata("stackInFolderMembers", { top, photo })
+        local formattedDimensions = { dimensions = "3648 x 5472", croppedDimensions = "3000 x 4500" }
+        local getFormattedMetadata = photo.getFormattedMetadata
+        photo.getFormattedMetadata = function(self, key)
+            if formattedDimensions[key] then return formattedDimensions[key] end
+            return getFormattedMetadata(self, key)
+        end
+        local catalog = helper.fakeCatalog({ photos = { top, photo } })
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return catalog end },
+            LrTasks = { pcall = pcall },
+            LrExportSession = {},
+            LrFileUtils = {
+                exists = function(path)
+                    local file = io.open(path, "r")
+                    if file then file:close() end
+                    return file and "file" or false
+                end,
+            },
+            LrPathUtils = { parent = function(path) return (path:match("^(.*)/[^/]*$")) end },
+        })
+        package.loaded.HandlerMetadata = nil
+        package.loaded.HandlerExport = nil
+        local base = os.tmpname()
+        os.remove(base)
+        local out = base .. ".json"
+
+        local row = require("HandlerMetadata").getPhotoMetadata({ photo_ids = { 8 } }).data.photos[1]
+        require("HandlerExport").exportPhotoMetadata({ photo_ids = { 8 }, destination = out }, helper.requestContext())
+        local file = assert(io.open(out, "r"))
+        local entry = require("JSON"):decode(file:read("*a")).photos[1]
+        file:close()
+        os.remove(out)
+
+        assert.are.same(row, entry)
+        assert.are.same({
+            photo_id = "8",
+            uuid = "UUID-8",
+            path = "/p/a.dng",
+            filename = "a.dng",
+            file_format = "DNG",
+            file_size = "24.1 MB",
+            is_virtual_copy = true,
+            virtual_copy = { master_photo_id = "7", copy_name = "Copy 1" },
+            stack = { position = 2, is_collapsed = false, top_photo_id = "7", member_photo_ids = { "7", "8" } },
+            title = "A title",
+            caption = "A caption",
+            headline = "A headline",
+            accessibility = { alt_text = "A red barn", extended_description = "A barn beside a field" },
+            capture_time = "2016-03-13T15:03:39",
+            date_time_original = "13/03/2016 15:03:39",
+            date_time_digitized = "13/03/2016 15:03:40",
+            dimensions = { width = 3648, height = 5472 },
+            cropped_dimensions = { width = 3000, height = 4500 },
+            camera_make = "Canon",
+            camera_model = "Canon EOS R5",
+            camera_serial_number = "012345",
+            lens = "RF24-70mm F2.8 L IS USM",
+            iso_speed_rating = "ISO 400",
+            focal_length = "35 mm",
+            focal_length_35mm = "35 mm",
+            aperture = "f / 4.0",
+            shutter_speed = "1/250 sec",
+            exposure_bias = "-0.3 EV",
+            exposure_program = "Aperture priority",
+            metering_mode = "Pattern",
+            flash = "Did not fire",
+            artist = "Jane Doe",
+            software = "Firmware 1.8",
+            copyright = {
+                creator = "Jane Doe",
+                notice = "© Jane Doe",
+                status = "Copyrighted",
+                rights_usage_terms = "All rights reserved",
+                info_url = "https://example.com/rights",
+                creator_url = "https://example.com",
+            },
+            rating = 4,
+            flag = "pick",
+            color_label = "red",
+            keywords = { "Paris" },
+            keyword_paths = { "Places|Paris" },
+            gps = { latitude = 48.85, longitude = 2.35, altitude = 35 },
+            location = {
+                sublocation = "Île de la Cité",
+                city = "Paris",
+                state_province = "Île-de-France",
+                country = "France",
+                iso_country_code = "FR",
+            },
+        }, row)
+    end)
 end)
 
 describe("HandlerMetadata.setGps", function()

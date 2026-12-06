@@ -550,22 +550,6 @@ function ExportHandler.listExportPresets(args)
     }
 end
 
-local RECORD_RAW_KEYS = PhotoRecord.rawKeys({
-    "uuid",
-    "path",
-    "fileFormat",
-    "isVirtualCopy",
-    "dateTimeOriginalISO8601",
-    "dimensions",
-    "croppedDimensions",
-})
-local RECORD_FORMATTED_KEYS = PhotoRecord.formattedKeys({ "fileName", "title", "caption" })
-
-local function sizeOf(dimensions)
-    if type(dimensions) ~= "table" then return nil end
-    return { width = dimensions.width, height = dimensions.height }
-end
-
 local function prepareMetadataExport(args, catalog)
     local destination = PathForms.absolute(args.destination, "destination")
     -- Refuse to replace a file unless asked, like export_photos: the path can
@@ -620,33 +604,11 @@ function ExportHandler.exportPhotoMetadata(args, context)
         plan.destination, plan.photos, plan.missingIds, plan.checkDestination
     if #photos == 0 then return Reply.parts({ not_found = missingIds }) end
 
-    local raw = catalog:batchGetRawMetadata(photos, RECORD_RAW_KEYS) or {}
-    local formatted = catalog:batchGetFormattedMetadata(photos, RECORD_FORMATTED_KEYS) or {}
-    local records = {}
-    catalog:withReadAccessDo(function()
-        local readKeywords = PhotoRecord.keywordReader()
-        for _, photo in ipairs(photos) do
-            local r = raw[photo] or {}
-            local f = formatted[photo] or {}
-            records[#records + 1] = PhotoRecord.merged({
-                photo_id = tostring(photo.localIdentifier),
-                uuid = r.uuid,
-                path = r.path,
-                filename = f.fileName,
-                file_format = r.fileFormat,
-                is_virtual_copy = r.isVirtualCopy,
-                capture_time = r.dateTimeOriginalISO8601,
-                dimensions = sizeOf(r.dimensions),
-                cropped_dimensions = sizeOf(r.croppedDimensions),
-                title = f.title,
-                caption = f.caption,
-            }, PhotoRecord.shared(r, f, readKeywords))
-        end
-    end)
+    local records = PhotoRecord.rows(catalog, photos)
 
     -- Encoded before the file is opened, so an encoding error leaves nothing
     -- behind, and checked again: a file may have appeared while photos were read.
-    local text = JSON:encode({ version = 2, count = #records, photos = records })
+    local text = JSON:encode({ version = 3, count = #records, photos = records })
     local checked, existedBefore = LrTasks.pcall(checkDestination)
     if not checked then Reply.refuse(Reply.messageOf(existedBefore)) end
     local parent = LrPathUtils.parent(destination)

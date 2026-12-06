@@ -9,22 +9,33 @@ describe("PhotoRecord", function()
         PhotoRecord = require "PhotoRecord"
     end)
 
+    local function rowsOf(photos) return PhotoRecord.rows(helper.fakeCatalog({ photos = photos }), photos) end
+
     it("keeps a group only when one of its fields carries a value", function()
-        assert.is_nil(PhotoRecord.nonEmptyGroup({ city = "", country = nil }))
-        assert.are.same({ city = "", country = "JP" }, PhotoRecord.nonEmptyGroup({ city = "", country = "JP" }))
+        local rows = rowsOf({
+            helper.fakePhoto({ id = 1, city = "" }),
+            helper.fakePhoto({ id = 2, city = "", country = "JP" }),
+        })
+        assert.is_nil(rows[1].location)
+        assert.are.same({ city = "", country = "JP" }, rows[2].location)
     end)
 
-    it("builds the marks, keywords, gps and location groups both metadata tools answer", function()
+    it("builds the marks, keywords, gps and location groups", function()
         local parent = helper.fakeKeyword("Animals")
         local bird = helper.fakeKeyword("Bird", { parent = parent })
-        local shared = PhotoRecord.shared({
-            rating = 3,
-            pickStatus = 1,
-            colorNameForLabel = "green",
-            keywords = { bird },
-            gps = { latitude = 35.6, longitude = 139.7 },
-            gpsAltitude = 12,
-        }, { city = "Tokyo", country = "" }, PhotoRecord.keywordReader())
+        local row = rowsOf({
+            helper.fakePhoto({
+                id = 1,
+                rating = 3,
+                pickStatus = 1,
+                colorNameForLabel = "green",
+                keywords = { bird },
+                gps = { latitude = 35.6, longitude = 139.7 },
+                gpsAltitude = 12,
+                city = "Tokyo",
+                country = "",
+            }),
+        })[1]
         assert.are.same({
             rating = 3,
             flag = "pick",
@@ -33,11 +44,19 @@ describe("PhotoRecord", function()
             keyword_paths = { "Animals|Bird" },
             gps = { latitude = 35.6, longitude = 139.7, altitude = 12 },
             location = { city = "Tokyo", country = "" },
-        }, shared)
-        assert.is_nil(PhotoRecord.shared({ gps = {} }, {}, PhotoRecord.keywordReader()).gps)
+        }, {
+            rating = row.rating,
+            flag = row.flag,
+            color_label = row.color_label,
+            keywords = row.keywords,
+            keyword_paths = row.keyword_paths,
+            gps = row.gps,
+            location = row.location,
+        })
+        assert.is_nil(rowsOf({ helper.fakePhoto({ id = 2, gps = {} }) })[1].gps)
     end)
 
-    it("walks a keyword's parents once per reader however many photos carry it", function()
+    it("walks a keyword's parents once per read however many photos carry it", function()
         local parent = helper.fakeKeyword("Animals")
         local bird = helper.fakeKeyword("Bird", { parent = parent })
         local walks = 0
@@ -46,13 +65,11 @@ describe("PhotoRecord", function()
             walks = walks + 1
             return getParent(self)
         end
-        local read = PhotoRecord.keywordReader()
-        read({ bird })
-        read({ bird })
+        rowsOf({ helper.fakePhoto({ id = 1, keywords = { bird } }), helper.fakePhoto({ id = 2, keywords = { bird } }) })
         assert.are.equal(1, walks)
     end)
 
-    it("reads each keyword's name once per reader, for its name and its path", function()
+    it("reads each keyword's name once per read, for its name and its path", function()
         local parent = helper.fakeKeyword("Animals")
         local bird = helper.fakeKeyword("Bird", { parent = parent })
         local reads = 0
@@ -61,12 +78,13 @@ describe("PhotoRecord", function()
             reads = reads + 1
             return getName(self)
         end
-        local read = PhotoRecord.keywordReader()
 
-        read({ bird })
-        local names, paths = read({ bird })
+        local rows = rowsOf({
+            helper.fakePhoto({ id = 1, keywords = { bird } }),
+            helper.fakePhoto({ id = 2, keywords = { bird } }),
+        })
 
         assert.are.equal(1, reads)
-        assert.are.same({ { "Bird" }, { "Animals|Bird" } }, { names, paths })
+        assert.are.same({ { "Bird" }, { "Animals|Bird" } }, { rows[2].keywords, rows[2].keyword_paths })
     end)
 end)
