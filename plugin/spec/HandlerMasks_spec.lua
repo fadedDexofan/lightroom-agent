@@ -206,8 +206,8 @@ local function setup(opts)
         LrTasks = { pcall = pcall, sleep = forbidden("LrTasks.sleep") },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerMasks = nil
-    return require "HandlerMasks", catalog
+    package.loaded["masks/HandlerMasks"] = nil
+    return require "masks/HandlerMasks", catalog
 end
 
 local function listed(entries, opts)

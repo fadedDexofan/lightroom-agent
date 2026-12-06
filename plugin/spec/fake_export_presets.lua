@@ -169,9 +169,9 @@ function FakeExportPresets.setup(opts)
         LrPathUtils = LrPathUtils,
         LrExportSession = exports.LrExportSession,
     })
-    package.loaded.ExportPresets = nil
-    package.loaded.HandlerExport = nil
-    return require "ExportPresets", require "HandlerExport", exports.exported, exports.sessions
+    package.loaded["export/ExportPresets"] = nil
+    package.loaded["export/HandlerExport"] = nil
+    return require "export/ExportPresets", require "export/HandlerExport", exports.exported, exports.sessions
 end
 
 return FakeExportPresets

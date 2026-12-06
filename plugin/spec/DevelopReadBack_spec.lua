@@ -2,8 +2,8 @@ local helper = require "spec_helper"
 
 local function load()
     helper.installImport({ LrTasks = { pcall = pcall, sleep = function() end } })
-    package.loaded.DevelopReadBack = nil
-    return require "DevelopReadBack"
+    package.loaded["develop/DevelopReadBack"] = nil
+    return require "develop/DevelopReadBack"
 end
 
 local function photoReading(id, settings)
@@ -16,8 +16,8 @@ describe("DevelopReadBack.saved", function()
     it("is the only reader of a photo's saved develop settings in the plug-in", function()
         local directory = "plugin/LightroomAgent.lrplugin/"
         local found = {}
-        for file in io.popen('ls "' .. directory .. '"'):lines() do
-            if file:match("%.lua$") and file ~= "DevelopReadBack.lua" then
+        for _, file in ipairs(helper.pluginLuaFiles()) do
+            if file ~= "develop/DevelopReadBack.lua" then
                 local source = assert(io.open(directory .. file)):read("*a"):gsub("%-%-[^\n]*", "")
                 local count = 0
                 for _ in source:gmatch("getDevelopSettings") do
@@ -43,18 +43,18 @@ describe("DevelopReadBack.check", function()
     it("read_back_homes: checks, classes and reports only in DevelopReadBack and single-photo settings", function()
         local directory = "plugin/LightroomAgent.lrplugin/"
         local homes = { check = true, classify = true, report = true }
-        local own = assert(io.open(directory .. "DevelopReadBack.lua")):read("*a")
+        local own = assert(io.open(directory .. "develop/DevelopReadBack.lua")):read("*a")
         local defined, single, outside = {}, {}, {}
         for name in pairs(homes) do
             defined[name] = own:find("\nfunction DevelopReadBack%." .. name .. "%(") ~= nil
         end
-        for file in io.popen('ls "' .. directory .. '"'):lines() do
-            if file:match("%.lua$") and file ~= "DevelopReadBack.lua" then
+        for _, file in ipairs(helper.pluginLuaFiles()) do
+            if file ~= "develop/DevelopReadBack.lua" then
                 local source = assert(io.open(directory .. file)):read("*a")
                 for start, name in source:gmatch("()%f[%w_]DevelopReadBack%.([%w_]+)") do
                     if homes[name] then
                         local where = file .. " " .. tostring(helper.functionAt(source, start))
-                        if where == "HandlerDevelop.lua DevelopHandler.setDevelopSettings" then
+                        if where == "develop/HandlerDevelop.lua DevelopHandler.setDevelopSettings" then
                             single[name] = true
                         else
                             outside[#outside + 1] = where .. ": " .. name

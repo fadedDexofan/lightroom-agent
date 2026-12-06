@@ -1,6 +1,6 @@
 local helper = require "spec_helper"
 helper.installImport({})
-local ImageFrame = require "ImageFrame"
+local ImageFrame = require "develop/ImageFrame"
 
 local function near(expected, actual, tolerance) return math.abs(expected - actual) < (tolerance or 1e-12) end
 

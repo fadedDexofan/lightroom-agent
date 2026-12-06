@@ -37,15 +37,15 @@ local function brushStrokes(overrides)
     return args
 end
 
-local RANGE_MODULES = { "ImageFrame", "RangeMaskGeometry" }
-local GRADIENT_MODULES = { "GradientGeometry" }
-local BRUSH_MODULES = { "BrushStrokes", "ImageFrame" }
+local RANGE_MODULES = { "develop/ImageFrame", "masks/RangeMaskGeometry" }
+local GRADIENT_MODULES = { "masks/GradientGeometry" }
+local BRUSH_MODULES = { "masks/BrushStrokes", "develop/ImageFrame" }
 
 describe("mask addressing", function()
     for _, case in ipairs({
         {
             tool = "create_range_mask",
-            handler = "HandlerRangeMasks",
+            handler = "masks/HandlerRangeMasks",
             modules = RANGE_MODULES,
             call = function(Handler)
                 Handler.createRangeMask({
@@ -58,7 +58,7 @@ describe("mask addressing", function()
         },
         {
             tool = "create_range_mask copy_sample_from",
-            handler = "HandlerRangeMasks",
+            handler = "masks/HandlerRangeMasks",
             modules = RANGE_MODULES,
             call = function(Handler)
                 Handler.createRangeMask({
@@ -70,25 +70,25 @@ describe("mask addressing", function()
         },
         {
             tool = "create_gradient_mask",
-            handler = "HandlerGradientMasks",
+            handler = "masks/HandlerGradientMasks",
             modules = GRADIENT_MODULES,
             call = function(Handler) Handler.createGradientMask(linearGradient({ mask_id = "C9" })) end,
         },
         {
             tool = "create_brush_mask",
-            handler = "HandlerBrushMasks",
+            handler = "masks/HandlerBrushMasks",
             modules = BRUSH_MODULES,
             call = function(Handler) Handler.createBrushMask(brushStrokes({ mask_id = "C9" })) end,
         },
         {
             tool = "delete_masks",
-            handler = "HandlerMaskDelete",
+            handler = "masks/HandlerMaskDelete",
             modules = {},
             call = function(Handler) Handler.deleteMasks({ photo_ids = { "1" }, mask_ids = { "C9" } }) end,
         },
         {
             tool = "set_mask_adjustments",
-            handler = "HandlerMaskAdjustments",
+            handler = "masks/HandlerMaskAdjustments",
             modules = {},
             call = function(Handler)
                 Handler.setMaskAdjustments({ photo_ids = { "1" }, mask_id = "C9", adjustments = { local_Exposure = 1 } })
@@ -96,7 +96,7 @@ describe("mask addressing", function()
         },
         {
             tool = "set_mask_curves",
-            handler = "HandlerMaskCurves",
+            handler = "masks/HandlerMaskCurves",
             modules = {},
             call = function(Handler)
                 Handler.setMaskCurves({
@@ -108,7 +108,7 @@ describe("mask addressing", function()
         },
         {
             tool = "edit_mask_point_colors",
-            handler = "HandlerMaskPointColors",
+            handler = "masks/HandlerMaskPointColors",
             modules = {},
             call = function(Handler)
                 Handler.editMaskPointColors({ photo_ids = { "1" }, mask_id = "C9", action = "clear" })
@@ -116,14 +116,14 @@ describe("mask addressing", function()
         },
         {
             tool = "get_mask",
-            handler = "HandlerMaskRead",
+            handler = "masks/HandlerMaskRead",
             modules = {},
             call = function(Handler) Handler.getMask({ photo_ids = { "1" }, mask_id = "C9" }) end,
         },
         {
             tool = "combine_mask",
-            handler = "HandlerMaskCombine",
-            modules = { "AIMaskCompute" },
+            handler = "masks/HandlerMaskCombine",
+            modules = { "masks/AIMaskCompute" },
             call = function(Handler)
                 Handler.combineMask({ photo_ids = { "1" }, mask_id = "C9", operation = "add", type = "subject" })
             end,
@@ -153,7 +153,7 @@ describe("mask addressing", function()
         },
     }) do
         it("one_refusal_names_every_unknown_id: " .. next(case.ids), function()
-            local Handler, stores = setup("HandlerMaskDelete", {})
+            local Handler, stores = setup("masks/HandlerMaskDelete", {})
             local args = { photo_ids = { "1" } }
             for key, value in pairs(case.ids) do
                 args[key] = value
@@ -186,7 +186,7 @@ describe("mask addressing", function()
         },
     }) do
         it("copy_sample_from_names_every_unknown_id: " .. case.when, function()
-            local Handler, stores = Store.guardedHandler("HandlerRangeMasks", RANGE_MODULES, {
+            local Handler, stores = Store.guardedHandler("masks/HandlerRangeMasks", RANGE_MODULES, {
                 photos = { { id = "1", entries = savedMasks() }, { id = "2", entries = savedMasks() } },
             })
             local args = { photo_ids = { "1" }, type = "color" }
@@ -205,19 +205,19 @@ describe("mask addressing", function()
     for _, case in ipairs({
         {
             tool = "update_gradient_mask",
-            handler = "HandlerGradientMasks",
+            handler = "masks/HandlerGradientMasks",
             modules = GRADIENT_MODULES,
             call = function(Handler) Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = "T9", feather = 5 }) end,
         },
         {
             tool = "add_brush_strokes",
-            handler = "HandlerBrushMasks",
+            handler = "masks/HandlerBrushMasks",
             modules = BRUSH_MODULES,
             call = function(Handler) Handler.addBrushStrokes(brushStrokes({ tool_id = "T9" })) end,
         },
         {
             tool = "create_range_mask copy_sample_from",
-            handler = "HandlerRangeMasks",
+            handler = "masks/HandlerRangeMasks",
             modules = RANGE_MODULES,
             call = function(Handler)
                 Handler.createRangeMask({

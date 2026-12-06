@@ -65,17 +65,17 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskCombine",
-        "AIMaskCompute",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "MaskTypes",
-        "MaskValues",
-        "DevelopSession",
+        "masks/HandlerMaskCombine",
+        "masks/AIMaskCompute",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/MaskTypes",
+        "masks/MaskValues",
+        "develop/DevelopSession",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskCombine", store, calls
+    return require "masks/HandlerMaskCombine", store, calls
 end
 
 local SEEDS = {

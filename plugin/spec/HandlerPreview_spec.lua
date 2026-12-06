@@ -34,8 +34,8 @@ local function setup(photos, onSleep, view)
             end,
         },
     })
-    package.loaded.HandlerPreview = nil
-    return catalog, require "HandlerPreview", sleeps
+    package.loaded["export/HandlerPreview"] = nil
+    return catalog, require "export/HandlerPreview", sleeps
 end
 
 describe("HandlerPreview.renderPreview", function()

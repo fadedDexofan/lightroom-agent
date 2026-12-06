@@ -1,7 +1,7 @@
 require "spec_helper"
 local Store = require "fake_mask_store"
 
-local MaskTypes = require "MaskTypes"
+local MaskTypes = require "masks/MaskTypes"
 
 local function withFields(component, fields)
     for _, key in ipairs({ "MaskBlendMode", "MaskValue", "MaskInverted", "Flipped" }) do

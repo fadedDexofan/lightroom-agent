@@ -2,10 +2,11 @@ local LrPrefs = import "LrPrefs"
 local LrTasks = import "LrTasks"
 local LrFunctionContext = import "LrFunctionContext"
 
-local PluginInfoProvider = require "PluginInfoProvider"
-local HandlerLoads = require "HandlerLoads"
-local Contract = require "Contract"
-local Log = require "Log"
+local PluginLoader = require "PluginLoader"
+local PluginInfoProvider = PluginLoader.load "PluginInfoProvider"
+local HandlerLoads = PluginLoader.load "bridge/HandlerLoads"
+local Contract = PluginLoader.load "Contract"
+local Log = PluginLoader.load "shared/Log"
 
 -- LrInitPlugin runs on plugin load AND on "Reload Plug-in", but NOT when
 -- Lightroom merely renders the Plug-in Manager panel. On reload a prior

@@ -3,7 +3,7 @@
 --   local helper = require 'spec.spec_helper'
 --   local catalog, photos = helper.mockCatalog({...})
 --   helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
---   local Handler = require 'HandlerSearch'
+--   local Handler = require "catalog/HandlerSearch"
 
 local M = {}
 
@@ -11,6 +11,18 @@ local M = {}
 local sep = package.config:sub(1, 1)
 local pluginRoot = "plugin" .. sep .. "LightroomAgent.lrplugin" .. sep .. "?.lua"
 if not package.path:find(pluginRoot, 1, true) then package.path = package.path .. ";" .. pluginRoot end
+package.preload.PluginLoader = function()
+    return { load = function(path) return require(path) end }
+end
+
+function M.pluginLuaFiles()
+    local files = {}
+    for file in io.popen('cd "plugin/LightroomAgent.lrplugin" && find . -type f -name "*.lua"'):lines() do
+        files[#files + 1] = file:sub(3)
+    end
+    table.sort(files)
+    return files
+end
 
 -- Install a mock `import` global. Subsequent `import 'X'` calls return the mock for X.
 -- Pure helper namespaces every spec gets unless it installs its own. lower is
@@ -71,8 +83,8 @@ function M.pageOf(result, itemsKey, idOf)
 end
 
 function M.installImport(modules)
-    package.loaded.CatalogWrite = nil
-    package.loaded.ExportNames = nil
+    package.loaded["catalog/CatalogWrite"] = nil
+    package.loaded["export/ExportNames"] = nil
     _G.import = function(name)
         local m = modules[name]
         if m == nil then m = defaultImports[name] end
@@ -101,7 +113,7 @@ end
 local function classOf(fn)
     local ok, err, written = attempt(fn)
     if ok then return "succeeded", err, written end
-    local answer = require("Reply").outcome(false, err, {
+    local answer = require("shared/Reply").outcome(false, err, {
         ledger = { live = function() return written end },
         warnings = {},
     })
@@ -110,7 +122,7 @@ local function classOf(fn)
 end
 
 local function expected(wanted, class, err, written)
-    local Reply = require("Reply")
+    local Reply = require("shared/Reply")
     local detail = class == "succeeded" and "the call succeeded"
         or class == "not found" and "not found: " .. tostring(err)
         or #written > 0 and "the call wrote " .. table.concat(written, ", ") .. ": " .. Reply.messageOf(err)
@@ -121,55 +133,55 @@ end
 function M.failedOf(fn)
     local class, err, written = classOf(fn)
     if class ~= "failed" then expected("a failed outcome", class, err, written) end
-    return require("Reply").messageOf(err)
+    return require("shared/Reply").messageOf(err)
 end
 
 function M.unknownOf(fn)
     local class, err, written = classOf(fn)
     if class ~= "unknown" then expected("an unknown outcome", class, err, written) end
-    return require("Reply").messageOf(err)
+    return require("shared/Reply").messageOf(err)
 end
 
 function M.notFoundOf(fn)
     local class, err, written = classOf(fn)
     if class ~= "not found" then expected("not found", class, err, written) end
-    return require("Reply").notFoundOf(err)
+    return require("shared/Reply").notFoundOf(err)
 end
 
 function M.catalogBusy(title)
     local aborting = { withWriteAccessDo = function() return "aborted" end }
     local _, err = pcall(
-        require("CatalogWrite").run,
-        { ledger = require("Ledger").new() },
+        require("catalog/CatalogWrite").run,
+        { ledger = require("shared/Ledger").new() },
         aborting,
         title,
         function() end
     )
-    return require("Reply").messageOf(err)
+    return require("shared/Reply").messageOf(err)
 end
 
 function M.outcomeOf(fn, context)
     context = context or M.requestContext()
     local ok, value = pcall(fn, context)
-    local answer = require("Reply").outcome(ok, value, context)
+    local answer = require("shared/Reply").outcome(ok, value, context)
     if answer.result then return "answered", answer.result end
     return answer.effect == "none" and "failed" or "unknown", answer.error
 end
 
 function M.admitMaskWrites(decision)
-    package.loaded.MaskWriteAdmission = {
+    package.loaded["masks/MaskWriteAdmission"] = {
         status = function() return {} end,
         requireAdmitted = function(_, _, family)
             if decision and decision.refuse and (decision.family == nil or decision.family == family) then
-                require("Reply").refuse(decision.refuse)
+                require("shared/Reply").refuse(decision.refuse)
             end
         end,
     }
 end
 
 function M.requestContext(budgetSeconds, overrides)
-    package.loaded.RequestContext = nil
-    local RequestContext = require "RequestContext"
+    package.loaded["bridge/RequestContext"] = nil
+    local RequestContext = require "bridge/RequestContext"
     local context = RequestContext.new("test", (budgetSeconds or 3600) * 1000, nil)
     contexts[context] = true
     context.report = function() end
@@ -182,10 +194,10 @@ end
 function M.withFixtureSlider(fn)
     local keys = require("Contract").LOCAL_KEYS
     keys[#keys + 1] = { name = "local_Fixture", stored = "LocalFixture", scale = 100 }
-    package.loaded.LocalSliders = nil
+    package.loaded["masks/LocalSliders"] = nil
     local ok, err = pcall(fn)
     keys[#keys] = nil
-    package.loaded.LocalSliders = nil
+    package.loaded["masks/LocalSliders"] = nil
     if not ok then error(err, 0) end
 end
 
@@ -1096,7 +1108,7 @@ function M.fakeExports(disk, hooks)
 end
 
 local function loadPrivateJson()
-    local file = assert(package.searchpath("JSON", package.path))
+    local file = assert(package.searchpath("shared/JSON", package.path))
     return assert(loadfile(file))()
 end
 

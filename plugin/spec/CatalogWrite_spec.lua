@@ -15,10 +15,10 @@ end
 
 local function load(imports)
     helper.installImport(imports or {})
-    package.loaded.CatalogWrite = nil
-    package.loaded.DevelopSession = nil
-    package.loaded.Ledger = nil
-    return require "CatalogWrite", helper.requestContext()
+    package.loaded["catalog/CatalogWrite"] = nil
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["shared/Ledger"] = nil
+    return require "catalog/CatalogWrite", helper.requestContext()
 end
 
 describe("CatalogWrite.developSettings", function()
@@ -80,7 +80,7 @@ describe("CatalogWrite's writes", function()
     }) do
         it("commit Develop's pending edit before " .. case.write .. " writes, whichever photo Develop shows", function()
             for _, module in ipairs({ "develop", "library" }) do
-                package.loaded.DevelopSession = nil
+                package.loaded["develop/DevelopSession"] = nil
                 local events = {}
                 local CatalogWrite, context = load({
                     LrApplicationView = { getCurrentModuleName = function() return module end },
@@ -111,32 +111,30 @@ describe("Committing Develop's pending edits", function()
         function()
             local directory = "plugin/LightroomAgent.lrplugin/"
             local found = { commit = {}, stopTracking = {}, releaseTracking = {} }
-            for file in io.popen('ls "' .. directory .. '"'):lines() do
-                if file:match("%.lua$") then
-                    local source = assert(io.open(directory .. file)):read("*a"):gsub("%-%-[^\n]*", "")
-                    local name = file:gsub("%.lua$", "")
-                    local counts = {
-                        commit = calls(source, "DevelopSession%.commitPendingEdits")
-                            - calls(source, "function DevelopSession%.commitPendingEdits"),
-                        stopTracking = calls(source, "LrDevelopController%.stopTracking"),
-                        releaseTracking = calls(source, "DevelopSession%.releaseTracking")
-                            - calls(source, "function DevelopSession%.releaseTracking"),
-                    }
-                    for kind, count in pairs(counts) do
-                        if count > 0 then found[kind][name] = count end
-                    end
+            for _, file in ipairs(helper.pluginLuaFiles()) do
+                local source = assert(io.open(directory .. file)):read("*a"):gsub("%-%-[^\n]*", "")
+                local name = file:gsub("%.lua$", "")
+                local counts = {
+                    commit = calls(source, "DevelopSession%.commitPendingEdits")
+                        - calls(source, "function DevelopSession%.commitPendingEdits"),
+                    stopTracking = calls(source, "LrDevelopController%.stopTracking"),
+                    releaseTracking = calls(source, "DevelopSession%.releaseTracking")
+                        - calls(source, "function DevelopSession%.releaseTracking"),
+                }
+                for kind, count in pairs(counts) do
+                    if count > 0 then found[kind][name] = count end
                 end
             end
             assert.are.same({
                 commit = {
                     PluginInfoProvider = 1,
-                    CatalogWrite = 3,
-                    HandlerDevelop = 2,
-                    HandlerGuidedUpright = 1,
-                    DevelopSession = 1,
+                    ["catalog/CatalogWrite"] = 3,
+                    ["develop/HandlerDevelop"] = 2,
+                    ["develop/HandlerGuidedUpright"] = 1,
+                    ["develop/DevelopSession"] = 1,
                 },
-                stopTracking = { DevelopSession = 2 },
-                releaseTracking = { HandlerLensBlur = 1 },
+                stopTracking = { ["develop/DevelopSession"] = 2 },
+                releaseTracking = { ["develop/HandlerLensBlur"] = 1 },
             }, found)
         end
     )
@@ -417,8 +415,8 @@ describe("Develop controller writes", function()
     it("go only through CatalogWrite.develop", function()
         local directory = "plugin/LightroomAgent.lrplugin/"
         local direct = {}
-        for file in io.popen('ls "' .. directory .. '"'):lines() do
-            if file:match("%.lua$") and file ~= "CatalogWrite.lua" then
+        for _, file in ipairs(helper.pluginLuaFiles()) do
+            if file ~= "catalog/CatalogWrite.lua" then
                 local source = assert(io.open(directory .. file)):read("*a"):gsub("%-%-[^\n]*", "")
                 for name in source:gmatch("LrDevelopController%.([%w_]+)") do
                     if not isReadOrView(name) then direct[#direct + 1] = file .. ": " .. name end

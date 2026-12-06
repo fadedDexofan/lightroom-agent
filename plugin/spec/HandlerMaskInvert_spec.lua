@@ -115,10 +115,16 @@ local function setup(opts)
         },
         LrLogger = helper.defaultLrLogger(),
     })
-    for _, name in ipairs({ "HandlerMaskInvert", "DevelopSession", "MaskSelection", "MaskValues", "GuardedMaskWrite" }) do
+    for _, name in ipairs({
+        "masks/HandlerMaskInvert",
+        "develop/DevelopSession",
+        "masks/MaskSelection",
+        "masks/MaskValues",
+        "masks/GuardedMaskWrite",
+    }) do
         package.loaded[name] = nil
     end
-    local Handler = require "HandlerMaskInvert"
+    local Handler = require "masks/HandlerMaskInvert"
     return Handler, calls, masksOf, catalog
 end
 
@@ -548,12 +554,18 @@ local function copySetup(opts)
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
     })
-    for _, name in ipairs({ "HandlerMaskInvert", "DevelopSession", "MaskSelection", "MaskValues", "GuardedMaskWrite" }) do
+    for _, name in ipairs({
+        "masks/HandlerMaskInvert",
+        "develop/DevelopSession",
+        "masks/MaskSelection",
+        "masks/MaskValues",
+        "masks/GuardedMaskWrite",
+    }) do
         package.loaded[name] = nil
     end
     calls.selected = function() return selected end
     calls.tool = function() return selectedTool end
-    return require "HandlerMaskInvert", store, calls
+    return require "masks/HandlerMaskInvert", store, calls
 end
 
 describe("HandlerMaskInvert.invertMask as a copy", function()

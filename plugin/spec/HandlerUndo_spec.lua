@@ -11,8 +11,8 @@ local function setup(states)
             undo = function() undos = undos + 1 end,
         },
     })
-    package.loaded.HandlerUndo = nil
-    return require "HandlerUndo", function() return reads, undos end
+    package.loaded["catalog/HandlerUndo"] = nil
+    return require "catalog/HandlerUndo", function() return reads, undos end
 end
 
 describe("HandlerUndo.undoLastStep", function()

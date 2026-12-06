@@ -14,8 +14,8 @@ local function load(clock, scopes)
             return scope
         end,
     })
-    package.loaded.RequestContext = nil
-    return require "RequestContext"
+    package.loaded["bridge/RequestContext"] = nil
+    return require "bridge/RequestContext"
 end
 
 describe("RequestContext", function()

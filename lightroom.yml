@@ -13,6 +13,8 @@ globals:
   # Plugin context + environment flags injected by Lightroom.
   _PLUGIN:
     property: read-only
+  _PLUGIN.path:
+    property: read-only
   MAC_ENV:
     property: read-only
   WIN_ENV:

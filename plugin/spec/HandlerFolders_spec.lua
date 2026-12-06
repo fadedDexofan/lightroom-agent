@@ -6,8 +6,8 @@ local function setup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerFolders = nil
-    return catalog, require "HandlerFolders"
+    package.loaded["catalog/HandlerFolders"] = nil
+    return catalog, require "catalog/HandlerFolders"
 end
 
 describe("HandlerFolders", function()

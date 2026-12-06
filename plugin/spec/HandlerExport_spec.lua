@@ -37,9 +37,9 @@ local function setup(opts)
         },
         LrExportSession = exports.LrExportSession,
     })
-    package.loaded.ExportPresets = nil
-    package.loaded.HandlerExport = nil
-    return catalog, require "HandlerExport", exports.exported, createdDirs, exports.sessions
+    package.loaded["export/ExportPresets"] = nil
+    package.loaded["export/HandlerExport"] = nil
+    return catalog, require "export/HandlerExport", exports.exported, createdDirs, exports.sessions
 end
 
 local function requestFor(photos, args)
@@ -190,12 +190,12 @@ describe("HandlerExport.exportPhotos", function()
                     }
                 end,
             })
-            package.loaded.HandlerExport = nil
+            package.loaded["export/HandlerExport"] = nil
             local request = { photo_ids = { "1" }, destination = "/out" }
             for key, value in pairs(args or {}) do
                 request[key] = value
             end
-            return require("HandlerExport").exportPhotos(request)
+            return require("export/HandlerExport").exportPhotos(request)
         end
 
         it("lists the file Lightroom wrote, after renaming it to avoid a collision", function()
@@ -649,9 +649,9 @@ describe("HandlerExport.exportPhotos", function()
             LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
             LrExportSession = exports.LrExportSession,
         })
-        package.loaded.ExportPresets = nil
-        package.loaded.HandlerExport = nil
-        local Handler = require "HandlerExport"
+        package.loaded["export/ExportPresets"] = nil
+        package.loaded["export/HandlerExport"] = nil
+        local Handler = require "export/HandlerExport"
 
         local r = Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out" })
 
@@ -1534,7 +1534,7 @@ describe("HandlerExport.exportPhotos and AI settings", function()
 end)
 
 describe("HandlerExport.exportPhotoMetadata", function()
-    local JSON = require "JSON"
+    local JSON = require "shared/JSON"
     local createdDirs
 
     local function setupMetadata(opts)
@@ -1569,9 +1569,9 @@ describe("HandlerExport.exportPhotoMetadata", function()
                 return { doExportOnCurrentTask = function() end }
             end,
         })
-        package.loaded.ExportPresets = nil
-        package.loaded.HandlerExport = nil
-        return catalog, require "HandlerExport"
+        package.loaded["export/ExportPresets"] = nil
+        package.loaded["export/HandlerExport"] = nil
+        return catalog, require "export/HandlerExport"
     end
 
     local function tempJson()
@@ -2026,9 +2026,9 @@ describe("HandlerExport.renderSource", function()
                 }
             end,
         })
-        package.loaded.ExportPresets = nil
-        package.loaded.HandlerExport = nil
-        return require "HandlerExport", sessions, files, deleted, folders, photo
+        package.loaded["export/ExportPresets"] = nil
+        package.loaded["export/HandlerExport"] = nil
+        return require "export/HandlerExport", sessions, files, deleted, folders, photo
     end
 
     local RENDER = { photo_id = 7, long_edge = 1728, tool = "render_photo" }

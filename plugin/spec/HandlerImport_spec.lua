@@ -103,8 +103,8 @@ local function setup(opts)
         LrFileUtils = fakeFileUtils(opts.fs or {}),
         LrPathUtils = fakePathUtils(),
     })
-    package.loaded.HandlerImport = nil
-    return catalog, require "HandlerImport"
+    package.loaded["catalog/HandlerImport"] = nil
+    return catalog, require "catalog/HandlerImport"
 end
 
 local function importedPaths(catalog)

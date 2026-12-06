@@ -14,8 +14,8 @@ end
 
 local function load()
     helper.installImport({})
-    package.loaded.BrushStrokes = nil
-    BrushStrokes = require "BrushStrokes"
+    package.loaded["masks/BrushStrokes"] = nil
+    BrushStrokes = require "masks/BrushStrokes"
 end
 
 describe("BrushStrokes.parseStrokes", function()
@@ -220,8 +220,8 @@ describe("BrushStrokes.toStoredFrame", function()
 
     local function frameOf(orientation, settings)
         helper.installImport({})
-        package.loaded.ImageFrame = nil
-        return require("ImageFrame").of({
+        package.loaded["develop/ImageFrame"] = nil
+        return require("develop/ImageFrame").of({
             orientation = orientation,
             dimensions = { width = 3000, height = 2000 },
             settings = settings or {},
@@ -254,7 +254,7 @@ describe("BrushStrokes.toStoredFrame", function()
     end)
 
     it("rounds the radius once, in the stored frame", function()
-        local BrushFeather = require "BrushFeather"
+        local BrushFeather = require "masks/BrushFeather"
         local radius = 2.4e-6 / BrushFeather.radiusScale(BrushFeather.fromPercent(0))
         local portrait = frameOf("AB", { CropLeft = 1 / 3, CropRight = 2 / 3 })
 

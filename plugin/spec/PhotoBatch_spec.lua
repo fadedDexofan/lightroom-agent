@@ -11,8 +11,8 @@ local function setup(imports)
         },
     })
     helper.installImport(imports or {})
-    package.loaded.PhotoBatch = nil
-    return require "PhotoBatch", catalog
+    package.loaded["catalog/PhotoBatch"] = nil
+    return require "catalog/PhotoBatch", catalog
 end
 
 local function watchingProgress(events, portions)
@@ -158,7 +158,7 @@ describe("PhotoBatch.run", function()
 
     it("classes_by_own_writes: files a raising photo as failed with no writes of its own, else unknown", function()
         local PhotoBatch, catalog = setup()
-        local Reply = require "Reply"
+        local Reply = require "shared/Reply"
         local context = helper.requestContext()
 
         local batch = PhotoBatch.run(context, catalog, {
@@ -365,7 +365,7 @@ describe("PhotoBatch.run", function()
         "failures_in_input_order: lists failed and unknown photos by their first input, loop and confirm alike",
         function()
             local PhotoBatch, catalog = setup()
-            local Reply = require "Reply"
+            local Reply = require "shared/Reply"
             local function classing(class, reason)
                 return function(results)
                     local verdict = { confirmed = {}, [class] = {} }
@@ -469,7 +469,7 @@ describe("PhotoBatch.reply", function()
         "reply_data_only_for_results: builds data only from results, keeps the caller's parts, then the report's",
         function()
             local PhotoBatch, catalog = setup()
-            local Reply = require "Reply"
+            local Reply = require "shared/Reply"
             local reported = {}
             local function confirmingPhoto(confirmedId)
                 return function(results)

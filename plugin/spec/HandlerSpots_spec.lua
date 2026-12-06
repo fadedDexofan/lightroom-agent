@@ -123,10 +123,10 @@ local function setup(options)
         LrLogger = helper.defaultLrLogger(),
         LrExportSession = function() error("listing, updating or deleting a spot exports nothing", 0) end,
     })
-    package.loaded.HandlerSpots = nil
-    package.loaded.DevelopSession = nil
-    package.loaded.PhotoLookup = nil
-    local handler = require "HandlerSpots"
+    package.loaded["spots/HandlerSpots"] = nil
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["catalog/PhotoLookup"] = nil
+    local handler = require "spots/HandlerSpots"
     return handler,
         calls,
         function() return spots end,
@@ -729,36 +729,38 @@ local function near(expected, actual) assert.is_true(math.abs(expected - actual)
 
 local function spotSetup(opts)
     opts = opts or {}
-    local handler, stores, calls, catalog, photos = Store.guardedHandler(
-        "HandlerSpots",
-        { "GuardedSpotWrite", "GuardedSettingsWrite", "AIMaskCompute", "ImageFrame", "CatalogWrite" },
-        {
-            photos = {
-                {
-                    id = "1",
-                    fileFormat = opts.fileFormat or "RAW",
-                    orientation = "DA",
-                    dimensions = { width = 2000, height = 3000 },
-                    settings = Store.clone(opts.settings or TURNED_CROP),
-                    spots = opts.spots,
-                    retouchInfo = opts.retouchInfo,
-                    entries = opts.entries,
-                    aiState = opts.aiState or {},
-                    spotEchoReads = opts.spotEchoReads,
-                    transformSpots = opts.transformSpots,
-                    transformSpotInfo = opts.transformSpotInfo,
-                    rejectWrite = opts.rejectWrite,
-                    resolved = opts.resolved,
-                    render = opts.render,
-                    processingChanges = opts.processingChanges,
-                },
+    local handler, stores, calls, catalog, photos = Store.guardedHandler("spots/HandlerSpots", {
+        "spots/GuardedSpotWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/AIMaskCompute",
+        "develop/ImageFrame",
+        "catalog/CatalogWrite",
+    }, {
+        photos = {
+            {
+                id = "1",
+                fileFormat = opts.fileFormat or "RAW",
+                orientation = "DA",
+                dimensions = { width = 2000, height = 3000 },
+                settings = Store.clone(opts.settings or TURNED_CROP),
+                spots = opts.spots,
+                retouchInfo = opts.retouchInfo,
+                entries = opts.entries,
+                aiState = opts.aiState or {},
+                spotEchoReads = opts.spotEchoReads,
+                transformSpots = opts.transformSpots,
+                transformSpotInfo = opts.transformSpotInfo,
+                rejectWrite = opts.rejectWrite,
+                resolved = opts.resolved,
+                render = opts.render,
+                processingChanges = opts.processingChanges,
             },
-            maskWrites = opts.maskWrites,
-            renderFolderStays = opts.renderFolderStays,
-            renderFolderRaises = opts.renderFolderRaises,
-            renderDeleteRaises = opts.renderDeleteRaises,
-        }
-    )
+        },
+        maskWrites = opts.maskWrites,
+        renderFolderStays = opts.renderFolderStays,
+        renderFolderRaises = opts.renderFolderRaises,
+        renderDeleteRaises = opts.renderDeleteRaises,
+    })
     local store, photo = stores["1"], photos[1]
     calls.updateAI = 0
     photo.updateAISettings = function()
@@ -1383,7 +1385,7 @@ describe("create_spot", function()
         assert.are.equal(1, #store.spotWrites)
         assert.are.equal(1, store.exports)
         assert.are.equal("SPOT-1", result.params.Masks[1].MaskID)
-        assert.are.same(require("HandlerExport").LEFT_BY_EXPORT, result.left_on_photo)
+        assert.are.same(require("export/HandlerExport").LEFT_BY_EXPORT, result.left_on_photo)
         for folder in pairs(calls.disk.folders) do
             assert.is_nil(folder:find("/tmp/lightroom-agent-detail/", 1, true), folder)
         end
@@ -1681,7 +1683,7 @@ describe("create_spot", function()
         local handler, store = spotSetup()
 
         local message = helper.failedOf(function()
-            return require("HandlerExport").withExportLock(
+            return require("export/HandlerExport").withExportLock(
                 "render_photo",
                 function() return handler.create(HEAL, helper.requestContext()) end
             )
@@ -1723,7 +1725,7 @@ describe("create_spot", function()
         local class, reply = helper.outcomeOf(function(context) return handler.create(HEAL, context) end)
 
         assert.are.equal("answered", class)
-        assert.are.same(require("HandlerExport").LEFT_BY_EXPORT, reply.data.left_on_photo)
+        assert.are.same(require("export/HandlerExport").LEFT_BY_EXPORT, reply.data.left_on_photo)
         local warnings = table.concat(reply.warnings, "\n")
         assert.is_truthy(
             warnings:find("Could not remove the render folder /tmp/lightroom-agent-detail", 1, true),

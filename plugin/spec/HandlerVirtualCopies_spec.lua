@@ -82,10 +82,10 @@ describe("HandlerVirtualCopies", function()
             },
             LrTasks = { pcall = pcall, sleep = function() end },
         })
-        package.loaded.DevelopSession = nil
-        package.loaded.DevelopBatch = nil
-        package.loaded.HandlerVirtualCopies = nil
-        Handler = require "HandlerVirtualCopies"
+        package.loaded["develop/DevelopSession"] = nil
+        package.loaded["develop/DevelopBatch"] = nil
+        package.loaded["catalog/HandlerVirtualCopies"] = nil
+        Handler = require "catalog/HandlerVirtualCopies"
     end
 
     local function assertRestored()

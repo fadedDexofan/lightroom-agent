@@ -12,8 +12,8 @@ describe("HandlerSelection.getSelectedPhotos", function()
             LrApplication = { activeCatalog = function() return catalog end },
             LrLogger = helper.defaultLrLogger(),
         })
-        package.loaded.HandlerSelection = nil
-        Handler = require "HandlerSelection"
+        package.loaded["catalog/HandlerSelection"] = nil
+        Handler = require "catalog/HandlerSelection"
     end
 
     it("returns selected photos when selection is non-empty", function()

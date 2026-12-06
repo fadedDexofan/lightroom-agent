@@ -59,18 +59,18 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "CatalogIdentity",
-        "MaskWriteAdmission",
-        "RunningLightroom",
-        "PluginFiles",
-        "Log",
-        "DevelopSession",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "catalog/CatalogIdentity",
+        "masks/MaskWriteAdmission",
+        "shared/RunningLightroom",
+        "bridge/PluginFiles",
+        "shared/Log",
+        "develop/DevelopSession",
     }) do
         package.loaded[name] = nil
     end
-    local Guard = require "GuardedMaskWrite"
+    local Guard = require "masks/GuardedMaskWrite"
     return Guard, catalog, photo, state
 end
 
@@ -558,7 +558,7 @@ describe("GuardedMaskWrite.apply", function()
                 photo,
                 { description = "Nothing to change", build = function() return nil end }
             )
-            require("Reply").refuse("stopped after an unchanged build")
+            require("shared/Reply").refuse("stopped after an unchanged build")
         end)
 
         assert.are.equal("stopped after an unchanged build", message)
@@ -1012,7 +1012,7 @@ describe("GuardedMaskWrite read-back of a constructed mask", function()
             { description = "Read-back", build = function() return Store.clone(expected) end }
         )
         if ok then return {} end
-        local message = require("Reply").messageOf(err)
+        local message = require("shared/Reply").messageOf(err)
         local summary = assert(message:match("previous masks were restored: (.*)$"), message)
         local problems = {}
         for problem in (summary .. "; "):gmatch("(.-); ") do

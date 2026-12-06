@@ -4,7 +4,9 @@ local Store = require "fake_mask_store"
 local linearComponent = Store.linearComponent
 local correction = Store.correction
 
-local function setup(opts) return Store.guardedHandler("HandlerRangeMasks", { "ImageFrame", "RangeMaskGeometry" }, opts) end
+local function setup(opts)
+    return Store.guardedHandler("masks/HandlerRangeMasks", { "develop/ImageFrame", "masks/RangeMaskGeometry" }, opts)
+end
 
 local function luminanceRequest(overrides)
     local args = {

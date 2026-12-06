@@ -3,8 +3,11 @@ local helper = require "spec_helper"
 local RangeMaskGeometry
 
 helper.installImport({})
-local UPRIGHT =
-    require("ImageFrame").of({ orientation = "AB", dimensions = { width = 3000, height = 2000 }, settings = {} })
+local UPRIGHT = require("develop/ImageFrame").of({
+    orientation = "AB",
+    dimensions = { width = 3000, height = 2000 },
+    settings = {},
+})
 
 local function sample(overrides)
     local value = { x = 0.2, y = 0.8, l = 0.462745, a = 0.4, b = 0.1 }
@@ -66,8 +69,8 @@ end
 describe("RangeMaskGeometry", function()
     before_each(function()
         helper.installImport({})
-        package.loaded.RangeMaskGeometry = nil
-        RangeMaskGeometry = require "RangeMaskGeometry"
+        package.loaded["masks/RangeMaskGeometry"] = nil
+        RangeMaskGeometry = require "masks/RangeMaskGeometry"
     end)
 
     describe("parseCreate", function()
@@ -375,8 +378,8 @@ describe("RangeMaskGeometry number text", function()
 
     it("writes range strings and color samples with a decimal point under a comma-decimal locale", function()
         helper.installImport({})
-        package.loaded.RangeMaskGeometry = nil
-        local Geometry = require "RangeMaskGeometry"
+        package.loaded["masks/RangeMaskGeometry"] = nil
+        local Geometry = require "masks/RangeMaskGeometry"
         assert.truthy(os.setlocale("ru_RU.UTF-8", "numeric"))
 
         local luminance = Geometry.newComponent(Geometry.parseCreate(luminanceArgs())).CorrectionRangeMask

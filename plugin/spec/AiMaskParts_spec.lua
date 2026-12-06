@@ -1,4 +1,5 @@
-local AiMaskParts = require "AiMaskParts"
+require "spec_helper"
+local AiMaskParts = require "masks/AiMaskParts"
 
 describe("AiMaskParts", function()
     it("accepts the people parts and landscape categories Lightroom offers", function()

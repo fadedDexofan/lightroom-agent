@@ -4,7 +4,12 @@ describe("reference style matching", function()
     local handler, catalog, reference, targets, applied, events, snapshotState
     local previous = {}
     before_each(function()
-        for _, name in ipairs({ "HandlerDevelop", "HandlerSnapshots", "DevelopSession", "DevelopReadBack" }) do
+        for _, name in ipairs({
+            "develop/HandlerDevelop",
+            "develop/HandlerSnapshots",
+            "develop/DevelopSession",
+            "develop/DevelopReadBack",
+        }) do
             previous[name] = package.loaded[name]
             package.loaded[name] = nil
         end
@@ -71,10 +76,15 @@ describe("reference style matching", function()
             LrApplicationView = { getCurrentModuleName = function() return "library" end },
             LrSelection = {},
         })
-        handler = require "HandlerDevelop"
+        handler = require "develop/HandlerDevelop"
     end)
     after_each(function()
-        for _, name in ipairs({ "HandlerDevelop", "HandlerSnapshots", "DevelopSession", "DevelopReadBack" }) do
+        for _, name in ipairs({
+            "develop/HandlerDevelop",
+            "develop/HandlerSnapshots",
+            "develop/DevelopSession",
+            "develop/DevelopReadBack",
+        }) do
             package.loaded[name] = previous[name]
         end
     end)
@@ -90,9 +100,11 @@ describe("reference style matching", function()
         reference:getDevelopSettings().FixtureLook = 3
         reference:getDevelopSettings().FixtureGeometry = 7
         package.loaded.Contract = patched
-        package.loaded.HandlerDevelop = nil
+        package.loaded["develop/HandlerDevelop"] = nil
         local ok, err = pcall(
-            function() require("HandlerDevelop").matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } }) end
+            function()
+                require("develop/HandlerDevelop").matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
+            end
         )
         package.loaded.Contract = contract
         assert.is_true(ok, tostring(err))
@@ -468,7 +480,12 @@ describe("reference style matching within the budget", function()
             LrSelection = {},
             LrApplicationView = { getCurrentModuleName = function() return "library" end },
         })
-        for _, name in ipairs({ "HandlerDevelop", "HandlerSnapshots", "DevelopSession", "DevelopReadBack" }) do
+        for _, name in ipairs({
+            "develop/HandlerDevelop",
+            "develop/HandlerSnapshots",
+            "develop/DevelopSession",
+            "develop/DevelopReadBack",
+        }) do
             package.loaded[name] = nil
         end
         local asked = 0
@@ -479,8 +496,10 @@ describe("reference style matching within the budget", function()
             end,
         })
 
-        local result =
-            require("HandlerDevelop").matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "3" } }, context)
+        local result = require("develop/HandlerDevelop").matchPhotoStyle(
+            { reference_photo_id = "1", photo_ids = { "2", "3" } },
+            context
+        )
 
         assert.equals(1, result.data.matched)
         assert.same({ "3" }, result.remaining)

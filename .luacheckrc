@@ -1,6 +1,6 @@
 std = "lua51"
 max_line_length = false
-exclude_files = { "plugin/LightroomAgent.lrplugin/JSON.lua", "lua_modules" }
+exclude_files = { "plugin/LightroomAgent.lrplugin/shared/JSON.lua", "lua_modules" }
 
 read_globals = {}
 for line in io.lines("lightroom.yml") do

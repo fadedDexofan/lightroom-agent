@@ -65,10 +65,10 @@ describe("HandlerTreatment", function()
             },
             LrTasks = { pcall = pcall, sleep = function() end },
         })
-        package.loaded.DevelopSession = nil
-        package.loaded.DevelopBatch = nil
-        package.loaded.HandlerTreatment = nil
-        Handler = require "HandlerTreatment"
+        package.loaded["develop/DevelopSession"] = nil
+        package.loaded["develop/DevelopBatch"] = nil
+        package.loaded["develop/HandlerTreatment"] = nil
+        Handler = require "develop/HandlerTreatment"
     end
 
     local function assertRestored()

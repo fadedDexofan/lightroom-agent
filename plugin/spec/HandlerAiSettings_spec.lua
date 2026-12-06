@@ -47,10 +47,15 @@ local function setup(specs, opts)
         },
         LrLogger = helper.defaultLrLogger(),
     })
-    for _, name in ipairs({ "HandlerAiSettings", "AIMaskCompute", "GuardedMaskWrite", "GuardedSettingsWrite" }) do
+    for _, name in ipairs({
+        "masks/HandlerAiSettings",
+        "masks/AIMaskCompute",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+    }) do
         package.loaded[name] = nil
     end
-    local Handler = require "HandlerAiSettings"
+    local Handler = require "masks/HandlerAiSettings"
     local function run(context)
         local ids = {}
         for index in ipairs(specs) do
@@ -135,7 +140,7 @@ describe("HandlerAiSettings.updateAISettings", function()
         assert.are.equal(1, #(reply.warnings or {}))
         contains(reply.warnings[1], "MaskGroupBasedCorrections")
         local photo = setting.worlds["1"].photo
-        local AIMaskCompute = require("AIMaskCompute")
+        local AIMaskCompute = require("masks/AIMaskCompute")
         assert.are.same({}, AIMaskCompute.changesSince(setting.catalog, photo, before, AIMaskCompute.MASK_KEYS))
     end)
 

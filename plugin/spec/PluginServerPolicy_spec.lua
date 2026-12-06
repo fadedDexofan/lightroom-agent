@@ -4,8 +4,8 @@ describe("PluginServerPolicy", function()
     local PluginServerPolicy
 
     before_each(function()
-        package.loaded.PluginServerPolicy = nil
-        PluginServerPolicy = require "PluginServerPolicy"
+        package.loaded["bridge/PluginServerPolicy"] = nil
+        PluginServerPolicy = require "bridge/PluginServerPolicy"
     end)
 
     describe("isSuperseded", function()

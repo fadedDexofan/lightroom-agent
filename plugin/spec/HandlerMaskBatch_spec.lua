@@ -42,18 +42,18 @@ local function setup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskBatch",
-        "HandlerMaskCreate",
-        "AIMaskCompute",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "MaskTypes",
-        "DevelopSession",
-        "DevelopBatch",
+        "masks/HandlerMaskBatch",
+        "masks/HandlerMaskCreate",
+        "masks/AIMaskCompute",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/MaskTypes",
+        "develop/DevelopSession",
+        "develop/DevelopBatch",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskBatch", { stores = stores, calls = calls }
+    return require "masks/HandlerMaskBatch", { stores = stores, calls = calls }
 end
 
 local function itemFor(list, photoId)

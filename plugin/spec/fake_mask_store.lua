@@ -149,8 +149,8 @@ function FakeMaskStore.maskListOf(entries)
 end
 
 function FakeMaskStore.listedTool(photoId, toolId)
-    package.loaded.HandlerMasks = nil
-    for _, mask in ipairs(require("HandlerMasks").listMasks({ photo_ids = { photoId } }).masks) do
+    package.loaded["masks/HandlerMasks"] = nil
+    for _, mask in ipairs(require("masks/HandlerMasks").listMasks({ photo_ids = { photoId } }).masks) do
         for _, tool in ipairs(mask.tools) do
             if tool.id == toolId then return tool end
         end
@@ -626,15 +626,15 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
     end
     for _, name in ipairs({
         handlerName,
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "DevelopSession",
-        "Log",
-        "MaskValues",
-        "MaskSelection",
-        "LocalSliders",
-        "ExportPresets",
-        "HandlerExport",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "develop/DevelopSession",
+        "shared/Log",
+        "masks/MaskValues",
+        "masks/MaskSelection",
+        "masks/LocalSliders",
+        "export/ExportPresets",
+        "export/HandlerExport",
     }) do
         package.loaded[name] = nil
     end

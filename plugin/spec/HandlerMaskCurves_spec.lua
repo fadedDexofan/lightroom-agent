@@ -38,16 +38,16 @@ local function setup()
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskCurves",
-        "MaskValues",
-        "MaskCurves",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "LocalSliders",
+        "masks/HandlerMaskCurves",
+        "masks/MaskValues",
+        "masks/MaskCurves",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/LocalSliders",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskCurves", store, modules
+    return require "masks/HandlerMaskCurves", store, modules
 end
 
 describe("HandlerMaskCurves.setMaskCurves", function()

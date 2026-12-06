@@ -13,10 +13,10 @@ local function setup(opts)
             removeExtension = helper.removeExtension,
         },
     })
-    for _, name in ipairs({ "HandlerCatalogInfo", "CatalogIdentity", "RunningLightroom" }) do
+    for _, name in ipairs({ "catalog/HandlerCatalogInfo", "catalog/CatalogIdentity", "shared/RunningLightroom" }) do
         package.loaded[name] = nil
     end
-    return require "HandlerCatalogInfo"
+    return require "catalog/HandlerCatalogInfo"
 end
 
 describe("HandlerCatalogInfo.get", function()

@@ -17,10 +17,10 @@ local function setup(imports)
         installed[name] = module
     end
     helper.installImport(installed)
-    package.loaded.DevelopSession = nil
-    package.loaded.PhotoBatch = nil
-    package.loaded.DevelopBatch = nil
-    return require "DevelopBatch", catalog
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["catalog/PhotoBatch"] = nil
+    package.loaded["develop/DevelopBatch"] = nil
+    return require "develop/DevelopBatch", catalog
 end
 
 describe("DevelopBatch.run", function()
@@ -136,8 +136,8 @@ describe("DevelopBatch.run", function()
         "data_of_shapes_reply: builds data with the operation's dataOf from the read-back's confirmed results",
         function()
             local DevelopBatch, catalog = setup()
-            package.loaded.DevelopReadBack = nil
-            local DevelopReadBack = require "DevelopReadBack"
+            package.loaded["develop/DevelopReadBack"] = nil
+            local DevelopReadBack = require "develop/DevelopReadBack"
             local one, two = catalog:getPhotoByLocalId("1"), catalog:getPhotoByLocalId("2")
             one.getDevelopSettings = function() return { Exposure2012 = 0.5 } end
             two.getDevelopSettings = function() return {} end

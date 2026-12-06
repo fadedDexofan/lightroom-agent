@@ -155,11 +155,11 @@ local function setup(opts)
         },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.DevelopSession = nil
-    package.loaded.PhotoLookup = nil
-    package.loaded.HandlerLensBlur = nil
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["catalog/PhotoLookup"] = nil
+    package.loaded["develop/HandlerLensBlur"] = nil
     return {
-        Handler = require "HandlerLensBlur",
+        Handler = require "develop/HandlerLensBlur",
         values = values,
         saved = function() return saved end,
         bokeh = function() return bokeh end,

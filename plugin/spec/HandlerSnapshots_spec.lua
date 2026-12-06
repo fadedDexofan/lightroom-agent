@@ -7,8 +7,13 @@ describe("develop snapshots", function()
         state, calls = {}, {}
         develop = fake.build({
             photos = { { id = "1" }, { id = "2" } },
-            handler = "HandlerSnapshots",
-            modules = { "HandlerSnapshots", "DevelopSession", "PhotoLookup", "CatalogWrite" },
+            handler = "develop/HandlerSnapshots",
+            modules = {
+                "develop/HandlerSnapshots",
+                "develop/DevelopSession",
+                "catalog/PhotoLookup",
+                "catalog/CatalogWrite",
+            },
         })
         photo, other = develop.photos[1], develop.photos[2]
         local function inDevelop() return develop.module == "develop" and develop.active == photo end

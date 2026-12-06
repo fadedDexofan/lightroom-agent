@@ -103,8 +103,8 @@ local function installStubs(prefs, asyncTasks, opts)
         },
         LrFileUtils = { createAllDirectories = opts.createDirectories or function() end },
     })
-    package.loaded.JSON = {}
-    package.loaded.HandlerLoads = nil
+    package.loaded["shared/JSON"] = {}
+    package.loaded["bridge/HandlerLoads"] = nil
     for _, target in pairs(require("Contract").DISPATCH) do
         package.loaded[target[1]] = {}
     end
@@ -139,11 +139,11 @@ local function serving(opts, asyncTasks)
         stubOpts[key] = value
     end
     installStubs(nil, asyncTasks, stubOpts)
-    package.loaded.JSON = nil
-    package.loaded.Reply = nil
-    package.loaded.DevelopSession = nil
-    package.loaded.CatalogIdentity = nil
-    package.loaded.AllowedCatalogs = nil
+    package.loaded["shared/JSON"] = nil
+    package.loaded["shared/Reply"] = nil
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["catalog/CatalogIdentity"] = nil
+    package.loaded["bridge/AllowedCatalogs"] = nil
     local mod = loadInfoProvider()
     mod.startServer()
     local state = _G.LightroomAgent_State
@@ -270,9 +270,8 @@ describe("PluginInfoProvider server task", function()
 
     local function pluginModules()
         local names = {}
-        for file in io.popen('ls "plugin/LightroomAgent.lrplugin"'):lines() do
-            local name = file:match("^(.+)%.lua$")
-            if name then names[#names + 1] = name end
+        for _, file in ipairs(helper.pluginLuaFiles()) do
+            names[#names + 1] = file:match("^(.+)%.lua$")
         end
         return names
     end
@@ -306,24 +305,34 @@ describe("PluginInfoProvider server task", function()
         for _, target in pairs(require("Contract").DISPATCH) do
             assert.is_table(package.loaded[target[1]], target[1])
         end
-        assert.is_table(package.loaded.HandlerAiMasks)
+        assert.is_table(package.loaded["masks/HandlerAiMasks"])
     end)
 
-    it("requires plug-in modules only at the top level, outside Lightroom's shutdown script", function()
-        local inside = {}
-        for _, name in ipairs(pluginModules()) do
-            if name ~= "PluginShutdown" then
+    it(
+        "modules_load_only_through_the_loader: require names only PluginLoader, and modules load at the top level outside the shutdown script",
+        function()
+            local inside, required = {}, {}
+            for _, name in ipairs(pluginModules()) do
                 local number = 0
                 for line in io.lines("plugin/LightroomAgent.lrplugin/" .. name .. ".lua") do
                     number = number + 1
-                    if line:match("^%s+") and line:match("%f[%w_]require%s*%(?%s*['\"]") then
+                    local code = line:gsub("%-%-.*$", "")
+                    for start in code:gmatch("()%f[%w_]require%f[^%w_]") do
+                        local member = code:sub(start - 1, start - 1):match("[%.:]")
+                        if not member and not code:sub(start):match("^require%s*%(?%s*['\"]PluginLoader['\"]") then
+                            required[#required + 1] = name .. ".lua:" .. number
+                        end
+                    end
+                    local loads = code:match("%f[%w_]require%s*%(?%s*['\"]")
+                        or code:match("%f[%w_]PluginLoader%.load%s*%(?%s*['\"]")
+                    if name ~= "PluginShutdown" and code:match("^%s+") and loads then
                         inside[#inside + 1] = name .. ".lua:" .. number
                     end
                 end
             end
+            assert.are.same({ inside = {}, required = {} }, { inside = inside, required = required })
         end
-        assert.are.same({}, inside)
-    end)
+    )
 
     it("binds the contract's default ports when the Plug-in Manager sets none", function()
         local contract = require "Contract"
@@ -416,8 +425,10 @@ describe("PluginInfoProvider server task", function()
                         if not allowed[key] then readers[#readers + 1] = name .. ".lua reads " .. key end
                     end
                 end
-                collect('require%s*%(?%s*"PluginInfoProvider"%s*%)%.([%a_]+)')
-                for binding in source:gmatch('local%s+([%a_][%w_]*)%s*=%s*require%s*%(?%s*"PluginInfoProvider"') do
+                collect('%.load%s*%(?%s*"PluginInfoProvider"%s*%)%.([%a_]+)')
+                for binding in
+                    source:gmatch('local%s+([%a_][%w_]*)%s*=%s*PluginLoader%.load%s*%(?%s*"PluginInfoProvider"')
+                do
                     collect("%f[%w_]" .. binding .. "%.([%a_]+)")
                 end
             end
@@ -485,14 +496,14 @@ describe("PluginInfoProvider server task", function()
             local function site(position) return file .. " " .. tostring(helper.functionAt(source, position)) end
             for start, open in source:gmatch("()[%w_.]*:report%s*()%(") do
                 if not source:sub(1, start - 1):match("function%s*$") then
-                    if name == "PhotoBatch" then
+                    if name == "catalog/PhotoBatch" then
                         photoBatchReports = photoBatchReports + 1
                     elseif not gerund(argumentsAt(source, open)[4]) then
                         problems[#problems + 1] = site(start) .. ": report names no gerund title"
                     end
                 end
             end
-            if name ~= "PhotoBatch" and name ~= "DevelopBatch" then
+            if name ~= "catalog/PhotoBatch" and name ~= "develop/DevelopBatch" then
                 for module in pairs(calls) do
                     for _ in source:gmatch("%f[%w_]" .. module .. "%.run%f[^%w_]") do
                         references[module] = references[module] + 1
@@ -524,7 +535,7 @@ describe("PluginInfoProvider server task", function()
             photoBatchReports = 2,
             calls = { PhotoBatch = 6, DevelopBatch = 9 },
             references = { PhotoBatch = 6, DevelopBatch = 9 },
-            untitled = { "HandlerRawDevelopSettings.lua DevelopSettingsRead.get" },
+            untitled = { "develop/HandlerRawDevelopSettings.lua DevelopSettingsRead.get" },
             problems = {},
         }, {
             photoBatchReports = photoBatchReports,
@@ -544,7 +555,8 @@ describe("PluginInfoProvider server task", function()
                 nil,
                 { runTask = true, stopLoopOnSleep = true, cleanups = {}, capturedBinds = binds, sends = sends }
             )
-            package.loaded.JSON, package.loaded.Reply, package.loaded.DevelopSession = nil, nil, nil
+            package.loaded["shared/JSON"], package.loaded["shared/Reply"], package.loaded["develop/DevelopSession"] =
+                nil, nil, nil
         end
         local function startFromPanel()
             pressPanelButton(require("PluginInfoProvider"), "Start Server")
@@ -562,7 +574,7 @@ describe("PluginInfoProvider server task", function()
                     .. action
                     .. '"}'
             )
-            return require("JSON"):decode(sends[#sends])
+            return require("shared/JSON"):decode(sends[#sends])
         end
         local function failingOnce(name, cause, module)
             local attempts = 0
@@ -575,7 +587,7 @@ describe("PluginInfoProvider server task", function()
             return function() return attempts end
         end
         after_each(function()
-            for _, name in ipairs({ "HandlerSearch", "HandlerBrushMasks", "DevelopCurves" }) do
+            for _, name in ipairs({ "catalog/HandlerSearch", "masks/HandlerBrushMasks", "develop/DevelopCurves" }) do
                 package.preload[name] = nil
             end
         end)
@@ -584,12 +596,12 @@ describe("PluginInfoProvider server task", function()
             "is the module loaded at init, even when its source changes before the server starts from the panel",
             function()
                 initialised()
-                package.loaded.HandlerSearch = nil
-                package.preload.HandlerSearch = function()
+                package.loaded["catalog/HandlerSearch"] = nil
+                package.preload["catalog/HandlerSearch"] = function()
                     return { searchPhotos = function() return { loaded = "at init" } end }
                 end
                 loadPluginInit()
-                package.preload.HandlerSearch = function()
+                package.preload["catalog/HandlerSearch"] = function()
                     return { searchPhotos = function() return { loaded = "later" } end }
                 end
 
@@ -602,9 +614,9 @@ describe("PluginInfoProvider server task", function()
         it("answers every action of a module whose first load failed with that cause, loading it once", function()
             initialised()
             local healthy = { searchPhotos = function() return { healthy = true } end }
-            package.loaded.HandlerSearch = healthy
+            package.loaded["catalog/HandlerSearch"] = healthy
             local attempts = failingOnce(
-                "HandlerBrushMasks",
+                "masks/HandlerBrushMasks",
                 "HandlerBrushMasks.lua:7: broken",
                 { createBrushMask = function() return {} end, addBrushStrokes = function() return {} end }
             )
@@ -618,15 +630,15 @@ describe("PluginInfoProvider server task", function()
             assert.matches("HandlerBrushMasks.lua:7: broken", answer("add_brush_strokes").error, 1, true)
             assert.is_true(answer("ping").result.data.pong)
             assert.is_true(answer("search_photos").result.data.healthy)
-            assert.are.equal(healthy, package.loaded.HandlerSearch)
+            assert.are.equal(healthy, package.loaded["catalog/HandlerSearch"])
             assert.are.equal(1, attempts())
         end)
 
         it("answers a module's actions with the cause a dependency raised during its first load", function()
             initialised()
             permissiveImports()
-            package.loaded.HandlerDevelop = nil
-            local attempts = failingOnce("DevelopCurves", "DevelopCurves.lua:4: broken")
+            package.loaded["develop/HandlerDevelop"] = nil
+            local attempts = failingOnce("develop/DevelopCurves", "DevelopCurves.lua:4: broken")
             loadPluginInit()
             startFromPanel()
 
@@ -638,7 +650,7 @@ describe("PluginInfoProvider server task", function()
 
         it("keeps the results across a reload while the server is stopped", function()
             initialised()
-            local attempts = failingOnce("HandlerBrushMasks", "HandlerBrushMasks.lua:7: broken")
+            local attempts = failingOnce("masks/HandlerBrushMasks", "HandlerBrushMasks.lua:7: broken")
             loadPluginInit()
             loadPluginInit()
             startFromPanel()
@@ -651,19 +663,19 @@ describe("PluginInfoProvider server task", function()
     it("catalog_info_commits_no_pending_edit: nor do ping and the thumbnail reads, while a search commits", function()
         local events = {}
         local binds, _, state = serving({ develop = events })
-        package.loaded.HandlerSearch = {
+        package.loaded["catalog/HandlerSearch"] = {
             searchPhotos = function()
                 events[#events + 1] = "search"
                 return {}
             end,
         }
-        package.loaded.HandlerCatalogInfo = {
+        package.loaded["catalog/HandlerCatalogInfo"] = {
             get = function()
                 events[#events + 1] = "catalog info"
                 return {}
             end,
         }
-        package.loaded.HandlerPreview = {
+        package.loaded["export/HandlerPreview"] = {
             renderPreview = function()
                 events[#events + 1] = "preview"
                 return {}
@@ -713,10 +725,10 @@ describe("PluginInfoProvider server task", function()
                 events[#events + 1] = "handler"
                 return { ran = true }
             end
-            package.loaded.HandlerOrganization = { setRatingAndFlag = handler }
-            package.loaded.HandlerSearch = { searchPhotos = handler }
-            package.loaded.HandlerPreview = { renderPreview = handler }
-            local JSON = require "JSON"
+            package.loaded["catalog/HandlerOrganization"] = { setRatingAndFlag = handler }
+            package.loaded["catalog/HandlerSearch"] = { searchPhotos = handler }
+            package.loaded["export/HandlerPreview"] = { renderPreview = handler }
+            local JSON = require "shared/JSON"
             return function(action, allowed)
                 for index = #events, 1, -1 do
                     events[index] = nil
@@ -822,7 +834,7 @@ describe("PluginInfoProvider server task", function()
                     if reporting then sleeps = sleeps + 1 end
                 end,
             })
-            package.loaded.HandlerSearch = {
+            package.loaded["catalog/HandlerSearch"] = {
                 searchPhotos = function(_, context)
                     state.sendConnected = false
                     reporting = true
@@ -841,7 +853,7 @@ describe("PluginInfoProvider server task", function()
             )
 
             assert.are.equal(0, sleeps)
-            assert.are.same({ done = true }, require("JSON"):decode(sends[#sends]).result.data)
+            assert.are.same({ done = true }, require("shared/JSON"):decode(sends[#sends]).result.data)
         end)
     end)
 
@@ -891,14 +903,14 @@ describe("PluginInfoProvider server task", function()
     describe("handler errors", function()
         local function dispatchError(message, level)
             local binds, sends, state = serving()
-            package.loaded.HandlerSearch = {
+            package.loaded["catalog/HandlerSearch"] = {
                 searchPhotos = function() error(message, level) end,
             }
             binds[1].onMessage(
                 nil,
                 '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"e1","action":"search_photos"}'
             )
-            return require("JSON"):decode(sends[1]).error
+            return require("shared/JSON"):decode(sends[1]).error
         end
 
         it(
@@ -945,7 +957,7 @@ describe("PluginInfoProvider server task", function()
         it("dispatches get_develop_settings to its handler", function()
             local binds, sends, state = serving()
             local received
-            package.loaded.HandlerRawDevelopSettings = {
+            package.loaded["develop/HandlerRawDevelopSettings"] = {
                 get = function(params)
                     received = params
                     return { photos = { { photo_id = "7", keys = {} } } }
@@ -959,7 +971,7 @@ describe("PluginInfoProvider server task", function()
                     .. '","id":"r1","action":"get_develop_settings","params":{"photo_ids":["7"]}}'
             )
 
-            local reply = require("JSON"):decode(sends[1])
+            local reply = require("shared/JSON"):decode(sends[1])
             assert.is_nil(reply.error)
             assert.are.equal("7", reply.result.data.photos[1].photo_id)
             assert.are.same({ "7" }, received.photo_ids)
@@ -968,7 +980,7 @@ describe("PluginInfoProvider server task", function()
         it("dispatches get_mask_write_admission to its handler", function()
             local binds, sends, state = serving()
             local received
-            package.loaded.HandlerMaskAdmission = {
+            package.loaded["masks/HandlerMaskAdmission"] = {
                 get = function(params)
                     received = params
                     return { admitted = false }
@@ -982,7 +994,7 @@ describe("PluginInfoProvider server task", function()
                     .. '","id":"r1","action":"get_mask_write_admission","params":{"photo_id":"7"}}'
             )
 
-            local reply = require("JSON"):decode(sends[1])
+            local reply = require("shared/JSON"):decode(sends[1])
             assert.is_nil(reply.error)
             assert.is_false(reply.result.data.admitted)
             assert.are.equal("7", received.photo_id)
@@ -991,7 +1003,7 @@ describe("PluginInfoProvider server task", function()
         it("gives every handler the request's deadline and lets the server cancel it", function()
             local binds, _, state = serving()
             local seen = {}
-            package.loaded.HandlerSearch = {
+            package.loaded["catalog/HandlerSearch"] = {
                 searchPhotos = function(_, context)
                     seen.left = context:timeLeft()
                     seen.before = context:isCanceled()
@@ -1016,11 +1028,11 @@ describe("PluginInfoProvider server task", function()
 
         it("sends a handler's parts as the result and wraps a plain return as data", function()
             local binds, sends, state = serving()
-            local Reply = require "Reply"
-            package.loaded.HandlerSearch = {
+            local Reply = require "shared/Reply"
+            package.loaded["catalog/HandlerSearch"] = {
                 searchPhotos = function() return { photos = {} } end,
             }
-            package.loaded.HandlerCollections = {
+            package.loaded["catalog/HandlerCollections"] = {
                 listCollections = function() return Reply.parts({ data = { collections = {} }, not_found = { "x" } }) end,
             }
 
@@ -1033,7 +1045,7 @@ describe("PluginInfoProvider server task", function()
                 '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"p2","action":"list_collections"}'
             )
 
-            local JSON = require "JSON"
+            local JSON = require "shared/JSON"
             assert.are.same({ data = { photos = {} } }, JSON:decode(sends[1]).result)
             assert.are.same({ data = { collections = {} }, not_found = { "x" } }, JSON:decode(sends[2]).result)
         end)
@@ -1051,7 +1063,8 @@ describe("PluginInfoProvider server task", function()
 
         local function answers(handlersFrom)
             local binds, sends, state = serving()
-            package.loaded.HandlerOrganization = handlersFrom(require "Reply", require "CatalogWrite")
+            package.loaded["catalog/HandlerOrganization"] =
+                handlersFrom(require "shared/Reply", require "catalog/CatalogWrite")
             binds[1].onMessage(
                 nil,
                 '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"r1","action":"set_rating_and_flag"}'
@@ -1060,7 +1073,7 @@ describe("PluginInfoProvider server task", function()
                 nil,
                 '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"r2","action":"set_color_label"}'
             )
-            local JSON = require "JSON"
+            local JSON = require "shared/JSON"
             return JSON:decode(sends[1]), JSON:decode(sends[2])
         end
 
@@ -1089,7 +1102,7 @@ describe("PluginInfoProvider server task", function()
                     end,
                 }
             end)
-            local CatalogWrite = require "CatalogWrite"
+            local CatalogWrite = require "catalog/CatalogWrite"
 
             assert.are.same(
                 { "the rating did not read back; written before this stopped: Set Rating", "unknown" },
@@ -1122,8 +1135,8 @@ describe("PluginInfoProvider server task", function()
 
         it("answers a photo a handler could not find with not_found", function()
             local binds, sends, state = serving()
-            local Reply = require "Reply"
-            package.loaded.HandlerMasks = { listMasks = function(params) Reply.notFound(params.photo_id) end }
+            local Reply = require "shared/Reply"
+            package.loaded["masks/HandlerMasks"] = { listMasks = function(params) Reply.notFound(params.photo_id) end }
 
             binds[1].onMessage(
                 nil,
@@ -1132,15 +1145,15 @@ describe("PluginInfoProvider server task", function()
                     .. '","id":"n1","action":"list_masks","params":{"photo_id":404}}'
             )
 
-            local reply = require("JSON"):decode(sends[1])
+            local reply = require("shared/JSON"):decode(sends[1])
             assert.is_nil(reply.error)
             assert.are.same({ not_found = { 404 } }, reply.result)
         end)
 
         it("adds the request's warnings to the parts of a result and to the text of an error", function()
             local binds, sends, state = serving()
-            local Reply = require "Reply"
-            package.loaded.HandlerOrganization = {
+            local Reply = require "shared/Reply"
+            package.loaded["catalog/HandlerOrganization"] = {
                 setRatingAndFlag = function(_, context)
                     context:warn("view not restored")
                     return Reply.parts({ data = { done = true }, warnings = { "own warning" } })
@@ -1162,7 +1175,7 @@ describe("PluginInfoProvider server task", function()
                 '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"w2","action":"set_color_label"}'
             )
 
-            local JSON = require "JSON"
+            local JSON = require "shared/JSON"
             assert.are.same(
                 { data = { done = true }, warnings = { "own warning", "view not restored" } },
                 JSON:decode(sends[1]).result
@@ -1177,7 +1190,7 @@ describe("PluginInfoProvider server task", function()
 
         it("answers with an error for the request when its result cannot be encoded", function()
             local binds, sends, state = serving()
-            package.loaded.HandlerSearch = {
+            package.loaded["catalog/HandlerSearch"] = {
                 searchPhotos = function() return { score = 0 / 0 } end,
             }
 
@@ -1187,7 +1200,7 @@ describe("PluginInfoProvider server task", function()
             )
 
             assert.are.equal(1, #sends)
-            local reply = require("JSON"):decode(sends[1])
+            local reply = require("shared/JSON"):decode(sends[1])
             assert.are.equal("e2", reply.id)
             assert.is_nil(reply.result)
             assert.truthy(reply.error:find("could not be encoded", 1, true))
@@ -1398,7 +1411,7 @@ describe("PluginInfoProvider server task", function()
                     if hooks.onBind then hooks.onBind(listener, #binds) end
                 end,
             })
-            package.loaded.JSON, package.loaded.Reply = nil, nil
+            package.loaded["shared/JSON"], package.loaded["shared/Reply"] = nil, nil
             return loadInfoProvider()
         end
 
@@ -1781,7 +1794,7 @@ describe("PluginInfoProvider server task", function()
             bound.send[3].listener.onConnected()
             advance(0.2)
             assert.are.equal(1, #sends)
-            assert.are.equal("p1", require("JSON"):decode(sends[1]).id)
+            assert.are.equal("p1", require("shared/JSON"):decode(sends[1]).id)
         end)
 
         for _, mode in ipairs({ "receive", "send" }) do
@@ -1918,7 +1931,7 @@ describe("PluginInfoProvider server task", function()
             bound.send[2].listener.onConnected()
             advance(0.2)
             assert.are.equal(1, #sends)
-            assert.are.equal("p1", require("JSON"):decode(sends[1]).id)
+            assert.are.equal("p1", require("shared/JSON"):decode(sends[1]).id)
         end)
 
         it("token_check_of_an_older_run_leaves_the_new_run_alone: when its read returns late", function()
@@ -2216,7 +2229,7 @@ describe("heartbeat / stale-connection blast radius (PR #151 review)", function(
 
         assert.are.same(
             { pong = true, version = Contract.VERSION, build = Contract.BUILD },
-            require("JSON"):decode(sends[#sends]).result.data
+            require("shared/JSON"):decode(sends[#sends]).result.data
         )
         assert.is_string(Contract.VERSION)
         assert.is_string(Contract.BUILD)
@@ -2434,7 +2447,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local asyncTasks = {}
         local handlerCalls = 0
         local binds, _, state = serving(nil, asyncTasks)
-        package.loaded.HandlerSearch = {
+        package.loaded["catalog/HandlerSearch"] = {
             searchPhotos = function()
                 handlerCalls = handlerCalls + 1
                 return { photos = {} }
@@ -2450,7 +2463,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
     it("drops the response of a handler that finished after quit began", function()
         local sent = {}
         local binds, _, state = serving()
-        package.loaded.HandlerSearch = {
+        package.loaded["catalog/HandlerSearch"] = {
             searchPhotos = function()
                 state.shuttingDown = true
                 return { photos = {} }

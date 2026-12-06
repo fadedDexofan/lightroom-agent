@@ -104,14 +104,14 @@ local function setup(opts)
         LrTasks = { pcall = pcall, sleep = advance },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.Log = {
+    package.loaded["shared/Log"] = {
         info = function() end,
         warn = function(message) calls.logged[#calls.logged + 1] = message end,
     }
-    package.loaded.DevelopSession = nil
-    package.loaded.PhotoSources = nil
-    package.loaded.HandlerRemoveFromCatalog = nil
-    local handler = require "HandlerRemoveFromCatalog"
+    package.loaded["develop/DevelopSession"] = nil
+    package.loaded["catalog/PhotoSources"] = nil
+    package.loaded["catalog/HandlerRemoveFromCatalog"] = nil
+    local handler = require "catalog/HandlerRemoveFromCatalog"
     calls.state = function() return selected, active, module, sources end
     calls.advance = advance
     calls.elapsed = function() return now end

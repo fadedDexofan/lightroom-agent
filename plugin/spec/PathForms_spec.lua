@@ -1,5 +1,5 @@
 local helper = require "spec_helper"
-local PathForms = require "PathForms"
+local PathForms = require "shared/PathForms"
 
 local NFC = "/Zdj\196\153cia/w\196\133\197\188.jpg"
 local NFD = "/Zdje\204\168cia/wa\204\168z\204\135.jpg"

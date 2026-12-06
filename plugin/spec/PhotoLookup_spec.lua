@@ -1,9 +1,11 @@
+require "spec_helper"
+
 describe("PhotoLookup.findByPath", function()
     local NFC, NFD = "/w\196\133.jpg", "/wa\204\168.jpg"
 
     local function lookup(storedPath)
-        package.loaded.PhotoLookup = nil
-        local PhotoLookup = require "PhotoLookup"
+        package.loaded["catalog/PhotoLookup"] = nil
+        local PhotoLookup = require "catalog/PhotoLookup"
         local photo = {
             localIdentifier = 1,
             getRawMetadata = function(_, key)
@@ -94,8 +96,8 @@ end
 
 local PhotoLookup
 local function loadModule()
-    package.loaded.PhotoLookup = nil
-    PhotoLookup = require "PhotoLookup"
+    package.loaded["catalog/PhotoLookup"] = nil
+    PhotoLookup = require "catalog/PhotoLookup"
 end
 
 describe("PhotoLookup.resolveMany", function()

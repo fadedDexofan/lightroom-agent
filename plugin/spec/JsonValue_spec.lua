@@ -5,8 +5,8 @@ describe("JsonValue.equal", function()
 
     before_each(function()
         helper.installImport({})
-        package.loaded.JsonValue = nil
-        JsonValue = require "JsonValue"
+        package.loaded["shared/JsonValue"] = nil
+        JsonValue = require "shared/JsonValue"
     end)
 
     it("compares scalars by value and type", function()
@@ -30,8 +30,8 @@ describe("JsonValue.differences", function()
 
     before_each(function()
         helper.installImport({})
-        package.loaded.JsonValue = nil
-        JsonValue = require "JsonValue"
+        package.loaded["shared/JsonValue"] = nil
+        JsonValue = require "shared/JsonValue"
     end)
 
     it("lists the path of every value that differs, in both directions, with no tolerance", function()

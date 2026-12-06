@@ -108,6 +108,12 @@ One of four statements about a call. `done`: everything asked for happened and w
 
 The record of what one call wrote, kept on the call's request context. A write enters it where it can no longer be taken back, and only a read that shows its effect undone voids it. When a call stops, no live entry means `failed` and any live entry means `unknown`; a successful reply's data and lists decide the rest.
 
+### Module path
+
+A plug-in Lua module's path under the plug-in folder, without `.lua`: `masks/MaskTypes`, `Contract`. `PluginLoader.load` takes it, and a contract's `run.plugin` names its handler module by it.
+
+- Avoid: module name (the file's own name, which a module path ends with)
+
 ### Refusal
 
 An error a tool raises to say a rule stopped it. It words the problem; it does not decide the class, which comes from the write ledger.

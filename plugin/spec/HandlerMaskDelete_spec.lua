@@ -77,10 +77,10 @@ local function setup(opts)
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
     })
-    package.loaded.HandlerMaskDelete = nil
-    package.loaded.GuardedMaskWrite = nil
-    package.loaded.DevelopSession = nil
-    return require "HandlerMaskDelete", calls, catalog, masksOf, photos
+    package.loaded["masks/HandlerMaskDelete"] = nil
+    package.loaded["masks/GuardedMaskWrite"] = nil
+    package.loaded["develop/DevelopSession"] = nil
+    return require "masks/HandlerMaskDelete", calls, catalog, masksOf, photos
 end
 
 local Store = require "fake_mask_store"
@@ -116,15 +116,15 @@ local function savedSetup(opts)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskDelete",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "DevelopSession",
-        "CatalogWrite",
+        "masks/HandlerMaskDelete",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "develop/DevelopSession",
+        "catalog/CatalogWrite",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskDelete", store, modules, catalog
+    return require "masks/HandlerMaskDelete", store, modules, catalog
 end
 
 local function entryIds(store)

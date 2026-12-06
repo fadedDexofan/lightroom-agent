@@ -199,7 +199,7 @@ describe("ExportPresets.resolve", function()
         files[ROOT .. "/User Presets/Lodz.lrtemplate"] =
             's = { title = "\197\129\195\147D\197\185", type = "Export", value = {} }'
         files[ROOT .. "/User Presets/Cafe.lrtemplate"] = 's = { title = "Cafe\204\129", type = "Export", value = {} }'
-        package.loaded.ExportPresets = nil
+        package.loaded["export/ExportPresets"] = nil
         local LrFileUtils, LrPathUtils = fakeFs(files)
         helper.installImport({
             LrApplication = {
@@ -220,7 +220,7 @@ describe("ExportPresets.resolve", function()
                 end,
             },
         })
-        local Presets = require "ExportPresets"
+        local Presets = require "export/ExportPresets"
         assert.are.equal("\197\129\195\147D\197\185", Presets.resolve("\197\130\195\179d\197\186").name)
         assert.are.equal("Cafe\204\129", Presets.resolve("caf\195\169").name)
     end)

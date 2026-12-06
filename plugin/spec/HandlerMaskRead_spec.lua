@@ -40,18 +40,18 @@ local function setup(entries)
         LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
-        "HandlerMaskRead",
-        "MaskValues",
-        "GuardedMaskWrite",
-        "GuardedSettingsWrite",
-        "LocalSliders",
-        "MaskCurves",
-        "MaskPointColors",
-        "DevelopSession",
+        "masks/HandlerMaskRead",
+        "masks/MaskValues",
+        "masks/GuardedMaskWrite",
+        "develop/GuardedSettingsWrite",
+        "masks/LocalSliders",
+        "masks/MaskCurves",
+        "masks/MaskPointColors",
+        "develop/DevelopSession",
     }) do
         package.loaded[name] = nil
     end
-    return require "HandlerMaskRead", { store = store, modules = modules, catalog = catalog }
+    return require "masks/HandlerMaskRead", { store = store, modules = modules, catalog = catalog }
 end
 
 describe("HandlerMaskRead.getMask", function()

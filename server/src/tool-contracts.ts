@@ -719,18 +719,22 @@ const fitsFrame = (region: { x: number; y: number; width: number; height: number
   region.x + region.width <= 1 && region.y + region.height <= 1;
 
 export const PLUGIN_ACTIONS: readonly PluginAction[] = [
-  { name: "read_photo_metadata", plugin: "HandlerMetadata.getPhotoMetadata" },
-  { name: "read_photos_by_file_name", plugin: "HandlerSearch.photosByFileName" },
-  { name: "read_lens_profiles", plugin: "HandlerLensProfile.read", develop: "reads" },
-  { name: "render_preview", plugin: "HandlerPreview.renderPreview" },
-  { name: "render_duplicate_preview", plugin: "HandlerPreview.renderDuplicatePreview" },
-  { name: "render_source", plugin: "HandlerExport.renderSource" },
-  { name: "read_settings_by_input", plugin: "HandlerRawDevelopSettings.byInput", develop: "reads" },
-  { name: "write_develop_preset", plugin: "HandlerDevelop.createDevelopPreset", develop: "reads" },
-  { name: "write_develop_settings", plugin: "HandlerDevelop.setDevelopSettings", develop: "settings" },
-  { name: "write_develop_settings_batch", plugin: "HandlerDevelop.setDevelopSettingsBatch", develop: "settings" },
-  { name: "plan_crop", plugin: "HandlerCrop.plan", develop: "reads" },
-  { name: "read_develop_ranges", plugin: "HandlerDevelopKeys.ranges", develop: "drives" },
+  { name: "read_photo_metadata", plugin: "catalog/HandlerMetadata.getPhotoMetadata" },
+  { name: "read_photos_by_file_name", plugin: "catalog/HandlerSearch.photosByFileName" },
+  { name: "read_lens_profiles", plugin: "develop/HandlerLensProfile.read", develop: "reads" },
+  { name: "render_preview", plugin: "export/HandlerPreview.renderPreview" },
+  { name: "render_duplicate_preview", plugin: "export/HandlerPreview.renderDuplicatePreview" },
+  { name: "render_source", plugin: "export/HandlerExport.renderSource" },
+  { name: "read_settings_by_input", plugin: "develop/HandlerRawDevelopSettings.byInput", develop: "reads" },
+  { name: "write_develop_preset", plugin: "develop/HandlerDevelop.createDevelopPreset", develop: "reads" },
+  { name: "write_develop_settings", plugin: "develop/HandlerDevelop.setDevelopSettings", develop: "settings" },
+  {
+    name: "write_develop_settings_batch",
+    plugin: "develop/HandlerDevelop.setDevelopSettingsBatch",
+    develop: "settings",
+  },
+  { name: "plan_crop", plugin: "develop/HandlerCrop.plan", develop: "reads" },
+  { name: "read_develop_ranges", plugin: "develop/HandlerDevelopKeys.ranges", develop: "drives" },
 ];
 
 const OUTDATED_AI_SETTINGS =
@@ -802,7 +806,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     alwaysLoad: true,
     title: "Search photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerSearch.searchPhotos" },
+    run: { plugin: "catalog/HandlerSearch.searchPhotos" },
     rules: searchDateRules,
     description:
       "Search photos using intersecting Library filters (paginated): filename, keywords, rating, capture date, camera, lens, ISO, focal length, flag, color label, edited status, file type and folder. Provide at least one filter to improve performance on large catalogs. The hidden photos of a collapsed stack are not searched; a warning names the stack tops on the page.",
@@ -845,7 +849,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Get selected photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerSelection.getSelectedPhotos" },
+    run: { plugin: "catalog/HandlerSelection.getSelectedPhotos" },
     description: "Get currently selected photos in Lightroom (or filmstrip if no selection). Paginated.",
     inputSchema: {
       type: "object",
@@ -862,7 +866,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Summarize develop settings",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerStyleSummary.summarize" },
+    run: { plugin: "develop/HandlerStyleSummary.summarize" },
     description: `Summarize numeric Develop settings by camera model and ISO (1-400, 401-1600, 1601-6400, 6401+, unknown). Select rating >= min_rating (default ${STYLE_SUMMARY_MIN_RATING}; 0=all); exported_only requires raw isExported true. Reads at most max_photos settings (default/max ${STYLE_SUMMARY_PHOTO_LIMIT}); export filtering batches flags for all rating matches. Returns count and SDK-key median/min/max per group, scanned/matched/truncated. Excludes crop, perspective, Temperature/Tint, nonfinite/nonnumeric/all-zero settings. Alphabetical keys fill 6000 characters/group; settings_omitted counts size exclusions. Read-only.`,
     inputSchema: {
       type: "object",
@@ -1123,7 +1127,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set GPS",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerMetadata.setGps" },
+    run: { plugin: "catalog/HandlerMetadata.setGps" },
     rules: [
       {
         text: "altitude cannot be combined with clear_altitude",
@@ -1168,7 +1172,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set location",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerMetadata.setLocation" },
+    run: { plugin: "catalog/HandlerMetadata.setLocation" },
     rules: [atLeastOneOf(locationProperties)],
     description:
       "Set IPTC location fields from get_photo_metadata. Omitted fields stay, empty strings clear. GPS stays (use set_gps). Returns updated (photos written) and fields; unknown IDs are not_found.",
@@ -1187,7 +1191,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set metadata",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerMetadata.setMetadata" },
+    run: { plugin: "catalog/HandlerMetadata.setMetadata" },
     rules: [atLeastOneOf(metadataProperties)],
     description:
       "Set IPTC text from get_photo_metadata. Omitted fields stay, empty strings clear. Copyright status is unwritable. Returns updated (photos written) and fields; unknown IDs are not_found.",
@@ -1206,7 +1210,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set AI metadata",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerAiMetadata.setAiMetadata" },
+    run: { plugin: "catalog/HandlerAiMetadata.setAiMetadata" },
     description:
       "Store an AI score and reason in private per-photo plug-in metadata in this catalog. Provide score, reason or both. Score is an integer from 0 to 100; reason is at most 1024 characters. Omitted fields stay unchanged; an empty string clears a field. Does not change IPTC, XMP, keywords, or export metadata. Returns updated (photos written); unknown IDs are not_found.",
     rules: [{ text: "give score or reason", holds: anyGiven("score", "reason") }],
@@ -1226,7 +1230,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Get AI metadata",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerAiMetadata.getAiMetadata" },
+    run: { plugin: "catalog/HandlerAiMetadata.getAiMetadata" },
     description: `Read private per-photo AI scores and reasons in one batch (up to ${MAX_BULK_PHOTO_IDS} IDs or paths). Returns photos with photo_id, numeric score and reason, one per distinct photo; unset fields are omitted. Unknown IDs are not_found.`,
     inputSchema: {
       type: "object",
@@ -1240,7 +1244,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Get catalog info",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerCatalogInfo.get" },
+    run: { plugin: "catalog/HandlerCatalogInfo.get" },
     description:
       "Which catalog Lightroom has open, and which Lightroom runs it: the catalog's absolute path, its name (the file name without its extension), and lightroom, the version with the build when Lightroom reports one. Check it before writing. Commits no slider change pending in Develop.",
     inputSchema: {
@@ -1254,7 +1258,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "List folders",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerFolders.listFolders" },
+    run: { plugin: "catalog/HandlerFolders.listFolders" },
     description:
       "List catalog folders in tree order as a paginated flat list of full paths, names and photo_count (direct photos only, excluding subfolders). Default limit 100.",
     inputSchema: {
@@ -1270,7 +1274,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Get folder photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerFolders.getFolderPhotos" },
+    run: { plugin: "catalog/HandlerFolders.getFolderPhotos" },
     description:
       "List photos in a catalog folder by its full path from list_folders (paginated). Subfolders are excluded by default.",
     inputSchema: {
@@ -1289,7 +1293,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "List collections",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerCollections.listCollections" },
+    run: { plugin: "catalog/HandlerCollections.listCollections" },
     description:
       "List all collections in the catalog (paginated): name (the path through collection sets that the collection tools take), is_smart and photo_count.",
     inputSchema: {
@@ -1305,7 +1309,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Create collection",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    run: { plugin: "HandlerCollections.createCollection" },
+    run: { plugin: "catalog/HandlerCollections.createCollection" },
     description: "Create a collection; returns its path.",
     inputSchema: {
       type: "object",
@@ -1326,7 +1330,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Create smart collection",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    run: { plugin: "HandlerCollections.createSmartCollection" },
+    run: { plugin: "catalog/HandlerCollections.createSmartCollection" },
     description:
       "Save intersecting search_photos filters as an auto-updating smart collection; at least one filter. Creates missing parent sets; rejects existing sibling names. Returns its path.",
     rules: [
@@ -1352,7 +1356,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Add to collection",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    run: { plugin: "HandlerCollections.addToCollection" },
+    run: { plugin: "catalog/HandlerCollections.addToCollection" },
     description:
       "Add photos to a regular collection; a smart collection is refused. Returns added (the photos that were not members and are now) and already_in_collection (ids of photos that were members already, left as they were); unknown IDs are not_found.",
     inputSchema: {
@@ -1370,7 +1374,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Get collection photos",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerCollections.getCollectionPhotos" },
+    run: { plugin: "catalog/HandlerCollections.getCollectionPhotos" },
     description:
       "List the photos in a collection, regular or smart (paginated). Use a path from list_collections when names repeat; an ambiguous bare name is rejected.",
     inputSchema: {
@@ -1389,7 +1393,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Remove from collection",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerCollections.removeFromCollection" },
+    run: { plugin: "catalog/HandlerCollections.removeFromCollection" },
     description:
       "Remove photos from a regular collection; catalog and other memberships stay. Returns removed (unique members) and not_in_collection (photo_ids that were not members); unknown IDs are not_found.",
     inputSchema: {
@@ -1407,7 +1411,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Delete collection",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerCollections.deleteCollection" },
+    run: { plugin: "catalog/HandlerCollections.deleteCollection" },
     description: "Delete a collection; photos stay in the catalog. Returns photo_count, the photos it held.",
     inputSchema: {
       type: "object",
@@ -1423,7 +1427,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Delete collection set",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerCollections.deleteCollectionSet" },
+    run: { plugin: "catalog/HandlerCollections.deleteCollectionSet" },
     description:
       "Delete a collection set by its path; photos stay in the catalog. A set holding collections or sets is refused, deleting nothing, unless with_contents is true, which deletes everything inside it. If the set or any set or collection inside it is added, removed, replaced or renamed between listing and deleting, nothing is deleted and the call is refused. Returns deleted_sets (paths, the set first) and deleted_collections (name, is_smart, and photo_count, read before the delete, as list_collections lists them).",
     inputSchema: {
@@ -1449,7 +1453,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set keywords",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerOrganization.setKeywords" },
+    run: { plugin: "catalog/HandlerOrganization.setKeywords" },
     rules: [{ text: "give add_keywords or remove_keywords", holds: anyGiven("add_keywords", "remove_keywords") }],
     description:
       "Add/remove keyword names or parent-first '|' paths from list_keywords, ignoring case. Missing names create top-level keywords; paths create missing levels unless create_missing=false. Returns updated (photos written); unknown IDs are not_found; a call matching no photo creates no keyword.",
@@ -1477,7 +1481,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Remove keyword subtree",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerOrganization.removeKeywordSubtree" },
+    run: { plugin: "catalog/HandlerOrganization.removeKeywordSubtree" },
     rules: [
       {
         text: "give photo_ids or catalog_wide true, not both",
@@ -1509,7 +1513,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "List keywords",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerKeywords.listKeywords" },
+    run: { plugin: "catalog/HandlerKeywords.listKeywords" },
     description:
       "List paginated parent-first keyword paths ('Places|Europe|Paris'), synonyms and include_on_export (paginated). Pass paths to set_keywords; narrow large trees with parent/query or request paths_only.",
     inputSchema: {
@@ -1539,7 +1543,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Rename keyword",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerKeywords.renameKeyword" },
+    run: { plugin: "catalog/HandlerKeywords.renameKeyword" },
     description:
       "Rename in place; tagged photos update, parent/children/synonyms stay. Case-insensitive sibling conflicts fail; case-only renames work. Returns old_path, new_path and photo_count.",
     inputSchema: {
@@ -1561,7 +1565,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set keyword synonyms",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerKeywords.setKeywordSynonyms" },
+    run: { plugin: "catalog/HandlerKeywords.setKeywordSynonyms" },
     rules: [{ text: "give add or remove", holds: anyGiven("add", "remove") }],
     description:
       "Add and remove one keyword's synonyms, matched ignoring case; name, parent, children and photos stay. Entries are trimmed; an add it already has or repeats, or a remove it lacks, is skipped and named in a warning; a synonym in both lists fails unchanged. Returns path and synonyms as read back.",
@@ -1582,7 +1586,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Undo last step",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerUndo.undoLastStep" },
+    run: { plugin: "catalog/HandlerUndo.undoLastStep" },
     description:
       "Undo one shared Lightroom history step (confirm:true), including a user/other plug-in action after your edit. Ownership is unknown: call only if undoing the current last step is acceptable. Lightroom can merge recent plug-in writes, even across photos, into one step. Returns undone, can_undo and message.",
     inputSchema: {
@@ -1604,7 +1608,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     alwaysLoad: true,
     title: "Set rating and flag",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerOrganization.setRatingAndFlag" },
+    run: { plugin: "catalog/HandlerOrganization.setRatingAndFlag" },
     description:
       "Set rating, flag, or both in one write. Returns updated (photos written); unknown IDs are not_found; get_photo_metadata and photo rows report rating (0 = unrated) and flag in the same values.",
     rules: [{ text: "give rating or flag", holds: anyGiven("rating", "flag") }],
@@ -1633,7 +1637,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "Set color label",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    run: { plugin: "HandlerOrganization.setColorLabel" },
+    run: { plugin: "catalog/HandlerOrganization.setColorLabel" },
     description:
       "Set a color label or none to clear; get_photo_metadata and photo rows report color_label in the same values; an unlabelled photo reads none. Returns updated (photos written); unknown IDs are not_found.",
     inputSchema: {
@@ -1657,7 +1661,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerRemoveFromCatalog.removePhotos" },
+    run: { plugin: "catalog/HandlerRemoveFromCatalog.removePhotos" },
     description:
       "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (confirm:true). Include every virtual copy with its master; a photo in a collapsed stack is refused until the stack is expanded in Lightroom; a path shared with copies is refused; use numeric IDs. Deduplicates; returns removed; unknown IDs are not_found. Opens Library grid on the photos' folders (else All Photographs), restores module/sources/surviving selection; Library stays in grid view.",
     inputSchema: {
@@ -1680,7 +1684,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Import photos",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
-    run: { plugin: "HandlerImport.importPhotos" },
+    run: { plugin: "catalog/HandlerImport.importPhotos" },
     description:
       "Import a photo or a folder recursively. A JPEG with a non-DNG raw file of exactly the same name (only the extension's case may differ) stays the raw's sidecar: folders leave it out and report skipped_sidecar_jpegs; importing that JPEG alone fails and names the raw. Other JPEGs import as their own photos. Files already in the catalog are left unchanged and counted in already_in_catalog. A file whose folder, or whose name within its folder, differs only in case from one in the catalog fails, because Lightroom matches both case-insensitively; on a case-insensitive volume such a name is the same file and counts in already_in_catalog. Lightroom and Photos library packages are skipped. Returns imported, already_in_catalog, added_to_collection, skipped_by_extension, skipped_sidecar_jpegs and skipped_package_files; a file that fails is failed {path, reason} when nothing was written for it (a busy catalog included) and unknown when something was, naming it (a copy or folder copy_to made, or the photo addPhoto may have added); a single-file source raises instead, with the same class; files not reached before the time budget are remaining; photos not added to the collection make the result partial. A failed file leaves the catalog and disk unchanged.",
     inputSchema: {
@@ -1713,7 +1717,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Export photos",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
-    run: { plugin: "HandlerExport.exportPhotos" },
+    run: { plugin: "export/HandlerExport.exportPhotos" },
     description: `Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. In a call for several photos, when an earlier one has a photo's file name (letter case ignored), that photo's name gets _ and its copy name, or _ and its photo id if it has no copy name or that name is taken too; in such a call, a photo whose id name is also taken, or whose file name Lightroom does not give, is failed and not exported. Names are kept apart only within one call: resending remaining or failed photos into the same folder can replace a file of the first call (overwrite) or leave a photo out (skip), so resend into a new folder. To keep names apart, a call for several photos reads each photo's file name from Lightroom before exporting it; for a preset that exports to the desktop into a subfolder that did not exist, that read created the empty subfolder (seen once on Lightroom Classic 16.0.1, macOS; a missing subfolder beside the source photos was not created). When every photo of such a call then fails, the answer says nothing was written although that empty folder stays. While apply_guided_upright (from before it opens the photo until it ends), create_spot, get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. ${OUTDATED_AI_SETTINGS} The check comes before on_existing skip, so it also fails a photo whose file already exists. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.`,
     rules: [
       { text: "give destination or export_preset", holds: anyGiven("destination", "export_preset") },
@@ -1776,7 +1780,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "core",
     title: "List export presets",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerExport.listExportPresets" },
+    run: { plugin: "export/HandlerExport.listExportPresets" },
     description:
       "List saved export presets (not Lightroom's built-ins) with folder, file, id, format, quality, size, file_naming and destination. Only usable: true (Hard Drive) presets work with export_photos; others give unusable_reason. For a usable preset, settings holds its values of the settings export_photos takes, and settings_left_out names, as {setting, reason}, each of those settings whose stored value export_photos would refuse. Its other stored settings are in neither. Except where export_photos overrides them, an export with the preset uses them and the left-out values.",
     inputSchema: {
@@ -1797,7 +1801,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Export photo metadata",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
-    run: { plugin: "HandlerExport.exportPhotoMetadata" },
+    run: { plugin: "export/HandlerExport.exportPhotoMetadata" },
     description: `Export up to ${MAX_BULK_PHOTO_IDS} photos to disk JSON: a version 3 file of version, count and photos, each entry the row get_photo_metadata returns without lens_profile; no develop settings. Omitted photo_ids uses selection, or filmstrip if none. Prefer over per-photo get_photo_metadata. Returns exported count and destination; unknown IDs are not_found.`,
     inputSchema: {
       type: "object",
@@ -1822,7 +1826,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "develop",
     title: "List develop presets",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerDevelop.listDevelopPresets" },
+    run: { plugin: "develop/HandlerDevelop.listDevelopPresets" },
     description:
       "List Lightroom-visible Develop presets and plugin-managed checkpoints (paginated). Filter by name or folder before paging. Returns name, folder, scope and uuid (Lightroom's own id for the preset, which preset_uuid takes; not the UUID written in its .xmp file); use get_develop_preset for backing-file metadata. count is the total matches; has_more indicates another page.",
     inputSchema: {
@@ -1849,7 +1853,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "develop",
     title: "Get develop preset",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerDevelop.getDevelopPreset" },
+    run: { plugin: "develop/HandlerDevelop.getDevelopPreset" },
     description:
       "Read the settings and backing-file metadata for one exact Develop preset. Use preset_uuid or provide folder/scope when names are duplicated.",
     rules: [presetSelectorRule],
@@ -1860,7 +1864,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "develop",
     title: "Compare develop presets",
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: { plugin: "HandlerDevelop.compareDevelopPresets" },
+    run: { plugin: "develop/HandlerDevelop.compareDevelopPresets" },
     description: "Compare two Develop presets and return a deterministic per-setting diff for iterative style matching",
     inputSchema: {
       type: "object",
@@ -1913,7 +1917,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     toolset: "develop",
     title: "Export develop preset",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-    run: { plugin: "HandlerDevelop.exportDevelopPreset" },
+    run: { plugin: "develop/HandlerDevelop.exportDevelopPreset" },
     description:
       "Copy one exact custom or plugin-managed Develop preset backing file to a destination directory. Provide preset_uuid or preset_name. Existing files are never overwritten; built-in presets without backing files cannot be exported.",
     rules: [presetSelectorRule],
@@ -1943,7 +1947,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerDevelop.applyDevelopPreset" },
+    run: { plugin: "develop/HandlerDevelop.applyDevelopPreset" },
     description: `Apply an exact Develop preset; provide preset_uuid or preset_name. Returns applied (the photos the read-back confirmed), resolved preset identity and ai_updated (the confirmed photos whose preset AI masks Lightroom finished updating, including those where it found nothing for some), and no data when the read-back confirmed no photo; unknown photos are not_found. With AI masks, each photo's AI masks are computed right after the preset is applied to it, and a photo starts only while the time budget still covers its apply, an AI compute wait of up to ${AI_MASK_COMPUTE_WAIT_SECONDS} s and the read-back; the preset's own masks are the entries that were not on the photo before the apply (a reapplied preset replaces its mask with a new one, so it is judged too): a photo where anything is still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute, or whose preset AI masks Lightroom could not compute, keeps the preset, has nothing rolled back and is unknown with the reason: check its masks in Develop before writing to it. When every failed preset AI tool is one Lightroom found nothing for, the photo is done and everything stays as Lightroom left it: a warning names each mask with no other tool by mask id (delete_masks mask_ids removes it) and, in a mask that also holds a working tool, each failed tool by tool id (delete_masks tool_ids removes only that tool). An existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the preset, is named in a warning and does not decide. Earlier versions refuse an AI preset before writing; non-AI presets apply normally. A photo whose apply stopped is failed when nothing was written to it (a busy catalog) and unknown otherwise, naming what was written; the photos after it are still applied. Photos not reached within the time budget are listed in remaining; resend exactly those. ${DEVELOP_READ_BACK}`,
     rules: [presetSelectorRule],
     inputSchema: {
@@ -1969,7 +1973,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerDevelop.copyDevelopSettings" },
+    run: { plugin: "develop/HandlerDevelop.copyDevelopSettings" },
     rules: [copyListRule],
     description: `Copy Develop settings; omitted settings includes the masks and the profile, which replace each target's masks through the guarded mask write (admission, the format check of the masks it writes, read-back, rollback). A source without masks removes the target's masks, and masks_removed lists {photo_id, count}; when neither has masks the masks are left alone. White balance (${WHITE_BALANCE_KEYS.join(", ")}) is copied as stored settings between two raw or two non-raw photos; a DNG counts as raw even when it holds rendered data (one DNG Lightroom exported from a JPEG kept a written Temperature and Tint only until it was opened in Develop, then read as increments: Lightroom Classic 16.0.1). In such a copy by name, ${WRITTEN_WITH} when the list leaves the label out and the source stores the value: the label is written with it and read back, and a dry run shows it where it would change; a list that names the label copies the source's, and a full copy adds none. Naming only WhiteBalance copies the label, not the values. A copy by name between two raw or two non-raw photos follows these limits, and a full copy does not: ${WHITE_BALANCE_LIMITS}. A copy by name decides this before any paste or other write, and a target refused there is failed with nothing written, its other keys included; it checks again on a read in the write gate, where a refusal after a profile paste makes the target unknown, naming the paste. Between a raw and a non-raw photo it moves as a whole, only between camera raw and JPEG, through Lightroom's own Copy Settings and Paste Settings of white balance alone, which overwrites Lightroom's Develop clipboard (a warning says so). Lightroom maps the values: a JPEG stores WhiteBalance Custom with IncrementalTemperature and IncrementalTint, a raw stores Custom with Temperature and Tint. Copying an As Shot source onto a JPEG with Custom, or a JPEG with Auto onto a raw, ends unknown although the target then held what Lightroom's own paste stores (As Shot with increments 0/0 on the JPEG, from a raw source; Auto without Temperature or Tint on the raw; one pair each, Lightroom Classic 16.0.1): read the target before writing to it. Where that paste does not apply (a DNG against a non-raw photo, TIFF, PNG, HEIC or another rendered file against a raw one, or an unknown file kind), or Lightroom refuses it with nothing changed, a named copy fails the target with nothing written; a full copy leaves the target's white balance, with a warning and the reason in white_balance_left ({photo_id, reason}), and copies the rest. A named copy between raw and non-raw that names only some of the three keys fails that target with nothing written. The paste comes before anything else written to the target; when the read after it shows a setting outside the white balance changed, or a white balance stored in another form, the target is unknown and nothing more is written to it. Either paste counts as refused or as changing nothing only when no setting but Version differs after it; an absent key and an empty table count as equal, filled-in Temperature and Tint as differences. When the white-balance paste changed nothing, the copy goes on and a warning names the photos, because either their white balance already matched or Lightroom did not apply the paste; with nothing else to copy, they are listed in unchanged. A full copy leaves out FilterList, Lightroom's per-image Enhance results (Denoise, Raw Details, Super Resolution and any other filter it stores there), so each target keeps its own; when the source has filters a warning names them. In a full copy that copies or removes masks, a target on another process version first gets the source's in a history step of its own, "Set Process Version N" (a dry run lists ProcessVersion for it), and its masks are admitted under that version; when neither has masks, the process version is part of the copy's step. Admission under that version, a target mask Lightroom has not named yet and the format of the copied masks are decided before the process version is written: a refusal decided before writing leaves the target unchanged; an unknown item names what was written: read the target. A target whose guarded mask write refuses keeps its previous masks and gets none of the other settings: it is failed when nothing was written to it; when its process version was written first, that write stays after the masks are restored, so it is unknown and names it: read it before retrying. They travel without what Lightroom computed for the source photo (digests, model version, frame size, origin, reference point, image area, sync id, failure); Lightroom computes them in place for each target's own frame before its other settings are written, and a target whose copied AI mask Lightroom could not compute (it reports an ErrorReason, finding nothing included) gets none of the other settings and its previous masks back: it is failed when nothing else was written to it, otherwise unknown naming what was, ${AI_COMPUTE_CHANGED_MORE}; when that restore cannot be confirmed it is unknown and asks for its masks to be checked in Develop; a target still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute is unknown, and nothing more is written to it. data holds what happened and is present only when a copy was confirmed by its read-back or a target was unchanged (with neither, adjusted values are named in the error): copied counts the confirmed copies, masks_removed lists theirs, and, when AI masks were copied, computed lists the confirmed targets whose AI masks Lightroom computed. A computed mask's digest does not prove it covers anything useful, so verify one by setting an adjustment on it and comparing previews. Unknown targets are not_found. A target whose copy stopped is failed when nothing was written to it; otherwise it is unknown, naming what was written, and a read-back that shows a named key changed makes it unknown. Photos not reached within the time budget are listed in remaining; resend exactly those. The profile ("${PROFILE_UNIT}" in settings, and part of a full copy) moves through Lightroom's own Copy Settings and Paste Settings of the profile alone, which overwrites Lightroom's Develop clipboard (a warning says so when it ran); Lightroom resolves it for the target, so the copied keys never include CameraProfile, its digest, Look or the treatment. It is left, with the reason in profiles_left ({photo_id, reason}), between a raw and a non-raw photo, between raw photos of different camera models, when a file kind or raw camera model is unknown, from or onto an Adaptive profile, across treatments (colour and black and white: convert first with set_treatment), and when the profile is made for another camera model; a DNG's profile is left too. A copy of the profile alone fails a target it leaves; when other settings are written too, the target is copied and listed in profiles_left, and the call is partial when "${PROFILE_UNIT}" was named, done with a warning for a full copy; profiles_left, white_balance_left and their texts name only targets the final read-back confirmed. No target gets both the profile and the white-balance paste. A target already on the source's profile is not pasted; in a copy of the profile alone it is listed in unchanged and not counted in copied. The refusals of a target's masks are decided before either paste, and a Copy Settings of the profile Lightroom refuses fails the target with nothing written. The profile is pasted before anything else is written to a target, and the target is read back: a setting outside the profile that changed (${FILLED_IN_WHITE_BALANCE} is no change here, nor in the final read-back unless a white-balance paste that changed nothing was the only write), or a profile other than the source's, makes it unknown and nothing more is written to it; a paste Lightroom refuses, with the target read back unchanged, leaves the profile. The final read-back requires the treatment unchanged, the source's profile on a target it was pasted onto and the target's own on any other, a pasted white balance as the read after the paste showed it, and every setting the copy did not write unchanged, apart from Lightroom's writer stamp Version and the companion keys Lightroom derives from a written key (${derivedKeysText()}): a process-version change can make Lightroom adjust settings only the target carries, which then make it unknown and are named; settings Update AI Settings refreshed while computing copied AI masks make it unknown too, named as such. A list that names PerspectiveUpright is refused when the source is in Guided Upright (its saved PerspectiveUpright is 5), in a dry run too: the whole call is failed with nothing written, because the mode without its guides computes nothing; use apply_guided_upright on each photo, or make a full copy, which carries the guides. A named setting the source does not have is not copied: named alone it refuses the call when a target is found; beside others the call is partial and names it. A white balance moved by the paste does not need its keys on the source: when only some targets copy it as stored settings, a white-balance key the source lacks is named with those photos. A dry run counts the profile change in changed_targets and details, and lists profiles_left and white_balance. ${DEVELOP_READ_BACK}`,
     inputSchema: {
@@ -2002,7 +2006,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerDevelop.matchPhotoStyle" },
+    run: { plugin: "develop/HandlerDevelop.matchPhotoStyle" },
     description: `Apply the reference photo's global look (tone, color, curves, calibration, detail, noise, grain, vignette) after confirming a Develop snapshot per target. A target whose treatment (color or black and white) differs from the reference is failed and left unchanged: convert it with set_treatment first. Leaves out keys that describe the photo rather than a look (crop, perspective and Upright, white balance, lens corrections), keys another tool writes (ConvertToGrayscale) and local adjustments/AI masks. Reference cannot be a target, including path aliases. No pixel adaptation. Returns matched and results (photo_id, snapshot id/name, settings_changed) for the targets the read-back confirmed, and no data when the read-back confirmed no target; a target whose step stopped is failed when nothing was written for it (the snapshot refused, rolled back or the catalog busy) and unknown otherwise, naming what was written and any recovery snapshot it kept; unknown IDs are not_found. Restore with apply_develop_snapshot. Photos not reached within the time budget are listed in remaining; resend exactly those. ${DEVELOP_READ_BACK}`,
     inputSchema: {
       type: "object",
@@ -2168,7 +2172,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get crop",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerCrop.read" },
+    run: { plugin: "develop/HandlerCrop.read" },
     description:
       "Read one photo's current crop as set_crop states it: the rectangle in the photo as displayed before any crop, the straighten angle and the cropped frame's width and height in pixels, for every orientation. An uncropped photo reads as the whole frame. Reads the catalog without opening Develop.",
     inputSchema: {
@@ -2187,7 +2191,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerGuidedUpright.apply" },
+    run: { plugin: "develop/HandlerGuidedUpright.apply" },
     description:
       "Straighten one photo with Lightroom's Guided Upright from 2 to 4 guide lines, each drawn along an edge that should be vertical or horizontal. Read every guide from one fresh preview: all map through the crop, straighten and orientation it shows (shared coordinate rules apply). A preview also shows an active Upright or PerspectiveVertical, which cannot be undone for a position (the call goes on with a warning): set both to 0 first, then read the guides from a new preview. Refused, naming the setting: LensManualDistortionAmount other than 0, an enabled lens profile whose stored LensProfileDistortionScale is not 0 or is missing (set LensProfileEnable to 0), PerspectiveHorizontal, PerspectiveRotate, PerspectiveScale other than 100, PerspectiveAspect, PerspectiveX, PerspectiveY and CropConstrainToWarp. When the tool finds one before the first export, the call is failed with nothing written. When only the check in the guides' write gate finds it, the call is unknown: that export stays on the photo and no guides were written. Lens corrections Lightroom applies without storing a profile are not seen. Guided replaces the current Upright mode and guides; on a straightened crop Lightroom sets the angle back to 0 and keeps the rectangle before turning, and it sets PerspectiveVertical to 0. Opens the photo in Develop; shared Develop restoration rules apply. Returns stored_guides (as stored, x1,y1,x2,y2 in the frame Lightroom stores), upright_transform (the computed matrix), crop (the stored crop keys read back), reset ({key, was, now} for CropAngle and PerspectiveVertical when they changed), exports (2) and left_on_photo, which lists what each of those exports leaves on the photo. The exports are two small renditions, one before and one after; each file is deleted once read, and a warning then names a folder that could not be removed. When an export fails there is no such warning: a folder that could not be removed is named in \"written before this stopped\". The result is confirmed only when Lightroom stores mode 5 and the guides as written, its matrix is present and not the identity, and the rendered image changed (the JPEGs are compared without the APPn and comment segments before the first scan; a missing start or end marker, or segments that cannot be followed to the first scan, fails the check; the image is not decoded, so a damaged header or scan can still count as a changed image); lines that are already straight and the same guides applied again therefore count as a failed check. After a failed check the tool tries to write the previous Upright mode, transform, crop and guides back and to read them back. No restore starts when too little time is left or after a switch to another photo, and one that has started can stop partway. The call is unknown either way, since the exports stay on the photo; the error says whether the restore was confirmed and, if not, which of its writes were made. Before each export, a photo whose AI settings Lightroom reports as out of date is refused: before the first, the call is failed with nothing written (run update_ai_settings on it, then call again); before the second, it counts as a failed check. Every stop after the first export starts is unknown and names what was written. The tool checks that the photo is still active in Develop before each write and in each read that confirms one. When a check finds another photo active, nothing more is written: no restore starts, and one already running stops. A switch while a settings write waits for the catalog is found only after that write, which still goes to this photo: the guides then stay stored with the Upright mode unchanged, or the restore is not confirmed. The error says what was written. Too little time left to write, check and restore, a cancellation, or a crop or orientation change that changes the stored guides stops it before the guides are written; once they are written, a cancellation stops nothing. A call already cancelled, or with too little time left to write, check and restore, before the first export is failed with nothing written. If an export inside this call never returns, other exports can start 300 s after it started, but every tool that needs a Develop session stays refused; waiting does not help: restart Lightroom. When unknown, read the photo before retrying.",
     inputSchema: {
@@ -2221,7 +2225,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get Lens Blur",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerLensBlur.get" },
+    run: { plugin: "develop/HandlerLensBlur.get" },
     description:
       "Read Lens Blur active/amount/cat_eye/highlights_boost/focal_range near/far/focal_range_raw (four SDK values)/bokeh (Process Version 3+). No computed blur returns active:false and unavailable controls.",
     inputSchema: {
@@ -2237,7 +2241,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get develop settings",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerRawDevelopSettings.get" },
+    run: { plugin: "develop/HandlerRawDevelopSettings.get" },
     description:
       "Read develop settings as stored, from the catalog (no Develop or selection change), by the same SDK names set_develop_settings writes. One photo without keys: its top-level names, types and table sizes. With keys: photos[{photo_id, settings by name, absent: names the photo does not carry}] (MaskGroupBasedCorrections whole). A ToneCurvePV2012 channel answers the curve Lightroom renders: its extended (HDR) curve when the photo has one; name ExtendedToneCurvePV2012 and its channel keys to read that field as stored. The only develop read. Photos past the time limit or 1 MB of settings data are remaining; a photo whose own settings data exceeds 1 MB is failed.",
     rules: [
@@ -2286,7 +2290,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerLensBlur.set" },
+    run: { plugin: "develop/HandlerLensBlur.set" },
     rules: [
       {
         text: "focal_range needs near <= far",
@@ -2329,7 +2333,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerDevelop.setProcessVersion" },
+    run: { plugin: "develop/HandlerDevelop.setProcessVersion" },
     description:
       "Set the process version (confirm:true; appearance can change). Downgrades of photos with masks fail to preserve guarded editing. Opens each in Develop; restore_selection defaults true. Returns results per photo, status changed or unchanged with previous_version and new_version. Max 100; stops starting photos when one more would not fit its time budget; resend remaining.",
     inputSchema: {
@@ -2354,7 +2358,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerVirtualCopies.create" },
+    run: { plugin: "catalog/HandlerVirtualCopies.create" },
     description:
       "Create one virtual copy per distinct photo (max 25), named copy_name if given. Returns copies (photo_id/master_photo_id/copy_photo_id); copies made before a failure stay in data. A photo whose new copy has another master, or whose copy cannot be read back, is unknown, and its reason names every copy Lightroom created for it. Edit via copy_photo_id; repeats add more. Stops starting photos when one more would not fit its time budget; resend remaining.",
     inputSchema: {
@@ -2374,7 +2378,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerDevelop.setProfile" },
+    run: { plugin: "develop/HandlerDevelop.setProfile" },
     description: `Set a colour raw photo's profile by name, or the amount of the profile it has. profile (${ADOBE_RAW_PROFILE_NAMES.join(", ")}) applies the matching preset that installing the plug-in places in Lightroom's "${PROFILE_PRESET_GROUP}" group, so Lightroom resolves the profile for the photo's camera itself; one history step. Refused before writing, decided inside the write, on the settings the preset is applied over: a photo that is not raw, a black and white raw (convert it with set_treatment first) and a photo on an Adaptive profile; refused before that: a missing preset (reinstall the plug-in, then restart Lightroom), two presets of that name, and one that is not the plug-in's. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after the write the photo is read back: by name, CameraProfile Adobe Standard, no missing camera profile, the profile's name and id, the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is ${FILLED_IN_WHITE_BALANCE}. Any other difference is unknown and names it. Returns photo_id, profile and amount.`,
     inputSchema: {
       type: "object",
@@ -2405,7 +2409,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerTreatment.set" },
+    run: { plugin: "develop/HandlerTreatment.set" },
     description:
       "Switch photos to black_and_white or color through Lightroom's own conversion: on a raw it also swaps the profile (Adobe Color and Adobe Monochrome) and removes or restores the HSL keys. Lightroom's command acts on the selection, so the tool selects each photo alone while it runs and restores the selection afterwards; a dispatch Lightroom dropped (it can refuse one while Library is starting) is sent once more, and a photo still unchanged after that is unknown. Returns per photo convert_to_grayscale as read back and profile {before, after}; compare the two, since the conversion can change the profile: set_profile sets Adobe Color or Adobe Landscape back, and no tool sets any other profile back. GrayMixer* keys act only on a black and white photo. Stops starting photos when one more would not fit its time budget; resend remaining.",
     inputSchema: {
@@ -2425,7 +2429,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerRotate.rotate" },
+    run: { plugin: "develop/HandlerRotate.rotate" },
     description:
       "Turn photos 90° left (counter-clockwise) or right (clockwise) with Lightroom's own rotate command. While Develop's crop tool is open, whichever photo it is open on, each photo that would start is failed with nothing written: close the tool first; the same when Lightroom does not report which Develop tool is open. The tool selects each photo alone while it turns, sends the command once and reads the orientation for several seconds; it restores the module, view source and selection afterwards. A photo whose read is not the expected orientation, an unchanged one included, is unknown, naming the command; nothing more is sent for it and the next photo starts. It may still have turned or turn later: look at a fresh render before retrying, because a second call turns it again. Returns per photo orientation {before, after}, Lightroom's codes (AB is the photo as stored). A photo listed twice, also by id and path, is turned once. Observed on Lightroom Classic 16.0.1 (macOS): turning a virtual copy left its master as it was, and turning a master left its copies. One left turn each: on a raw virtual copy with a crop, a straighten angle and a linear mask, the stored crop keys and the values the mask had stayed the same, and get_crop showed the rectangle turned with the photo at the same angle (five mask fields appeared; whether the turn added them is unknown); on a PNG virtual copy in Guided Upright, the guides and every other setting but the orientation stayed the same (how straight the turned render is was not measured). Not checked: other masks, spots, Lens Blur, a profile's lens correction, videos, photos whose file is missing, modules other than Library and Develop, and whether turning the top of a collapsed stack also turns its hidden photos. Positions read off an earlier preview no longer fit: read them from a fresh one. Stops starting photos when one more would not fit its time budget; resend remaining.",
     inputSchema: {
@@ -2444,7 +2448,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "List develop snapshots",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerSnapshots.list" },
+    run: { plugin: "develop/HandlerSnapshots.list" },
     description:
       "List a photo's develop snapshots with their ids and names. A virtual copy's snapshots are listed on its master and on every copy of it.",
     inputSchema: {
@@ -2462,7 +2466,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Create develop snapshot",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerSnapshots.create" },
+    run: { plugin: "develop/HandlerSnapshots.create" },
     description:
       "Save the current develop settings as a named snapshot. Duplicate names are rejected unless replace is true.",
     inputSchema: {
@@ -2482,7 +2486,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Apply develop snapshot",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerSnapshots.apply" },
+    run: { plugin: "develop/HandlerSnapshots.apply" },
     description:
       "Restore a photo's develop settings from one of the snapshots listed for it; only the photo named changes, not its master or other copies. Opens the photo in Develop; shared Develop restoration rules apply.",
     inputSchema: {
@@ -2501,7 +2505,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Delete develop snapshot",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerSnapshots.delete" },
+    run: { plugin: "develop/HandlerSnapshots.delete" },
     description:
       "Delete one snapshot listed for the photo. Snapshots are stored per master, so deleting one through a virtual copy deletes it for the master and every copy. Opens the photo in Develop; shared Develop restoration rules apply.",
     inputSchema: {
@@ -2521,7 +2525,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerDevelop.applyAutoAdjustments" },
+    run: { plugin: "develop/HandlerDevelop.applyAutoAdjustments" },
     description: `Apply Auto Tone, Auto White Balance or both to up to 100 photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Returns results per photo, status applied once the changed values hold for a second. Lightroom gives no completion signal for Auto, so a photo where no change is seen within ${AUTO_CHANGE_WAIT_SECONDS} s is unknown: Auto may still land (or had nothing to change), so read its settings before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     rules: [
       {
@@ -2547,7 +2551,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerAiSettings.updateAISettings" },
+    run: { plugin: "masks/HandlerAiSettings.updateAISettings" },
     description: `Run Lightroom's Update AI Settings on each photo, one photo at a time, without opening Develop or selecting anything: export_photos, render_photo, get_photo_detail and apply_guided_upright refuse a photo whose AI settings Lightroom reports as out of date until this is done. A photo Lightroom reports as current, with no AI mask still computing, gets no update and is returned with updated false. Any other photo is updated, then read until Lightroom reports it current with no AI mask still computing, for up to ${AI_MASK_COMPUTE_WAIT_SECONDS} s: it is returned with updated true, and a warning names every develop setting that differs from the read before the update, the AI masks (MaskGroupBasedCorrections) included, apart from ${FILLED_IN_WHITE_BALANCE}. The update covers the whole photo: it recomputes its AI masks and can refresh Lens Blur depth, Enhance filters, Remove areas or an adaptive profile, and nothing is rolled back. A photo still out of date or computing when the wait ends is unknown and nothing more is written to it: do not write to it until Lightroom has finished computing, since a write while Lightroom computes can freeze it. When Lightroom cannot be asked whether a photo is current, or answers neither true nor false, that photo is failed with the cause before its update and unknown with the cause after it. A photo starts only while the time budget covers its catalog wait (up to ${CATALOG_WRITE_WAIT_SECONDS} s), the compute wait and the reply; photos not started get no update and are remaining: resend exactly those. Returns results [{photo_id, updated}]; unknown IDs are not_found.`,
     inputSchema: {
       type: "object",
@@ -2565,7 +2569,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerDevelop.resetDevelopAdjustments" },
+    run: { plugin: "develop/HandlerDevelop.resetDevelopAdjustments" },
     description: `Reset all Develop edits, including crop/masks, on up to 100 photos (confirm:true); recover through Lightroom History. Opens each in Develop; shared restoration rules apply. Returns results per photo, status reset, only when a read of the saved settings ${RESET_LANDING_WAIT_SECONDS} s after the reset (none sooner: a read while Lightroom applies a reset can void it) shows at least one of the photo's edits changed: a develop slider, the crop, Upright, the camera profile or Look, or fewer masks, spots or Enhance filters. Otherwise the photo is unknown: it may have had nothing to reset, since an unedited photo reads the same before and after, or Lightroom may not have reset it; read it before retrying or writing to it. A photo that stopped being the active one in Develop before the reset is failed and nothing is reset. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     inputSchema: {
       type: "object",
@@ -2584,7 +2588,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "drives",
-    run: { plugin: "HandlerDevelop.applyDenoise" },
+    run: { plugin: "develop/HandlerDevelop.applyDenoise" },
     description:
       "Enable/change AI Denoise through Develop, not a develop key. Activates each photo; shared restoration rules apply. Activity Center computes in background. Same amount leaves the photo unchanged; other settings stay. Max 100 photos; stops starting photos when one more would not fit its time budget; resend remaining. Returns results per photo, status applied, amount_changed with previous_amount, or unchanged. A change Lightroom shows but does not save in time makes the photo unknown, naming the amount writes, even when the amount is set back and the panel shows it: read its Denoise state before retrying.",
     inputSchema: {
@@ -2616,7 +2620,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "List spots",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerSpots.list" },
+    run: { plugin: "spots/HandlerSpots.list" },
     description:
       "List the photo's Remove, Heal and other spots: count, 1-based index (the order create_spot's index refers to) and complete SDK params including nested fields. Indices shift after deletion. Preserves the active tool.",
     inputSchema: {
@@ -2632,7 +2636,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Update Remove spot opacity",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerSpots.update" },
+    run: { plugin: "spots/HandlerSpots.update" },
     description:
       "Set one Heal spot params.Opacity (uppercase, 0..1) by 1-based list_spots index. Preserves other fields/spots; sends complete selected-spot table and reads back. If Lightroom raises on the write or does not show the Opacity, a rollback is attempted, which Lightroom can ignore. Once it has shown the Opacity, nothing is written back, and that Opacity, another spot or the spot count then changing is unknown. A photo switch seen by these reads starts no rollback. Every failure after a write is unknown, naming the spot writes. Returns index/changed/SDK params. Opens Remove if needed; restores previous tool and shared Develop state.",
     inputSchema: {
@@ -2657,7 +2661,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Delete Remove spot",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerSpots.delete" },
+    run: { plugin: "spots/HandlerSpots.delete" },
     description:
       "Delete Remove spot by 1-based list_spots index (confirm:true). Returns deleted_index, remaining count/spots; later indices shift. Invalid index fails unchanged. Opens Remove if needed; restores previous tool and shared Develop state.",
     inputSchema: {
@@ -2678,7 +2682,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "settings",
     duration: "long",
-    run: { plugin: "HandlerSpots.create" },
+    run: { plugin: "spots/HandlerSpots.create" },
     description: `Add one Remove or Heal spot to one photo that holds no spots by writing it into the photo's saved settings, without opening Develop (needs spot-write admission, which get_mask_write_admission reports; shared coordinate rules apply). Read position, source and size off a fresh preview: size is the spot's radius as a fraction of the preview's longer edge. A Heal copies from source, which it needs (Lightroom does not search for one when a Heal is written); feather 0..1 (default 0.2) and opacity 0..1 (default 1). A Remove takes no source or feather. Lightroom processes a written spot only when the photo is rendered or opened in Develop, so the call renders it once at ${INTERNAL_RENDITION_EDGE} px by a temporary export that it deletes unread; a finished render leaves one Export history step and the exported mark on the photo (left_on_photo). A Remove then gets its patch from one Update AI Settings, which the call runs and waits for; a Heal runs it too when it leaves the photo's AI settings out of date, as beside an AI mask or Lens Blur. Keys outside the two spot keys that changed while the spot was processed or computed are named in a warning. Refused before anything is written: while another of this plug-in's exports runs (export_photos, render_photo, get_photo_detail, apply_guided_upright); with too little time left; a photo without spots whose AI settings are already out of date (run update_ai_settings first) or whose AI state Lightroom does not report; a Remove on anything but a camera raw; a Heal on anything but a camera raw or a JPEG (DNG, TIFF, PNG, PSD, HEIC and video were not tested); a photo that holds object-aware Remove areas (RemoveAreas), which this tool does not handle; a photo that already holds any spot (on Lightroom Classic 16.0.1 a spot written beside existing spots was not processed, so calling again does not help; add further spots with Lightroom's Remove tool); a crop or orientation change while the call waited for the catalog (read the position from a fresh preview). The call waits until Lightroom has processed the new spot, then requires every value it wrote after the write and after the compute. Otherwise it removes the spot again. The call is failed only when both spot keys are gone again with its AI settings current, nothing else changed and no export ran; when an export ran it is unknown, saying the photo was restored to no spots and what the export left; a restore no read proves is unknown: read list_spots before writing to the photo. AI settings still out of date ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute: unknown, and nothing more is written; write nothing to the photo until Lightroom has finished. A landed Heal whose AI state Lightroom cannot report stops the call at once: unknown, no compute, and the Heal stays in place. A done result whose render did not finish (refused, failed or never started) carries a warning that the spot is in place. For a failed or unknown result, the reason says whether the photo was restored to no spots or the restore could not be confirmed. undo_last_step undoes Lightroom's last shared history step, which may be another write: once, right after a successful Heal on a photo without spots (Lightroom Classic 16.0.1), it removed the spot write and left the render's Export step and exported mark. A refused call creates no spot step to undo. Returns index (1, list_spots' index), type, position, size, opacity, feather and source read back in the preview frame, params (the entry as saved in the photo's settings), ai_settings_updated and left_on_photo.`,
     rules: [healNeedsSource, removeTakesNoSourceOrFeather],
     inputSchema: {
@@ -2716,7 +2720,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "List masks",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerMasks.listMasks" },
+    run: { plugin: "masks/HandlerMasks.listMasks" },
     description:
       "List a photo's masks from its saved settings, without opening Develop, newest first as Lightroom's Masks panel shows them: id/name/hidden and tools (the mask's components) with id/type/operation/inverted: operation is the panel's badge (add, subtract or intersect) and inverted its Invert check, which is on for every intersect. type is gradient, radialGradient, brush, rangeMask (subtype luminance, color or depth) or aiSelection (subtype subject, sky, background, people or landscape, as create_mask names them; people and landscape add part, the people part or landscape category). A component of an encoding this server does not know is listed with its stored kind as type and no subtype. Range tools include stored luminance/depth min/max/falloffs, or a color range's samples (x/y/l/a/b, one per sample Lightroom stored) and amount; use a sample's rankings with create_range_mask, one sample per range. UI-created masks appear only after Lightroom saves them to the catalog. An empty list means the photo's saved settings hold no masks. Ids remain valid on that photo while masks stay unchanged.",
     inputSchema: {
@@ -2734,7 +2738,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get mask write admission",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerMaskAdmission.get" },
+    run: { plugin: "masks/HandlerMaskAdmission.get" },
     description:
       "Whether guarded mask writes are admitted here: running Lightroom version/build, certified build/time/checks, throwaway-catalog flag, refusal reason. photo_ids (one photo) adds its process version, mask count and where the existing masks leave the tested format (reported only: a guarded write leaves those masks as Lightroom stored them), and spots: whether a certification admits create_spot for that photo's process version and why not (the photo's format is checked only by create_spot). No Develop.",
     inputSchema: {
@@ -2751,7 +2755,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Create gradient mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerGradientMasks.createGradientMask" },
+    run: { plugin: "masks/HandlerGradientMasks.createGradientMask" },
     description:
       "Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default), subtract or intersect. area outside is accepted only with add. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape, mode and the geometry read back, as list_masks reads them.",
     rules: [
@@ -2796,7 +2800,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Update gradient mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerGradientMasks.updateGradientMask" },
+    run: { plugin: "masks/HandlerGradientMasks.updateGradientMask" },
     description:
       "Reshape a gradient by tool_id from list_masks or create_gradient_mask (needs mask-write admission; shared guarded-write and coordinate rules apply). Supply only changed fields: start/end for linear, center/width/height/rotation/feather/area for radial; a field of the shape the stored tool does not have is refused before anything is written. area changes only an add gradient and is refused on a subtract or intersect one, whose stored inversion is its operation (area outside on subtract selects what intersect with area inside selects, and on intersect what subtract with area inside selects); update_gradient_mask keeps the component's operation. Preserves tool id, mask id, operation and adjustments.",
     rules: [atLeastOneOf(gradientGeometryProperties)],
@@ -2817,7 +2821,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Create brush mask",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerBrushMasks.createBrushMask" },
+    run: { plugin: "masks/HandlerBrushMasks.createBrushMask" },
     description:
       "Paint strokes into a new optionally named brush mask, or supply mask_id to add a brush component (needs mask-write admission; shared guarded-write and coordinate rules apply). Each nonempty stroke has points; dabs fill consecutive points at most half a radius apart. radius defaults to 0.14; its soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Lightroom's Size slider depends on Develop zoom; use radius. Per-stroke flow/density default to 1, feather to 100, erase to false; erase removes only earlier paint of that brush. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.",
     rules: [eraseHasNoDensity, exclusiveWithMaskId, nameOnlyForNewMask],
@@ -2852,7 +2856,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Add brush strokes",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerBrushMasks.addBrushStrokes" },
+    run: { plugin: "masks/HandlerBrushMasks.addBrushStrokes" },
     description:
       "Append strokes to a brush by tool_id from list_masks or create_brush_mask (needs mask-write admission; shared guarded-write and coordinate rules apply). Uses create_brush_mask stroke settings and path filling; existing strokes, ids and adjustments stay unchanged. Empty strokes are rejected. Append erase strokes to remove paint, or delete the brush with delete_masks tool_ids and repaint. Returns mask_id, tool_id, strokes_added and stroke_count.",
     rules: [eraseHasNoDensity],
@@ -2873,7 +2877,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Create range mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerRangeMasks.createRangeMask" },
+    run: { plugin: "masks/HandlerRangeMasks.createRangeMask" },
     description:
       "Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from {mask_id, tool_id, optional source_photo_id} replaces color.sample: copies that sample verbatim, keeping its displayed pin and amount unless color.amount overrides it. Any other source fails unchanged. Cross-photo copies match rankings, so different photos can select different colors. Returns copied_from. amount is >0 to 1 (default 0.5), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default), subtract or intersect. invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component.",
     rules: [
@@ -3035,7 +3039,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Delete masks",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerMaskDelete.deleteMasks" },
+    run: { plugin: "masks/HandlerMaskDelete.deleteMasks" },
     description:
       "Delete mask_ids, tool_ids (a mask's top-level components) or all=true on one photo by removing them from the photo's saved settings, without opening Develop or selecting anything. Ids come from list_masks; unknown ids fail unchanged, and removing a mask's last component removes the mask. Every other mask, and every other field and component of a mask that loses a component, must read back exactly, or the photo is put back and the call fails; one history step. Returns deleted mask/tool ids and the remaining mask count. To delete tool-less masks over many photos use delete_empty_masks.",
     rules: [
@@ -3078,7 +3082,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Delete empty masks",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerMaskDelete.deleteEmptyMasks" },
+    run: { plugin: "masks/HandlerMaskDelete.deleteEmptyMasks" },
     description: `Delete masks that have no tools on up to ${MAX_BULK_PHOTO_IDS} photos, without opening Develop; module and selection stay. Masks with a component are kept whether adjusted or not (observed on 16.0); what else Lightroom counts as empty was not observed. Returns photos_checked and changed[{photo_id, masks_removed}]; unknown IDs are not_found.`,
     inputSchema: {
       type: "object",
@@ -3095,7 +3099,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Set mask adjustments",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerMaskAdjustments.setMaskAdjustments" },
+    run: { plugin: "masks/HandlerMaskAdjustments.setMaskAdjustments" },
     description:
       "Change any subset of local SDK sliders of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask; others stay unchanged. Each slider's range is in the schema; describe_develop_keys with mask_id shows where Lightroom's live range differs. Bad mask or value fails before writing. Shared mask slider rules apply. Returns the stored values, changed (from/to) and unchanged.",
     inputSchema: {
@@ -3119,7 +3123,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get mask",
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
-    run: { plugin: "HandlerMaskRead.getMask" },
+    run: { plugin: "masks/HandlerMaskRead.getMask" },
     description:
       "Read local adjustments, tone curves and Point Color of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask. kinds defaults to all; only requested kinds are returned. Returns adjustments (every local slider by its SDK name; a slider the mask does not store reads as its neutral value), curves (main/red/green/blue flat input/output arrays; an extended curve before a plain one, [0,0,255,255] when the channel is not stored) and swatches (Lightroom order, indexed from 1, with the six decimals Lightroom stores). Unknown ids fail without reading values.",
     inputSchema: {
@@ -3146,7 +3150,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Invert mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "drives",
-    run: { plugin: "HandlerMaskInvert.invertMask" },
+    run: { plugin: "masks/HandlerMaskInvert.invertMask" },
     description:
       "Invert by mask_id from list_masks. in_place flips only one component of a multi-component mask; result lists every tool/inverted flag. copy keeps the source, makes Lightroom's inverted duplicate and, once the copy is in the photo's saved settings, writes every value of the source onto it by id (sliders, curves, Point Color, amount) with the shared mask slider rules; it writes them only while a complete mask list shows the copy and no mask list of the call has shown another new mask, otherwise nothing more is written or deleted and the call is unknown, naming the new mask or masks; if the copy is not saved in time, no values are written; then, or if writing its values fails, the copy is removed through Develop only while that still holds and is reported removed only when a complete list then shows no new mask, and the call is unknown, naming the duplicate and any removal, the copy when it may still be on the photo, and any source change found; a warning says when Lightroom changed the source during the copy. The masking tool and the selected mask are restored. Returns mask_id and source_mask_id. Use returned mask_id: develop writes can regenerate ids. Unknown ids fail unchanged. Shared Develop restoration rules apply.",
     inputSchema: {
@@ -3175,7 +3179,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerMaskCreate.createMask" },
+    run: { plugin: "masks/HandlerMaskCreate.createMask" },
     description: `Create a Subject, Sky or Background mask, or People parts/Landscape categories, by writing the new mask into the photo's saved settings and letting Lightroom compute it, without opening Develop (needs mask-write admission; shared guarded-write rules). Returns mask_id (People/Landscape: masks per part/category). Existing masks are not written. The call answers from the photo's AI state after one Update AI Settings: when Lightroom reports finding nothing (a Subject, Sky or Background with nothing to select, a missing person, part or region) it ends the new mask failed (ErrorReason), the new masks are removed and the call fails naming it, with no alert to dismiss, ${AI_COMPUTE_CHANGED_MORE}; if anything on the photo is still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute, the call is unknown and writes nothing more; an existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the call, is named in a warning. A computed mask's digest does not prove it covers anything useful; compare previews. One history step for the new mask and one for the compute. An "AI process is running" alert can need OK. See type, parts, categories and adjustments for limits.`,
     rules: [
       { text: "parts requires type people", holds: (args) => args.parts === undefined || args.type === "people" },
@@ -3237,7 +3241,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerMaskBatch.createMaskBatch" },
+    run: { plugin: "masks/HandlerMaskBatch.createMaskBatch" },
     description: `Create the same Subject, Sky or Background mask with the same adjustments on up to 200 photos by writing it into each photo's saved settings and letting Lightroom compute it for that photo, without opening Develop (needs mask-write admission; shared guarded-write rules apply). Existing masks are not written; an existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the call, is named in a warning. Returns results with photo_id, mask_id, status created and, when adjustments were given, the values Lightroom stored (colour grade in whole numbers, other sliders to six decimals). A photo where Lightroom reports finding nothing (ErrorReason) is failed with its mask removed, ${AI_COMPUTE_CHANGED_MORE}, and the batch goes on; a photo still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute is unknown, and nothing more is written to it. A computed mask's digest does not prove it covers anything useful; compare previews. Stops starting photos when one more would not fit its time budget; resend remaining. Rejected mask formats fail untouched. Exposure is -4 to 4.`,
     inputSchema: {
       type: "object",
@@ -3267,7 +3271,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Set mask curves",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerMaskCurves.setMaskCurves" },
+    run: { plugin: "masks/HandlerMaskCurves.setMaskCurves" },
     rules: [maskCurveRule],
     description:
       "Set local tone curves of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask. curves takes any subset of main (RGB), red, green, blue as flat point arrays of at most 16 points; [0,0,255,255] is straight and is stored as no curve. Other channels stay unchanged; a written channel replaces any extended (HDR) curve of that channel. Shared mask slider and curve rules apply. Returns the stored curves, changed channels (from/to) and unchanged.",
@@ -3294,7 +3298,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Edit mask point colors",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
-    run: { plugin: "HandlerMaskPointColors.editMaskPointColors" },
+    run: { plugin: "masks/HandlerMaskPointColors.editMaskPointColors" },
     description: `Edit local Point Color swatches by mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask; shared mask slider rules apply. Up to ${POINT_COLOR.max_swatches} swatches, indexed from 1 as in get_mask swatches. add needs swatch SrcHue (0..6), SrcSat and SrcLum (0..1) and appends a swatch; like Lightroom's own add it stores the source rounded to two decimals; the fields it omits take Lightroom's defaults (shifts, scales and Variance 0, RangeAmount 0.5, Hue range 0/0.333333/0.666667/1, Saturation and Luminance ranges centred on the rounded source as Lightroom's own add centres them); an add to a mask already holding ${POINT_COLOR.max_swatches} swatches, or of a source color the mask already holds (after that rounding), is refused. update needs index and changed swatch fields and writes them to that swatch; delete needs index and removes that swatch, the later ones moving up by one; clear removes every swatch, and a mask without swatches is left unchanged. Values are stored with six decimals. Optional shift/scale/range/Variance fields and limits are in the schema. Preserves mask sliders and other/global settings. Returns action, affected index (for add, the new swatch's), changed flag and resulting swatches; when a swatch Lightroom stored cannot be read, delete and clear still write and return swatch_count with a warning instead of swatches.`,
     rules: [
       {
@@ -3356,7 +3360,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     develop: "settings",
-    run: { plugin: "HandlerMaskCombine.combineMask" },
+    run: { plugin: "masks/HandlerMaskCombine.combineMask" },
     description: `Add, subtract or intersect a Subject, Sky or Background component on mask_id from list_masks by appending it to the mask in the photo's saved settings, without opening Develop or selecting the mask (needs mask-write admission; shared guarded-write rules apply). Lightroom then computes it with one Update AI Settings; the call answers from the photo's AI state: the new component computed is done and returns its tool_id; when Lightroom reports finding nothing to combine it ends the component failed (ErrorReason), the mask is put back and the call fails, ${AI_COMPUTE_CHANGED_MORE}; anything still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s later is unknown and nothing more is written. add widens, subtract removes, intersect keeps overlap; list_masks shows the component's operation, and an intersect component inverted true, as the panel does. A computed component's digest does not prove it covers anything useful; compare previews. Unknown mask ids fail unchanged. One history step for the component and one for the compute.`,
     inputSchema: {
       type: "object",

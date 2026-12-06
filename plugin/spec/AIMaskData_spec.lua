@@ -1,6 +1,6 @@
 require "spec_helper"
 
-local AIMaskData = require "AIMaskData"
+local AIMaskData = require "masks/AIMaskData"
 
 local function settingsWith(components) return { MaskGroupBasedCorrections = { { CorrectionMasks = components } } } end
 
