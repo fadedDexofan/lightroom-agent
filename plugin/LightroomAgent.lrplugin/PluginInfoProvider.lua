@@ -684,12 +684,12 @@ local function shutdown()
     pluginState.receiveConnected = false
     pluginState.token = nil
 end
+pluginState.shutdown = shutdown
 
 addLog("PluginInfoProvider loaded")
 
 local PluginInfoProvider = {
     startServer = startServer,
-    shutdown = shutdown,
     resetForReload = resetForReload,
 }
 
