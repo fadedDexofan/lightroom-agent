@@ -69,7 +69,9 @@ test("the npm package carries the Lightroom plug-in and the bundled skill, decla
 
 test("the packed plug-in is the checkout's Lua with a contract and a build record rendered from it", async () => {
   const bundle = path.join(unpacked, "package", "LightroomAgent.lrplugin");
-  const { expectedIdentity } = await import(pathToFileURL(path.join(copy, "server", "dist", "contract-lua.js")).href);
+  const { expectedIdentity } = await import(
+    pathToFileURL(path.join(copy, "server", "dist", "bridge", "contract-lua.js")).href
+  );
   const build = /\n    BUILD = "([0-9a-f]{16})",\n/.exec(
     fs.readFileSync(path.join(bundle, "Contract.lua"), "utf8"),
   )?.[1];

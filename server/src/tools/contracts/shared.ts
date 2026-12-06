@@ -1,0 +1,210 @@
+import type { JSONObject } from "@modelcontextprotocol/server";
+import path from "node:path";
+import {
+  DEVELOP_KEYS,
+  isPointCurve,
+  keepsWrittenWith,
+  pointCurveRuleText,
+  writtenElsewhereText,
+  writtenWithText,
+} from "../../develop/develop-keys.js";
+import { batchStartLimitMs } from "../input-batch.js";
+import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
+import { COLOR_LABEL_NAMES, PHOTO_FLAG_NAMES } from "../lightroom-tables.js";
+import type { ToolArgs, ArgumentRule } from "./contract.js";
+
+export const anyGiven =
+  (...keys: string[]) =>
+  (args: ToolArgs) =>
+    keys.some((key) => args[key] !== undefined);
+
+const CURVE_KEYS = DEVELOP_KEYS.filter((key) => key.kind === "curve").map((key) => key.name);
+
+export const WRITTEN_ELSEWHERE = writtenElsewhereText(DEVELOP_KEYS.filter((key) => key.writtenBy !== undefined));
+
+export const WRITTEN_WITH = writtenWithText();
+
+export const settingsOf = (args: ToolArgs) => (args.settings ?? {}) as Record<string, unknown>;
+
+export const developValueRules: readonly ArgumentRule[] = [
+  {
+    text: `${WRITTEN_WITH}: leave the label out or give that one`,
+    holds: (args) => keepsWrittenWith(settingsOf(args)),
+  },
+  {
+    text: pointCurveRuleText("a ToneCurvePV2012 curve"),
+    holds: (args) =>
+      CURVE_KEYS.every((key) => settingsOf(args)[key] === undefined || isPointCurve(settingsOf(args)[key])),
+  },
+];
+
+const isCalendarDate = (value: unknown) => {
+  if (typeof value !== "string") return true;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+};
+
+export const searchDateRules: readonly ArgumentRule[] = [
+  {
+    text: "start_date and end_date must be real calendar dates",
+    holds: (args) => isCalendarDate(args.start_date) && isCalendarDate(args.end_date),
+  },
+  {
+    text: "start_date must be on or before end_date",
+    holds: (args) =>
+      typeof args.start_date !== "string" || typeof args.end_date !== "string" || args.start_date <= args.end_date,
+  },
+];
+
+export const atLeastOneOf = (properties: Readonly<Record<string, unknown>>): ArgumentRule => {
+  const names = Object.keys(properties);
+  return { text: `give at least one of ${names.join(", ")}`, holds: anyGiven(...names) };
+};
+
+export const MAX_BULK_PHOTO_IDS = 1000;
+
+export const MAX_METADATA_PHOTO_IDS = 100;
+
+export const normalizedPoint = (description: string) => ({
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    x: { type: "number", minimum: 0, maximum: 1, description: "Horizontal position, 0 = left edge, 1 = right edge" },
+    y: { type: "number", minimum: 0, maximum: 1, description: "Vertical position, 0 = top edge, 1 = bottom edge" },
+  },
+  required: ["x", "y"],
+  description,
+});
+
+export const maskIdSchema = (description: string) => ({
+  type: "string",
+  minLength: 1,
+  description,
+});
+
+export const stringArray = (description: string, maxItems?: number) => ({
+  type: "array",
+  items: { type: "string" },
+  minItems: 1,
+  ...(maxItems ? { maxItems } : {}),
+  description,
+});
+
+export const PHOTO_ID_PATTERN = "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)";
+
+const PHOTO_ID = { type: ["integer", "string"], minimum: 1, pattern: PHOTO_ID_PATTERN };
+
+export const photoIdSchema = (description: string): JSONObject => ({ ...PHOTO_ID, description });
+
+export const photoIdArray = (description: string): JSONObject => ({
+  type: "array",
+  items: PHOTO_ID,
+  minItems: 1,
+  maxItems: MAX_BULK_PHOTO_IDS,
+  description,
+});
+
+export const singlePhotoIds = (description: string): JSONObject => ({ ...photoIdArray(description), maxItems: 1 });
+
+const dateStringSchema = (description: string) => ({
+  type: "string",
+  pattern: "^\\d{4}-\\d{2}-\\d{2}$",
+  description,
+});
+
+export const collectionNameSchema = {
+  type: "string",
+  minLength: 1,
+  description:
+    "Collection path from list_collections, or a bare name. A listed path always picks that collection; a bare name of a nested collection must be unique.",
+};
+
+export const PHOTO_ROW_FIELDS =
+  "Include each photo file path (default false). Rows always include photo_id, filename, rating (0 = unrated), flag, color_label and date_time_original, and stack (position, is_collapsed, top_photo_id) for a stacked photo.";
+
+export const searchFilterProperties = {
+  filename: { type: "string", description: "Search by filename (partial match)" },
+  keywords: stringArray("Search by keywords"),
+  rating: {
+    type: "integer",
+    description: "Filter by star rating (0-5)",
+    minimum: 0,
+    maximum: 5,
+  },
+  start_date: dateStringSchema("Start date (YYYY-MM-DD)"),
+  end_date: dateStringSchema("End date (YYYY-MM-DD)"),
+  camera: { type: "string", pattern: "\\S", description: "Exact camera name indexed by Lightroom" },
+  lens: { type: "string", pattern: "\\S", description: "Exact lens name indexed by Lightroom" },
+  iso: { type: "number", exclusiveMinimum: 0, maximum: Number.MAX_VALUE, description: "Exact ISO speed rating" },
+  focal_length: {
+    type: "number",
+    exclusiveMinimum: 0,
+    maximum: Number.MAX_VALUE,
+    description: "Exact focal length in millimeters (not the 35mm equivalent)",
+  },
+  flag: { type: "string", enum: [...PHOTO_FLAG_NAMES], description: "Filter by pick flag" },
+  color_label: { type: "string", enum: [...COLOR_LABEL_NAMES], description: "Filter by Library color label" },
+  edited: { type: "boolean", description: "Whether the photo has develop adjustments" },
+  file_type: {
+    type: "string",
+    enum: ["DNG", "RAW", "JPG", "TIFF", "PNG", "PSD", "VIDEO", "PSB", "AVIF", "JXL"],
+    description: "Lightroom file format; camera raw formats use RAW",
+  },
+  folder: {
+    type: "string",
+    pattern: "\\S",
+    description: "Folder text, including parent folders shown in Lightroom's Folders panel (contains all words)",
+  },
+};
+
+export const OUTDATED_AI_SETTINGS =
+  'A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the export goes ahead with a warning. Lightroom\'s AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos ("Updating may visibly change the photos.") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown.';
+
+export const DEFAULT_PAGE_LIMIT = 100;
+
+export const CATALOG_WRITE_WAIT_SECONDS = 10;
+
+export const AI_MASK_COMPUTE_WAIT_SECONDS = 30;
+
+export const WHITE_BALANCE_LIMITS =
+  'on a raw photo, Temperature, Tint or WhiteBalance "Custom" is written only when the write has both values or the photo already stores both; on any other or unknown kind of photo, Temperature and Tint are refused, because the result is not predictable';
+
+export const DEVELOP_READ_BACK =
+  "After the write the tool waits for Lightroom to normalise it (about a second) and reads the written table keys back: a value stored differently is listed in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial; a key the photo held before and Lightroom no longer shows makes the photo unknown; a key the photo stores neither before nor after the write is listed in not_stored ({photo_id, keys}) with a warning and does not change the outcome.";
+
+export const AI_COMPUTE_CHANGED_MORE =
+  "unless Update AI Settings also changed other settings of the photo (it can refresh stale Lens Blur depth, Enhance filters, Remove areas or an adaptive profile, which are not rolled back): then it is unknown and names them";
+
+export const FILLED_IN_WHITE_BALANCE =
+  'the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance "As Shot" or absent before and after)';
+
+export const ABSOLUTE_PATH_RULE =
+  "~/ is expanded; only the platform's separator between names (/ on macOS, \\ on Windows); no ., .. or empty names";
+
+export const pagingProperties = (items: string) => ({
+  limit: { type: "integer", minimum: 0, description: `Max ${items} to return (default ${DEFAULT_PAGE_LIMIT})` },
+  offset: { type: "integer", minimum: 0, description: `Number of ${items} to skip (default 0)` },
+});
+
+export const BATCH_START_LIMIT = `${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s`;
+
+export const BULK_FOLDER_PROPERTIES = {
+  folder: {
+    type: "string",
+    minLength: 1,
+    description:
+      "Absolute path of the folder to write into, created if missing (default: a new folder for this call under the system temporary directory)",
+  },
+} satisfies JSONObject;
+
+export const bulkFolderIsAbsolute: ArgumentRule = {
+  text: "folder must be an absolute path",
+  holds: (args) => args.folder === undefined || path.isAbsolute(args.folder as string),
+};
+
+export const BULK_PHOTOS_ONCE =
+  "A photo is written once: a repeated input, or a photo id after a path that resolved to it, is not read again; a path after its photo's id is read once more, because only that read resolves it.";
+
+export const BULK_FILES =
+  'A folder path that names a file fails the call before anything is read. A missing folder you named is created at the first file write and can stay, empty, if that write fails; the per-call temporary folder is created at the first file write and removed if it ends without a file. No folder is created before the first file write. The call only creates files: a name already taken gets -2, -3 and so on, so no file is overwritten. A file a write error cut short is removed; when its removal cannot be confirmed, the call is unknown and its error names the file after "written before this stopped:". When you are done, delete the whole folder only when it is the per-call temporary one; in a folder you named, delete only the files the reply lists.';
