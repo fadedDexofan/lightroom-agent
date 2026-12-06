@@ -415,3 +415,208 @@ describe("HandlerKeywords.renameKeyword", function()
         )
     end)
 end)
+
+describe("HandlerKeywords.setKeywordSynonyms", function()
+    local function paris()
+        local places = helper.fakeKeyword("Places")
+        local europe = helper.fakeKeyword("Europe", { parent = places })
+        local keyword = helper.fakeKeyword("Paris", {
+            parent = europe,
+            synonyms = { "Paree", "Lutetia" },
+            includeOnExport = false,
+            photos = { {}, {} },
+        })
+        helper.fakeKeyword("Marais", { parent = keyword })
+        return places, keyword
+    end
+
+    local function recordWrites(keyword)
+        local writes = {}
+        local setAttributes = keyword.setAttributes
+        keyword.setAttributes = function(self, attributes)
+            writes[#writes + 1] = attributes
+            return setAttributes(self, attributes)
+        end
+        return writes
+    end
+
+    it("set_keyword_synonyms_adds_and_removes_synonyms: by name or path, writing only synonyms", function()
+        for _, named in ipairs({ "Paris", "places|EUROPE|paris" }) do
+            local places, keyword = paris()
+            local writes = recordWrites(keyword)
+            local _, Handler = setup({ places })
+
+            local class, result = helper.outcomeOf(
+                function(context)
+                    return Handler.setKeywordSynonyms(
+                        { keyword = named, add = { "City of Light" }, remove = { "paree" } },
+                        context
+                    )
+                end
+            )
+
+            assert.are.same({
+                "answered",
+                { path = "Places|Europe|Paris", synonyms = { "Lutetia", "City of Light" } },
+                nil,
+            }, { class, result.data, result.warnings })
+            assert.are.same({ { synonyms = { "Lutetia", "City of Light" } } }, writes)
+            assert.are.same(
+                { keywordName = "Paris", synonyms = { "Lutetia", "City of Light" }, includeOnExport = false },
+                keyword:getAttributes()
+            )
+        end
+    end)
+
+    it("set_keyword_synonyms_refuses_an_ambiguous_keyword: with the one lookup's text, writing nothing", function()
+        local europe = helper.fakeKeyword("Europe", { synonyms = { "EU" } })
+        local places = helper.fakeKeyword("Places")
+        local nested = helper.fakeKeyword("Europe", { parent = places, synonyms = { "EU" } })
+        local writes = { recordWrites(europe), recordWrites(nested) }
+        local _, Handler = setup({ europe, places })
+        local function named(keyword)
+            return function()
+                Handler.setKeywordSynonyms({ keyword = keyword, add = { "Continent" } }, helper.requestContext())
+            end
+        end
+
+        assert.are.same({
+            "Keyword is ambiguous, give its path: Europe (Europe, Places|Europe)",
+            "Keyword not found: Places|Asia",
+            "Keyword not found: Asia",
+        }, {
+            helper.failedOf(named("Europe")),
+            helper.failedOf(named("Places|Asia")),
+            helper.failedOf(named("Asia")),
+        })
+        assert.are.same({ {}, {} }, writes)
+    end)
+
+    it("set_keyword_synonyms_names_skipped_entries_in_one_warning: an add it has, a remove it lacks", function()
+        local places, keyword = paris()
+        local _, Handler = setup({ places })
+
+        local class, result = helper.outcomeOf(
+            function(context)
+                return Handler.setKeywordSynonyms({
+                    keyword = "Paris",
+                    add = { "lutetia", "Paname" },
+                    remove = { "Ville Lumière", "Paree" },
+                }, context)
+            end
+        )
+
+        assert.are.equal("answered", class)
+        assert.are.same({ "Lutetia", "Paname" }, result.data.synonyms)
+        assert.are.equal(1, #result.warnings)
+        assert.matches("lutetia", result.warnings[1], 1, true)
+        assert.matches("Ville Lumière", result.warnings[1], 1, true)
+        assert.is_nil(result.warnings[1]:find("Paname", 1, true))
+        assert.is_nil(result.warnings[1]:find("Paree", 1, true))
+        assert.are.same({ "Lutetia", "Paname" }, keyword:getSynonyms())
+    end)
+
+    it("set_keyword_synonyms_names_a_repeated_removal_as_skipped: the second finds nothing left", function()
+        local places, keyword = paris()
+        local _, Handler = setup({ places })
+
+        local class, result = helper.outcomeOf(
+            function(context)
+                return Handler.setKeywordSynonyms({ keyword = "Paris", remove = { "Paree", "paree" } }, context)
+            end
+        )
+
+        assert.are.same({ "answered", { "Lutetia" } }, { class, result.data.synonyms })
+        assert.is_table(result.warnings)
+        assert.are.equal(1, #result.warnings)
+        assert.matches("not present 'paree'", result.warnings[1], 1, true)
+        assert.are.same({ "Lutetia" }, keyword:getSynonyms())
+    end)
+
+    it("set_keyword_synonyms_names_a_case_variant_repeat_in_add: as repeated in this call", function()
+        local places, keyword = paris()
+        local _, Handler = setup({ places })
+
+        local class, result = helper.outcomeOf(
+            function(context)
+                return Handler.setKeywordSynonyms({ keyword = "Paris", add = { "Paname", "PANAME" } }, context)
+            end
+        )
+
+        assert.are.same({ "answered", { "Paree", "Lutetia", "Paname" } }, { class, result.data.synonyms })
+        assert.are.equal(1, #result.warnings)
+        assert.matches("repeated in this call 'PANAME'", result.warnings[1], 1, true)
+        assert.is_nil(result.warnings[1]:find("already present", 1, true))
+        assert.are.same({ "Paree", "Lutetia", "Paname" }, keyword:getSynonyms())
+    end)
+
+    it("set_keyword_synonyms_trims_each_entry: as rename_keyword trims new_name", function()
+        local places, keyword = paris()
+        local writes = recordWrites(keyword)
+        local _, Handler = setup({ places })
+
+        local class, result = helper.outcomeOf(
+            function(context)
+                return Handler.setKeywordSynonyms(
+                    { keyword = "Paris", add = { "  Paname ", " lutetia\t" }, remove = { " paree " } },
+                    context
+                )
+            end
+        )
+
+        assert.are.same({ "answered", { "Lutetia", "Paname" } }, { class, result.data.synonyms })
+        assert.are.same({ { synonyms = { "Lutetia", "Paname" } } }, writes)
+        assert.matches("already present 'lutetia'", result.warnings[1], 1, true)
+    end)
+
+    it("set_keyword_synonyms_refuses_a_synonym_both_added_and_removed: ignoring case, writing nothing", function()
+        local places, keyword = paris()
+        local writes = recordWrites(keyword)
+        local _, Handler = setup({ places })
+
+        local message = helper.failedOf(
+            function()
+                Handler.setKeywordSynonyms(
+                    { keyword = "Paris", add = { "Paname" }, remove = { "PANAME" } },
+                    helper.requestContext()
+                )
+            end
+        )
+
+        assert.matches("Paname", message, 1, true)
+        assert.are.same({}, writes)
+    end)
+
+    it("set_keyword_synonyms_writes_nothing_when_the_list_stays: answering the list it has", function()
+        local places, keyword = paris()
+        local writes = recordWrites(keyword)
+        local _, Handler = setup({ places })
+        local context = helper.requestContext()
+
+        local class, result = helper.outcomeOf(
+            function(own) return Handler.setKeywordSynonyms({ keyword = "Paris", add = { "PAREE" } }, own) end,
+            context
+        )
+
+        assert.are.same({ "answered", { "Paree", "Lutetia" } }, { class, result.data.synonyms })
+        assert.are.same({}, writes)
+        assert.are.same({}, context.ledger:live())
+    end)
+
+    it("set_keyword_synonyms_judges_the_read_back_ignoring_order: another list is unknown", function()
+        local function storing(stored)
+            local places, keyword = paris()
+            local setAttributes = keyword.setAttributes
+            keyword.setAttributes = function(self) return setAttributes(self, { synonyms = stored }) end
+            local _, Handler = setup({ places })
+            return function(context)
+                return Handler.setKeywordSynonyms({ keyword = "Paris", add = { "Paname" } }, context)
+            end
+        end
+
+        local class, result = helper.outcomeOf(storing({ "Paname", "Lutetia", "Paree" }))
+        assert.are.same({ "answered", { "Paname", "Lutetia", "Paree" } }, { class, result.data.synonyms })
+
+        assert.are.equal("unknown", (helper.outcomeOf(storing({ "Paree", "Lutetia" }))))
+    end)
+end)
