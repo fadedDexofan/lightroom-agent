@@ -171,4 +171,123 @@ function KeywordsHandler.renameKeyword(args, context)
     }
 end
 
+local function synonymsOf(keyword) return keyword:getAttributes().synonyms or {} end
+
+local function foldedSet(list)
+    local set = {}
+    for _, entry in ipairs(list) do
+        set[KeywordTree.fold(entry)] = true
+    end
+    return set
+end
+
+local function quoted(list)
+    local parts = {}
+    for i, entry in ipairs(list) do
+        parts[i] = "'" .. entry .. "'"
+    end
+    return #parts > 0 and table.concat(parts, ", ") or "none"
+end
+
+local function sameEntries(a, b)
+    if #a ~= #b then return false end
+    local left, right = { unpack(a) }, { unpack(b) }
+    table.sort(left)
+    table.sort(right)
+    for i = 1, #left do
+        if left[i] ~= right[i] then return false end
+    end
+    return true
+end
+
+local function trimmed(list)
+    local entries = {}
+    for i, entry in ipairs(list) do
+        entries[i] = KeywordTree.trim(entry)
+    end
+    return entries
+end
+
+local function changedSynonyms(current, add, remove)
+    local removing = foldedSet(remove)
+    for _, entry in ipairs(add) do
+        if removing[KeywordTree.fold(entry)] then
+            Reply.refuse("Synonym '" .. entry .. "' is both added and removed")
+        end
+    end
+    local present = foldedSet(current)
+    local skipped = { had = {}, lacked = {}, repeated = {} }
+    for _, entry in ipairs(remove) do
+        local folded = KeywordTree.fold(entry)
+        if present[folded] then
+            present[folded] = nil
+        else
+            skipped.lacked[#skipped.lacked + 1] = entry
+        end
+    end
+    local result, held = {}, {}
+    for _, entry in ipairs(current) do
+        if not removing[KeywordTree.fold(entry)] then
+            result[#result + 1] = entry
+            held[KeywordTree.fold(entry)] = "had"
+        end
+    end
+    for _, entry in ipairs(add) do
+        local folded = KeywordTree.fold(entry)
+        local reason = held[folded]
+        if reason then
+            skipped[reason][#skipped[reason] + 1] = entry
+        else
+            result[#result + 1] = entry
+            held[folded] = "repeated"
+        end
+    end
+    return result, skipped
+end
+
+function KeywordsHandler.setKeywordSynonyms(args, context)
+    local catalog = LrApplication.activeCatalog()
+    local keyword, path, expected, skipped
+
+    CatalogWrite.run(context, catalog, "Set Keyword Synonyms", function()
+        local found, problem = KeywordTree.find(catalog, args.keyword)
+        if not found then Reply.refuse(problem) end
+        keyword, path = found, KeywordTree.pathOf(found)
+        local current = synonymsOf(keyword)
+        expected, skipped = changedSynonyms(current, trimmed(args.add or {}), trimmed(args.remove or {}))
+        if sameEntries(current, expected) then return CatalogWrite.NOTHING end
+        if not CatalogWrite.call(context, keyword, "setAttributes", { synonyms = expected }) then
+            error("Lightroom refused to set the synonyms of keyword '" .. path .. "'")
+        end
+    end)
+
+    local reasons = {}
+    if #skipped.had > 0 then reasons[#reasons + 1] = "already present " .. quoted(skipped.had) end
+    if #skipped.repeated > 0 then reasons[#reasons + 1] = "repeated in this call " .. quoted(skipped.repeated) end
+    if #skipped.lacked > 0 then reasons[#reasons + 1] = "not present " .. quoted(skipped.lacked) end
+    if #reasons > 0 then
+        context:warn("Skipped synonyms of keyword '" .. path .. "': " .. table.concat(reasons, "; "))
+    end
+
+    local stored
+    catalog:withReadAccessDo(function() stored = synonymsOf(keyword) end)
+    if not sameEntries(stored, expected) then
+        error(
+            string.format(
+                "Lightroom shows the synonyms of keyword '%s' as %s, not %s",
+                path,
+                quoted(stored),
+                quoted(expected)
+            )
+        )
+    end
+
+    Log.info(string.format("Set the synonyms of keyword %s to %s", path, quoted(stored)))
+
+    return {
+        path = path,
+        synonyms = stored,
+    }
+end
+
 return KeywordsHandler

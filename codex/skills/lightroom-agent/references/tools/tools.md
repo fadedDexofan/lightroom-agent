@@ -136,6 +136,7 @@ Not settable and not to be invented: legacy `ChromaticAberrationR/B` and `Defrin
 - `set_rating_and_flag` (rating 0–5, flag `pick`, `reject` or `none`), `set_color_label` (`red`, `yellow`, `green`, `blue`, `purple`, `none`). Reads report the same words.
 - `set_ai_metadata` stores a private score and reason per photo in the catalog, invisible to IPTC, keywords and exports: the place for your reasons. Read `get_ai_metadata` before replacing earlier notes.
 - `set_keywords` with a dedicated parent (such as `AI Keywords`) keeps a tagging batch removable with `remove_keyword_subtree`.
+- `set_keyword_synonyms` adds and removes one keyword's synonyms, naming the keyword as `rename_keyword` does (a unique name or a `|` path from `list_keywords`), and returns the list as read back. Entries are trimmed and matched ignoring case; an add it already has or that repeats one earlier in the call, and a remove it lacks, are skipped and named in a warning. Nothing else about the keyword changes.
 
 ## Tasks that stay in Lightroom's window
 

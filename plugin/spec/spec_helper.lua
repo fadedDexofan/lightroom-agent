@@ -467,24 +467,26 @@ end
 function M.fakeKeyword(name, opts)
     opts = opts or {}
     local children = {}
+    local synonyms = opts.synonyms or {}
     local kw = {
         getName = function() return name end,
         getParent = function() return opts.parent end,
         getChildren = function() return children end,
-        getSynonyms = function() return opts.synonyms or {} end,
+        getSynonyms = function() return synonyms end,
         getPhotos = function() return opts.photos or {} end,
-        -- Only keywordName is modelled. Like Lightroom, a rename that changes
-        -- only the case is ignored. Applied at once: the fake has no
-        -- transactions to defer it to.
+        -- Only keywordName and synonyms are modelled. Like Lightroom, a rename
+        -- that changes only the case is ignored. Applied at once: the fake has
+        -- no transactions to defer it to.
         setAttributes = function(_, attributes)
             local newName = attributes.keywordName
             if newName and newName:lower() ~= name:lower() then name = newName end
+            if attributes.synonyms then synonyms = attributes.synonyms end
             return true
         end,
         getAttributes = function()
             return {
                 keywordName = name,
-                synonyms = opts.synonyms or {},
+                synonyms = synonyms,
                 includeOnExport = opts.includeOnExport ~= false,
             }
         end,

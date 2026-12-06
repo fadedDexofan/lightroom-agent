@@ -515,6 +515,19 @@ const POINT_COLOR_SWATCH_FIELDS = Object.keys(pointColorSwatchProperties)
   .join(", ")
   .replace(/, (\w+)$/, " and $1");
 
+const keywordReference = {
+  type: "string",
+  pattern: "\\S",
+  description: "Keyword from list_keywords: a unique plain name or a 'Parent|Child' path",
+};
+
+const synonymList = (description: string) => ({
+  type: "array",
+  items: { type: "string", pattern: "\\S" },
+  minItems: 1,
+  description,
+});
+
 const stringArray = (description: string, maxItems?: number) => ({
   type: "array",
   items: { type: "string" },
@@ -1357,11 +1370,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        keyword: {
-          type: "string",
-          pattern: "\\S",
-          description: "Keyword from list_keywords: a unique plain name or a 'Parent|Child' path",
-        },
+        keyword: keywordReference,
         new_name: {
           type: "string",
           pattern: "^[^|]*[^|\\s][^|]*$",
@@ -1369,6 +1378,26 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         },
       },
       required: ["keyword", "new_name"],
+    },
+  },
+  {
+    name: "set_keyword_synonyms",
+    toolset: "core",
+    title: "Set keyword synonyms",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: { plugin: "HandlerKeywords.setKeywordSynonyms" },
+    rules: [{ text: "give add or remove", holds: anyGiven("add", "remove") }],
+    description:
+      "Add and remove one keyword's synonyms, matched ignoring case; name, parent, children and photos stay. Entries are trimmed; an add it already has or repeats, or a remove it lacks, is skipped and named in a warning; a synonym in both lists fails unchanged. Returns path and synonyms as read back.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        keyword: keywordReference,
+        add: synonymList("Synonyms to add"),
+        remove: synonymList("Synonyms to remove"),
+      },
+      required: ["keyword"],
     },
   },
   {

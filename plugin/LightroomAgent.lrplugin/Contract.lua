@@ -69,6 +69,7 @@ return {
         set_ai_metadata = { "HandlerAiMetadata", "setAiMetadata" },
         set_color_label = { "HandlerOrganization", "setColorLabel" },
         set_gps = { "HandlerMetadata", "setGps" },
+        set_keyword_synonyms = { "HandlerKeywords", "setKeywordSynonyms" },
         set_keywords = { "HandlerOrganization", "setKeywords" },
         set_lens_blur = { "HandlerLensBlur", "set" },
         set_location = { "HandlerMetadata", "setLocation" },
@@ -409,5 +410,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.0",
-    BUILD = "946087446f3c41c6",
+    BUILD = "2e84d1fb97fd3138",
 }
