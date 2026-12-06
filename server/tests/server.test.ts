@@ -19,6 +19,7 @@ import { acquireInstanceLock } from '../src/instance-lock.js';
 
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   search_photos: 'read-only',
+  resolve_file_names: 'additive',
   get_selected_photos: 'read-only',
   get_photo_metadata: 'read-only',
   summarize_develop_settings: 'read-only',
@@ -586,6 +587,7 @@ describe('createMcpServer', () => {
 
     const coreNames = [
       'search_photos',
+      'resolve_file_names',
       'get_selected_photos',
       'get_photo_metadata',
       'get_photo_preview',

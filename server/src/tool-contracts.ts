@@ -32,6 +32,7 @@ import { batchStartLimitMs } from "./input-batch.js";
 import { MAX_IMAGE_BYTES, previewSizeSchema } from "./preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
 import { getPhotoMetadata } from "./photo-metadata.js";
+import { resolveFileNames } from "./file-names.js";
 import type { PluginReply } from "./tool-result.js";
 import {
   ADOBE_RAW_PROFILE_NAMES,
@@ -247,6 +248,7 @@ const cropRules: readonly ArgumentRule[] = [
 ];
 
 export const MAX_BULK_PHOTO_IDS = 1000;
+const MAX_FILE_NAMES = 1000;
 const MAX_METADATA_PHOTO_IDS = 100;
 const MAX_DENOISE_PHOTO_IDS = 100;
 const MAX_KEYWORDS = 1000;
@@ -661,6 +663,7 @@ const fitsFrame = (region: { x: number; y: number; width: number; height: number
 
 export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "read_photo_metadata", plugin: "HandlerMetadata.getPhotoMetadata" },
+  { name: "read_photos_by_file_name", plugin: "HandlerSearch.photosByFileName" },
   { name: "read_lens_profiles", plugin: "HandlerLensProfile.read", develop: "reads" },
   { name: "render_preview", plugin: "HandlerPreview.renderPreview" },
   { name: "render_duplicate_preview", plugin: "HandlerPreview.renderDuplicatePreview" },
@@ -719,8 +722,10 @@ const bulkFolderIsAbsolute: ArgumentRule = {
   holds: (args) => args.folder === undefined || path.isAbsolute(args.folder as string),
 };
 
+const BULK_PHOTOS_ONCE =
+  "A photo is written once: a repeated input, or a photo id after a path that resolved to it, is not read again; a path after its photo's id is read once more, because only that read resolves it.";
 const BULK_FILES =
-  'A folder path that names a file fails the call before anything is read. A missing folder you named is created at the first file write and can stay, empty, if that write fails; the per-call temporary folder is created at the first file write and removed if it ends without a file. No folder is created before the first file write. The call only creates files: a name already taken gets -2, -3 and so on, so no file is overwritten. A file a write error cut short is removed; when its removal cannot be confirmed, the call is unknown and its error names the file after "written before this stopped:". A photo is written once: a repeated input, or a photo id after a path that resolved to it, is not read again; a path after its photo\'s id is read once more, because only that read resolves it. When you are done, delete the whole folder only when it is the per-call temporary one; in a folder you named, delete only the files the reply lists.';
+  'A folder path that names a file fails the call before anything is read. A missing folder you named is created at the first file write and can stay, empty, if that write fails; the per-call temporary folder is created at the first file write and removed if it ends without a file. No folder is created before the first file write. The call only creates files: a name already taken gets -2, -3 and so on, so no file is overwritten. A file a write error cut short is removed; when its removal cannot be confirmed, the call is unknown and its error names the file after "written before this stopped:". When you are done, delete the whole folder only when it is the per-call temporary one; in a folder you named, delete only the files the reply lists.';
 
 const DEVELOP_SETTING_NAMES = {
   type: "array",
@@ -751,6 +756,30 @@ export const TOOL_CONTRACTS: ToolContract[] = [
         ...searchFilterProperties,
         ...pagingProperties("photos"),
       },
+    },
+  },
+  {
+    name: "resolve_file_names",
+    toolset: "core",
+    title: "Resolve file names",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: { server: serverTool(resolveFileNames) },
+    rules: [bulkFolderIsAbsolute],
+    description: `Find the photo ids of a list of file names in one call and write them to a JSON file, keeping the answer out of the reply. Each name is compared whole, extension included, with every catalog photo's file name, ignoring letter case and the composed or decomposed form of accented letters; a part of a name never matches, unlike search_photos' filename filter. The file, photo-ids.json in folder, holds resolved (each name that exactly one photo has, mapped to its photo_id), missing (the names no photo has) and ambiguous (each name several photos have, mapped to its candidates, search_photos rows with path); a master and its virtual copies share a file name, so they are ambiguous. Returns folder and file {path, bytes}. Names not examined within ${BATCH_START_LIMIT} are remaining, as given: resend exactly those; the error names what stopped the call. A cancelled call writes no file and leaves every name remaining. If the file cannot be written there is no file, and every name is remaining with the cause in the error. ${BULK_FILES} Catalog unchanged.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        file_names: {
+          type: "array",
+          items: { type: "string", minLength: 1 },
+          minItems: 1,
+          maxItems: MAX_FILE_NAMES,
+          description: "File names with their extension, such as DSC_0412.ARW, in any letter case",
+        },
+        ...BULK_FOLDER_PROPERTIES,
+      },
+      required: ["file_names"],
     },
   },
   {
@@ -960,7 +989,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get photo preview files",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     run: { server: serverTool(getPhotoPreviewFiles) },
-    description: `Write JPEG thumbnails of up to ${MAX_BULK_PHOTO_IDS} photos to files instead of the reply, one <photo_id>.jpg per photo, to keep a large selection out of context. files lists photo_id, path, bytes, width, height, requested_size and scaled_by_server in input order; sizes and scaling as in get_photo_previews, with no total byte budget. A photo that cannot be rendered is failed, the others still get files. Photos not started within ${BATCH_START_LIMIT} are remaining; resend exactly those. A file that cannot be written stops the call, leaving that photo and the rest remaining with a warning. ${BULK_FILES} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    description: `Write JPEG thumbnails of up to ${MAX_BULK_PHOTO_IDS} photos to files instead of the reply, one <photo_id>.jpg per photo, to keep a large selection out of context. files lists photo_id, path, bytes, width, height, requested_size and scaled_by_server in input order; sizes and scaling as in get_photo_previews, with no total byte budget. A photo that cannot be rendered is failed, the others still get files. Photos not started within ${BATCH_START_LIMIT} are remaining; resend exactly those. A file that cannot be written stops the call, leaving that photo and the rest remaining with a warning. ${BULK_PHOTOS_ONCE} ${BULK_FILES} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
     rules: [bulkFolderIsAbsolute],
     inputSchema: {
       type: "object",
@@ -2174,7 +2203,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "reads",
     run: { server: serverTool(getDevelopSettingsFile) },
-    description: `Write the develop settings of up to ${MAX_BULK_PHOTO_IDS} photos, read as get_develop_settings reads them, to one JSON file instead of the reply: {"photos": [{photo_id, settings by name, absent}]} in input order. With keys, those settings; without, every setting each photo carries, which costs a second read per photo (its names, then their values). The file has no size limit; a photo whose own settings data exceeds 1 MB is failed. Photos not started within ${BATCH_START_LIMIT} are remaining; the file holds only the photos read, none when the batch stopped before its first photo (its time ran out or a read could not be sent), and is always complete JSON; when every photo is failed or not found there is no file and the call fails. Returns folder, file {path, bytes} and photo_count. The whole call holds one Develop turn, so no Develop call lands between a photo's two reads. If the file cannot be written there is no file, and the photos read are remaining with the unread ones and a warning. ${BULK_FILES} Catalog unchanged.`,
+    description: `Write the develop settings of up to ${MAX_BULK_PHOTO_IDS} photos, read as get_develop_settings reads them, to one JSON file instead of the reply: {"photos": [{photo_id, settings by name, absent}]} in input order. With keys, those settings; without, every setting each photo carries, which costs a second read per photo (its names, then their values). The file has no size limit; a photo whose own settings data exceeds 1 MB is failed. Photos not started within ${BATCH_START_LIMIT} are remaining; the file holds only the photos read, none when the batch stopped before its first photo (its time ran out or a read could not be sent), and is always complete JSON; when every photo is failed or not found there is no file and the call fails. Returns folder, file {path, bytes} and photo_count. The whole call holds one Develop turn, so no Develop call lands between a photo's two reads. If the file cannot be written there is no file, and the photos read are remaining with the unread ones and a warning. ${BULK_PHOTOS_ONCE} ${BULK_FILES} Catalog unchanged.`,
     rules: [bulkFolderIsAbsolute],
     inputSchema: {
       type: "object",

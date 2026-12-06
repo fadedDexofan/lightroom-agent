@@ -1,6 +1,8 @@
 import type { AllowedCatalogs } from "./allowed-catalogs.js";
 import type { PluginReply } from "./tool-result.js";
 
+export const REQUEST_CANCELLED = "Request cancelled";
+
 export interface ToolProgress {
   progress: number;
   total?: number;
@@ -111,7 +113,7 @@ export class Dispatcher {
   async call(action: string, params: unknown, timeoutMs: number, options?: ToolCallOptions): Promise<PluginResponse> {
     const id = `req_${Date.now()}_${this.idCounter++}`;
 
-    if (options?.signal?.aborted) throw new PluginNotSentError("Request cancelled");
+    if (options?.signal?.aborted) throw new PluginNotSentError(REQUEST_CANCELLED);
     if (timeoutMs < MIN_CALL_MS) {
       throw new PluginNotSentError(
         `Only ${Math.max(0, Math.round(timeoutMs))} ms of the time budget were left, so ${action} was not sent`,

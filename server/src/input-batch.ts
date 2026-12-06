@@ -1,4 +1,4 @@
-import type { CallOptions } from "./dispatcher.js";
+import { REQUEST_CANCELLED, type CallOptions } from "./dispatcher.js";
 import type { Input, ItemFailure, PluginReply } from "./tool-result.js";
 
 export type BatchItem<T> = { value: T } | { notFound: Input } | { failed: ItemFailure };
@@ -20,6 +20,7 @@ export interface InputBatch {
   notFound: Input[];
   remaining: Input[];
   warnings: string[];
+  problem?: string;
 }
 
 export function batchItemOf<T>(
@@ -45,6 +46,7 @@ export function batchReply(batch: InputBatch, data: unknown): PluginReply {
       failed: batch.failed,
       not_found: batch.notFound,
       remaining: batch.remaining,
+      ...(batch.problem !== undefined ? { problem: batch.problem } : {}),
       ...(batch.warnings.length ? { warnings: batch.warnings } : {}),
     },
   };
@@ -64,7 +66,7 @@ export async function inputBatch<T>(
   };
   let reached = 0;
   for (; reached < inputs.length; reached++) {
-    if (options?.signal?.aborted) throw new Error("Request cancelled");
+    if (options?.signal?.aborted) throw new Error(REQUEST_CANCELLED);
     const left = deadline - performance.now();
     if (left <= 0) break;
     try {

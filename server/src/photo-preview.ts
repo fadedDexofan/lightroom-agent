@@ -1,5 +1,5 @@
 import { BulkFolder } from "./bulk-files.js";
-import type { CallOptions, Dispatcher } from "./dispatcher.js";
+import { REQUEST_CANCELLED, type CallOptions, type Dispatcher } from "./dispatcher.js";
 import { MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
 import { batchReply, inputBatch, oncePerPhoto, reasonOf, type InputBatch } from "./input-batch.js";
 import { jpegOf, previewBatch, previewItem, type PreviewItem, type RenderedPreview } from "./preview-item.js";
@@ -123,7 +123,7 @@ export async function renderPreview(
     budgetMs,
     options,
   );
-  if (options?.signal?.aborted) throw new Error("Request cancelled");
+  if (options?.signal?.aborted) throw new Error(REQUEST_CANCELLED);
   return partsOf(
     item,
     region ? (preview) => cropPreview(preview, region, requested) : (preview) => fitPreview(preview, edge),
