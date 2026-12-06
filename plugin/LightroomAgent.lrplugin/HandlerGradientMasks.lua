@@ -6,6 +6,7 @@ local GuardedMaskWrite = require "GuardedMaskWrite"
 local ImageFrame = require "ImageFrame"
 local Log = require "Log"
 local MaskAddressing = require "MaskAddressing"
+local MaskTypes = require "MaskTypes"
 local Reply = require "Reply"
 
 local GradientMaskHandler = {}
@@ -26,7 +27,7 @@ local function resultFor(photoId, entries, location, placement)
         mask_id = tostring(entry.CorrectionID),
         tool_id = tostring(component.MaskID),
         shape = shape,
-        mode = component.MaskBlendMode == 1 and "subtract" or "add",
+        mode = MaskTypes.operationOf(component),
         geometry = geometry,
     }
 end
@@ -84,9 +85,10 @@ local function reshapeGradient(photo, entries, request, placement)
         )
     end
     local displayedGeometry = GradientGeometry.toDisplayedFrame(shape, storedGeometry, placement.frame)
-    local merged = GradientGeometry.mergeChanges(shape, displayedGeometry, request.changes)
+    local merged =
+        GradientGeometry.mergeChanges(shape, displayedGeometry, request.changes, MaskTypes.operationOf(component))
     local storedMerged = GradientGeometry.toStoredFrame(shape, merged, placement.frame)
-    GradientGeometry.applyGeometry(shape, component, storedMerged, placement.storedAspect)
+    GradientGeometry.reshape(shape, component, storedMerged, request.changes, placement.storedAspect)
     local entry = entries[entryIndex]
     entry.CorrectionReferenceX = nil
     entry.CorrectionReferenceY = nil

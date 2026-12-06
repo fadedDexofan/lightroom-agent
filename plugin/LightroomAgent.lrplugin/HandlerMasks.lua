@@ -37,7 +37,11 @@ local function frameOf(context, catalog, photo)
 end
 
 local function describeTool(component, frameOfPhoto)
-    local tool = { id = component.MaskID, inverted = component.MaskInverted == true }
+    local tool = {
+        id = component.MaskID,
+        operation = MaskTypes.operationOf(component),
+        inverted = MaskTypes.invertedOf(component),
+    }
     local name, part = MaskTypes.nameOf(component), AiMaskParts.partOf(component)
     if name ~= nil then
         tool.type, tool.subtype = AI_SELECTION, name

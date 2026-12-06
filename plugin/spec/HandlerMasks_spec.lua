@@ -241,6 +241,7 @@ describe("HandlerMasks.listMasks", function()
                                 id = "2BAFCB9F-DD98-4570-8D29-061BC3170D21",
                                 type = "aiSelection",
                                 subtype = "background",
+                                operation = "add",
                                 inverted = false,
                             },
                         },
@@ -254,6 +255,7 @@ describe("HandlerMasks.listMasks", function()
                                 id = "05212FF8-3B95-4ED6-8D23-A911F82F1BB0",
                                 type = "aiSelection",
                                 subtype = "subject",
+                                operation = "add",
                                 inverted = false,
                             },
                         },
@@ -272,6 +274,7 @@ describe("HandlerMasks.listMasks", function()
             type = "aiSelection",
             subtype = "landscape",
             part = "vegetation",
+            operation = "add",
             inverted = false,
         }, masks[1].tools[1])
         assert.are.same({
@@ -279,12 +282,16 @@ describe("HandlerMasks.listMasks", function()
             type = "aiSelection",
             subtype = "landscape",
             part = "sky",
+            operation = "add",
             inverted = false,
         }, masks[2].tools[1])
-        assert.are.same(
-            { id = "529F7F30-82B6-495F-B943-CE741683FD59", type = "aiSelection", subtype = "sky", inverted = false },
-            masks[3].tools[1]
-        )
+        assert.are.same({
+            id = "529F7F30-82B6-495F-B943-CE741683FD59",
+            type = "aiSelection",
+            subtype = "sky",
+            operation = "add",
+            inverted = false,
+        }, masks[3].tools[1])
     end)
 
     it(
@@ -295,6 +302,7 @@ describe("HandlerMasks.listMasks", function()
                 type = "aiSelection",
                 subtype = "people",
                 part = "face_skin",
+                operation = "add",
                 inverted = false,
             }, listed(PEOPLE).masks[1].tools[1])
         end
@@ -321,13 +329,14 @@ describe("HandlerMasks.listMasks", function()
         }).masks[1].tools
 
         assert.are.same({
-            { id = "t-linear", type = "gradient", inverted = false },
-            { id = "t-radial", type = "radialGradient", inverted = false },
-            { id = "t-brush", type = "brush", inverted = false },
+            { id = "t-linear", type = "gradient", operation = "add", inverted = false },
+            { id = "t-radial", type = "radialGradient", operation = "add", inverted = false },
+            { id = "t-brush", type = "brush", operation = "add", inverted = false },
             {
                 id = "t-color",
                 type = "rangeMask",
                 subtype = "color",
+                operation = "add",
                 inverted = false,
                 range = {
                     samples = { { x = 0.05, y = 0.188, l = 0.522527, a = 0.888059, b = 0.758296 } },
@@ -338,6 +347,7 @@ describe("HandlerMasks.listMasks", function()
                 id = "5EDEEEF2-5665-4470-B2FC-756A5328B301",
                 type = "rangeMask",
                 subtype = "luminance",
+                operation = "add",
                 inverted = false,
                 range = { min = 0.6, max = 0.9, lower_falloff = 0.1, upper_falloff = 0.1 },
             },
@@ -345,6 +355,7 @@ describe("HandlerMasks.listMasks", function()
                 id = "t-depth",
                 type = "rangeMask",
                 subtype = "depth",
+                operation = "add",
                 inverted = false,
                 range = { min = 0.1, max = 0.4, lower_falloff = 0.1, upper_falloff = 0.1 },
             },
@@ -420,8 +431,8 @@ describe("HandlerMasks.listMasks", function()
         }).masks[1].tools
 
         assert.are.same({
-            { id = "t-ai", type = "Mask/Image", inverted = false },
-            { id = "t-new", type = "Mask/Future", inverted = false },
+            { id = "t-ai", type = "Mask/Image", operation = "add", inverted = false },
+            { id = "t-new", type = "Mask/Future", operation = "add", inverted = false },
         }, tools)
     end)
 
@@ -446,7 +457,10 @@ describe("HandlerMasks.listMasks", function()
             )
 
             local tools = r.masks[2].tools
-            assert.are.same({ id = "t-color", type = "rangeMask", subtype = "color", inverted = false }, tools[1])
+            assert.are.same(
+                { id = "t-color", type = "rangeMask", subtype = "color", operation = "add", inverted = false },
+                tools[1]
+            )
             assert.are.same({ min = 0.6, max = 0.9, lower_falloff = 0.1, upper_falloff = 0.1 }, tools[2].range)
             assert.are.equal(1, #context.warnings)
             assert.truthy(

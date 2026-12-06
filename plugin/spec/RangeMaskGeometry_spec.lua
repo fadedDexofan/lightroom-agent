@@ -192,13 +192,18 @@ describe("RangeMaskGeometry", function()
         end)
 
         it("maps invert and subtract onto the component", function()
-            local component = RangeMaskGeometry.newComponent(
-                RangeMaskGeometry.parseCreate(luminanceArgs({ mask_id = "C1", mode = "subtract", invert = true }))
+            local inverted =
+                RangeMaskGeometry.newComponent(RangeMaskGeometry.parseCreate(luminanceArgs({ invert = true })))
+            local subtracted = RangeMaskGeometry.newComponent(
+                RangeMaskGeometry.parseCreate(luminanceArgs({ mask_id = "C1", mode = "subtract" }))
             )
 
-            assert.is_true(component.MaskInverted)
-            assert.are.equal(1, component.MaskBlendMode)
-            assert.are.equal(0, component.MaskValue)
+            assert.is_true(inverted.MaskInverted)
+            assert.are.equal(0, inverted.MaskBlendMode)
+            assert.are.equal(1, inverted.MaskValue)
+            assert.is_false(subtracted.MaskInverted)
+            assert.are.equal(1, subtracted.MaskBlendMode)
+            assert.are.equal(0, subtracted.MaskValue)
         end)
     end)
 

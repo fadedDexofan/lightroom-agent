@@ -1,5 +1,6 @@
 local Contract = require "Contract"
 local DecimalText = require "DecimalText"
+local MaskTypes = require "MaskTypes"
 
 local RangeMaskGeometry = {}
 
@@ -13,9 +14,6 @@ local RANGE_TYPE_OF_KIND = { [COLOR] = 1, [LUMINANCE] = 2, [DEPTH] = -1 }
 local KIND_OF_RANGE_TYPE = { [1] = COLOR, [2] = LUMINANCE, [-1] = DEPTH }
 local TRAPEZOID_FIELD_OF_KIND = { [LUMINANCE] = "LumRange", [DEPTH] = "DepthRange" }
 local NAME_OF_KIND = { [LUMINANCE] = "Luminance Range", [COLOR] = "Color Range", [DEPTH] = "Depth Range" }
-
-local BLEND_MODE_OF_MODE = { add = 0, subtract = 1 }
-local MASK_VALUE_OF_MODE = { add = 1, subtract = 0 }
 
 local RANGE_VERSION = 3
 local RANGE_SAMPLE_TYPE = 0
@@ -126,15 +124,12 @@ function RangeMaskGeometry.toStoredFrame(request, frame)
 end
 
 function RangeMaskGeometry.newComponent(request)
-    return {
+    return MaskTypes.encode({
         What = RANGE_WHAT,
         MaskActive = true,
-        MaskInverted = request.invert,
-        MaskBlendMode = BLEND_MODE_OF_MODE[request.mode],
-        MaskValue = MASK_VALUE_OF_MODE[request.mode],
         MaskName = NAME_OF_KIND[request.kind],
         CorrectionRangeMask = rangeSettingsFor(request.kind, request.range),
-    }
+    }, request.mode, request.invert)
 end
 
 local function numbersIn(text)

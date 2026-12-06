@@ -101,6 +101,37 @@ local function written(store)
     return component
 end
 
+describe("HandlerMaskCombine combine modes", function()
+    it(
+        "every_accepted_operation_reads_back_as_the_panel_labels_it: stores Lightroom's fields and lists the panel's badge and Invert check",
+        function()
+            for _, case in ipairs({
+                { operation = "add", stored = { 0, 1, false }, inverted = false },
+                { operation = "subtract", stored = { 1, 0, false }, inverted = false },
+                { operation = "intersect", stored = { 1, 0, true }, inverted = true },
+            }) do
+                local Handler, store = setup()
+
+                local result = Handler.combineMask(
+                    { photo_ids = { "1" }, mask_id = "mask-a", operation = case.operation, type = "subject" },
+                    helper.requestContext(nil, { title = "combine_mask" })
+                )
+
+                local listed = Store.listedTool("1", result.tool_id)
+                assert.are.same({
+                    stored = case.stored,
+                    listed = { case.operation, case.inverted },
+                    read = case.operation,
+                }, {
+                    stored = Store.combineFieldsOf(Store.storedComponent(store.entries, result.tool_id)),
+                    listed = { listed.operation, listed.inverted },
+                    read = result.operation,
+                })
+            end
+        end
+    )
+end)
+
 describe("HandlerMaskCombine.combineMask in the saved settings", function()
     for _, case in ipairs({
         { operation = "add", type = "subject" },

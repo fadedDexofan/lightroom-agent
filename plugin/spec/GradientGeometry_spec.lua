@@ -209,7 +209,7 @@ describe("GradientGeometry stored form", function()
         local component = { What = "Mask/CircularGradient", Flipped = true, MaskInverted = false }
         local geometry = GradientGeometry.parseCreate(radialArgs({ area = "outside" })).geometry
 
-        GradientGeometry.applyGeometry("radial", component, geometry, 1.5)
+        GradientGeometry.reshape("radial", component, geometry, { area = "outside" }, 1.5)
 
         assert.is_nil(component.Flipped)
         assert.is_true(component.MaskInverted)

@@ -213,11 +213,6 @@ const atLeastOneOf = (properties: Readonly<Record<string, unknown>>): ArgumentRu
   return { text: `give at least one of ${names.join(", ")}`, holds: anyGiven(...names) };
 };
 
-const subtractNeedsMaskId: ArgumentRule = {
-  text: 'mode "subtract" needs mask_id: a new mask has nothing to subtract from',
-  holds: (args) => args.mode !== "subtract" || args.mask_id !== undefined,
-};
-
 const nameOnlyForNewMask: ArgumentRule = {
   text: "name applies to a new mask; omit it when mask_id adds to an existing mask",
   holds: (args) => args.name === undefined || args.mask_id === undefined,
@@ -260,6 +255,24 @@ const MAX_MASK_BATCH_PHOTO_IDS = 200;
 
 const CREATE_MASK_TYPES = [...MASK_TYPE_NAMES, "people", "landscape"] as const;
 const MASK_COMBINE_OPERATIONS = ["add", "subtract", "intersect"] as const;
+const OPERATION_WITH_INVERSION_FLIPPED = { subtract: "intersect", intersect: "subtract" } as const;
+
+const combiningNeedsMaskId: readonly ArgumentRule[] = Object.keys(OPERATION_WITH_INVERSION_FLIPPED).map((mode) => ({
+  text: `mode "${mode}" needs mask_id: a new mask has nothing to combine with`,
+  holds: (args) => args.mode !== mode || args.mask_id !== undefined,
+}));
+
+const inversionOnlyWithAdd = (field: string, inverted: unknown, plain: unknown): readonly ArgumentRule[] =>
+  Object.entries(OPERATION_WITH_INVERSION_FLIPPED).map(([mode, equivalent]) => ({
+    text: `${field} ${JSON.stringify(inverted)} with mode "${mode}" is Lightroom's ${equivalent}: give mode "${equivalent}" with ${field} ${JSON.stringify(plain)}`,
+    holds: (args) => args.mode !== mode || args[field] !== inverted,
+  }));
+
+const combineModeSchema = (polarity: string) => ({
+  type: "string",
+  enum: [...MASK_COMBINE_OPERATIONS],
+  description: `How the component combines with the mask, as Lightroom's Masks panel labels it (default add): subtract removes its area, intersect keeps only the overlap; both need mask_id. ${polarity} only with add: Lightroom stores it beside subtract as intersect and beside intersect as subtract`,
+});
 
 const normalizedPoint = (description: string) => ({
   type: "object",
@@ -2574,7 +2587,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     develop: "reads",
     run: { plugin: "HandlerMasks.listMasks" },
     description:
-      "List a photo's masks from its saved settings, without opening Develop, newest first as Lightroom's Masks panel shows them: id/name/hidden and tools (the mask's components) with id/type/inverted. type is gradient, radialGradient, brush, rangeMask (subtype luminance, color or depth) or aiSelection (subtype subject, sky, background, people or landscape, as create_mask names them; people and landscape add part, the people part or landscape category). A component of an encoding this server does not know is listed with its stored kind as type and no subtype. Range tools include stored luminance/depth min/max/falloffs, or a color range's samples (x/y/l/a/b, one per sample Lightroom stored) and amount; use a sample's rankings with create_range_mask, one sample per range. UI-created masks appear only after Lightroom saves them to the catalog. An empty list means the photo's saved settings hold no masks. Ids remain valid on that photo while masks stay unchanged.",
+      "List a photo's masks from its saved settings, without opening Develop, newest first as Lightroom's Masks panel shows them: id/name/hidden and tools (the mask's components) with id/type/operation/inverted: operation is the panel's badge (add, subtract or intersect) and inverted its Invert check, which is on for every intersect. type is gradient, radialGradient, brush, rangeMask (subtype luminance, color or depth) or aiSelection (subtype subject, sky, background, people or landscape, as create_mask names them; people and landscape add part, the people part or landscape category). A component of an encoding this server does not know is listed with its stored kind as type and no subtype. Range tools include stored luminance/depth min/max/falloffs, or a color range's samples (x/y/l/a/b, one per sample Lightroom stored) and amount; use a sample's rankings with create_range_mask, one sample per range. UI-created masks appear only after Lightroom saves them to the catalog. An empty list means the photo's saved settings hold no masks. Ids remain valid on that photo while masks stay unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2609,13 +2622,14 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     develop: "settings",
     run: { plugin: "HandlerGradientMasks.createGradientMask" },
     description:
-      "Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default) or subtract. Intersect is unsupported. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape and the geometry read back.",
+      "Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default), subtract or intersect. area outside is accepted only with add. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape, mode and the geometry read back, as list_masks reads them.",
     rules: [
       linearNeedsEnds,
       radialNeedsEllipse,
       gradientFieldsOfItsShape,
       exclusiveWithMaskId,
-      subtractNeedsMaskId,
+      ...combiningNeedsMaskId,
+      ...inversionOnlyWithAdd("area", "outside", "inside"),
       nameOnlyForNewMask,
     ],
     inputSchema: {
@@ -2635,11 +2649,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minLength: 1,
           description: "Add the gradient to this existing mask instead of creating a new one",
         },
-        mode: {
-          type: "string",
-          enum: ["add", "subtract"],
-          description: "How a component combines with the mask (default add); subtract needs mask_id",
-        },
+        mode: combineModeSchema("area outside"),
         name: {
           type: "string",
           minLength: 1,
@@ -2657,7 +2667,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     develop: "settings",
     run: { plugin: "HandlerGradientMasks.updateGradientMask" },
     description:
-      "Reshape a gradient by tool_id from list_masks or create_gradient_mask (needs mask-write admission; shared guarded-write and coordinate rules apply). Supply only changed fields: start/end for linear, center/width/height/rotation/feather/area for radial; a field of the shape the stored tool does not have is refused before anything is written. Preserves tool id, mask id and adjustments.",
+      "Reshape a gradient by tool_id from list_masks or create_gradient_mask (needs mask-write admission; shared guarded-write and coordinate rules apply). Supply only changed fields: start/end for linear, center/width/height/rotation/feather/area for radial; a field of the shape the stored tool does not have is refused before anything is written. area changes only an add gradient and is refused on a subtract or intersect one, whose stored inversion is its operation (area outside on subtract selects what intersect with area inside selects, and on intersect what subtract with area inside selects); update_gradient_mask keeps the component's operation. Preserves tool id, mask id, operation and adjustments.",
     rules: [atLeastOneOf(gradientGeometryProperties)],
     inputSchema: {
       type: "object",
@@ -2734,7 +2744,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     develop: "settings",
     run: { plugin: "HandlerRangeMasks.createRangeMask" },
     description:
-      "Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from {mask_id, tool_id, optional source_photo_id} replaces color.sample: copies that sample verbatim, keeping its displayed pin and amount unless color.amount overrides it. Any other source fails unchanged. Cross-photo copies match rankings, so different photos can select different colors. Returns copied_from. amount is >0 to 1 (default 0.5), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default) or subtract; intersect is unsupported. invert selects outside the range. New masks start neutral. Returns mask_id, tool_id, type and the range read back in list_masks' form (a color range as color.samples, one entry).",
+      "Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from {mask_id, tool_id, optional source_photo_id} replaces color.sample: copies that sample verbatim, keeping its displayed pin and amount unless color.amount overrides it. Any other source fails unchanged. Cross-photo copies match rankings, so different photos can select different colors. Returns copied_from. amount is >0 to 1 (default 0.5), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default), subtract or intersect. invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component.",
     rules: [
       rangeNeedsItsValues,
       rangeValuesOfItsType,
@@ -2744,7 +2754,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
       rangeBandWideEnough("depth"),
       depthNarrowerThanScene,
       exclusiveWithMaskId,
-      subtractNeedsMaskId,
+      ...combiningNeedsMaskId,
+      ...inversionOnlyWithAdd("invert", true, false),
       nameOnlyForNewMask,
     ],
     inputSchema: {
@@ -2877,11 +2888,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           minLength: 1,
           description: "Add the range to this existing mask instead of creating a new one",
         },
-        mode: {
-          type: "string",
-          enum: ["add", "subtract"],
-          description: "How a component combines with the mask (default add); subtract needs mask_id",
-        },
+        mode: combineModeSchema("invert true"),
         name: {
           type: "string",
           minLength: 1,
@@ -3219,7 +3226,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     duration: "long",
     develop: "settings",
     run: { plugin: "HandlerMaskCombine.combineMask" },
-    description: `Add, subtract or intersect a Subject, Sky or Background component on mask_id from list_masks by appending it to the mask in the photo's saved settings, without opening Develop or selecting the mask (needs mask-write admission; shared guarded-write rules apply). Lightroom then computes it with one Update AI Settings; the call answers from the photo's AI state: the new component computed is done and returns its tool_id; when Lightroom reports finding nothing to combine it ends the component failed (ErrorReason), the mask is put back and the call fails, ${AI_COMPUTE_CHANGED_MORE}; anything still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s later is unknown and nothing more is written. add widens, subtract removes, intersect keeps overlap; intersect is stored as a subtracted, inverted component, shown inverted true in list_masks. A computed component's digest does not prove it covers anything useful; compare previews. Unknown mask ids fail unchanged. One history step for the component and one for the compute.`,
+    description: `Add, subtract or intersect a Subject, Sky or Background component on mask_id from list_masks by appending it to the mask in the photo's saved settings, without opening Develop or selecting the mask (needs mask-write admission; shared guarded-write rules apply). Lightroom then computes it with one Update AI Settings; the call answers from the photo's AI state: the new component computed is done and returns its tool_id; when Lightroom reports finding nothing to combine it ends the component failed (ErrorReason), the mask is put back and the call fails, ${AI_COMPUTE_CHANGED_MORE}; anything still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s later is unknown and nothing more is written. add widens, subtract removes, intersect keeps overlap; list_masks shows the component's operation, and an intersect component inverted true, as the panel does. A computed component's digest does not prove it covers anything useful; compare previews. Unknown mask ids fail unchanged. One history step for the component and one for the compute.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

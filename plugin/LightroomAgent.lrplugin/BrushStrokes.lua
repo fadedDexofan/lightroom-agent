@@ -1,6 +1,7 @@
 local BrushFeather = require "BrushFeather"
 local Contract = require "Contract"
 local DecimalText = require "DecimalText"
+local MaskTypes = require "MaskTypes"
 local Reply = require "Reply"
 
 local BrushStrokes = {}
@@ -146,15 +147,12 @@ function BrushStrokes.newAggregate(strokes)
     for index, stroke in ipairs(strokes) do
         paints[index] = BrushStrokes.newPaint(stroke)
     end
-    return {
+    return MaskTypes.encode({
         What = AGGREGATE_WHAT,
         MaskActive = true,
-        MaskInverted = false,
-        MaskBlendMode = 0,
-        MaskValue = 1,
         MaskName = "Brush",
         Masks = paints,
-    }
+    }, "add")
 end
 
 function BrushStrokes.isBrush(component)

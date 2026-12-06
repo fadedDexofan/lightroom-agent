@@ -1,5 +1,6 @@
 local AIMaskData = require "AIMaskData"
 local Contract = require "Contract"
+local MaskTypes = require "MaskTypes"
 
 local AiMaskParts = {}
 
@@ -71,19 +72,16 @@ local function newComponent(spec, request)
         subType = ALL_PEOPLE_SUBTYPE
         name = "People - " .. spec.label
     end
-    local component = {
+    local component = MaskTypes.encode({
         What = AIMaskData.KIND,
         MaskActive = true,
-        MaskInverted = false,
-        MaskBlendMode = 0,
-        MaskValue = 1,
         MaskVersion = MASK_VERSION,
         MaskName = name,
         MaskSubType = subType,
         MaskSubCategoryID = spec.category,
         ReferencePoint = CENTRE_REFERENCE_POINT,
         ErrorReason = NO_ERROR,
-    }
+    }, "add")
     return component, name
 end
 

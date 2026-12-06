@@ -682,12 +682,13 @@ describe('validateToolArgs', () => {
       feather: 20,
       area: 'outside',
       mask_id: 'abc',
-      mode: 'subtract',
     };
 
     it('accepts linear and radial gradients', () => {
       expect(validateToolArgs('create_gradient_mask', linear)).toBeNull();
       expect(validateToolArgs('create_gradient_mask', radial)).toBeNull();
+      expect(validateToolArgs('create_gradient_mask', { ...radial, area: 'inside', mode: 'intersect' })).toBeNull();
+      expect(validateToolArgs('create_gradient_mask', { ...linear, mask_id: 'abc', mode: 'subtract' })).toBeNull();
       expect(validateToolArgs('create_gradient_mask', { ...linear, name: 'Sky' })).toBeNull();
     });
 
@@ -882,8 +883,9 @@ describe('validateToolArgs', () => {
       expect(validateToolArgs('create_range_mask', color)).toBeNull();
       expect(validateToolArgs('create_range_mask', depth)).toBeNull();
       expect(
-        validateToolArgs('create_range_mask', { ...luminance, mask_id: 'C1', mode: 'subtract', invert: true }),
+        validateToolArgs('create_range_mask', { ...luminance, mask_id: 'C1', mode: 'intersect', invert: false }),
       ).toBeNull();
+      expect(validateToolArgs('create_range_mask', { ...luminance, invert: true })).toBeNull();
       expect(validateToolArgs('create_range_mask', { ...color, name: 'Foliage' })).toBeNull();
     });
 
@@ -1752,6 +1754,7 @@ describe('argument rules the contract decides', () => {
     ['apply_develop_preset', { photo_ids: [1], preset_name: '' }, 'preset_name'],
     ['set_lens_blur', { photo_ids: [1], focal_range: { near: 60, far: 40 } }, 'focal_range needs near <= far'],
     ['create_gradient_mask', { ...linear, mode: 'subtract' }, 'mode "subtract" needs mask_id'],
+    ['create_gradient_mask', { ...linear, mode: 'intersect' }, 'mode "intersect" needs mask_id'],
     [
       'create_range_mask',
       { photo_ids: [1], type: 'color', color: { sample }, mode: 'subtract' },
@@ -1905,6 +1908,28 @@ describe('argument rules the contract decides', () => {
     ],
   ])('refuses %s %j before anything is sent', (name, args, problem) => {
     expect(validateToolArgs(name, args)).toContain(problem);
+  });
+});
+
+describe('mask combine modes', () => {
+  const radial = {
+    photo_ids: [1],
+    shape: 'radial',
+    center: { x: 0.5, y: 0.5 },
+    width: 0.4,
+    height: 0.6,
+    mask_id: 'C1',
+  };
+  const range = { photo_ids: [1], type: 'luminance', luminance: { min: 0.3, max: 0.6 }, mask_id: 'C1' };
+  it.each<readonly [string, Record<string, unknown>, Record<string, unknown>]>([
+    ['create_gradient_mask', { ...radial, mode: 'subtract', area: 'outside' }, { mode: 'intersect', area: 'inside' }],
+    ['create_gradient_mask', { ...radial, mode: 'intersect', area: 'outside' }, { mode: 'subtract', area: 'inside' }],
+    ['create_range_mask', { ...range, mode: 'subtract', invert: true }, { mode: 'intersect', invert: false }],
+    ['create_range_mask', { ...range, mode: 'intersect', invert: true }, { mode: 'subtract', invert: false }],
+  ])('a_polarity_beside_subtract_or_intersect_is_refused_naming_its_equivalent: %s %j', (name, args, equivalent) => {
+    const [first, second] = Object.entries(equivalent).map(([key, value]) => `${key} ${JSON.stringify(value)}`);
+    expect(validateToolArgs(name, args)).toContain(`give ${first} with ${second}`);
+    expect(validateToolArgs(name, { ...args, ...equivalent })).toBeNull();
   });
 });
 
