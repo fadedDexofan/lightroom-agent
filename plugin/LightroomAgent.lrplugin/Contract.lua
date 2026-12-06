@@ -81,6 +81,7 @@ return {
         set_treatment = { "HandlerTreatment", "set" },
         summarize_develop_settings = { "HandlerStyleSummary", "summarize" },
         undo_last_step = { "HandlerUndo", "undoLastStep" },
+        update_ai_settings = { "HandlerAiSettings", "updateAISettings" },
         update_gradient_mask = { "HandlerGradientMasks", "updateGradientMask" },
         update_spot = { "HandlerSpots", "update" },
         write_develop_settings = { "HandlerDevelop", "setDevelopSettings" },
@@ -408,5 +409,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.0",
-    BUILD = "b161483a66344f8b",
+    BUILD = "1ab8d563a36b6d82",
 }

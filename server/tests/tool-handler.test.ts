@@ -402,6 +402,7 @@ const LONG_TOOLS = [
   'set_process_version',
   'set_profile',
   'set_treatment',
+  'update_ai_settings',
 ];
 
 describe('time budget', () => {
