@@ -1950,3 +1950,44 @@ describe('get_develop_settings', () => {
     );
   });
 });
+
+describe('argument errors', () => {
+  const problemsOf = (refusal: string | null) => refusal?.replace(/^Invalid arguments for \w+: /, '').split('; ');
+
+  it('repeated_index_errors_collapse_to_one_line: names a problem repeated across indexes once, with its count', () => {
+    const points = Array.from({ length: 1000 }, (_, index) => ({ x: 1.5, y: index / 1000 }));
+    const problems = problemsOf(validateToolArgs('create_brush_mask', { photo_ids: [1], strokes: [{ points }] }));
+
+    expect(problems).toHaveLength(1);
+    expect(problems?.[0]).toContain('strokes[*].points[*].x must be <= 1');
+    expect(problems?.[0]).toContain('1000');
+    expect(problems?.[0]).toContain('strokes.0.points.0.x, strokes.0.points.1.x, strokes.0.points.2.x');
+    expect(problems?.[0]).not.toContain('strokes.0.points.3.x');
+    const strayed = { points: [{ x: 0.5, y: 0.5 }], size: 1 };
+    expect(validateToolArgs('create_brush_mask', { photo_ids: [1], strokes: [strayed, strayed] })).toBe(
+      'Invalid arguments for create_brush_mask: unknown property "strokes[*].size" (2 paths, first: strokes.0.size, strokes.1.size)',
+    );
+  });
+
+  it('distinct_problems_and_rules_keep_their_wording: lists each distinct problem and names a rule’s first failing index', () => {
+    expect(
+      validateToolArgs('create_brush_mask', {
+        photo_ids: [1],
+        strokes: [{ points: [{ x: 1.5, y: 0.5 }], radius: 2 }, { points: [{ x: 0.5, y: -1 }] }, { size: 1 }],
+      }),
+    ).toBe(
+      'Invalid arguments for create_brush_mask: strokes.0.points.0.x must be <= 1; strokes.0.radius must be <= 1; strokes.1.points.0.y must be >= 0; strokes.2 must have required property \'points\'; unknown property "strokes.2.size"',
+    );
+    expect(
+      validateToolArgs('set_develop_settings_batch', {
+        photos: [
+          { photo_id: 914, settings: { Exposure2012: 0.5 } },
+          { photo_id: 915, settings: { Temperature: 5200, WhiteBalance: 'Daylight' } },
+          { photo_id: 916, settings: { Tint: 9, WhiteBalance: 'Auto' } },
+        ],
+      }),
+    ).toBe(
+      'Invalid arguments for set_develop_settings_batch: in each photo, Temperature and Tint are written with WhiteBalance "Custom": leave the label out or give that one (photo 2 (photos[1]))',
+    );
+  });
+});
