@@ -21,6 +21,7 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
+local HandlerEnhance = PluginLoader.load "develop/HandlerEnhance"
 local HandlerSnapshots = PluginLoader.load "develop/HandlerSnapshots"
 local Log = PluginLoader.load "shared/Log"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
@@ -380,20 +381,6 @@ end
 
 local containsAIMasks = AIMaskData.containsAIMasks
 local withoutComputedAIMaskData = AIMaskData.withoutComputedData
-
-local function filtersOf(settings)
-    local filterList = settings.FilterList
-    local filters = type(filterList) == "table" and filterList.Filters
-    return type(filters) == "table" and filters or {}
-end
-
-local function enhanceFilterOf(settings)
-    local found
-    for _, filter in ipairs(filtersOf(settings)) do
-        if type(filter) == "table" and filter.Name == "Enhance" then found = filter end
-    end
-    return found
-end
 
 local function presetContainsAIMasks(preset) return containsAIMasks(callPresetMethod(preset, "getSetting")) end
 
@@ -853,7 +840,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local withoutBalance = copyPayload(sourceSettings, args.settings, masks, WhiteBalance.inFamily)
     if not named then
         local filterNames = {}
-        for _, filter in ipairs(filtersOf(sourceSettings)) do
+        for _, filter in ipairs(DevelopReadBack.filtersOf(sourceSettings)) do
             filterNames[#filterNames + 1] = type(filter) == "table" and tostring(filter.Name) or "unnamed"
         end
         if #filterNames > 0 then
@@ -1254,7 +1241,6 @@ end
 -- The Enhance panel updates asynchronously after the active photo changes:
 -- right after a switch it can still describe the previous photo, or report
 -- Denoise unavailable until the new image has loaded.
-local DENOISE_PANEL_TIMEOUT_SECONDS = 8
 local DENOISE_CONFIRM_TIMEOUT_SECONDS = 1.5
 local DENOISE_SAVE_TIMEOUT_SECONDS = 5
 local DENOISE_LAST_PHOTO_AND_RESTORE_SECONDS = 60
@@ -1264,8 +1250,7 @@ local waitFor = DevelopSession.waitFor
 -- Ground truth for "already has Denoise", independent of the panel, which may
 -- still describe the previously active photo. Any Enhance filter counts.
 local function enhanceDigest(catalog, photo)
-    local filter
-    catalog:withReadAccessDo(function() filter = enhanceFilterOf(DevelopReadBack.saved(photo)) end)
+    local filter = HandlerEnhance.savedFilter(catalog, photo)
     return filter and tostring(filter.CompressedSettings or "")
 end
 
@@ -1278,7 +1263,7 @@ end
 
 local function waitForPanel(catalog, photo, shows)
     return waitFor(function()
-        local now = DevelopSession.readBack(catalog, photo, LrDevelopController.getEnhancePanelState)
+        local now = HandlerEnhance.readPanel(catalog, photo)
         return now ~= nil and shows(now)
     end, DENOISE_CONFIRM_TIMEOUT_SECONDS)
 end
@@ -1300,16 +1285,10 @@ local function revertAmount(context, catalog, photo, amount)
 end
 
 local function denoisePhoto(context, catalog, photo, amount)
-    local panel
-    waitFor(function()
-        panel = DevelopSession.readBack(catalog, photo, LrDevelopController.getEnhancePanelState)
-        return panel ~= nil and panel.denoiseEnabled
-    end, DENOISE_PANEL_TIMEOUT_SECONDS)
+    local panel = HandlerEnhance.panelEnabling(catalog, photo, "denoise")
     local digestBefore = enhanceDigest(catalog, photo)
     local hasDenoise = digestBefore ~= nil
-    if not panel then
-        Reply.refuse("Develop panel state unavailable")
-    elseif not panel.denoiseEnabled then
+    if not panel.denoiseEnabled then
         Reply.refuse("Denoise is not available for this photo")
     elseif hasDenoise and panel.denoiseState and panel.denoiseAmount == amount then
         return { status = "unchanged" }

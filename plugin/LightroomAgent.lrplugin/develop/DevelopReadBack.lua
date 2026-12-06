@@ -64,13 +64,16 @@ local function unchanged(settings, before, stored)
     return true
 end
 
+function DevelopReadBack.filtersOf(settings)
+    local filterList = settings.FilterList
+    local filters = type(filterList) == "table" and filterList.Filters
+    return type(filters) == "table" and filters or {}
+end
+
 local LISTED_EDITS = {
     { "MaskGroupBasedCorrections", function(settings) return settings.MaskGroupBasedCorrections end },
     { "RetouchAreas", function(settings) return settings.RetouchAreas end },
-    {
-        "FilterList",
-        function(settings) return type(settings.FilterList) == "table" and settings.FilterList.Filters end,
-    },
+    { "FilterList", DevelopReadBack.filtersOf },
 }
 
 function DevelopReadBack.derivedFrom(key) return (KEYS[key] or {}).derives or {} end
