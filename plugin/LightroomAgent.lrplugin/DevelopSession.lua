@@ -4,6 +4,7 @@ local LrSelection = import "LrSelection"
 local LrTasks = import "LrTasks"
 
 local Log = require "Log"
+local PhotoLookup = require "PhotoLookup"
 local PhotoSources = require "PhotoSources"
 local Reply = require "Reply"
 
@@ -21,7 +22,6 @@ local PHOTO_SETTLE_SECONDS = 0.5
 DevelopSession.VIEW_RESTORE = {
     timeoutSeconds = SELECT_TIMEOUT_SECONDS,
     reselectSeconds = RESELECT_SECONDS,
-    surviving = function(_, photos) return photos end,
 }
 
 local runningTool = nil
@@ -179,7 +179,7 @@ end
 local function restoreSelection(catalog, view, restore)
     local problem = "the previous selection was not restored"
     local restored = attemptRestore("selection", function()
-        local photos = restore.surviving(catalog, view.selection)
+        local photos = PhotoLookup.inCatalog(catalog, view.selection)
         if #photos > 0 then
             return DevelopSession.selectExactly(
                 catalog,

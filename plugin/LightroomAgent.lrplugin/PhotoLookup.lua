@@ -16,6 +16,16 @@ function PhotoLookup.findByPath(catalog, path, caseSensitive)
     return nil
 end
 
+function PhotoLookup.inCatalog(catalog, photos)
+    if #photos == 0 then return {} end
+    local raw = catalog:batchGetRawMetadata(photos, { "uuid" }) or {}
+    local result = {}
+    for _, photo in ipairs(photos) do
+        if (raw[photo] or {}).uuid ~= nil then result[#result + 1] = photo end
+    end
+    return result
+end
+
 local function localIdOf(id)
     if type(id) == "number" then return id end
     if type(id) == "string" and id:match("^[1-9]%d*$") then return tonumber(id) end
@@ -61,11 +71,8 @@ function PhotoLookup.resolveMany(catalog, photoIds)
         end
     end
 
-    if #unverified > 0 then
-        local raw = catalog:batchGetRawMetadata(unverified, { "uuid" }) or {}
-        for _, photo in ipairs(unverified) do
-            if (raw[photo] or {}).uuid ~= nil then byLocalId[keyOf[photo]] = photo end
-        end
+    for _, photo in ipairs(PhotoLookup.inCatalog(catalog, unverified)) do
+        byLocalId[keyOf[photo]] = photo
     end
 
     for i, id in ipairs(photoIds) do

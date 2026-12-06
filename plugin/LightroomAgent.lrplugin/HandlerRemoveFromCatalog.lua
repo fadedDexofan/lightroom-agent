@@ -16,19 +16,9 @@ local Handler = {}
 local SELECT_TIMEOUT_SECONDS = 30
 local RESELECT_SECONDS = 2
 
-local function surviving(catalog, photos)
-    local raw = catalog:batchGetRawMetadata(photos, { "uuid" }) or {}
-    local result = {}
-    for _, photo in ipairs(photos) do
-        if (raw[photo] or {}).uuid then result[#result + 1] = photo end
-    end
-    return result
-end
-
 local VIEW_RESTORE = {
     timeoutSeconds = SELECT_TIMEOUT_SECONDS,
     reselectSeconds = RESELECT_SECONDS,
-    surviving = surviving,
 }
 
 function Handler.removePhotos(args, context)
@@ -105,7 +95,7 @@ function Handler.removePhotos(args, context)
             Reply.refuse("The selection changed; nothing was removed")
         end
         CatalogWrite.invoke(context, "Remove from Catalog", LrSelection.removeFromCatalog)
-        if not DevelopSession.waitFor(function() return #surviving(catalog, photos) == 0 end, 10) then
+        if not DevelopSession.waitFor(function() return #PhotoLookup.inCatalog(catalog, photos) == 0 end, 10) then
             error("Lightroom did not remove every requested photo; check the catalog before retrying")
         end
         return Reply.parts({ data = { removed = #photos }, not_found = notFound })
