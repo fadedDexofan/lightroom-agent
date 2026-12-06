@@ -1,5 +1,5 @@
 import { PluginNotSentError, type CallOptions, type Dispatcher } from "./dispatcher.js";
-import { roundToPrecision, rulesTouchedBy, type Rounded } from "./develop-keys.js";
+import { roundToPrecision, ruleOnPhotoText, rulesBrokenBy, rulesTouchedBy, type Rounded } from "./develop-keys.js";
 import { withWarnings, type Input, type OnePhoto, type PluginReply } from "./tool-result.js";
 
 export interface DevelopWriteArgs {
@@ -121,9 +121,8 @@ function unreadKeys(settings: Record<string, unknown>): string[] {
 }
 
 function refusalFor(settings: Record<string, unknown>, stored: Record<string, unknown>): string | undefined {
-  const values = { ...stored, ...settings };
-  const broken = rulesTouchedBy(settings).filter((rule) => !rule.holds(values));
-  return broken.length ? `Refused before writing: ${broken.map((rule) => rule.text).join("; ")}` : undefined;
+  const broken = rulesBrokenBy(settings, stored);
+  return broken.length ? `Refused before writing: ${broken.map(ruleOnPhotoText).join("; ")}` : undefined;
 }
 
 export async function writeDevelopSettings(
@@ -207,4 +206,21 @@ export async function setDevelopSettingsBatch(
     return lostSplit(read.judged, reason);
   }
   return withWarnings(reply, warnings);
+}
+
+export type DevelopPresetArgs = { preset_name: string } & (
+  | { photo_ids: OnePhoto; settings: string[] }
+  | { values: Record<string, unknown> }
+);
+
+export async function createDevelopPreset(
+  args: DevelopPresetArgs,
+  dispatcher: Pick<Dispatcher, "call">,
+  budgetMs: number,
+  options?: CallOptions,
+): Promise<PluginReply> {
+  if (!("values" in args)) return await dispatcher.call("write_develop_preset", args, budgetMs, options);
+  const { settings: values, rounded } = roundToPrecision(args.values);
+  const reply = await dispatcher.call("write_develop_preset", { ...args, values }, budgetMs, options);
+  return withWarnings(reply, roundingNote(rounded));
 }

@@ -292,6 +292,22 @@ function DevelopHandler.compareDevelopPresets(args)
     }
 end
 
+local function settingsOfSource(args)
+    local catalog = LrApplication.activeCatalog()
+    -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
+    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
+    local sourceSettings = savedOf(catalog, photo)
+    UprightMode.refuseWithoutGuides(sourceSettings, args.settings, ": leave " .. UprightMode.KEY .. " out")
+
+    local captured = {}
+    for _, key in ipairs(args.settings) do
+        local value = DevelopCurves.read(sourceSettings, key)
+        if value == nil then Reply.refuse("Source photo has no develop setting: " .. key) end
+        captured[key] = value
+    end
+    return captured
+end
+
 function DevelopHandler.createDevelopPreset(args, context)
     for _, entry in ipairs(allDevelopPresetEntries()) do
         if entry.scope == "plugin" and entry.name == args.preset_name then
@@ -299,20 +315,9 @@ function DevelopHandler.createDevelopPreset(args, context)
         end
     end
 
-    local catalog = LrApplication.activeCatalog()
-    local sourceSettings
-    -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
-    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    sourceSettings = savedOf(catalog, photo)
-    UprightMode.refuseWithoutGuides(sourceSettings, args.settings, ": leave " .. UprightMode.KEY .. " out")
-
-    local presetSettings = {}
-    for _, key in ipairs(args.settings) do
-        local value = DevelopCurves.read(sourceSettings, key)
-        if value == nil then Reply.refuse("Source photo has no develop setting: " .. key) end
-        presetSettings[key] = value
-    end
-    presetSettings = DevelopCurves.forWrite(presetSettings)
+    local presetSettings = DevelopCurves.forWrite(
+        args.values and DevelopReadBack.withLabel(args.values, args.values) or settingsOfSource(args)
+    )
 
     local preset = CatalogWrite.invoke(
         context,
@@ -327,7 +332,7 @@ function DevelopHandler.createDevelopPreset(args, context)
     local result = presetSummary(entry)
     result.visible_in_develop = false
     result.message = "Created plugin-managed Develop preset checkpoint"
-    Log.info(string.format("Created plugin preset %s from photo %s", args.preset_name, args.photo_ids[1]))
+    Log.info("Created plugin preset " .. args.preset_name)
     return result
 end
 

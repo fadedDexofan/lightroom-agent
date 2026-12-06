@@ -260,12 +260,12 @@ export const pointCurveSchema = (subject: string): JSONObject => ({
   description: `Flat input/output pairs for ${subject}, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to ${POINT_CURVE_MAX_PAIRS} pairs, so its length is always even. The curve must ${POINT_CURVE_SHAPE}.`,
 });
 
-function described(schema: JSONObject, ...parts: (string | undefined)[]): JSONObject {
+function described(schema: JSONObject, ...parts: (string | false | undefined)[]): JSONObject {
   const text = parts.filter(Boolean).join(". ");
   return text ? { ...schema, description: text } : schema;
 }
 
-function valueSchema(key: DevelopKey): JSONObject {
+function valueSchema(key: DevelopKey, writer?: string): JSONObject {
   switch (key.kind) {
     case "number":
       return described(
@@ -279,7 +279,10 @@ function valueSchema(key: DevelopKey): JSONObject {
         key.note,
       );
     case "boolean":
-      return described({ type: "boolean" }, key.writtenBy && `Written by ${key.writtenBy}, not here`);
+      return described(
+        { type: "boolean" },
+        writer !== undefined && !mayWrite(writer, key) && `Written by ${key.writtenBy}, not here`,
+      );
     case "text":
       return { type: "string" };
     case "curve":
@@ -287,10 +290,10 @@ function valueSchema(key: DevelopKey): JSONObject {
   }
 }
 
-export function developSettingsSchema(keys: readonly DevelopKey[] = DEVELOP_KEYS): JSONObject {
+export function developSettingsSchema(keys: readonly DevelopKey[] = DEVELOP_KEYS, writer?: string): JSONObject {
   return {
     type: "object",
-    properties: Object.fromEntries(keys.map((key) => [key.name, valueSchema(key)])),
+    properties: Object.fromEntries(keys.map((key) => [key.name, valueSchema(key, writer)])),
     additionalProperties: false,
     minProperties: 1,
   };
@@ -349,6 +352,7 @@ export function outOfRange(settings: Readonly<Record<string, unknown>>): OutOfRa
 
 export interface DevelopRule {
   text: string;
+  onPhoto?: string;
   triggers: readonly string[];
   reads: readonly string[];
   holds: (values: Readonly<Record<string, unknown>>) => boolean;
@@ -382,7 +386,8 @@ export const DEVELOP_RULES: readonly DevelopRule[] = [
     holds: (values) => typeof values.Glow === "number" && values.Glow > 0,
   },
   {
-    text: "GrayMixer keys need a black and white photo (set_treatment black_and_white first); Lightroom keeps them only then",
+    text: "GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo)",
+    onPhoto: "set_treatment black_and_white first",
     triggers: COLORS.map((color) => `GrayMixer${color}`),
     reads: ["ConvertToGrayscale"],
     holds: (values) => values.ConvertToGrayscale === true,
@@ -398,6 +403,16 @@ export const DEVELOP_RULES: readonly DevelopRule[] = [
 export function rulesTouchedBy(settings: Readonly<Record<string, unknown>>): DevelopRule[] {
   return DEVELOP_RULES.filter((rule) => rule.triggers.some((key) => key in settings));
 }
+
+export function rulesBrokenBy(
+  settings: Readonly<Record<string, unknown>>,
+  stored: Readonly<Record<string, unknown>> = {},
+): DevelopRule[] {
+  const values = { ...stored, ...settings };
+  return rulesTouchedBy(settings).filter((rule) => !rule.holds(values));
+}
+
+export const ruleOnPhotoText = (rule: DevelopRule) => (rule.onPhoto ? `${rule.text}: ${rule.onPhoto}` : rule.text);
 
 function mayWrite(tool: string, key: DevelopKey): boolean {
   return key.writtenBy === undefined || key.writtenBy === tool;
@@ -423,6 +438,12 @@ export function keepsWrittenWith(settings: Readonly<Record<string, unknown>>): b
   });
 }
 
+export function labelsKeepTheirValues(settings: Readonly<Record<string, unknown>>): boolean {
+  return DEVELOP_KEYS.every(
+    (key) => !key.writtenWith || settings[key.writtenWith.key] !== key.writtenWith.value || key.name in settings,
+  );
+}
+
 function keyNamesBy(groupOf: (key: DevelopKey) => string | undefined): [string, string[]][] {
   const groups = new Map<string, string[]>();
   for (const key of DEVELOP_KEYS) {
@@ -432,9 +453,18 @@ function keyNamesBy(groupOf: (key: DevelopKey) => string | undefined): [string, 
   return [...groups];
 }
 
+const keyNamesByLabel = () =>
+  keyNamesBy((key) => key.writtenWith && `${key.writtenWith.key} "${key.writtenWith.value}"`);
+
 export function writtenWithText(): string {
-  return keyNamesBy((key) => key.writtenWith && `${key.writtenWith.key} "${key.writtenWith.value}"`)
+  return keyNamesByLabel()
     .map(([label, names]) => `${names.join(" and ")} are written with ${label}`)
+    .join("; ");
+}
+
+export function labelsNeedText(): string {
+  return keyNamesByLabel()
+    .map(([label, names]) => `${label} needs ${names.join(" and ")}`)
     .join("; ");
 }
 

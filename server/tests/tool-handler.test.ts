@@ -925,6 +925,49 @@ describe('set_develop_settings precision', () => {
   });
 });
 
+describe('create_develop_preset precision', () => {
+  const created = { id: '1', result: { data: { name: 'look v1', visible_in_develop: false } } };
+
+  it('create_develop_preset_rounds_values: sends values rounded to their precision and says so', async () => {
+    const calls: [string, unknown][] = [];
+    const result = await makeHandler({
+      call: async (action, params) => {
+        calls.push([action, params]);
+        return created;
+      },
+    })('create_develop_preset', {
+      preset_name: 'look v1',
+      values: { Exposure2012: 0.333333, Contrast2012: 10, Temperature: 5500.04, Tint: 10 },
+    });
+    expect(calls).toEqual([
+      [
+        'write_develop_preset',
+        { preset_name: 'look v1', values: { Exposure2012: 0.33, Contrast2012: 10, Temperature: 5500, Tint: 10 } },
+      ],
+    ]);
+    expect(envelopeOf(result)).toEqual({
+      outcome: 'done',
+      data: { name: 'look v1', visible_in_develop: false },
+      warnings: [
+        'Rounded to the precision Lightroom keeps: Exposure2012 0.333333 -> 0.33, Temperature 5500.04 -> 5500',
+      ],
+    });
+  });
+
+  it('sends a source photo and keys to the plug-in as given', async () => {
+    const calls: unknown[] = [];
+    const args = { photo_ids: [914], preset_name: 'look v1', settings: ['Exposure2012'] };
+    const result = await makeHandler({
+      call: async (_action, params) => {
+        calls.push(params);
+        return created;
+      },
+    })('create_develop_preset', args);
+    expect(calls).toEqual([args]);
+    expect(envelopeOf(result)).toEqual({ outcome: 'done', data: { name: 'look v1', visible_in_develop: false } });
+  });
+});
+
 type StoredPhoto = Record<string, unknown> | 'unread' | 'remaining';
 
 function storedRead(stored: Record<string, StoredPhoto>, action: string, params: unknown): PluginResponse | undefined {
@@ -1071,9 +1114,9 @@ describe('set_develop_settings rules on stored values', () => {
 
   it('refuses a B&W mix on a color photo and writes it once the photo is black and white', async () => {
     const color = photoWith({ ConvertToGrayscale: false });
-    expect(envelopeOf(await color.write({ GrayMixerRed: -40 })).error).toContain(
-      'GrayMixer keys need a black and white photo',
-    );
+    const refusal = envelopeOf(await color.write({ GrayMixerRed: -40 })).error;
+    expect(refusal).toContain('GrayMixer keys need ConvertToGrayscale true');
+    expect(refusal).toContain('set_treatment black_and_white first');
     expect(color.calls).toEqual([['read_settings_by_input', { photo_ids: [914], keys: ['ConvertToGrayscale'] }]]);
     const grey = photoWith({ ConvertToGrayscale: true });
     expect(envelopeOf(await grey.write({ GrayMixerRed: -40, GrayMixerBlue: 20 })).outcome).toBe('done');
@@ -1093,7 +1136,8 @@ describe('set_develop_settings rules on stored values', () => {
       'GlowDirection needs GlowStyle 3 (motion) or 4 (streak)',
       'DefringePurpleHueHi must be at least 10 above DefringePurpleHueLo',
       'CropLeft must be less than CropRight',
-      'GrayMixer keys need a black and white photo',
+      'GrayMixer keys need ConvertToGrayscale true',
+      'set_treatment black_and_white first',
     ]) {
       expect(tool?.description).toContain(text);
     }

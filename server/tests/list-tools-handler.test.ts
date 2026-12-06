@@ -13,6 +13,7 @@ import { parseToolsets } from '../src/toolsets.js';
 import { MASK_CURVE_CHANNEL_NAMES, MASK_TYPE_NAMES } from '../src/lightroom-tables.js';
 import {
   DEVELOP_KEYS,
+  DEVELOP_RULES,
   LOCAL_KEYS,
   developKeyNamesSchema,
   developSettingsSchema,
@@ -308,6 +309,18 @@ describe('develop setting schema', () => {
     ).toContain('settings');
   });
 
+  it('publishes each develop rule of a preset from values once, in its Rules', () => {
+    const description = TOOL_DEFINITIONS.find((t) => t.name === 'create_develop_preset')!.description ?? '';
+    const rules = description.slice(description.indexOf(' Rules: '));
+    for (const rule of DEVELOP_RULES) {
+      expect([rule.text, description.split(rule.text).length - 1, rules.includes(rule.text)]).toEqual([
+        rule.text,
+        1,
+        true,
+      ]);
+    }
+  });
+
   it('requires explicit allowlisted keys when creating a preset checkpoint', () => {
     const tool = TOOL_DEFINITIONS.find((t) => t.name === 'create_develop_preset');
     const properties = tool?.inputSchema.properties as Record<string, { items?: { enum?: readonly string[] } }>;
@@ -486,7 +499,9 @@ describe('Develop-driving reads', () => {
 
   it("and every other read of a photo's develop state say they wait for the Develop calls before them", () => {
     const reads = TOOL_CONTRACTS.filter((contract) => contract.develop === 'reads');
-    expect(reads.map((contract) => contract.name)).toContain('get_develop_settings');
+    expect(reads.map((contract) => contract.name)).toEqual(
+      expect.arrayContaining(['get_develop_settings', 'create_develop_preset']),
+    );
     for (const contract of reads) {
       const description = TOOL_DEFINITIONS.find((tool) => tool.name === contract.name)!.description;
       expect(description).toContain('Waits for the Develop calls before it');
