@@ -67,8 +67,9 @@ describe('resolve_file_names', () => {
     folders.push(data.folder);
     const { file } = data;
     expect(path.dirname(file.path)).toBe(data.folder);
-    expect(file.bytes).toBe((await stat(file.path)).size);
-    expect(JSON.parse(await readFile(file.path, 'utf8'))).toEqual({
+    const written = await readFile(file.path);
+    expect(file.bytes).toBe(written.length);
+    expect(JSON.parse(written.toString('utf8'))).toEqual({
       resolved: { 'IMG_1.CR3': '11' },
       missing: ['IMG_9.CR3'],
       ambiguous: { 'img_2.cr3': [candidate('21'), candidate('22')] },

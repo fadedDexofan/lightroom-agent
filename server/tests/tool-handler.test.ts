@@ -1772,8 +1772,9 @@ describe('get_develop_settings_file', () => {
       const answer = envelope.data as Answer;
       expect(answer).toMatchObject({ folder, photo_count: 2 });
       expect(path.dirname(answer.file.path)).toBe(folder);
-      expect(fs.statSync(answer.file.path).size).toBe(answer.file.bytes);
-      expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({
+      const written = fs.readFileSync(answer.file.path);
+      expect(written.length).toBe(answer.file.bytes);
+      expect(JSON.parse(written.toString('utf8'))).toEqual({
         photos: [
           { photo_id: '2', settings: { Exposure2012: -1, ToneCurveName2012: 'Linear' }, absent: [] },
           { photo_id: '1', settings: { Exposure2012: 0.5 }, absent: ['ToneCurveName2012'] },
@@ -1842,8 +1843,9 @@ describe('get_develop_settings_file', () => {
         expect(envelope.remaining).toEqual([1, 2]);
         const answer = envelope.data as Answer;
         expect(answer).toMatchObject({ folder, photo_count: 0 });
-        expect(fs.statSync(answer.file.path).size).toBe(answer.file.bytes);
-        expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({ photos: [] });
+        const written = fs.readFileSync(answer.file.path);
+        expect(written.length).toBe(answer.file.bytes);
+        expect(JSON.parse(written.toString('utf8'))).toEqual({ photos: [] });
       } finally {
         vi.useRealTimers();
       }
