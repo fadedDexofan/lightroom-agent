@@ -1846,7 +1846,8 @@ describe('get_develop_settings_file', () => {
         expect(envelope.not_found).toEqual([9]);
         expect(envelope.failed).toEqual([{ photo_id: '7', reason: 'unreadable' }]);
         expect(envelope.remaining).toEqual([1, 2, 3]);
-        expect(envelope.warnings).toEqual(['Stopped at the settings file: EACCES: permission denied, open']);
+        expect(envelope.error).toContain('Stopped at the settings file: EACCES: permission denied, open');
+        expect(envelope.warnings).toBeUndefined();
         expect(fs.readdirSync(folder)).toEqual([]);
       } finally {
         opened.mockRestore();
@@ -1965,7 +1966,8 @@ describe('get_develop_settings_file', () => {
         await makeHandler({ call })('get_develop_settings_file', { photo_ids: [1, 2, 3], keys: ['A'], folder }),
       );
       expect(envelope.remaining).toEqual([2, 3]);
-      expect(envelope.warnings).toEqual(['Stopped at 2: Lightroom had no time left to start it']);
+      expect(envelope.error).toContain('Stopped at 2: Lightroom had no time left to start it');
+      expect(envelope.warnings).toBeUndefined();
       expect((envelope.data as Answer).photo_count).toBe(1);
       expect(call).toHaveBeenCalledTimes(2);
     });

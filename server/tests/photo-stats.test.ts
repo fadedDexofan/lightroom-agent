@@ -40,7 +40,8 @@ describe('photo stats', () => {
       '1',
     ]);
     expect(envelope.remaining).toEqual([2, 3]);
-    expect(envelope.warnings).toEqual([expect.stringContaining('Plugin request timed out')]);
+    expect(envelope.error).toContain('Plugin request timed out');
+    expect(envelope.warnings).toBeUndefined();
   });
 
   it('measures a preview larger than the 512 pixels it asks for at its own size', async () => {

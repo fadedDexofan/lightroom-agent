@@ -1,6 +1,6 @@
 import { BulkFolder } from "./bulk-files.js";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
-import { batchItemOf, inputBatch, oncePerPhoto, reasonOf, type BatchItem } from "./input-batch.js";
+import { batchItemOf, inputBatch, oncePerPhoto, reasonOf, stoppedAt, type BatchItem } from "./input-batch.js";
 import type { Input, PluginReply } from "./tool-result.js";
 
 export interface DevelopSettingsFileArgs {
@@ -90,7 +90,7 @@ export async function getDevelopSettingsFile(
       {
         ...batch,
         remaining: [...read, ...batch.remaining],
-        warnings: [...batch.warnings, `Stopped at the settings file: ${reasonOf(error)}`],
+        problem: stoppedAt("the settings file", reasonOf(error)),
       },
       undefined,
     );

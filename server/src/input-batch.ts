@@ -78,7 +78,7 @@ export async function inputBatch<T>(
       else if ("value" in item && (await accept(item.value, fail, input)) === false) break;
     } catch (error) {
       if (options?.signal?.aborted) throw error;
-      batch.warnings.push(`Stopped at ${String(inputs[reached])}: ${reasonOf(error)}`);
+      batch.problem = stoppedAt(inputs[reached], reasonOf(error));
       break;
     }
   }
@@ -106,6 +106,8 @@ export function oncePerPhoto<T extends { photo_id: string }>(
     },
   };
 }
+
+export const stoppedAt = (at: Input, reason: string) => `Stopped at ${String(at)}: ${reason}`;
 
 export function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

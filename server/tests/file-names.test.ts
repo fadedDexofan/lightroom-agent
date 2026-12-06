@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { envelopeOf } from './helpers/envelope.js';
 import { createCallToolHandler } from '../src/tool-handler.js';
-import type { PluginResponse } from '../src/dispatcher.js';
+import { PluginTimeoutError, type PluginResponse } from '../src/dispatcher.js';
 
 interface Written {
   folder: string;
@@ -18,12 +18,13 @@ const CATALOG: Record<string, string[]> = {
 
 const candidate = (id: string) => ({ photo_id: id, filename: 'x', path: `/photos/${id}` });
 
-function lookup(onCall?: (names: string[]) => void) {
+function lookup(onCall?: (names: string[]) => PluginResponse | void) {
   const calls: { action: string; names: string[] }[] = [];
   const call = vi.fn(async (action: string, params: unknown): Promise<PluginResponse> => {
     const names = (params as { file_names: string[] }).file_names;
     calls.push({ action, names });
-    onCall?.(names);
+    const replaced = onCall?.(names);
+    if (replaced) return replaced;
     return {
       id: 'lookup',
       result: {
@@ -79,7 +80,9 @@ describe('resolve_file_names', () => {
     try {
       const folder = await scratch();
       const names = Array.from({ length: 1000 }, (_, i) => (i % 2 ? `IMG_1.CR3` : `DSC_${i}.ARW`));
-      const { handler, calls } = lookup(() => vi.advanceTimersByTime(20_001));
+      const { handler, calls } = lookup(() => {
+        vi.advanceTimersByTime(20_001);
+      });
       const envelope = envelopeOf(await handler('resolve_file_names', { file_names: names, folder }));
       const data = envelope.data as Written;
 
@@ -87,6 +90,7 @@ describe('resolve_file_names', () => {
       const examined = calls[0].names;
       expect(examined.length).toBeLessThan(names.length);
       expect(envelope.remaining).toEqual(names.slice(examined.length));
+      expect(envelope.error).toContain(`Stopped at ${names[examined.length]}`);
       expect(data.folder).toBe(folder);
       const content = JSON.parse(await readFile(data.file.path, 'utf8')) as unknown;
       expect(content).toEqual({
@@ -153,6 +157,67 @@ describe('resolve_file_names', () => {
     expect(envelope.warnings).toBeUndefined();
     const content = JSON.parse(await readFile((envelope.data as Written).file.path, 'utf8')) as { missing: string[] };
     expect(content.missing).toEqual(examined);
+  });
+
+  it('keeps the file of the names examined when a later lookup times out', async () => {
+    const folder = await scratch();
+    const names = Array.from({ length: 1000 }, (_, i) => `DSC_${i}.ARW`);
+    let sent = 0;
+    const { handler, calls } = lookup(() => {
+      sent += 1;
+      if (sent === 2) throw new PluginTimeoutError(30_000);
+    });
+    const envelope = envelopeOf(await handler('resolve_file_names', { file_names: names, folder }));
+    const examined = calls[0].names;
+
+    expect(envelope.outcome).toBe('partial');
+    expect(envelope.remaining).toEqual(names.slice(examined.length));
+    expect(envelope.error).toContain(`Stopped at ${names[examined.length]}: Plugin response timeout (30s)`);
+    const content = JSON.parse(await readFile((envelope.data as Written).file.path, 'utf8')) as { missing: string[] };
+    expect(content.missing).toEqual(examined);
+  });
+
+  it.each([
+    { lookups: 1, outcome: 'failed', case: 'the only lookup' },
+    { lookups: 2, outcome: 'partial', case: 'a later lookup' },
+  ])('treats $case answering without names as a lookup that failed', async ({ lookups, outcome }) => {
+    const folder = await scratch();
+    const names = lookups === 1 ? ['IMG_1.CR3'] : Array.from({ length: 1000 }, (_, i) => `DSC_${i}.ARW`);
+    const { handler, calls } = lookup(() =>
+      calls.length === lookups ? { id: 'lookup', result: { data: {} } } : undefined,
+    );
+    const envelope = envelopeOf(await handler('resolve_file_names', { file_names: names, folder }));
+    const stoppedAt = lookups === 1 ? 0 : calls[0].names.length;
+
+    expect(envelope.outcome).toBe(outcome);
+    expect(envelope.remaining).toEqual(names.slice(stoppedAt));
+    expect(envelope.error).toContain(`Stopped at ${names[stoppedAt]}`);
+  });
+
+  it('writes no file and removes its folder when the call is cancelled while the folder is made', async () => {
+    const cancel = new AbortController();
+    const made: string[] = [];
+    const mkdtempOf = fs.mkdtemp.bind(fs);
+    vi.spyOn(fs, 'mkdtemp').mockImplementation(async (prefix: string) => {
+      const folder = await mkdtempOf(prefix);
+      made.push(folder);
+      cancel.abort();
+      return folder;
+    });
+    try {
+      const { handler } = lookup();
+      const envelope = envelopeOf(
+        await handler('resolve_file_names', { file_names: ['IMG_1.CR3'] }, { signal: cancel.signal }),
+      );
+
+      expect(envelope.outcome).toBe('failed');
+      expect(envelope.data).toBeUndefined();
+      expect(envelope.remaining).toEqual(['IMG_1.CR3']);
+      expect(made).toHaveLength(1);
+      await expect(stat(made[0])).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('writes no file when the first lookup fails', async () => {
