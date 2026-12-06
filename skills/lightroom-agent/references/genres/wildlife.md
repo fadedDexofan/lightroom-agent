@@ -8,6 +8,8 @@ Compare same-animal sequences, not detector pairs or single thumbnails. Run the 
 
 For action, check the eye first, then behaviour, then wing, leg and prey shape and overlaps, then background and crop. A sharp head with softer moving wings can succeed. Closed eyes can express rest; noise and shallow depth of field are not automatic failures. Image stabilisation addresses camera movement, not the animal's.
 
+Shutter-speed priors for which frames to check first: about 1/500–1/1000 s handles most perched birds; flight needs 1/2000 s or shorter, 1/3200 s or shorter for small birds. These are priors from published guidance, not measured rules ([sources](#sources): birdphotography.com, Thomas Stirr).
+
 ## Compose subject, habitat and water
 
 Choose portrait, action, interaction or animal-in-environment. Keep the space the gaze, movement, wing, tail and reflection need rather than a fixed eye position. A tight crop costs context and magnifies noise and softness; keep the crop at or above the delivery size and judge a frame of marginal sharpness at delivery scale ([cull](../workflow/cull.md#the-procedure)). Quiet a competing background without a cut-out look; soft foreground can add depth when key anatomy still reads.
@@ -40,6 +42,7 @@ Diagnose the cause of a failure only to improve the next shoot. In low light dis
 ## Sources
 
 - [birdphotography.com: sharp images](https://birdphotography.com/articles/achieving-sharp-images-troubleshooting-and-techniques/): eye-first sharpness, shutter-speed priors.
+- [Thomas Stirr: BIF shutter speeds](https://photographicfreedom.com/bif-shutter-speeds): faster shutter speeds for smaller birds.
 - [Feathered Photography: catchlights](https://featheredphotography.com/blog/2021/02/19/catch-lights-in-the-eyes-are-they-overrated/).
 - [Brad James: bird light](https://www.naturettl.com/how-to-harness-light-in-bird-photography/); [Kevin Morgans: backlighting](https://www.naturettl.com/backlighting-wildlife-photography/); [Mike Atkinson: birds and water](https://mikeatkinson.net/Tutorial-8-Birds-and-Water.htm); [Will Nicholls: low light](https://www.naturettl.com/how-to-photograph-wildlife-in-low-light/); [Terry Thomas: zoo photography](https://www.nature-track.com/Zoo_Photography.html).
 - [Julieanne Kost: Denoise in Lightroom Classic 12.3](https://jkost.com/blog/2023/04/denoise-masking-and-edit-in-photoshop-updates-in-lightroom-classic-v12-3.html).

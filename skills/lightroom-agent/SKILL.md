@@ -44,9 +44,14 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 - **Everything finer comes from `get_photo_detail`:** whether a frame is critically sharp, which of two near-identical frames is sharper, and any keep that rests on sharpness. Each detail render leaves one Export history step and the exported mark on the photo (a request refused before rendering leaves neither), so ask for all regions of a photo in one call.
 - **Look again after every change** on a fresh preview. The photo open in Develop gets no preview: render it with `render_photo` once before editing and once after, not after every step, since each render leaves one Export history step.
 
+## The destination decides which edits are allowed
+
+- **A social feed** allows generative and radical edits: Generative Remove, Distracting People, Lens Blur, AI sharpening, sky and light tools. A visible artefact rules an edit out, judged at delivery size and at 1:1.
+- **A contest or documentary brief** has its own rules: ask the person which applies. For example, [Wildlife Photographer of the Year](https://www.nhm.ac.uk/visit/wpy/competition/adult-competition/rules.html) bans adding, moving or removing objects, animals, plants or people, and [Bird Photographer of the Year](https://www.birdpoty.com/rules) allows only Denoise and Sharpening among AI tools.
+
 ## The workflow
 
-1. **Name the job and how it will be checked:** scope, selection or development, intended output and its size, what must stay true (skin, product colour, a building's proportions), any stop after a pass.
+1. **Name the job and how it will be checked:** scope, selection or development, the destination and its delivery size, what must stay true (skin, product colour, a building's proportions), any stop after a pass.
 2. **Cull** whole frames first, then detail crops for the candidates whose verdict depends on sharpness; two separate gates, technical and editorial: [cull](references/workflow/cull.md).
 3. **Develop one representative per lighting situation** in small, rendered passes before anything is copied across a set: [development](references/workflow/development.md).
 4. **Mask** only where a global change cannot do the job, and check each mask on the render: [masks](references/tools/masks.md).
