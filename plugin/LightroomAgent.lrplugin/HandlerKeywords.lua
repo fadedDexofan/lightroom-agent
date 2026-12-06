@@ -84,34 +84,13 @@ function KeywordsHandler.renameKeyword(args, context)
     -- Trimmed like a level of a path, so the keyword is found again by name.
     local newName = KeywordTree.trim(args.new_name)
 
-    local parts = nil
-    local oldName = nil
-    if KeywordTree.isPath(args.keyword) then
-        parts = KeywordTree.split(args.keyword)
-    else
-        oldName = KeywordTree.trim(args.keyword)
-    end
-
     local catalog = LrApplication.activeCatalog()
     local keyword, oldPath, newPath, photoCount, tempName
 
     local function findKeyword()
-        if parts then
-            local resolved = KeywordTree.resolve(catalog, parts)
-            if not resolved then Reply.refuse("Keyword not found: " .. KeywordTree.join(parts)) end
-            return resolved
-        end
-        local matches = KeywordTree.findByName(catalog, oldName)
-        if #matches == 0 then
-            Reply.refuse("Keyword not found: " .. oldName)
-        elseif #matches > 1 then
-            local found = {}
-            for _, match in ipairs(matches) do
-                table.insert(found, match.path)
-            end
-            Reply.refuse("Keyword is ambiguous, give its path: " .. oldName .. " (" .. table.concat(found, ", ") .. ")")
-        end
-        return matches[1].keyword
+        local found, problem = KeywordTree.find(catalog, args.keyword)
+        if not found then Reply.refuse(problem) end
+        return found
     end
 
     catalog:withReadAccessDo(function() keyword = findKeyword() end)

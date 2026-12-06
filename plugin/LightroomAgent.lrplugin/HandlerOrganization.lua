@@ -47,29 +47,6 @@ local function parseKeywordList(keywords)
     return entries
 end
 
--- create_missing = false: every keyword to add must already exist. Returns a
--- list of problems (empty when all resolve) without touching the catalog.
-local function findUnresolvable(catalog, addEntries)
-    local problems = {}
-    for _, entry in ipairs(addEntries) do
-        if entry.parts then
-            if not KeywordTree.resolve(catalog, entry.parts) then table.insert(problems, "not found: " .. entry.key) end
-        else
-            local matches = KeywordTree.findByName(catalog, entry.name)
-            if #matches == 0 then
-                table.insert(problems, "not found: " .. entry.name)
-            elseif #matches > 1 then
-                local paths = {}
-                for _, match in ipairs(matches) do
-                    table.insert(paths, match.path)
-                end
-                table.insert(problems, "ambiguous: " .. entry.name .. " (" .. table.concat(paths, ", ") .. ")")
-            end
-        end
-    end
-    return problems
-end
-
 -- Creates every missing level of `pathsToEnsure` (lists of names). Lightroom
 -- rejects a parent created earlier in the same write transaction ("bad
 -- argument #2 to 'format'"), so each depth gets its own transaction, run after
@@ -168,7 +145,12 @@ function OrganizationHandler.setKeywords(args, context)
     -- write gate, so a strict call that cannot be honoured changes nothing.
     if not createMissing and #addEntries > 0 then
         local problems = {}
-        catalog:withReadAccessDo(function() problems = findUnresolvable(catalog, addEntries) end)
+        catalog:withReadAccessDo(function()
+            for _, entry in ipairs(addEntries) do
+                local _, problem = KeywordTree.find(catalog, entry.key)
+                if problem then table.insert(problems, problem) end
+            end
+        end)
         if #problems > 0 then
             Reply.refuse("Keywords not resolved (create_missing is false): " .. table.concat(problems, "; "))
         end
@@ -194,22 +176,21 @@ function OrganizationHandler.setKeywords(args, context)
         local seenKeywords = {}
         for _, entry in ipairs(addEntries) do
             local keyword
-            if entry.parts then
-                keyword = KeywordTree.resolve(catalog, entry.parts)
-            elseif createMissing then
+            if entry.name and createMissing then
                 keyword = KeywordTree.findTopLevel(catalog, entry.name)
                 if not keyword then
                     -- Changed in Lightroom since the index was built.
                     KeywordTree.forgetTopIndex()
                     keyword = KeywordTree.findTopLevel(catalog, entry.name)
                 end
+                if not keyword then error("Keyword not resolved: " .. entry.key) end
             else
                 -- Looked up again rather than carried across gates: the check
-                -- above only proved the name resolved then.
-                local matches = KeywordTree.findByName(catalog, entry.name)
-                if #matches == 1 then keyword = matches[1].keyword end
+                -- above only proved the keyword resolved then.
+                local problem
+                keyword, problem = KeywordTree.find(catalog, entry.key)
+                if not keyword then Reply.refuse(problem) end
             end
-            if not keyword then error("Keyword not resolved: " .. entry.key) end
             -- "Summer" and "summer" resolve to one keyword.
             if not seenKeywords[keyword] then
                 seenKeywords[keyword] = true
