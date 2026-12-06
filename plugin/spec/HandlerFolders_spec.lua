@@ -110,3 +110,36 @@ describe("HandlerFolders", function()
         )
     end)
 end)
+
+describe("HandlerFolders paging", function()
+    local function folderPages(args)
+        local folders = {}
+        for i = 1, 150 do
+            folders[i] = helper.fakeFolder("/f" .. i)
+        end
+        local _, handler = setup({ folders = folders })
+        return helper.pageOf(handler.listFolders(args), "folders", function(row) return tonumber(row.name:sub(2)) end)
+    end
+
+    local function folderPhotoPages(args)
+        local photos = {}
+        for i = 1, 150 do
+            photos[i] = helper.fakePhoto({ id = tostring(i), path = "/root/" .. i .. ".jpg" })
+        end
+        local _, handler = setup({ folders = { helper.fakeFolder("/root", photos) }, photos = photos })
+        args.folder_path = "/root"
+        return helper.pageOf(handler.getFolderPhotos(args), "photos", function(row) return tonumber(row.photo_id) end)
+    end
+
+    for _, tool in ipairs({
+        { name = "list_folders", pageOf = folderPages },
+        { name = "get_folder_photos", pageOf = folderPhotoPages },
+    }) do
+        for _, case in ipairs(helper.pageCases()) do
+            it(
+                "pages_by_limit_and_offset: " .. tool.name .. ", " .. case.name,
+                function() assert.are.same(case.page, tool.pageOf(case.args)) end
+            )
+        end
+    end
+end)

@@ -26,24 +26,24 @@ describe("HandlerCollections.listCollections", function()
         assert.is_false(r.has_more)
     end)
 
-    it("caps and paginates", function()
-        local cols = {}
-        for i = 1, 150 do
-            table.insert(cols, helper.fakeCollection("c" .. i, {}))
-        end
-        local _, Handler = setup({ collections = cols })
+    for _, case in ipairs(helper.pageCases()) do
+        it("pages_by_limit_and_offset: list_collections, " .. case.name, function()
+            local cols = {}
+            for i = 1, 150 do
+                table.insert(cols, helper.fakeCollection("c" .. i, {}))
+            end
+            local _, Handler = setup({ collections = cols })
 
-        local r1 = Handler.listCollections({})
-        assert.are.equal(150, r1.count)
-        assert.are.equal(100, #r1.collections)
-        assert.is_true(r1.has_more)
-
-        local r2 = Handler.listCollections({ limit = 50, offset = 100 })
-        assert.are.equal(150, r2.count)
-        assert.are.equal(50, #r2.collections)
-        assert.are.equal("c101", r2.collections[1].name)
-        assert.is_false(r2.has_more)
-    end)
+            assert.are.same(
+                case.page,
+                helper.pageOf(
+                    Handler.listCollections(case.args),
+                    "collections",
+                    function(row) return tonumber(row.name:sub(2)) end
+                )
+            )
+        end)
+    end
 
     it("reads members of the returned page only, outside the read gate", function()
         local cols = {}
@@ -895,22 +895,22 @@ describe("HandlerCollections.getCollectionPhotos", function()
         assert.is_false(insideGate)
     end)
 
-    it("pages with limit and offset", function()
-        local ps = photos(5)
-        local _, Handler = setup({ photos = ps, collections = { helper.fakeCollection("Trip", ps) } })
+    for _, case in ipairs(helper.pageCases()) do
+        it("pages_by_limit_and_offset: get_collection_photos, " .. case.name, function()
+            local ps = photos(150)
+            local _, Handler = setup({ photos = ps, collections = { helper.fakeCollection("Trip", ps) } })
+            case.args.collection_name = "Trip"
 
-        local r = Handler.getCollectionPhotos({ collection_name = "Trip", limit = 2, offset = 1 })
-        assert.are.equal(5, r.count)
-        assert.are.same({ "2", "3" }, { r.photos[1].photo_id, r.photos[2].photo_id })
-        assert.is_true(r.has_more)
-
-        local last = Handler.getCollectionPhotos({ collection_name = "Trip", limit = 2, offset = 4 })
-        assert.are.equal(1, #last.photos)
-        assert.is_false(last.has_more)
-
-        local defaults = Handler.getCollectionPhotos({ collection_name = "Trip" })
-        assert.are.equal(5, #defaults.photos)
-    end)
+            assert.are.same(
+                case.page,
+                helper.pageOf(
+                    Handler.getCollectionPhotos(case.args),
+                    "photos",
+                    function(row) return tonumber(row.photo_id) end
+                )
+            )
+        end)
+    end
 
     it("rejects an ambiguous bare name but accepts its path", function()
         local ps = photos(2)

@@ -1,11 +1,9 @@
 local LrApplication = import "LrApplication"
-local Contract = require "Contract"
+local Paging = require "Paging"
 local PathForms = require "PathForms"
 local PhotoSummary = require "PhotoSummary"
 
 local FoldersHandler = {}
-
-local function pageBounds(args) return args.limit or Contract.DEFAULT_PAGE_LIMIT, args.offset or 0 end
 
 local function foldersInTreeOrder(catalog)
     local all = {}
@@ -29,18 +27,16 @@ local function foldersInTreeOrder(catalog)
 end
 
 function FoldersHandler.listFolders(args)
-    local limit, offset = pageBounds(args)
-    local all = foldersInTreeOrder(LrApplication.activeCatalog())
+    local page = Paging.page(foldersInTreeOrder(LrApplication.activeCatalog()), args)
     local folders = {}
-    for i = offset + 1, math.min(offset + limit, #all) do
-        local entry = all[i]
+    for _, entry in ipairs(page.items) do
         table.insert(folders, {
             path = entry.path,
             name = entry.name,
             photo_count = #(entry.folder:getPhotos(false) or {}),
         })
     end
-    return { count = #all, folders = folders, has_more = offset + #folders < #all }
+    return { count = page.count, folders = folders, has_more = page.has_more }
 end
 
 function FoldersHandler.getFolderPhotos(args)
@@ -51,9 +47,8 @@ function FoldersHandler.getFolderPhotos(args)
     end
     if not target then error("Folder not found: " .. args.folder_path) end
     local photos = target:getPhotos(args.include_subfolders == true) or {}
-    local limit, offset = pageBounds(args)
-    local results = PhotoSummary.page(catalog, photos, offset + 1, math.min(offset + limit, #photos), true)
-    return { count = #photos, photos = results, has_more = offset + #results < #photos }
+    local page = Paging.page(photos, args)
+    return { count = page.count, photos = PhotoSummary.rows(catalog, page.items, true), has_more = page.has_more }
 end
 
 return FoldersHandler

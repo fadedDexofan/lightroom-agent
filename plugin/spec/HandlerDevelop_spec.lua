@@ -232,29 +232,25 @@ describe("HandlerDevelop.listDevelopPresets", function()
         assert.is_false(r.has_more)
     end)
 
-    it("pages 250 presets across folders with a default limit of 100", function()
-        local first, second = {}, {}
-        for i = 1, 125 do
-            first[i] = fakePreset("First " .. i)
-            second[i] = fakePreset("Second " .. i)
-        end
-        local _, Handler = setup({ folders = { fakeFolder("A", first), fakeFolder("B", second) } })
-        local a = Handler.listDevelopPresets({})
-        local b = Handler.listDevelopPresets({ offset = 100 })
-        local c = Handler.listDevelopPresets({ offset = 200 })
-        assert.are.equal(250, a.count)
-        assert.are.equal(100, #a.presets)
-        assert.is_true(a.has_more)
-        assert.are.equal("First 101", b.presets[1].name)
-        assert.are.equal("Second 76", c.presets[1].name)
-        assert.are.equal(50, #c.presets)
-        assert.are.equal(250, c.count)
-        assert.is_false(c.has_more)
-        local past = Handler.listDevelopPresets({ offset = 300 })
-        assert.are.equal(250, past.count)
-        assert.are.same({}, past.presets)
-        assert.is_false(past.has_more)
-    end)
+    for _, case in ipairs(helper.pageCases()) do
+        it("pages_by_limit_and_offset: " .. case.name .. ", across folders", function()
+            local first, second = {}, {}
+            for i = 1, 75 do
+                first[i] = fakePreset("P" .. i)
+                second[i] = fakePreset("P" .. (75 + i))
+            end
+            local _, Handler = setup({ folders = { fakeFolder("A", first), fakeFolder("B", second) } })
+
+            assert.are.same(
+                case.page,
+                helper.pageOf(
+                    Handler.listDevelopPresets(case.args),
+                    "presets",
+                    function(preset) return tonumber(preset.name:sub(2)) end
+                )
+            )
+        end)
+    end
 
     it("filters names literally ignoring case and folders exactly before paging", function()
         local _, Handler = setup({
@@ -313,18 +309,6 @@ describe("HandlerDevelop.listDevelopPresets", function()
         assert.are.same({ "空のドラマ" }, names("空"))
         assert.are.same({}, names("雪"))
         assert.are.equal(3, Handler.listDevelopPresets({}).count)
-    end)
-
-    it("supports count-only and paging", function()
-        local _, Handler = setup({ folders = { fakeFolder("A", { fakePreset("One"), fakePreset("Two") }) } })
-        local count = Handler.listDevelopPresets({ limit = 0 })
-        assert.are.equal(2, count.count)
-        assert.are.same({}, count.presets)
-        assert.is_true(count.has_more)
-        local page = Handler.listDevelopPresets({ limit = 1, offset = 1 })
-        assert.are.equal(1, #page.presets)
-        assert.are.equal("Two", page.presets[1].name)
-        assert.is_false(page.has_more)
     end)
 
     it("uses Lightroom case folding for non-ASCII preset names", function()

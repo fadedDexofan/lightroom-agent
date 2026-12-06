@@ -2,6 +2,7 @@ local LrApplication = import "LrApplication"
 
 local Contract = require "Contract"
 local Log = require "Log"
+local Paging = require "Paging"
 local PhotoStack = require "PhotoStack"
 local PhotoSummary = require "PhotoSummary"
 
@@ -89,9 +90,6 @@ function SearchHandler.searchPhotos(args, context)
     local searchDesc = buildSearchDesc(args)
     local hasFilters = #searchDesc > 0
 
-    local limit = args.limit or Contract.DEFAULT_PAGE_LIMIT
-    local offset = args.offset or 0
-
     -- Run the catalog query OUTSIDE withReadAccessDo. findPhotos() runs an
     -- async catalog search that yields; called from inside the read gate on
     -- Windows it deadlocks -- the task never returns and never releases the
@@ -102,15 +100,12 @@ function SearchHandler.searchPhotos(args, context)
     -- must be used when no filters are specified.
     local matches = (hasFilters and catalog:findPhotos { searchDesc = searchDesc } or catalog:getAllPhotos()) or {}
 
-    local total = #matches
-    Log.info(string.format("searchPhotos: query returned %d", total))
+    Log.info(string.format("searchPhotos: query returned %d", #matches))
 
-    local last = math.min(offset + limit, total)
-    local results = PhotoSummary.page(catalog, matches, offset + 1, last, args.include_path == true)
+    local page = Paging.page(matches, args)
+    local results = PhotoSummary.rows(catalog, page.items, args.include_path == true)
 
-    Log.info(
-        string.format("Search matched %d photos, returning %d (offset=%d, limit=%d)", total, #results, offset, limit)
-    )
+    Log.info(string.format("Search matched %d photos, returning %d", page.count, #results))
 
     local collapsedTops = {}
     for _, row in ipairs(results) do
@@ -133,9 +128,9 @@ function SearchHandler.searchPhotos(args, context)
     end
 
     return {
-        count = total,
+        count = page.count,
         photos = results,
-        has_more = (offset + #results) < total,
+        has_more = page.has_more,
     }
 end
 
