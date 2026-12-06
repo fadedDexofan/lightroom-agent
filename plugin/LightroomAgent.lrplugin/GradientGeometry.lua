@@ -1,12 +1,13 @@
 local Contract = require "Contract"
+local MaskTypes = require "MaskTypes"
 local Reply = require "Reply"
 local GradientGeometry = {}
 
 local LINEAR = "linear"
 local RADIAL = "radial"
 
-local WHAT_OF_SHAPE = { [LINEAR] = "Mask/Gradient", [RADIAL] = "Mask/CircularGradient" }
-local SHAPE_OF_WHAT = { ["Mask/Gradient"] = LINEAR, ["Mask/CircularGradient"] = RADIAL }
+local WHAT_OF_SHAPE = { [LINEAR] = "Mask/Gradient", [RADIAL] = MaskTypes.RADIAL_GRADIENT }
+local SHAPE_OF_WHAT = { [WHAT_OF_SHAPE[LINEAR]] = LINEAR, [WHAT_OF_SHAPE[RADIAL]] = RADIAL }
 
 local SHAPE_FIELDS = {
     [LINEAR] = { "start", "end" },
@@ -15,8 +16,6 @@ local SHAPE_FIELDS = {
 local POINT_FIELDS = { [LINEAR] = { "start", "end" }, [RADIAL] = { "center" } }
 local OTHER_SHAPE = { [LINEAR] = RADIAL, [RADIAL] = LINEAR }
 
-local BLEND_MODE_OF_MODE = { add = 0, subtract = 1 }
-local MASK_VALUE_OF_MODE = { add = 1, subtract = 0 }
 local AREA_INSIDE = "inside"
 local AREA_OUTSIDE = "outside"
 
@@ -161,11 +160,11 @@ function GradientGeometry.geometryOf(component, ratio)
             height = round(2 * math.abs(boxHalfHeight * cosine - boxHalfWidth * sine)),
             rotation = round(component.Angle),
             feather = round(component.Feather),
-            area = component.MaskInverted and AREA_OUTSIDE or AREA_INSIDE,
+            area = MaskTypes.polarityOf(component) and AREA_OUTSIDE or AREA_INSIDE,
         }
 end
 
-function GradientGeometry.mergeChanges(shape, geometry, changes)
+function GradientGeometry.mergeChanges(shape, geometry, changes, operation)
     for field in pairs(changes) do
         local belongs = false
         for _, own in ipairs(SHAPE_FIELDS[shape]) do
@@ -182,6 +181,25 @@ function GradientGeometry.mergeChanges(shape, geometry, changes)
             )
         end
     end
+    if changes.area ~= nil and operation ~= MaskTypes.ADD then
+        if changes.area == AREA_INSIDE then
+            fail(
+                string.format(
+                    "area inside is already the reported area of this %s gradient; leave area out to reshape it",
+                    operation
+                )
+            )
+        end
+        local equivalent = MaskTypes.withInversionFlipped(operation)
+        fail(
+            string.format(
+                "area outside on this %s gradient selects what %s with area inside selects, and"
+                    .. " update_gradient_mask keeps the component's operation; leave area out to reshape it",
+                operation,
+                equivalent
+            )
+        )
+    end
     local merged = copyGeometry(geometry)
     for field, value in pairs(changes) do
         merged[field] = value
@@ -190,7 +208,7 @@ function GradientGeometry.mergeChanges(shape, geometry, changes)
     return merged
 end
 
-function GradientGeometry.applyGeometry(shape, component, geometry, ratio)
+local function placeGeometry(shape, component, geometry, ratio)
     if shape == LINEAR then
         component.FullX = geometry.start.x
         component.FullY = geometry.start.y
@@ -213,26 +231,31 @@ function GradientGeometry.applyGeometry(shape, component, geometry, ratio)
     component.Bottom = geometry.center.y + boxHalfHeight
     component.Angle = storedTurn
     component.Feather = geometry.feather
-    component.MaskInverted = geometry.area == AREA_OUTSIDE
-    component.Flipped = nil
+    return component
+end
+
+function GradientGeometry.reshape(shape, component, geometry, changes, ratio)
+    placeGeometry(shape, component, geometry, ratio)
+    if shape == RADIAL then
+        local inverted = MaskTypes.invertedOf(component)
+        if changes.area ~= nil then inverted = changes.area == AREA_OUTSIDE end
+        MaskTypes.storeInverted(component, inverted)
+    end
     return component
 end
 
 function GradientGeometry.newComponent(shape, geometry, mode, aspect)
-    local component = {
+    local component = MaskTypes.encode({
         What = WHAT_OF_SHAPE[shape],
         MaskActive = true,
-        MaskInverted = false,
-        MaskBlendMode = BLEND_MODE_OF_MODE[mode],
-        MaskValue = MASK_VALUE_OF_MODE[mode],
         MaskName = shape == LINEAR and "Linear Gradient" or "Radial Gradient",
-    }
+    }, mode, geometry.area == AREA_OUTSIDE)
     if shape == RADIAL then
         component.Midpoint = RADIAL_MIDPOINT
         component.Roundness = RADIAL_ROUNDNESS
         component.Version = RADIAL_VERSION
     end
-    return GradientGeometry.applyGeometry(shape, component, geometry, aspect)
+    return placeGeometry(shape, component, geometry, aspect)
 end
 
 return GradientGeometry

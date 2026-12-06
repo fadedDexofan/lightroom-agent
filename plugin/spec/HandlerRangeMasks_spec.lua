@@ -278,10 +278,10 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.are.equal(2, #stores["1"].entries[1].CorrectionMasks)
     end)
 
-    it("adds a subtracting inverted component to an existing mask", function()
+    it("adds an intersecting component to an existing mask", function()
         local Handler, stores = setup({ photos = { { id = "1", entries = existingGradient() } } })
 
-        local result = Handler.createRangeMask(luminanceRequest({ mask_id = "C1", mode = "subtract", invert = true }))
+        local result = Handler.createRangeMask(luminanceRequest({ mask_id = "C1", mode = "intersect" }))
 
         local written = stores["1"].writes[1]
         assert.are.equal(1, #written)
@@ -293,8 +293,8 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.is_nil(component.CorrectionRangeMask.Invert)
         assert.are.equal("C1", result.mask_id)
         assert.are.equal(component.MaskID, result.tool_id)
-        assert.are.equal("subtract", result.mode)
-        assert.is_true(result.invert)
+        assert.are.equal("intersect", result.mode)
+        assert.is_false(result.invert)
         assert.is_false(result.new_mask)
     end)
 
@@ -366,16 +366,15 @@ describe("HandlerRangeMasks.createRangeMask", function()
             )
         end)
 
-        it("lets the caller tweak amount, invert and mode while copying into an existing mask", function()
+        it("lets the caller tweak amount and mode while copying into an existing mask", function()
             local entries = sourceEntries()
             entries[2] = correction("Sky", { linearComponent({ MaskID = "C2T1" }) }, { CorrectionID = "C2" })
             local Handler, stores = setup({ photos = { { id = "1", entries = entries } } })
 
             local result = Handler.createRangeMask(copyRequest({
                 color = { amount = 0.2 },
-                invert = true,
                 mask_id = "C2",
-                mode = "subtract",
+                mode = "intersect",
             }))
 
             local component = written(stores)[2].CorrectionMasks[2]
@@ -384,7 +383,7 @@ describe("HandlerRangeMasks.createRangeMask", function()
             assert.are.equal(1, component.MaskBlendMode)
             assert.is_true(component.MaskInverted)
             assert.are.equal(component.MaskID, result.tool_id)
-            assert.are.equal("subtract", result.mode)
+            assert.are.equal("intersect", result.mode)
             assert.are.equal(0.2, result.color.amount)
         end)
 
@@ -671,6 +670,50 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.is_truthy(message:find("MaskInverted", 1, true))
         assert.are.equal(0, #stores["1"].entries)
     end)
+end)
+
+describe("HandlerRangeMasks combine modes", function()
+    it(
+        "every_accepted_operation_reads_back_as_the_panel_labels_it: stores Lightroom's fields and reads the panel's badge, Invert check and invert",
+        function()
+            for _, case in ipairs({
+                { request = { invert = false }, stored = { 0, 1, false }, operation = "add", inverted = false },
+                { request = { invert = true }, stored = { 0, 1, true }, operation = "add", inverted = true },
+                {
+                    request = { mask_id = "C1", mode = "subtract", invert = false },
+                    stored = { 1, 0, false },
+                    operation = "subtract",
+                    inverted = false,
+                },
+                {
+                    request = { mask_id = "C1", mode = "intersect", invert = false },
+                    stored = { 1, 0, true },
+                    operation = "intersect",
+                    inverted = true,
+                },
+            }) do
+                for _, requestOf in ipairs({ luminanceRequest, colorRequest }) do
+                    local Handler, stores = setup({ photos = { { id = "1", entries = existingGradient() } } })
+
+                    local result = Handler.createRangeMask(requestOf(case.request))
+
+                    local component = Store.storedComponent(stores["1"].entries, result.tool_id)
+                    local listed = Store.listedTool("1", result.tool_id)
+                    assert.are.same({
+                        type = result.type,
+                        stored = case.stored,
+                        listed = { case.operation, case.inverted },
+                        read = { case.operation, case.operation == "add" and case.inverted },
+                    }, {
+                        type = result.type,
+                        stored = Store.combineFieldsOf(component),
+                        listed = { listed.operation, listed.inverted },
+                        read = { result.mode, result.invert },
+                    })
+                end
+            end
+        end
+    )
 end)
 
 describe("colour samples on a cropped photo", function()

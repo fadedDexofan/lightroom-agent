@@ -4,10 +4,15 @@ local Contract = require "Contract"
 local MaskTypes = {}
 
 local AI_MASK_VERSION = 1
+local ADD = "add"
+local SUBTRACT = "subtract"
+local INTERSECT = "intersect"
+MaskTypes.ADD = ADD
+MaskTypes.RADIAL_GRADIENT = "Mask/CircularGradient"
 local FORMS = {
-    add = { MaskBlendMode = 0, MaskValue = 1, MaskInverted = false },
-    subtract = { MaskBlendMode = 1, MaskValue = 0, MaskInverted = false },
-    intersect = { MaskBlendMode = 1, MaskValue = 0, MaskInverted = true },
+    [ADD] = { MaskBlendMode = 0, MaskValue = 1, MaskInverted = false },
+    [SUBTRACT] = { MaskBlendMode = 1, MaskValue = 0, MaskInverted = false },
+    [INTERSECT] = { MaskBlendMode = 1, MaskValue = 0, MaskInverted = true },
 }
 
 MaskTypes.SPECS = {}
@@ -27,6 +32,39 @@ function MaskTypes.nameOf(component)
     return nil
 end
 
+function MaskTypes.invertedOf(component)
+    if component.MaskInverted ~= nil then return component.MaskInverted == true end
+    return component.What == MaskTypes.RADIAL_GRADIENT and component.Flipped == false
+end
+
+function MaskTypes.operationOf(component)
+    if component.MaskBlendMode ~= FORMS[SUBTRACT].MaskBlendMode then return ADD end
+    return MaskTypes.invertedOf(component) and INTERSECT or SUBTRACT
+end
+
+function MaskTypes.withInversionFlipped(operation)
+    local form = FORMS[operation]
+    return MaskTypes.operationOf({ MaskBlendMode = form.MaskBlendMode, MaskInverted = not form.MaskInverted })
+end
+
+function MaskTypes.polarityOf(component)
+    return MaskTypes.operationOf(component) == ADD and MaskTypes.invertedOf(component)
+end
+
+function MaskTypes.storeInverted(component, inverted)
+    component.MaskInverted = inverted
+    component.Flipped = nil
+    return component
+end
+
+function MaskTypes.encode(component, operation, polarity)
+    local form = FORMS[operation]
+    component.MaskBlendMode = form.MaskBlendMode
+    component.MaskValue = form.MaskValue
+    if operation == ADD then return MaskTypes.storeInverted(component, polarity == true) end
+    return MaskTypes.storeInverted(component, form.MaskInverted)
+end
+
 function MaskTypes.component(name, operation)
     local spec = MaskTypes.SPECS[name]
     local component =
@@ -34,10 +72,7 @@ function MaskTypes.component(name, operation)
     for key, value in pairs(spec.stored) do
         component[key] = value
     end
-    for key, value in pairs(FORMS[operation]) do
-        component[key] = value
-    end
-    return component
+    return MaskTypes.encode(component, operation)
 end
 
 return MaskTypes

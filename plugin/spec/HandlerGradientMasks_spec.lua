@@ -256,6 +256,73 @@ describe("HandlerGradientMasks.createGradientMask", function()
     end)
 end)
 
+describe("HandlerGradientMasks combine modes", function()
+    it(
+        "every_accepted_operation_reads_back_as_the_panel_labels_it: stores Lightroom's fields and reads the panel's badge, Invert check and area",
+        function()
+            for _, case in ipairs({
+                { request = linearRequest(), stored = { 0, 1, false }, operation = "add", inverted = false },
+                {
+                    request = linearRequest({ mask_id = "C1", mode = "subtract" }),
+                    stored = { 1, 0, false },
+                    operation = "subtract",
+                    inverted = false,
+                },
+                {
+                    request = linearRequest({ mask_id = "C1", mode = "intersect" }),
+                    stored = { 1, 0, true },
+                    operation = "intersect",
+                    inverted = true,
+                },
+                {
+                    request = radialRequest({ area = "inside" }),
+                    stored = { 0, 1, false },
+                    operation = "add",
+                    inverted = false,
+                    area = "inside",
+                },
+                {
+                    request = radialRequest({ area = "outside" }),
+                    stored = { 0, 1, true },
+                    operation = "add",
+                    inverted = true,
+                    area = "outside",
+                },
+                {
+                    request = radialRequest({ mask_id = "C1", mode = "subtract" }),
+                    stored = { 1, 0, false },
+                    operation = "subtract",
+                    inverted = false,
+                    area = "inside",
+                },
+                {
+                    request = radialRequest({ mask_id = "C1", mode = "intersect", area = "inside" }),
+                    stored = { 1, 0, true },
+                    operation = "intersect",
+                    inverted = true,
+                    area = "inside",
+                },
+            }) do
+                local Handler, stores = setup({ photos = { { id = "1", entries = existingGradients() } } })
+
+                local result = Handler.createGradientMask(case.request)
+
+                local component = Store.storedComponent(stores["1"].entries, result.tool_id)
+                local listed = Store.listedTool("1", result.tool_id)
+                assert.are.same({
+                    stored = case.stored,
+                    listed = { case.operation, case.inverted },
+                    read = { case.operation, case.area },
+                }, {
+                    stored = Store.combineFieldsOf(component),
+                    listed = { listed.operation, listed.inverted },
+                    read = { result.mode, result.geometry.area },
+                })
+            end
+        end
+    )
+end)
+
 describe("HandlerGradientMasks.updateGradientMask", function()
     it("answers an uncertified update with the certification refusal before looking for its tool", function()
         local Handler, stores = setup({
@@ -318,6 +385,77 @@ describe("HandlerGradientMasks.updateGradientMask", function()
         assert.is_true(math.abs(result.geometry.height - 0.6) < 1e-9)
         assert.is_true(math.abs(result.geometry.center.x - 0.4) < 1e-9)
     end)
+
+    it(
+        "a_reshape_keeps_the_operation_of_a_radial: keeps the stored operation without area and refuses an area on subtract or intersect",
+        function()
+            local function radials()
+                local flippedOnly = radialComponent({ MaskID = "R3", Flipped = false })
+                flippedOnly.MaskInverted = nil
+                local unblended = radialComponent({ MaskID = "R4" })
+                unblended.MaskBlendMode, unblended.MaskValue = nil, nil
+                return {
+                    correction("Radials", {
+                        radialComponent({ MaskID = "R1", MaskBlendMode = 1, MaskValue = 0, MaskInverted = false }),
+                        radialComponent({ MaskID = "R2", MaskBlendMode = 1, MaskValue = 0, MaskInverted = true }),
+                        flippedOnly,
+                        unblended,
+                        linearComponent({ MaskID = "L1", MaskBlendMode = 1, MaskValue = 0 }),
+                    }, { CorrectionID = "C1" }),
+                }
+            end
+            for _, case in ipairs({
+                { toolId = "R1", stored = { 1, 0, false }, operation = "subtract", inverted = false, area = "inside" },
+                { toolId = "R2", stored = { 1, 0, true }, operation = "intersect", inverted = true, area = "inside" },
+                { toolId = "R3", stored = { 0, 1, true }, operation = "add", inverted = true, area = "outside" },
+                { toolId = "R4", stored = { nil, nil, false }, operation = "add", inverted = false, area = "inside" },
+            }) do
+                local Handler, stores = setup({ photos = { { id = "1", entries = radials() } } })
+
+                local result = Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = case.toolId, feather = 5 })
+
+                local listed = Store.listedTool("1", case.toolId)
+                assert.are.same({
+                    stored = case.stored,
+                    listed = { case.operation, case.inverted },
+                    read = { case.operation, case.area, 5 },
+                }, {
+                    stored = Store.combineFieldsOf(Store.storedComponent(stores["1"].writes[1], case.toolId)),
+                    listed = { listed.operation, listed.inverted },
+                    read = { result.mode, result.geometry.area, result.geometry.feather },
+                })
+            end
+            for _, case in ipairs({
+                {
+                    toolId = "R1",
+                    area = "outside",
+                    names = { "intersect with area inside", "update_gradient_mask keeps the component's operation" },
+                },
+                {
+                    toolId = "R2",
+                    area = "outside",
+                    names = { "subtract with area inside", "update_gradient_mask keeps the component's operation" },
+                },
+                { toolId = "R1", area = "inside", names = { "already", "leave area out" } },
+                { toolId = "R2", area = "inside", names = { "already", "leave area out" } },
+                { toolId = "L1", area = "outside", names = { "area only applies to radial gradients" } },
+            }) do
+                local Handler, stores = setup({ photos = { { id = "1", entries = radials() } } })
+
+                local message = helper.failedOf(
+                    function()
+                        Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = case.toolId, area = case.area })
+                    end
+                )
+
+                for _, text in ipairs(case.names) do
+                    assert.is_truthy(message:find(text, 1, true), message)
+                end
+                assert.is_nil(message:find("delete", 1, true), message)
+                assert.are.equal(0, #stores["1"].writes)
+            end
+        end
+    )
 
     it("does not write the derived Flipped flag", function()
         local Handler, stores = setup({ photos = { { id = "1", entries = existingGradients() } } })

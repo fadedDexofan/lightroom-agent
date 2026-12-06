@@ -148,6 +148,29 @@ function FakeMaskStore.maskListOf(entries)
     return masks
 end
 
+function FakeMaskStore.listedTool(photoId, toolId)
+    package.loaded.HandlerMasks = nil
+    for _, mask in ipairs(require("HandlerMasks").listMasks({ photo_ids = { photoId } }).masks) do
+        for _, tool in ipairs(mask.tools) do
+            if tool.id == toolId then return tool end
+        end
+    end
+    return nil
+end
+
+function FakeMaskStore.storedComponent(entries, toolId)
+    for _, entry in ipairs(entries) do
+        for _, component in ipairs(entry.CorrectionMasks) do
+            if component.MaskID == toolId then return component end
+        end
+    end
+    return nil
+end
+
+function FakeMaskStore.combineFieldsOf(component)
+    return { component.MaskBlendMode, component.MaskValue, component.MaskInverted }
+end
+
 function FakeMaskStore.attach(photo, opts)
     opts = opts or {}
     local state = {

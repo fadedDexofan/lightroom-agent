@@ -5,6 +5,7 @@ local GuardedMaskWrite = require "GuardedMaskWrite"
 local ImageFrame = require "ImageFrame"
 local Log = require "Log"
 local MaskAddressing = require "MaskAddressing"
+local MaskTypes = require "MaskTypes"
 local RangeMaskGeometry = require "RangeMaskGeometry"
 local Reply = require "Reply"
 
@@ -74,8 +75,8 @@ local function resultFor(photoId, entries, location, frame)
         mask_id = tostring(entry.CorrectionID),
         tool_id = tostring(component.MaskID),
         type = kind,
-        mode = component.MaskBlendMode == 1 and "subtract" or "add",
-        invert = component.MaskInverted == true,
+        mode = MaskTypes.operationOf(component),
+        invert = MaskTypes.polarityOf(component),
     }
     if kind ~= nil then result[kind] = range end
     return result
