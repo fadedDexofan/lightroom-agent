@@ -1,5 +1,6 @@
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
-import { batchReply, jpegOf, previewBatch, reasonOf } from "./preview-item.js";
+import { batchReply, reasonOf } from "./input-batch.js";
+import { jpegOf, previewBatch } from "./preview-item.js";
 import { areaAverage, decodeJpeg } from "./rendered-image.js";
 import type { Input, PluginReply } from "./tool-result.js";
 

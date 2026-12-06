@@ -1956,6 +1956,20 @@ describe('get_develop_settings', () => {
   });
 });
 
+describe('bulk file tools', () => {
+  it.each(['get_photo_preview_files', 'get_develop_settings_file'])(
+    '%s takes many photos, no folder or an absolute one, and refuses a relative folder',
+    (name) => {
+      const photos = Array.from({ length: 1000 }, (_, i) => i + 1);
+      expect(validateToolArgs(name, { photo_ids: photos })).toBeNull();
+      expect(validateToolArgs(name, { photo_ids: [914], folder: '/tmp/cull' })).toBeNull();
+      expect(validateToolArgs(name, { photo_ids: [914], folder: 'cull' })).toBe(
+        `Invalid arguments for ${name}: folder must be an absolute path`,
+      );
+    },
+  );
+});
+
 describe('argument errors', () => {
   const problemsOf = (refusal: string | null) => refusal?.replace(/^Invalid arguments for \w+: /, '').split('; ');
 

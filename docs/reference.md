@@ -39,9 +39,10 @@ To change the ports, set both variables and enter the same values in the plug-in
 
 ## Read-only mode
 
-`LIGHTROOM_AGENT_READ_ONLY=true` hides every tool that writes and refuses calls to them before they reach Lightroom. A read still commits a slider change pending in Develop, as every call does except `get_photo_preview`, `get_photo_previews`, `get_photo_stats`, `find_duplicate_groups` and `get_catalog_info`.
+`LIGHTROOM_AGENT_READ_ONLY=true` hides every tool that writes and refuses calls to them before they reach Lightroom. A read still commits a slider change pending in Develop, as every call does except `get_photo_preview`, `get_photo_previews`, `get_photo_preview_files`, `get_photo_stats`, `find_duplicate_groups` and `get_catalog_info`.
 
 - Exports count as writes.
+- Tools that write files count as writes, `get_photo_preview_files` and `get_develop_settings_file` included, though they leave the catalog unchanged.
 - `get_photo_detail` and `render_photo` count as writes: their renders are exports, which leave an Export step in the photo's history and mark the photo exported.
 - Previews come from Lightroom's preview cache and stay available.
 

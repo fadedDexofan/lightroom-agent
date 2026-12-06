@@ -6,7 +6,7 @@ import { DETAIL_RENDER_FOLDER } from "./photo-detail.js";
 import { RENDITION_JPEG_QUALITY } from "./photo-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "./ports.js";
-import { PREVIEW_REPLY_RESERVE_MS } from "./preview-item.js";
+import { BATCH_REPLY_RESERVE_MS } from "./input-batch.js";
 import { VERSION } from "./version.js";
 import {
   AI_MASK_COMPUTE_WAIT_SECONDS,
@@ -108,7 +108,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     PROFILE_PRESET_GROUP,
     PROFILE_UNIT,
     ALLOWED_CATALOGS_SETTING,
-    PREVIEW_REPLY_RESERVE_SECONDS: PREVIEW_REPLY_RESERVE_MS / 1000,
+    PREVIEW_REPLY_RESERVE_SECONDS: BATCH_REPLY_RESERVE_MS / 1000,
     DETAIL_RENDER_FOLDER,
     RENDITION_JPEG_QUALITY,
     DEFAULT_PAGE_LIMIT,

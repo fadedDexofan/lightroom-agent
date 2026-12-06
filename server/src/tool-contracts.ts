@@ -1,4 +1,5 @@
 import type { JSONObject, Tool } from "@modelcontextprotocol/server";
+import path from "node:path";
 import type { Toolset } from "./toolsets.js";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { findDuplicateGroups } from "./duplicate-groups.js";
@@ -24,9 +25,10 @@ import { exportSettingsSchema } from "./export-settings.js";
 import { setCrop } from "./crop.js";
 import { describeDevelopKeys } from "./describe-develop-keys.js";
 import { setDevelopSettings, setDevelopSettingsBatch } from "./develop-write.js";
-import { getPhotoPreviews, renderPreview } from "./photo-preview.js";
+import { getDevelopSettingsFile } from "./develop-settings-file.js";
+import { getPhotoPreviewFiles, getPhotoPreviews, renderPreview } from "./photo-preview.js";
 import { RENDITION_JPEG_QUALITY, renderPhoto } from "./photo-render.js";
-import { previewStartLimitMs } from "./preview-item.js";
+import { batchStartLimitMs } from "./input-batch.js";
 import { MAX_IMAGE_BYTES, previewSizeSchema } from "./preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
 import { getPhotoMetadata } from "./photo-metadata.js";
@@ -688,7 +690,34 @@ const NO_THUMBNAIL_IN_DEVELOP =
   "The photo open in Develop gets no thumbnail, since Lightroom's thumbnail there can be stale or an enlarged low-resolution copy: it fails at once, naming render_photo; for that photo take one look before editing and one after, not one per step.";
 const PREVIEW_CACHE_ENLARGES =
   "Lightroom's preview cache can answer with an enlargement of a smaller cached preview, most often on a cropped photo, without saying so; judge fine sharpness with get_photo_detail.";
-const PREVIEW_START_LIMIT = `${previewStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s`;
+const BATCH_START_LIMIT = `${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s`;
+
+const BULK_FOLDER_PROPERTIES = {
+  folder: {
+    type: "string",
+    minLength: 1,
+    description:
+      "Absolute path of the folder to write into, created if missing (default: a new folder for this call under the system temporary directory)",
+  },
+} satisfies JSONObject;
+
+const bulkFolderIsAbsolute: ArgumentRule = {
+  text: "folder must be an absolute path",
+  holds: (args) => args.folder === undefined || path.isAbsolute(args.folder as string),
+};
+
+const BULK_FILES =
+  'A folder path that names a file fails the call before anything is read. A missing folder you named is created at the first file write and can stay, empty, if that write fails; the per-call temporary folder is created at the first file write and removed if it ends without a file. No folder is created before the first file write. The call only creates files: a name already taken gets -2, -3 and so on, so no file is overwritten. A file a write error cut short is removed; when its removal cannot be confirmed, the call is unknown and its error names the file after "written before this stopped:". A photo is written once: a repeated input, or a photo id after a path that resolved to it, is not read again; a path after its photo\'s id is read once more, because only that read resolves it. When you are done, delete the whole folder only when it is the per-call temporary one; in a folder you named, delete only the files the reply lists.';
+
+const DEVELOP_SETTING_NAMES = {
+  type: "array",
+  description:
+    'Exact top-level setting names. Values JSON cannot hold come as {"$lua": type, value}: non-finite numbers, functions, userdata; tables with gaps or mixed keys as {"$lua": "table", entries: [[key, value], ...]}. An empty table is [].',
+  items: { type: "string", minLength: 1 },
+  minItems: 1,
+  maxItems: 200,
+  uniqueItems: true,
+} satisfies JSONObject;
 
 export const TOOL_CONTRACTS: ToolContract[] = [
   {
@@ -796,7 +825,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get photo preview",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(renderPreview) },
-    description: `Lightroom-rendered JPEG with Develop edits (raw supported). region crops the rendered frame after develop crop/rotation: normalized x/y/width/height, origin top-left, x right, y down. width/height/bytes are actual; requested_size is the edge asked of Lightroom; scaled_by_server is true when the server scaled Lightroom's larger image down. Lightroom sometimes answers that it has no preview pixels for a photo, typically right after a change; the call asks again for about ${previewStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s and, if it still has none, fails with that reason: ask again later. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} See size for cost/edge rules.`,
+    description: `Lightroom-rendered JPEG with Develop edits (raw supported). region crops the rendered frame after develop crop/rotation: normalized x/y/width/height, origin top-left, x right, y down. width/height/bytes are actual; requested_size is the edge asked of Lightroom; scaled_by_server is true when the server scaled Lightroom's larger image down. Lightroom sometimes answers that it has no preview pixels for a photo, typically right after a change; the call asks again for about ${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s and, if it still has none, fails with that reason: ask again later. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} See size for cost/edge rules.`,
     rules: [
       {
         text: "region must fit within the rendered frame (x + width and y + height at most 1)",
@@ -893,7 +922,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get batch photo previews",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoPreviews) },
-    description: `Get JPEG thumbnails for 1–20 photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget 8 MiB. Photos not reached by ${PREVIEW_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    description: `Get JPEG thumbnails for 1–20 photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget 8 MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -913,12 +942,33 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     },
   },
   {
+    name: "get_photo_preview_files",
+    toolset: "core",
+    title: "Get photo preview files",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: { server: serverTool(getPhotoPreviewFiles) },
+    description: `Write JPEG thumbnails of up to ${MAX_BULK_PHOTO_IDS} photos to files instead of the reply, one <photo_id>.jpg per photo, to keep a large selection out of context. files lists photo_id, path, bytes, width, height, requested_size and scaled_by_server in input order; sizes and scaling as in get_photo_previews, with no total byte budget. A photo that cannot be rendered is failed, the others still get files. Photos not started within ${BATCH_START_LIMIT} are remaining; resend exactly those. A file that cannot be written stops the call, leaving that photo and the rest remaining with a warning. ${BULK_FILES} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    rules: [bulkFolderIsAbsolute],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Photo IDs or file paths, in file order"),
+        size: previewSizeSchema(
+          "Longest edge written: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+        ),
+        ...BULK_FOLDER_PROPERTIES,
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
     name: "find_duplicate_groups",
     toolset: "core",
     title: "Find duplicate groups",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(findDuplicateGroups) },
-    description: `Group near-duplicates/bursts from up to 100 IDs/paths using 64-bit dHash of current JPEG previews (minimum edge 64) and raw capture time. Every pair must meet inclusive time_window_seconds (default 5) and max_hamming_distance (default 10). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives raw capture_time in Lightroom seconds (second precision, no timezone normalization). No hash cache or catalog changes. At ${PREVIEW_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
+    description: `Group near-duplicates/bursts from up to 100 IDs/paths using 64-bit dHash of current JPEG previews (minimum edge 64) and raw capture time. Every pair must meet inclusive time_window_seconds (default 5) and max_hamming_distance (default 10). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives raw capture_time in Lightroom seconds (second precision, no timezone normalization). No hash cache or catalog changes. At ${BATCH_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -952,7 +1002,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
     title: "Get photo statistics",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoStats) },
-    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${PREVIEW_START_LIMIT} as remaining. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction <=1, highlight_fraction >=254. sharpness: four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews); higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
+    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction <=1, highlight_fraction >=254. sharpness: four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews); higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -2073,15 +2123,27 @@ export const TOOL_CONTRACTS: ToolContract[] = [
           ...photoIdArray("Photo IDs or file paths (a path names the master)"),
           maxItems: MAX_METADATA_PHOTO_IDS,
         },
-        keys: {
-          type: "array",
-          description:
-            'Exact top-level setting names. Values JSON cannot hold come as {"$lua": type, value}: non-finite numbers, functions, userdata; tables with gaps or mixed keys as {"$lua": "table", entries: [[key, value], ...]}. An empty table is [].',
-          items: { type: "string", minLength: 1 },
-          minItems: 1,
-          maxItems: 200,
-          uniqueItems: true,
-        },
+        keys: DEVELOP_SETTING_NAMES,
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_develop_settings_file",
+    toolset: "develop",
+    title: "Get develop settings file",
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    develop: "reads",
+    run: { server: serverTool(getDevelopSettingsFile) },
+    description: `Write the develop settings of up to ${MAX_BULK_PHOTO_IDS} photos, read as get_develop_settings reads them, to one JSON file instead of the reply: {"photos": [{photo_id, settings by name, absent}]} in input order. With keys, those settings; without, every setting each photo carries, which costs a second read per photo (its names, then their values). The file has no size limit; a photo whose own settings data exceeds 1 MB is failed. Photos not started within ${BATCH_START_LIMIT} are remaining; the file holds only the photos read, none when the batch stopped before its first photo (its time ran out or a read could not be sent), and is always complete JSON; when every photo is failed or not found there is no file and the call fails. Returns folder, file {path, bytes} and photo_count. The whole call holds one Develop turn, so no Develop call lands between a photo's two reads. If the file cannot be written there is no file, and the photos read are remaining with the unread ones and a warning. ${BULK_FILES} Catalog unchanged.`,
+    rules: [bulkFolderIsAbsolute],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: photoIdArray("Photo IDs or file paths (a path names the master)"),
+        keys: DEVELOP_SETTING_NAMES,
+        ...BULK_FOLDER_PROPERTIES,
       },
       required: ["photo_ids"],
     },

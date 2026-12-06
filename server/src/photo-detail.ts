@@ -4,7 +4,7 @@ import jpeg from "jpeg-js";
 import type { CallOptions, Dispatcher } from "./dispatcher.js";
 import { beforeWrite } from "./develop-write.js";
 import { cutPixels, decodeJpeg, pixelBox, type NormalizedRegion } from "./rendered-image.js";
-import { reasonOf } from "./preview-item.js";
+import { reasonOf } from "./input-batch.js";
 import { withWarnings, type OnePhoto, type PluginReply } from "./tool-result.js";
 
 export interface DetailArgs {
