@@ -235,7 +235,6 @@ local function create(args, context, run)
     return {
         photo_id = tostring(photo.localIdentifier),
         index = created.index,
-        count = created.count,
         type = args.type,
         position = displayedPoint(frame, ellipse.X, ellipse.Y),
         size = ellipse.SizeX / frame.longEdgeToStored(1),

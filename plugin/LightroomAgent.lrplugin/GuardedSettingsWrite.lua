@@ -84,7 +84,6 @@ function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
     )
     if not read then return { problem = tostring(actual) } end
     if #problems > 0 then return { problem = GuardedSettingsWrite.describeProblems(problems) } end
-    if not part.proves(previous) then return { problem = part.unproven } end
     return { proven = true, mark = mark }
 end
 

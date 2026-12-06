@@ -33,7 +33,7 @@ local KEYS = { RetouchAreas = true, RetouchInfo = true }
 local TITLES = { heal = "Create Heal Spot", remove = "Create Remove Spot" }
 local NOT_LANDED = "Lightroom has not processed the new spot"
 local READ_FIRST = "read list_spots before writing to this photo"
-local SECOND_SPOT = "the spot is in place, and calling again would add a second spot"
+local IN_PLACE = "the spot is in place"
 local LEFT_BY_EXPORT = table.concat(HandlerExport.LEFT_BY_EXPORT, " and ")
 
 local function isEmptyPair(pair) return next(pair.RetouchAreas or {}) == nil and next(pair.RetouchInfo or {}) == nil end
@@ -47,114 +47,23 @@ local SPOTS = {
     read = function(settings)
         return { RetouchAreas = deepClone(settings.RetouchAreas), RetouchInfo = deepClone(settings.RetouchInfo) }
     end,
-    restoreOf = function(previous)
-        return { RetouchAreas = previous.RetouchAreas or {}, RetouchInfo = previous.RetouchInfo or {} }
-    end,
-    restoreProblems = function(photo, previous, actual)
+    restoreOf = function() return { RetouchAreas = {}, RetouchInfo = {} } end,
+    restoreProblems = function(photo, _, actual)
         local problems = {}
         local state, detail = AIMaskCompute.freshness(photo)
         if state ~= "current" then
             problems[1] = "the photo's AI settings do not read current" .. (detail and " (" .. detail .. ")" or "")
         end
-        if isEmptyPair(previous) then
-            if actual.RetouchAreas ~= nil or actual.RetouchInfo ~= nil then
-                problems[#problems + 1] = "Lightroom still shows a spot list where the photo had none"
-            end
-        else
-            for _, path in ipairs(JsonValue.differences(previous, actual)) do
-                problems[#problems + 1] = "the restored spots differ at " .. path
-            end
+        if actual.RetouchAreas ~= nil or actual.RetouchInfo ~= nil then
+            problems[#problems + 1] = "Lightroom still shows a spot list where the photo had none"
         end
         return problems
     end,
-    proves = isEmptyPair,
-    unproven = "they read back exactly and the photo's AI settings read current, but no read shows that"
-        .. " Lightroom has finished with a restored spot list",
 }
 
 local function ellipseOf(entry)
     local masks = type(entry) == "table" and entry.Masks
     return type(masks) == "table" and type(masks[1]) == "table" and masks[1] or nil
-end
-
-local function maskIds(areas)
-    local ids = {}
-    for _, entry in ipairs(areas) do
-        for _, mask in ipairs(type(entry.Masks) == "table" and entry.Masks or {}) do
-            if type(mask) == "table" and mask.MaskID ~= nil then ids[tostring(mask.MaskID)] = true end
-        end
-    end
-    return ids
-end
-
-local function requireSettled(previous)
-    local areas, derived = previous.RetouchAreas or {}, previous.RetouchInfo or {}
-    for index, entry in ipairs(areas) do
-        for _, mask in ipairs(type(entry.Masks) == "table" and entry.Masks or {}) do
-            if type(mask) == "table" and mask.MaskID == nil then
-                Reply.refuse(
-                    string.format(
-                        "spot %d has no id yet; Lightroom names a spot a few seconds after it is written; call again"
-                            .. " in a few seconds",
-                        index
-                    )
-                )
-            end
-        end
-    end
-    for index, entry in ipairs(areas) do
-        local first = ellipseOf(entry)
-        if
-            not (
-                first
-                and first.What == "Mask/Ellipse"
-                and type(first.SizeX) == "number"
-                and type(first.SizeY) == "number"
-                and closeEnough(first.SizeX, first.SizeY)
-            )
-        then
-            Reply.refuse(
-                string.format(
-                    "spot %d is a brushed, object-aware or non-circular spot, which create_spot does not handle:"
-                        .. " Lightroom keeps no derived entry for it",
-                    index
-                )
-            )
-        end
-    end
-    if #derived ~= #areas then
-        Reply.refuse(
-            string.format(
-                "Lightroom's saved spots are not settled yet (derived entries: %d, spots: %d); it derives them"
-                    .. " a few seconds after a spot is made; call again in a few seconds",
-                #derived,
-                #areas
-            )
-        )
-    end
-    for index, entry in ipairs(areas) do
-        if type(derived[index]) ~= "table" or derived[index].spotType ~= entry.SpotType then
-            Reply.refuse(
-                string.format(
-                    "Lightroom has not derived the saved form of spot %d yet, as it does a few seconds after a spot"
-                        .. " is made; call again in a few seconds",
-                    index
-                )
-            )
-        end
-    end
-end
-
-local function newIndexOf(previousAreas, areas)
-    local known, found = maskIds(previousAreas), nil
-    for index, entry in ipairs(areas) do
-        local ellipse = ellipseOf(entry)
-        if ellipse and ellipse.MaskID ~= nil and not known[tostring(ellipse.MaskID)] then
-            if found then return nil end
-            found = index
-        end
-    end
-    return found
 end
 
 local function derivedMatches(entry, derived)
@@ -188,29 +97,20 @@ local function compareWritten(expected, actual, path, problems)
     end
 end
 
-local function judged(previousAreas, written, actual)
+local function judged(written, actual)
     local areas, derived = actual.RetouchAreas or {}, actual.RetouchInfo or {}
-    local index = newIndexOf(previousAreas, areas)
+    local ellipse = ellipseOf(areas[1])
     if
-        index == nil
-        or #areas ~= #previousAreas + 1
-        or #derived ~= #areas
-        or not derivedMatches(areas[index], derived[index])
+        #areas ~= 1
+        or #derived ~= 1
+        or not (ellipse and ellipse.MaskID ~= nil)
+        or not derivedMatches(areas[1], derived[1])
     then
-        return { NOT_LANDED }
+        return { NOT_LANDED }, false
     end
-    local problems, position = {}, 0
-    for at, entry in ipairs(areas) do
-        if at ~= index then
-            position = position + 1
-            for _, path in ipairs(JsonValue.differences(previousAreas[position], entry)) do
-                problems[#problems + 1] =
-                    string.format("spot %d, left alone by this call, changed at %s", position, path)
-            end
-        end
-    end
-    compareWritten(written, areas[index], "new spot", problems)
-    return problems, index
+    local problems = {}
+    compareWritten(written, areas[1], "new spot", problems)
+    return problems, true
 end
 
 function GuardedSpotWrite.computed(entry) return type(entry.pm_patch) == "string" and entry.pm_patch ~= "" end
@@ -282,6 +182,19 @@ local function requireServed(catalog, photo, kind)
     end
 end
 
+local function requireSpotless(spots, settings)
+    if settings.RemoveAreas ~= nil then
+        Reply.refuse("The photo holds object-aware Remove areas (RemoveAreas), which create_spot does not handle")
+    end
+    if not isEmptyPair(spots) then
+        Reply.refuse(
+            "The photo already holds spots, and create_spot writes only to a photo without spots: on"
+                .. " Lightroom Classic 16.0.1 a spot it wrote beside existing spots was not processed, so"
+                .. " calling again does not help; add further spots with Lightroom's Remove tool"
+        )
+    end
+end
+
 local function requireCurrent(photo)
     local state, detail = AIMaskCompute.freshness(photo)
     if state == "outdated" then
@@ -346,7 +259,7 @@ local function restoreAndStop(context, catalog, photo, state, reason, collateral
             stopText(
                 state,
                 reason,
-                "the previous spots could not be confirmed restored: " .. restored.problem,
+                "the photo could not be confirmed restored to no spots: " .. restored.problem,
                 collateral and #collateral > 0 and changedText(state, collateral) or nil,
                 READ_FIRST
             ),
@@ -359,7 +272,7 @@ local function restoreAndStop(context, catalog, photo, state, reason, collateral
             stopText(
                 state,
                 reason,
-                "the previous spots were restored, but the photo's other settings could not be read to confirm"
+                "the photo was restored to no spots, but its other settings could not be read to confirm"
                     .. " that nothing else changed: "
                     .. Reply.messageOf(changed),
                 collateral and #collateral > 0 and changedText(state, collateral) or nil,
@@ -370,14 +283,19 @@ local function restoreAndStop(context, catalog, photo, state, reason, collateral
     end
     if #changed > 0 then
         error(
-            stopText(state, reason, "the previous spots were restored, but " .. changedText(state, changed), READ_FIRST),
+            stopText(
+                state,
+                reason,
+                "the photo was restored to no spots, but " .. changedText(state, changed),
+                READ_FIRST
+            ),
             0
         )
     end
     context.ledger:undone(state.written.mark, state.written.written)
     context.ledger:undone(restored.mark)
     if state.computeMark then context.ledger:undone(state.computeMark) end
-    Reply.refuse(stopText(state, reason, "the previous spots were restored"))
+    Reply.refuse(stopText(state, reason, "the photo was restored to no spots"))
 end
 
 local function sampled(catalog, photo, state)
@@ -445,13 +363,15 @@ local function compute(context, catalog, photo, request, state)
     end
     local spots = SPOTS.read(settled.value.settings)
     local collateral = AIMaskCompute.changesBetween(state.written.settings, settled.value.settings, KEYS)
-    local problems, index = judged(state.previousAreas, state.entry, spots)
-    local final = index and spots.RetouchAreas[index]
-    if final and tostring(ellipseOf(final).MaskID) ~= state.maskId then
-        problems[#problems + 1] = "the new spot's id changed while Lightroom computed"
-    end
-    if final and request.type == "remove" and not GuardedSpotWrite.computed(final) then
-        problems[#problems + 1] = "Lightroom gave the new Remove no patch"
+    local problems, landed = judged(state.entry, spots)
+    if landed then
+        local final = spots.RetouchAreas[1]
+        if tostring(ellipseOf(final).MaskID) ~= state.maskId then
+            problems[#problems + 1] = "the new spot's id changed while Lightroom computed"
+        end
+        if request.type == "remove" and not GuardedSpotWrite.computed(final) then
+            problems[#problems + 1] = "Lightroom gave the new Remove no patch"
+        end
     end
     if #problems > 0 then
         restoreAndStop(
@@ -463,7 +383,7 @@ local function compute(context, catalog, photo, request, state)
             collateral
         )
     end
-    return spots, index, collateral
+    return spots, collateral
 end
 
 local function warnOfTrigger(context, photoId, state)
@@ -476,7 +396,7 @@ local function warnOfTrigger(context, photoId, state)
                 "Photo %s: the render was refused because the photo read out of date; Lightroom had processed the"
                     .. " spot anyway: %s",
                 photoId,
-                SECOND_SPOT
+                IN_PLACE
             )
         )
     elseif stage == "attempted" then
@@ -486,7 +406,7 @@ local function warnOfTrigger(context, photoId, state)
                 photoId,
                 problem,
                 LEFT_BY_EXPORT,
-                SECOND_SPOT
+                IN_PLACE
             )
         )
     else
@@ -496,7 +416,7 @@ local function warnOfTrigger(context, photoId, state)
                     .. " processed it anyway: %s",
                 photoId,
                 problem,
-                SECOND_SPOT
+                IN_PLACE
             )
         )
     end
@@ -505,6 +425,7 @@ end
 function GuardedSpotWrite.create(context, catalog, photo, request, run)
     local photoId = tostring(photo.localIdentifier)
     requireServed(catalog, photo, request.type)
+    requireSpotless(GuardedSettingsWrite.read(catalog, photo, SPOTS))
     requireCurrent(photo)
     requireTime(context)
     local planned = storedOf(ImageFrame.forPhoto(catalog, photo), request)
@@ -513,13 +434,7 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
     state.written = GuardedSettingsWrite.submit(context, catalog, photo, SPOTS, {
         description = TITLES[request.type],
         build = function(previous, settings)
-            if settings.RemoveAreas ~= nil then
-                Reply.refuse(
-                    "The photo holds object-aware Remove areas (RemoveAreas), which create_spot does not handle"
-                )
-            end
-            requireSettled(previous)
-            local areas = previous.RetouchAreas or {}
+            requireSpotless(previous, settings)
             MaskWriteAdmission.requireAdmitted(admission, settings.ProcessVersion, "spots")
             state.frame = ImageFrame.of(ImageFrame.readInGate(photo))
             local stored = storedOf(state.frame, request)
@@ -529,16 +444,11 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
                         .. " position from a fresh preview"
                 )
             end
-            state.previousAreas = deepClone(areas)
             state.entry = ENTRIES[request.type](request, stored)
-            areas[#areas + 1] = state.entry
-            return { RetouchAreas = areas }
+            return { RetouchAreas = { state.entry } }
         end,
         trigger = function() return render(context, photo, run, state) end,
-        mismatches = function(actual)
-            local problems, index = judged(state.previousAreas, state.entry, actual)
-            return problems, index ~= nil
-        end,
+        mismatches = function(actual) return judged(state.entry, actual) end,
     })
     if state.written.rejected then Reply.refuse(state.written.problems[1]) end
     if #state.written.problems > 0 then
@@ -551,12 +461,11 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
         )
     end
     local spots = state.written.actual
-    local index = newIndexOf(state.previousAreas, spots.RetouchAreas)
-    state.maskId = tostring(ellipseOf(spots.RetouchAreas[index]).MaskID)
+    state.maskId = tostring(ellipseOf(spots.RetouchAreas[1]).MaskID)
     local collateral
     local updated = needsCompute(photo, request.type, state)
     if updated then
-        spots, index, collateral = compute(context, catalog, photo, request, state)
+        spots, collateral = compute(context, catalog, photo, request, state)
     else
         collateral = AIMaskCompute.changesBetween(state.written.settings, state.written.readSettings, KEYS)
     end
@@ -564,9 +473,8 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
     warnOfTrigger(context, photoId, state)
     return {
         frame = state.frame,
-        entry = spots.RetouchAreas[index],
-        index = index,
-        count = #spots.RetouchAreas,
+        entry = spots.RetouchAreas[1],
+        index = 1,
         ai_settings_updated = updated,
         exported = state.render ~= nil and state.render.exported == true,
     }
