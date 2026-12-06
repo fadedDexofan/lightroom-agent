@@ -94,7 +94,8 @@ describe('duplicate groups', () => {
     const envelope = envelopeOf(await call('find_duplicate_groups', { photo_ids: [1, 2, 3, 4] }));
     expect((envelope.data as Result).groups).toEqual([{ photo_ids: ['1', '2'] }]);
     expect(envelope.remaining).toEqual([3, 4]);
-    expect(envelope.warnings).toEqual([expect.stringContaining('Plugin request timed out')]);
+    expect(envelope.error).toContain('Plugin request timed out');
+    expect(envelope.warnings).toBeUndefined();
   });
 
   it('deduplicates ids and applies inclusive caller thresholds to every pair', async () => {

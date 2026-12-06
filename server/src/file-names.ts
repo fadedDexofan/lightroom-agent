@@ -1,6 +1,6 @@
 import { BulkFolder } from "./bulk-files.js";
 import { REQUEST_CANCELLED, type CallOptions, type Dispatcher } from "./dispatcher.js";
-import { BATCH_REPLY_RESERVE_MS, batchStartLimitMs, reasonOf } from "./input-batch.js";
+import { BATCH_REPLY_RESERVE_MS, batchStartLimitMs, reasonOf, stoppedAt } from "./input-batch.js";
 import type { PluginReply } from "./tool-result.js";
 
 export interface FileNameArgs {
@@ -20,6 +20,8 @@ interface NameCandidates {
 
 const NAMES_PER_REQUEST = 500;
 const FILE_STEM = "photo-ids";
+const NO_TIME_LEFT = "the time budget had no room for another lookup";
+const NO_NAMES = "Plugin returned no names";
 
 export async function resolveFileNames(
   args: FileNameArgs,
@@ -44,7 +46,10 @@ export async function resolveFileNames(
   let examined = 0;
   while (examined < names.length) {
     const left = deadline - performance.now();
-    if (left <= 0) break;
+    if (left <= 0) {
+      problem = stoppedAt(names[examined], NO_TIME_LEFT);
+      break;
+    }
     const chunk = names.slice(examined, examined + NAMES_PER_REQUEST);
     let reply: PluginReply;
     try {
@@ -58,12 +63,12 @@ export async function resolveFileNames(
       reply = { error: reasonOf(error) };
     }
     if (options?.signal?.aborted) return answer(names, REQUEST_CANCELLED);
-    if (reply.error !== undefined) {
-      problem = `Stopped at ${chunk[0]}: ${reply.error}`;
+    const found = (reply.result?.data as { names?: NameCandidates[] } | undefined)?.names;
+    if (reply.error !== undefined || !Array.isArray(found)) {
+      problem = stoppedAt(chunk[0], reply.error ?? NO_NAMES);
       break;
     }
-    const found = reply.result?.data as { names: NameCandidates[] };
-    for (const { file_name, candidates } of found.names) {
+    for (const { file_name, candidates } of found) {
       if (candidates.length === 1) resolved[file_name] = candidates[0].photo_id;
       else if (candidates.length === 0) missing.push(file_name);
       else ambiguous[file_name] = candidates;
@@ -72,6 +77,8 @@ export async function resolveFileNames(
   }
   if (examined === 0) return answer(names, problem);
   try {
+    await output.folder();
+    if (options?.signal?.aborted) return answer(names, REQUEST_CANCELLED);
     const file = await output.write(
       FILE_STEM,
       "json",
@@ -79,6 +86,6 @@ export async function resolveFileNames(
     );
     return answer(names.slice(examined), problem, { folder: await output.folder(), file });
   } catch (error) {
-    return answer(names, `The file was not written: ${reasonOf(error)}`);
+    return answer(names, stoppedAt("the file", reasonOf(error)));
   }
 }

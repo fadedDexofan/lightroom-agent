@@ -472,7 +472,8 @@ describe('get_photo_previews', () => {
       ['1'],
     );
     expect(envelope.remaining).toEqual([2, 3]);
-    expect(envelope.warnings).toEqual([expect.stringContaining('Plugin request timed out')]);
+    expect(envelope.error).toContain('Plugin request timed out');
+    expect(envelope.warnings).toBeUndefined();
   });
 });
 
@@ -618,12 +619,14 @@ describe('get_photo_preview_files', () => {
       if (unlinkFails) {
         expect(envelope.outcome).toBe('unknown');
         expect(envelope.error).toContain(`written before this stopped: ${partial}`);
-        expect(envelope.warnings).toEqual([
+        expect(envelope.error).toContain(
           `Stopped at 2: ENOSPC: no space left on device, write; the incomplete file ${partial} may remain: EACCES: permission denied, unlink`,
-        ]);
+        );
+        expect(envelope.warnings).toBeUndefined();
       } else {
         expect(envelope.outcome).toBe('partial');
-        expect(envelope.warnings).toEqual(['Stopped at 2: ENOSPC: no space left on device, write']);
+        expect(envelope.error).toContain('Stopped at 2: ENOSPC: no space left on device, write');
+        expect(envelope.warnings).toBeUndefined();
       }
     } finally {
       opened.mockRestore();
