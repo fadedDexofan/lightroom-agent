@@ -48,7 +48,7 @@ Exclude photo-specific geometry from any colour look you intend to reuse.
 
 ## Several frames
 
-Panorama and HDR need several suitable originals; virtual copies of one RAW add neither coverage nor dynamic range. The tools have no merge route: use Lightroom's Photo Merge in the UI when the person asks for one.
+Panorama and HDR need several suitable originals; virtual copies of one RAW add neither coverage nor dynamic range. The tools have no merge route: when the person asks for one, use Photo Merge in [Lightroom's window](../tools/tools.md#tasks-that-stay-in-lightrooms-window).
 
 ## Sources
 
