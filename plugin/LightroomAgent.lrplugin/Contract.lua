@@ -19,6 +19,7 @@ return {
         create_mask_batch = { "HandlerMaskBatch", "createMaskBatch" },
         create_range_mask = { "HandlerRangeMasks", "createRangeMask" },
         create_smart_collection = { "HandlerCollections", "createSmartCollection" },
+        create_spot = { "HandlerSpots", "create" },
         create_virtual_copies = { "HandlerVirtualCopies", "create" },
         delete_collection = { "HandlerCollections", "deleteCollection" },
         delete_collection_set = { "HandlerCollections", "deleteCollectionSet" },
@@ -398,6 +399,7 @@ return {
     PREVIEW_REPLY_RESERVE_SECONDS = 10,
     DETAIL_RENDER_FOLDER = "lightroom-agent-detail",
     RENDITION_JPEG_QUALITY = 80,
+    INTERNAL_RENDITION_EDGE = 864,
     DEFAULT_PAGE_LIMIT = 100,
     CATALOG_WRITE_WAIT_SECONDS = 10,
     AI_MASK_COMPUTE_WAIT_SECONDS = 30,
@@ -412,5 +414,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.0",
-    BUILD = "0f23c6a973b5f79f",
+    BUILD = "8a5ba251a480bdb4",
 }

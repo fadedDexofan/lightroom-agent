@@ -391,6 +391,7 @@ const LONG_TOOLS = [
   'copy_develop_settings',
   'create_mask',
   'create_mask_batch',
+  'create_spot',
   'create_virtual_copies',
   'export_photo_metadata',
   'export_photos',

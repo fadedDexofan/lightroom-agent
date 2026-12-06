@@ -5,6 +5,8 @@ local LrTasks = import "LrTasks"
 local CatalogWrite = require "CatalogWrite"
 local DevelopSession = require "DevelopSession"
 local GuardedSettingsWrite = require "GuardedSettingsWrite"
+local GuardedSpotWrite = require "GuardedSpotWrite"
+local HandlerExport = require "HandlerExport"
 local JsonValue = require "JsonValue"
 local MaskSelection = require "MaskSelection"
 local PhotoLookup = require "PhotoLookup"
@@ -206,6 +208,48 @@ function HandlerSpots.delete(args, context)
             return { deleted_index = args.index, count = #after, spots = indexed(after) }
         end)
     end)
+end
+
+local DEFAULT_OPACITY = 1
+local DEFAULT_HEAL_FEATHER = 0.2
+
+local function displayedPoint(frame, x, y)
+    local u, v = frame.toDisplayed(x, y)
+    return { x = u, y = v }
+end
+
+local function create(args, context, run)
+    local catalog = LrApplication.activeCatalog()
+    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
+    local created = GuardedSpotWrite.create(context, catalog, photo, {
+        type = args.type,
+        position = args.position,
+        size = args.size,
+        opacity = args.opacity or DEFAULT_OPACITY,
+        feather = args.type == "heal" and (args.feather or DEFAULT_HEAL_FEATHER) or nil,
+        source = args.source,
+    }, run)
+    local frame, entry = created.frame, created.entry
+    local ellipse = entry.Masks[1]
+    if frame.warning then context:warn(frame.warning) end
+    return {
+        photo_id = tostring(photo.localIdentifier),
+        index = created.index,
+        count = created.count,
+        type = args.type,
+        position = displayedPoint(frame, ellipse.X, ellipse.Y),
+        size = ellipse.SizeX / frame.longEdgeToStored(1),
+        opacity = entry.Opacity,
+        feather = entry.Feather,
+        source = entry.SpotType == "heal" and displayedPoint(frame, entry.SourceX, entry.OffsetY) or nil,
+        params = JsonValue.of(entry),
+        ai_settings_updated = created.ai_settings_updated,
+        left_on_photo = created.exported and HandlerExport.LEFT_BY_EXPORT or nil,
+    }
+end
+
+function HandlerSpots.create(args, context)
+    return HandlerExport.withExportLock("create_spot", function(run) return create(args, context, run) end)
 end
 
 return HandlerSpots

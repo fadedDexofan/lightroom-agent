@@ -4035,6 +4035,74 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
         end
     end)
 
+    it("full_copy_carries_created_spot: the target without spots gets the spot create_spot stored", function()
+        local created = {
+            SpotType = "heal",
+            Method = "gaussian",
+            SourceState = "sourceSetExplicitly",
+            SourceX = 0.35,
+            OffsetY = 0.75,
+            Opacity = 1,
+            Feather = 0.2,
+            Seed = 0,
+            Masks = {
+                {
+                    What = "Mask/Ellipse",
+                    MaskActive = true,
+                    MaskBlendMode = 0,
+                    MaskInverted = false,
+                    MaskValue = 1,
+                    X = 0.4,
+                    Y = 0.25,
+                    SizeX = 0.04,
+                    SizeY = 0.04,
+                    Alpha = 0,
+                    CenterValue = 1,
+                    PerimeterValue = 0,
+                    MaskID = "SPOT-1",
+                    MaskSyncID = "SPOTSYNC1",
+                },
+            },
+            spotType = "heal",
+            sourceState = "sourceSetExplicitly",
+            centerX = 0.4,
+            centerY = 0.25,
+            radius = 0.04,
+            opacity = 1,
+            seed = 0,
+            sourceX = 0.35,
+            sourceY = 0.75,
+        }
+        local derived = {
+            {
+                Method = "gaussian",
+                centerX = 0.4,
+                centerY = 0.25,
+                opacity = 1,
+                radius = 0.04,
+                sourceState = "sourceSetExplicitly",
+                sourceX = 0.35,
+                sourceY = 0.75,
+                spotType = "heal",
+            },
+        }
+        local source = helper.fakePhoto({
+            id = "10",
+            path = "/s.jpg",
+            fileFormat = "JPG",
+            developSettings = { Exposure2012 = 1, RetouchAreas = { created }, RetouchInfo = derived },
+        })
+        local target =
+            helper.fakePhoto({ id = "11", path = "/t.jpg", fileFormat = "JPG", developSettings = { Exposure2012 = 0 } })
+        local Handler = select(2, setup({ photos = { source, target } }))
+
+        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } }, helper.requestContext())
+
+        assert.are.equal(1, r.data.copied)
+        assert.are.same({ created }, target:getDevelopSettings().RetouchAreas)
+        assert.are.same(derived, target:getDevelopSettings().RetouchInfo)
+    end)
+
     it("does not warn about FilterList when the source has no filters", function()
         local source = helper.fakePhoto({
             id = "10",

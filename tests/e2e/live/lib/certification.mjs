@@ -11,6 +11,8 @@ export function maskCount(rawAnswer) {
   return entriesOf(rawAnswer).length;
 }
 
+const SPOT_STEPS = { "spot heal": "heal", "spot remove": "heal_patchmatch" };
+
 const errorOf = (answer) => answer.envelope?.error ?? answer.text;
 
 const FIXTURE_LISTS = {
@@ -177,6 +179,8 @@ const RENDER_CHECKS = {
   darkens: ({ darkened }, t) => darkened >= t.min_changed_share,
   darkens_within: ({ darkened, share_in_region, brightened }, t) =>
     darkened >= t.min_changed_share && share_in_region >= t.min_share_in_region && brightened < t.min_changed_share,
+  changes_within: ({ changed, share_in_region }, t) =>
+    changed >= t.min_changed_share && share_in_region >= t.min_share_in_region,
 };
 
 export function renderPasses(rendered, thresholds = THRESHOLDS) {
@@ -264,16 +268,67 @@ function problemOf(
   return null;
 }
 
+const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function spotListOf(read, when) {
+  const spots = read.settings.RetouchAreas;
+  if (spots === undefined || spots === null) return { spots: [] };
+  if (!Array.isArray(spots)) return { problem: `RetouchAreas ${when} the call is not a list` };
+  if (spots.some((spot) => spot === null || typeof spot !== "object" || Array.isArray(spot)))
+    return { problem: `the read ${when} the call holds a spot that is not an entry` };
+  return { spots };
+}
+
+function spotProblemOf({ name, failure, answer, before, after, rendered }, thresholds) {
+  if (failure) return failure;
+  if (!answer) return "the step recorded no answer";
+  if (typeof answer.isError !== "boolean") return "the step recorded no successful answer";
+  if (answer.isError) return `tool failed: ${errorOf(answer)}`;
+  if (answer.outcome !== "done") return `the answer's outcome was ${answer.outcome ?? "missing"}, not done`;
+  if (!before) return "the step recorded no read before the call";
+  if (!after) return "the step recorded no read after the call";
+  if (!isPlainObject(before.settings)) return "the read before the call holds no settings";
+  if (!isPlainObject(after.settings)) return "the read after the call holds no settings";
+  const { spots: held, problem: heldProblem } = spotListOf(before, "before");
+  if (heldProblem) return heldProblem;
+  const { spots: now, problem: nowProblem } = spotListOf(after, "after");
+  if (nowProblem) return nowProblem;
+  if (now.length !== held.length + 1) return `expected 1 spot added, found ${now.length - held.length}`;
+  if (held.some((spot, index) => !isDeepStrictEqual(spot, now[index]))) return "a spot that was already there changed";
+  const added = now[now.length - 1];
+  if (added.SpotType !== SPOT_STEPS[name]) return `expected a ${SPOT_STEPS[name]} spot, found ${added.SpotType}`;
+  if (added.SpotType === "heal_patchmatch" && !(typeof added.pm_patch === "string" && added.pm_patch !== ""))
+    return "the Remove spot holds no computed patch";
+  if (rendered?.check !== "changes_within")
+    return `the step recorded no changes_within render check${rendered ? ` (it recorded ${rendered.check})` : ""}`;
+  if (typeof rendered.measured?.changed !== "number" || typeof rendered.measured?.share_in_region !== "number")
+    return "the changes_within render check holds no numeric measurements";
+  if (!renderPasses(rendered, thresholds))
+    return `rendered check ${rendered.check} failed: ${JSON.stringify(rendered.measured)}`;
+  return null;
+}
+
 export function evaluateStep(step, thresholds = THRESHOLDS) {
-  let problem = problemOf(step, thresholds);
+  const spot = Object.hasOwn(SPOT_STEPS, step.name);
+  let problem;
+  if (spot) {
+    try {
+      problem = spotProblemOf(step, thresholds);
+    } catch (error) {
+      problem = `the spot step could not be judged: ${error.message}`;
+    }
+  } else {
+    problem = problemOf(step, thresholds);
+  }
   if (!problem && typeof step.after?.settings?.ProcessVersion !== "string")
     problem = "the read after the call holds no ProcessVersion";
-  if (problem) return { name: step.name, passed: false, problem };
+  if (problem) return { name: step.name, passed: false, problem, ...(spot ? { spot } : {}) };
   const passed = {
     name: step.name,
     passed: true,
     rendered: Boolean(step.rendered),
     process_version: step.after.settings.ProcessVersion,
+    ...(spot ? { spot } : {}),
   };
   return step.expectRefusal ? { ...passed, refusal: refusalClass(step.answer) } : passed;
 }
@@ -294,12 +349,27 @@ export function judgeRun(evidence, thresholds = THRESHOLDS) {
   return { steps, notExercised };
 }
 
+function spotCertification(steps) {
+  if (steps.length === 0) return {};
+  const failures = Object.keys(SPOT_STEPS).flatMap((name) => {
+    const runs = steps.filter((candidate) => candidate.name === name);
+    if (runs.length === 0) return [`${name}: did not run`];
+    return runs.filter((step) => !step.passed).map((step) => `${name}: ${step.problem}`);
+  });
+  const versions = [...new Set(steps.filter((step) => step.passed).map((step) => step.process_version))];
+  if (failures.length === 0 && versions.length !== 1)
+    failures.push(`the spot steps passed on different process versions (${versions.join(", ")})`);
+  if (failures.length > 0) return { spot_failures: failures };
+  return { spots: { process_versions: versions, checks: Object.keys(SPOT_STEPS) } };
+}
+
 export function buildCertificationRecord(
   status,
-  steps,
+  allSteps,
   now,
   { kitCommit, notExercised = NOT_EXERCISED, ranges, thresholds = THRESHOLDS, judgedFrom } = {},
 ) {
+  const steps = allSteps.filter((step) => !step.spot);
   if (!status.running.build) throw new Error("Lightroom reports no build number; nothing certified");
   if (steps.length === 0) throw new Error("no checks ran; nothing certified");
   const failed = steps.filter((step) => !step.passed);
@@ -320,6 +390,7 @@ export function buildCertificationRecord(
       ? { refusals: Object.fromEntries(steps.filter((step) => step.refusal).map((step) => [step.name, step.refusal])) }
       : {}),
     not_exercised: [LOCAL_SCALES_NOT_EXERCISED, ...notExercised],
+    ...spotCertification(allSteps.filter((step) => step.spot)),
     kit_commit: kitCommit ?? null,
     thresholds,
     ...(judgedFrom ? { judged_from: judgedFrom } : {}),
@@ -338,6 +409,8 @@ export function certificationResult(status, steps, now, options = {}) {
     lines.push(
       `${lines.length} static range(s) in DEVELOP_KEYS differ from Lightroom ${record.lightroom.build}; the mask record was written, but correct the table before installing`,
     );
+  for (const failure of record.spot_failures ?? [])
+    lines.push(`spot step failed, so the record admits no spot writes: ${failure}`);
   return { record, exitCode: lines.length ? 1 : 0, lines };
 }
 

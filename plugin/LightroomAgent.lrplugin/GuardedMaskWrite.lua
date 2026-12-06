@@ -457,10 +457,12 @@ end
 local MASKS = {
     noun = "masks",
     readBackSeconds = READ_BACK_TIMEOUT_SECONDS,
+    restoreSeconds = READ_BACK_TIMEOUT_SECONDS,
     restoreTitle = "Restore masks",
     read = function(settings) return deepClone(settings.MaskGroupBasedCorrections or {}) end,
     restoreOf = function(previous) return { MaskGroupBasedCorrections = previous } end,
-    restoreProblems = function(previous, actual) return JsonValue.differences(previous, actual) end,
+    restoreProblems = function(_, previous, actual) return JsonValue.differences(previous, actual) end,
+    proves = function() return true end,
 }
 
 function GuardedMaskWrite.readEntries(catalog, photo) return (GuardedSettingsWrite.read(catalog, photo, MASKS)) end
@@ -475,7 +477,12 @@ function GuardedMaskWrite.inspect(catalog, photo)
 end
 
 function GuardedMaskWrite.restore(context, catalog, photo, previous, from, to)
-    return GuardedSettingsWrite.restore(context, catalog, photo, MASKS, previous, from, to)
+    to = to or context.ledger:mark()
+    local restored = GuardedSettingsWrite.restore(context, catalog, photo, MASKS, previous)
+    if not restored.proven then return false end
+    context.ledger:undone(from, to)
+    context.ledger:undone(restored.mark)
+    return true
 end
 
 local function failAfterRollback(context, catalog, photo, previous, problems, mark)
@@ -498,7 +505,7 @@ local function failAfterRollback(context, catalog, photo, previous, problems, ma
 end
 
 function GuardedMaskWrite.precheck(catalog, photo, proposed, processVersion)
-    MaskWriteAdmission.requireAdmitted(MaskWriteAdmission.status(catalog), processVersion)
+    MaskWriteAdmission.requireAdmitted(MaskWriteAdmission.status(catalog), processVersion, "masks")
     local entries = GuardedMaskWrite.readEntries(catalog, photo)
     requireNamed(entries)
     planConstruction(entries, deepClone(proposed))
@@ -535,7 +542,7 @@ function GuardedMaskWrite.apply(context, catalog, photo, spec)
     return GuardedMaskWrite.submit(context, catalog, photo, {
         description = spec.description,
         build = function(entries, settings)
-            MaskWriteAdmission.requireAdmitted(admission, settings.ProcessVersion)
+            MaskWriteAdmission.requireAdmitted(admission, settings.ProcessVersion, "masks")
             local read = deepClone(entries)
             local proposed = spec.build(entries)
             if type(proposed) ~= "table" then error("mask change produced no mask list", 0) end

@@ -135,7 +135,8 @@ describe("HandlerAiSettings.updateAISettings", function()
         assert.are.equal(1, #(reply.warnings or {}))
         contains(reply.warnings[1], "MaskGroupBasedCorrections")
         local photo = setting.worlds["1"].photo
-        assert.are.same({}, require("AIMaskCompute").changesSince(setting.catalog, photo, before))
+        local AIMaskCompute = require("AIMaskCompute")
+        assert.are.same({}, AIMaskCompute.changesSince(setting.catalog, photo, before, AIMaskCompute.MASK_KEYS))
     end)
 
     for _, case in ipairs({

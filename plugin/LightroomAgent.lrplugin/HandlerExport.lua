@@ -489,7 +489,7 @@ local function renditionSettings(directory, edge)
     return settings
 end
 
-function ExportHandler.discardRender(context, render)
+local function discard(context, render)
     if LrFileUtils.exists(render.directory) == "directory" then removeDirectory(render.directory) end
     if render.created ~= render.directory and LrFileUtils.exists(render.created) == "directory" then
         LrFileUtils.delete(render.created)
@@ -499,10 +499,20 @@ function ExportHandler.discardRender(context, render)
     return removed
 end
 
+function ExportHandler.discardRender(context, render)
+    local discarded, removed = LrTasks.pcall(discard, context, render)
+    if discarded and removed then return end
+    context:warn(
+        "Could not remove the render folder "
+            .. render.created
+            .. (discarded and "" or " (" .. Reply.messageOf(removed) .. ")")
+    )
+end
+
 function ExportHandler.render(context, photo, run, longEdge)
     local beforeFolder = context.ledger:mark()
     local ready, export = LrTasks.pcall(exporterFor, context, photo)
-    if not ready then return nil, export, beforeFolder end
+    if not ready then return nil, export, beforeFolder, "refused" end
     local render = { directory = newDetailDirectory(), beforeFolder = beforeFolder }
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
@@ -511,13 +521,17 @@ function ExportHandler.render(context, photo, run, longEdge)
         or detailSettings(render.directory)
     local plan = { collisionHandling = "overwrite" }
     local files = {}
+    local beforeExport = context.ledger:mark()
     local rendered, outcome = LrTasks.pcall(export, plan, exportSettings, files)
     if rendered and #files == 1 and #outcome.failures == 0 then
         render.path = files[1].path
         return render
     end
     ExportHandler.discardRender(context, render)
-    return nil, not rendered and outcome or outcome.failures[1] or "Lightroom rendered no file", render.beforeFolder
+    return nil,
+        not rendered and outcome or outcome.failures[1] or "Lightroom rendered no file",
+        render.beforeFolder,
+        context.ledger:mark() > beforeExport and "attempted" or "prepared"
 end
 
 function ExportHandler.renderSource(args, context)

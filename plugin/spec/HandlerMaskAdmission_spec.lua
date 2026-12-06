@@ -100,8 +100,12 @@ describe("HandlerMaskAdmission.get", function()
             end
 
             local result = Handler.get({ photo_ids = { "7" } })
+            local spots = result.photo.spots
+            result.photo.spots = nil
 
             assert.is_true(result.admitted)
+            assert.is_false(spots.admitted)
+            assert.is_truthy(spots.reason:find("no passed spot steps", 1, true))
             assert.are.same({
                 photo_id = "7",
                 process_version = "15.4",

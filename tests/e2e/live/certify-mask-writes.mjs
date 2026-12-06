@@ -164,7 +164,7 @@ const readRaw = async (photoId) =>
   (
     await toolData("get_develop_settings", {
       photo_ids: [photoId],
-      keys: ["MaskGroupBasedCorrections", "ProcessVersion"],
+      keys: ["MaskGroupBasedCorrections", "RetouchAreas", "RetouchInfo", "ProcessVersion"],
     })
   ).photos[0];
 const evidence = [];
@@ -190,6 +190,7 @@ async function cleanCopy(master, role) {
 async function check({
   name,
   photoId,
+  setup,
   added,
   expectRefusal = false,
   prepare,
@@ -201,6 +202,7 @@ async function check({
 }) {
   const entry = { name, photo_id: photoId, added, expectRefusal, nothingFoundAllowed };
   try {
+    if (setup) entry.photo_id = photoId = await setup();
     const prepared = prepare ? await prepare() : undefined;
     if (unchangedEntry) entry.unchangedEntry = unchangedEntry(prepared);
     if (prepared?.landed_ms !== undefined) entry.prepared_landed_ms = prepared.landed_ms;
@@ -580,6 +582,30 @@ await check({
   expectRefusal: true,
   call: tool("create_mask", { photo_ids: [nothing], type: "subject" }, { timeoutMs: AI_TIMEOUT_MS }),
 });
+
+const SPOT_CENTER = { x: 0.42, y: 0.76 };
+const SPOT_SIZE = 0.08;
+const insideSpot = ellipseInside({ center: SPOT_CENTER, width: SPOT_SIZE * 2.5, height: SPOT_SIZE * 3.75 });
+for (const { name, spot } of [
+  { name: "spot heal", spot: { type: "heal", source: { x: 0.15, y: 0.15 } } },
+  { name: "spot remove", spot: { type: "remove" } },
+]) {
+  let copy;
+  await check({
+    name,
+    setup: async () => (copy = await cleanCopy(ids.arw14, name)),
+    call: () =>
+      session.tool(
+        "create_spot",
+        { photo_ids: [copy], position: SPOT_CENTER, size: SPOT_SIZE, ...spot },
+        { timeoutMs: AI_TIMEOUT_MS },
+      ),
+    render: (before, after) => {
+      const changed = changedShare(before, after, insideSpot);
+      return { check: "changes_within", measured: { changed: changed.changed, share_in_region: changed.inside } };
+    },
+  });
+}
 
 let ranges;
 try {

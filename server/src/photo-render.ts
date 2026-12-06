@@ -10,6 +10,7 @@ export interface RenderPhotoArgs {
 }
 
 export const RENDITION_JPEG_QUALITY = 80;
+export const INTERNAL_RENDITION_EDGE = PREVIEW_SIZES.cull;
 const DEFAULT_SIZE = PREVIEW_SIZES.review;
 
 export async function renderPhoto(
