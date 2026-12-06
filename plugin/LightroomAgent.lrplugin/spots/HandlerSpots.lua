@@ -9,8 +9,8 @@ local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local GuardedSpotWrite = PluginLoader.load "spots/GuardedSpotWrite"
 local HandlerExport = PluginLoader.load "export/HandlerExport"
 local JsonValue = PluginLoader.load "shared/JsonValue"
-local MaskSelection = PluginLoader.load "masks/MaskSelection"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
 
 local HandlerSpots = {}
@@ -52,16 +52,11 @@ local function withPhoto(context, args, body)
 end
 
 local function withSelected(context, catalog, photo, index, body)
-    local previousTool = MaskSelection.selectableTool(LrDevelopController.getSelectedTool())
+    local previousTool = RemoveTool.current()
     local previousIndex
-    if previousTool == "dust" then previousIndex = LrDevelopController.getSelectedSpotIndex() end
-    local ok, result = LrTasks.pcall(function()
-        if previousTool ~= "dust" then
-            LrDevelopController.goToRemove()
-            if not DevelopSession.waitFor(function() return LrDevelopController.getSelectedTool() == "dust" end, 5) then
-                Reply.refuse("Lightroom did not open Remove")
-            end
-        end
+    if previousTool == RemoveTool.TOOL then previousIndex = LrDevelopController.getSelectedSpotIndex() end
+    return RemoveTool.restoring(context, function()
+        if previousTool ~= RemoveTool.TOOL then RemoveTool.open() end
         local spots = DevelopSession.readBack(catalog, photo, readSpots)
         requireIndex(index, #spots)
         local selected, message = LrDevelopController.setSelectedSpotIndex(index)
@@ -71,32 +66,14 @@ local function withSelected(context, catalog, photo, index, body)
             )
         end
         return body(spots)
-    end)
-    local restored, restoreError = LrTasks.pcall(function()
-        if previousTool == "dust" and previousIndex then
+    end, function()
+        if previousIndex then
             local count = #readSpots()
             if previousIndex <= count then LrDevelopController.setSelectedSpotIndex(previousIndex) end
-        elseif previousTool ~= "dust" then
-            LrDevelopController.selectTool(previousTool)
-            if
-                not DevelopSession.waitFor(
-                    function()
-                        return MaskSelection.selectableTool(LrDevelopController.getSelectedTool()) == previousTool
-                    end,
-                    5
-                )
-            then
-                error("Lightroom did not restore tool " .. tostring(previousTool))
-            end
+        else
+            RemoveTool.restore(previousTool)
         end
     end)
-    local restoreProblem = not restored and ("Could not restore Remove tool state: " .. Reply.messageOf(restoreError))
-    if not ok then
-        if not restoreProblem then error(result, 0) end
-        error(Reply.messageOf(result) .. "; " .. restoreProblem, 0)
-    end
-    if restoreProblem then context:warn(restoreProblem) end
-    return result
 end
 
 function HandlerSpots.list(args, context)
