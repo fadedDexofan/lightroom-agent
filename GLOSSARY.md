@@ -42,7 +42,7 @@ A write of the photo's mask array through Lightroom's undocumented mask setting,
 
 ### Spot
 
-One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. The entries `create_spot` writes each hold one ellipse. Lightroom derives `RetouchInfo` from `RetouchAreas`. `create_spot` adds a Remove after the photo's spots through a guarded write of `RetouchAreas` and one Update AI Settings, which makes Lightroom process it, and a Heal to a photo without spots through that write and a render that makes Lightroom process it; `list_spots` gives its 1-based index, the order of `RetouchAreas`.
+One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. The entries `create_spot` writes each hold one ellipse. Lightroom derives `RetouchInfo` from `RetouchAreas`. `create_spot` adds a Remove after the photo's spots through a guarded write of `RetouchAreas` and one Update AI Settings, which makes Lightroom process it, and a Heal after the photo's spots through Lightroom's native settings write, which processes it at once, refused while an earlier Heal or Clone has an automatic source; `list_spots` gives its 1-based index, the order of `RetouchAreas`.
 
 - Avoid: spot removal (Lightroom's old panel name), retouch
 

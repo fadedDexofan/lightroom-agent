@@ -62,9 +62,7 @@ function AIMaskCompute.freshness(photo)
     return "unanswered", "needsUpdateAISettings answered " .. tostring(answer) .. ", neither true nor false"
 end
 
-function AIMaskCompute.settle(context, catalog, photo, settledNow)
-    local compute = updateAISettings(context, catalog, photo)
-    if not compute.entered then return compute end
+function AIMaskCompute.waitFor(settledNow)
     local done, value = settledNow()
     local waited = 0
     while not done and waited < Contract.AI_MASK_COMPUTE_WAIT_SECONDS do
@@ -72,7 +70,13 @@ function AIMaskCompute.settle(context, catalog, photo, settledNow)
         waited = waited + POLL_SECONDS
         done, value = settledNow()
     end
-    compute.settled, compute.value = done, value
+    return done, value
+end
+
+function AIMaskCompute.settle(context, catalog, photo, settledNow)
+    local compute = updateAISettings(context, catalog, photo)
+    if not compute.entered then return compute end
+    compute.settled, compute.value = AIMaskCompute.waitFor(settledNow)
     return compute
 end
 
@@ -115,16 +119,15 @@ local function requireSettled(context, compute, photoId, computeError, unsettled
     end
 end
 
+function AIMaskCompute.pending(settings) return anyPending(settings.MaskGroupBasedCorrections or {}) end
+
 function AIMaskCompute.sample(catalog, photo)
     local state, detail = AIMaskCompute.freshness(photo)
     if state ~= "current" and state ~= "outdated" then return { state = state, detail = detail } end
     local settings
     catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return {
-        state = state,
-        settings = settings,
-        settled = state == "current" and not anyPending(settings.MaskGroupBasedCorrections or {}),
-    }
+    local pending = AIMaskCompute.pending(settings)
+    return { state = state, settings = settings, pending = pending, settled = state == "current" and not pending }
 end
 
 local function currentNow(catalog, photo)

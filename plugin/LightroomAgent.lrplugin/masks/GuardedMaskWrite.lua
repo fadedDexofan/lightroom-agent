@@ -3,6 +3,7 @@ local LrUUID = import "LrUUID"
 local PluginLoader = require "PluginLoader"
 local AIMaskData = PluginLoader.load "masks/AIMaskData"
 local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
+local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local LocalSliders = PluginLoader.load "masks/LocalSliders"
 local Reply = PluginLoader.load "shared/Reply"
@@ -524,6 +525,7 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
     local proposed
     local written = GuardedSettingsWrite.submit(context, catalog, photo, MASKS, {
         description = spec.description,
+        write = CatalogWrite.developSettings,
         build = function(previous, settings)
             requireNamed(previous)
             proposed = spec.build(previous, settings)

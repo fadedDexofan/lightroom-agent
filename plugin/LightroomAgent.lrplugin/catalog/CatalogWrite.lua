@@ -79,12 +79,11 @@ local function recordAndCall(context, what, fn, ...)
 end
 
 function CatalogWrite.nativeDevelopSettings(context, catalog, photo, title, settingsFor)
-    CatalogWrite.run(
-        context,
-        catalog,
-        title,
-        function() recordAndCall(context, title, photo.applyDevelopSettings, photo, settingsFor(), title, false, true) end
-    )
+    CatalogWrite.run(context, catalog, title, function()
+        local settings = settingsFor()
+        if settings == nil then return CatalogWrite.NOTHING end
+        recordAndCall(context, title, photo.applyDevelopSettings, photo, settings, title, false, true)
+    end)
 end
 
 function CatalogWrite.invoke(context, what, fn, ...)
