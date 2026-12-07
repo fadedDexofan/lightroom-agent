@@ -151,7 +151,7 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 
 - HDR：[HDR ファイルの書き出し](https://github.com/fadedDexofan/lightroom-agent/issues/82)と[1 枚の写真の HDR 編集](https://github.com/fadedDexofan/lightroom-agent/issues/21)
 - [Lightroom の公開サービスを使った公開](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [写真全体に適用する Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)と[レンズプロファイルによる歪曲収差と周辺光量の補正](https://github.com/fadedDexofan/lightroom-agent/issues/40)
+- [写真全体に適用する Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)
 - [Lightroom のモジュールと表示の切り替え](https://github.com/fadedDexofan/lightroom-agent/issues/84)と[「現像」モジュールの切り抜きツールの終了](https://github.com/fadedDexofan/lightroom-agent/issues/85)
 - 「現像」モジュールでの選択を使わないマスクとスポットの編集（[#11](https://github.com/fadedDexofan/lightroom-agent/issues/11)、[#12](https://github.com/fadedDexofan/lightroom-agent/issues/12)）
 - [Windows での実機テスト](https://github.com/fadedDexofan/lightroom-agent/issues/23)
