@@ -20,9 +20,7 @@ local PEOPLE_FILTER_ID = 4
 local REFLECTION_PANEL = "reflectionRemoval"
 local REFLECTION_FILTER_ID = 3
 local REFLECTION_WAIT_SECONDS = Contract.REFLECTION_REMOVAL_WAIT_SECONDS
-local AFTER_COMMAND_SECONDS = DevelopReadBack.REPLY_SECONDS
-    + DevelopSession.VIEW_RESTORE.timeoutSeconds
-    + RemoveTool.SWITCH_SECONDS
+local AFTER_COMMAND_SECONDS = RemoveTool.AFTER_COMMAND_SECONDS
 local PEOPLE_FUNCTIONS = {
     removal = {
         "goToRemove",

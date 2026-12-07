@@ -21,7 +21,11 @@ import {
   RESET_LANDING_WAIT_SECONDS,
 } from "../tools/contracts/develop-operations.js";
 import { NEW_MASK_SAVE_WAIT_SECONDS } from "../tools/contracts/masks.js";
-import { DISTRACTING_PEOPLE_SECONDS, REFLECTION_REMOVAL_WAIT_SECONDS } from "../tools/contracts/spots.js";
+import {
+  DISTRACTING_PEOPLE_SECONDS,
+  GENERATIVE_REMOVE_SECONDS,
+  REFLECTION_REMOVAL_WAIT_SECONDS,
+} from "../tools/contracts/spots.js";
 import { STYLE_SUMMARY_MIN_RATING, STYLE_SUMMARY_PHOTO_LIMIT } from "../tools/contracts/style-summary.js";
 import {
   COLOR_LABELS,
@@ -112,6 +116,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     NEW_MASK_SAVE_WAIT_SECONDS,
     DISTRACTING_PEOPLE_SECONDS,
     REFLECTION_REMOVAL_WAIT_SECONDS,
+    GENERATIVE_REMOVE_SECONDS,
     STORED_MASK_DECIMAL_PLACES,
     STYLE_SUMMARY_MIN_RATING,
     STYLE_SUMMARY_PHOTO_LIMIT,

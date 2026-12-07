@@ -354,6 +354,22 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
         assert.are.equal("another photo became active before setValue", message)
     end)
 
+    it("develop_refuses_a_missing_function: records and calls nothing when Lightroom lacks it", function()
+        local photo = {}
+        local CatalogWrite, context = load({ LrDevelopController = {} })
+        local catalog =
+            { getTargetPhoto = function() return photo end, getTargetPhotos = function() return { photo } end }
+
+        local class, message = helper.outcomeOf(
+            function() CatalogWrite.develop(context, catalog, photo, "setSelectedSpotType", "heal_patchmatch", true) end,
+            context
+        )
+
+        assert.are.same({}, context.ledger:live())
+        assert.are.equal("failed", class)
+        assert.is_truthy(message:find("LrDevelopController.setSelectedSpotType", 1, true), message)
+    end)
+
     it("develop_refuses_shared_selection: records and calls nothing while another photo is selected too", function()
         local photo, other, calls = { localIdentifier = 7 }, {}, 0
         local CatalogWrite, context = load({

@@ -118,6 +118,7 @@ function CatalogWrite.copyFile(context, source, target)
 end
 
 function CatalogWrite.develop(context, catalog, photo, name, ...)
+    DevelopSession.requireFunctions(context.title, "LrDevelopController", LrDevelopController, { name })
     DevelopSession.requireActive(catalog, photo, name)
     DevelopSession.requireSelectedAlone(catalog, photo, name)
     context.ledger:record(name, true)

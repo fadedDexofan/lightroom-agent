@@ -292,6 +292,13 @@ describe('create_spot', () => {
     expect(problemOf({ ...remove, feather: 0.2 })).toContain('feather');
     expect(problemOf({ ...heal, size: undefined })).toContain('size');
   });
+
+  it('create_spot_refuses_bad_arguments: generative is a boolean taken only with a Remove', () => {
+    expect(problemOf({ ...remove, generative: true })).toBeNull();
+    expect(problemOf({ ...heal, generative: false })).toBeNull();
+    expect(problemOf({ ...remove, generative: 'yes' })).toContain('generative');
+    expect(problemOf({ ...heal, generative: true })).toContain('generative');
+  });
 });
 
 describe('remove_distracting_people', () => {

@@ -6178,8 +6178,7 @@ describe("HandlerDevelop.applyDenoise on a Lightroom without the Denoise functio
         local Handler = denoiseSetup({ photos = { { id = "1" } }, without = { "getEnhancePanelState" } })
 
         assert.are.equal(
-            "apply_denoise needs LrDevelopController.getEnhancePanelState, a function outside the Lightroom SDK"
-                .. " that this Lightroom does not offer",
+            "apply_denoise needs LrDevelopController.getEnhancePanelState, a function this Lightroom does not offer",
             helper.failedOf(function() Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }) end)
         )
     end)
