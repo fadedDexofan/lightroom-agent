@@ -62,6 +62,8 @@ if not _G.LightroomAgent_State then
 end
 
 local pluginState = _G.LightroomAgent_State
+pluginState.activeRequests = pluginState.activeRequests or {}
+local activeRequests = pluginState.activeRequests
 
 local function shutdownRequested() return pluginState.shuttingDown == true end
 
@@ -212,8 +214,6 @@ local function sendResponse(response, waitLimitSeconds)
     pluginState.responseSocket:send(payload .. "\n")
     pluginState.requestsProcessed = pluginState.requestsProcessed + 1
 end
-
-local activeRequests = {}
 
 local function contextFor(request)
     local id = request.id

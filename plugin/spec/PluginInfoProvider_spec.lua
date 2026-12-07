@@ -1034,6 +1034,39 @@ describe("PluginInfoProvider server task", function()
             assert.are.same({ left = 30, before = false, after = true }, seen)
         end)
 
+        for _, case in ipairs({
+            { name = "the provider that started the server", redraw = false },
+            { name = "a provider evaluated again for a redraw", redraw = true },
+        }) do
+            it("stop_server_cancels_in_flight_request: pressed on " .. case.name, function()
+                local binds, _, state = serving({
+                    stopLoopOnSleep = false,
+                    spawn = function(task) coroutine.resume(coroutine.create(task)) end,
+                    sleep = function() coroutine.yield() end,
+                })
+                local first = package.loaded.PluginInfoProvider
+                local seen = {}
+                package.loaded["catalog/HandlerSearch"] = {
+                    searchPhotos = function(_, context)
+                        seen.before = context:isCanceled()
+                        local panel = case.redraw and loadInfoProvider() or first
+                        seen.fresh = panel ~= first
+                        pressPanelButton(panel, "Stop Server")
+                        seen.after = context:isCanceled()
+                        return {}
+                    end,
+                }
+
+                binds[1].onMessage(
+                    nil,
+                    '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"s1","action":"search_photos"}'
+                )
+
+                assert.are.same({ before = false, fresh = case.redraw, after = true }, seen)
+                assert.is_false(state.running)
+            end)
+        end
+
         it("sends a handler's parts as the result and wraps a plain return as data", function()
             local binds, sends, state = serving()
             local Reply = require "shared/Reply"
