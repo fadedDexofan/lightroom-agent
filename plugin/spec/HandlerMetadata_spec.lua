@@ -877,4 +877,57 @@ describe("HandlerMetadata.getFocusSources", function()
             assert.are.same({ "missing" }, none.not_found)
         end
     )
+
+    it("gives a virtual copy its master's id and orientation, read in one batch", function()
+        local inBatch = false
+        local master = helper.fakePhoto({ id = 10, path = "/m.CR3", orientation = "AB", dateTimeOriginal = 5 })
+        local copy = helper.fakePhoto({
+            id = 11,
+            path = "/m.CR3",
+            orientation = "BC",
+            dateTimeOriginal = 5,
+            isVirtualCopy = true,
+            masterPhoto = master,
+        })
+        local read = master.getRawMetadata
+        master.getRawMetadata = function(self, key)
+            if key == "orientation" and not inBatch then error("unbatched read of " .. key) end
+            return read(self, key)
+        end
+        local catalog, Handler = setup({ master, copy })
+        local batch = catalog.batchGetRawMetadata
+        catalog.batchGetRawMetadata = function(...)
+            inBatch = true
+            local values = batch(...)
+            inBatch = false
+            return values
+        end
+        assert.are.same({
+            {
+                input = "11",
+                photo_id = "11",
+                path = "/m.CR3",
+                orientation = "AB",
+                capture_seconds = 5,
+                master_photo_id = "10",
+            },
+            { input = "10", photo_id = "10", path = "/m.CR3", orientation = "AB", capture_seconds = 5 },
+        }, Handler.getFocusSources({ photo_ids = { "11", "10" } }).data.photos)
+    end)
+
+    it("gives a virtual copy no orientation when its master has none", function()
+        local master = helper.fakePhoto({ id = 10, path = "/m.CR3", dateTimeOriginal = 5 })
+        local copy = helper.fakePhoto({
+            id = 11,
+            path = "/m.CR3",
+            orientation = "BC",
+            dateTimeOriginal = 5,
+            isVirtualCopy = true,
+            masterPhoto = master,
+        })
+        local _, Handler = setup({ master, copy })
+        assert.are.same({
+            { input = "11", photo_id = "11", path = "/m.CR3", capture_seconds = 5, master_photo_id = "10" },
+        }, Handler.getFocusSources({ photo_ids = { "11" } }).data.photos)
+    end)
 end)

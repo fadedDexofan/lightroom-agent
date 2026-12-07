@@ -43,7 +43,21 @@ function MetadataHandler.getPhotoMetadata(args)
     })
 end
 
-local FOCUS_SOURCE_KEYS = { "path", "orientation", "dateTimeOriginal" }
+local FOCUS_SOURCE_KEYS = { "path", "orientation", "dateTimeOriginal", "isVirtualCopy", "masterPhoto" }
+
+local function masterOf(values) return values.isVirtualCopy == true and values.masterPhoto or nil end
+
+local function mastersOf(raw, entries)
+    local masters, listed = {}, {}
+    for _, entry in ipairs(entries) do
+        local master = masterOf(raw[entry.photo])
+        if master and not listed[master] then
+            listed[master] = true
+            masters[#masters + 1] = master
+        end
+    end
+    return masters
+end
 
 function MetadataHandler.getFocusSources(args)
     local catalog = LrApplication.activeCatalog()
@@ -55,15 +69,21 @@ function MetadataHandler.getFocusSources(args)
             photos[i] = entry.photo
         end
         local raw = catalog:batchGetRawMetadata(photos, FOCUS_SOURCE_KEYS)
+        local masters = mastersOf(raw, entries)
+        local masterValues = #masters > 0 and catalog:batchGetRawMetadata(masters, { "orientation" }) or {}
         rows = {}
         for i, entry in ipairs(entries) do
             local values = raw[entry.photo]
+            local master = masterOf(values)
+            local orientation = values.orientation
+            if master then orientation = masterValues[master].orientation end
             rows[i] = {
                 input = entry.id,
                 photo_id = tostring(entry.photo.localIdentifier),
                 path = values.path,
-                orientation = values.orientation,
+                orientation = orientation,
                 capture_seconds = values.dateTimeOriginal,
+                master_photo_id = master and tostring(master.localIdentifier) or nil,
             }
         end
     end

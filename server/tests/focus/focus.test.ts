@@ -27,6 +27,7 @@ interface Photo {
   file: string;
   capture_seconds?: number;
   orientation?: string;
+  master?: number;
 }
 
 let scratch: string | undefined;
@@ -57,12 +58,15 @@ function catalog(photos: Record<number, Photo>) {
         data: {
           photos: found.map((id) => {
             const photo = photos[Number(id)];
+            const original = photo.master ?? Number(id);
+            const source = photos[original];
             return {
               input: id,
               photo_id: String(id),
-              path: `/shoot/${id}/${photo.file}.CR3`,
-              orientation: photo.orientation ?? 'AB',
+              path: `/shoot/${original}/${source.file}.CR3`,
+              orientation: source.orientation ?? 'AB',
               ...(photo.capture_seconds === undefined ? {} : { capture_seconds: photo.capture_seconds }),
+              ...(photo.master === undefined ? {} : { master_photo_id: String(photo.master) }),
             };
           }),
         },
@@ -219,6 +223,120 @@ describe('assess_focus', () => {
     });
     const pid = Number(fs.readFileSync(pidFile, 'utf8'));
     await vi.waitFor(() => expect(exited(pid)).toBe(true));
+  });
+
+  it('virtual_copies_share_their_master_result: one assessment and one place per original, led by the master or the first requested copy', async () => {
+    const sent: { path: string; orientation: string }[] = [];
+    const recorded: FocusWorker = {
+      start: async (timeoutMs) => {
+        const session = await fakeWorker().start(timeoutMs);
+        return {
+          assess: (source, limitMs) => {
+            sent.push({ path: source.path, orientation: source.orientation });
+            return session.assess(source, limitMs);
+          },
+          stop: () => session.stop(),
+        };
+      },
+    };
+    const { dispatcher } = catalog({
+      1: { file: 'blur-0.2', capture_seconds: 0, orientation: 'DA' },
+      2: { file: 'copy', capture_seconds: 0, orientation: 'BC', master: 1 },
+      3: { file: 'copy', capture_seconds: 0, master: 1 },
+      4: { file: 'blur-0.6', capture_seconds: 1 },
+      5: { file: 'copy', capture_seconds: 1, orientation: 'CD', master: 4 },
+      6: { file: 'copy', capture_seconds: 1, master: 4 },
+      7: { file: 'no_bird', capture_seconds: 2 },
+      12: { file: 'copy', capture_seconds: 2, master: 7 },
+      8: { file: 'unreadable', capture_seconds: 10 },
+      9: { file: 'copy', capture_seconds: 10, master: 8 },
+      10: { file: 'blur-0.5' },
+      11: { file: 'copy', master: 10 },
+    });
+    const reply = await assessFocus(
+      { photo_ids: [3, 1, 2, 6, 5, 7, 12, 9, 8, 11, 10] },
+      dispatcher,
+      BUDGET_MS,
+      undefined,
+      recorded,
+    );
+    expect(finishReply(true, reply)).toEqual({
+      outcome: 'partial',
+      data: {
+        bursts: [
+          {
+            ranked: [
+              { photo_id: '6', rank: 1, blur_on_edges: 0.6, same_original: ['5'] },
+              { photo_id: '1', rank: 2, blur_on_edges: 0.2, same_original: ['3', '2'] },
+            ],
+            not_assessed: [{ photo_id: '7', reason: 'no_bird', same_original: ['12'] }],
+          },
+        ],
+      },
+      error: '4 failed',
+      failed: [
+        { photo_id: '11', reason: expect.stringContaining('no capture time') as unknown },
+        { photo_id: '10', reason: expect.stringContaining('no capture time') as unknown },
+        { photo_id: '9', reason: 'unreadable: cannot read /shoot/8/unreadable.CR3' },
+        { photo_id: '8', reason: 'unreadable: cannot read /shoot/8/unreadable.CR3' },
+      ],
+    });
+    expect(sent).toEqual([
+      { path: '/shoot/1/blur-0.2.CR3', orientation: 'DA' },
+      { path: '/shoot/4/blur-0.6.CR3', orientation: 'AB' },
+      { path: '/shoot/7/no_bird.CR3', orientation: 'AB' },
+      { path: '/shoot/8/unreadable.CR3', orientation: 'AB' },
+    ]);
+  });
+
+  it('a_stopped_original_stops_every_copy: a lost worker fails each requested photo of its original, and the originals not started stay remaining by input', async () => {
+    const { result } = await assessed(
+      {
+        1: { file: 'blur-0.3', capture_seconds: 0 },
+        2: { file: 'crash', capture_seconds: 1 },
+        3: { file: 'copy', capture_seconds: 1, master: 2 },
+        4: { file: 'blur-0.2', capture_seconds: 2 },
+        5: { file: 'copy', capture_seconds: 2, master: 4 },
+      },
+      [1, 3, 2, 5, 4],
+    );
+    expect(result).toMatchObject({
+      outcome: 'partial',
+      data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.3 }], not_assessed: [] }] },
+      failed: [
+        { photo_id: '3', reason: expect.stringMatching(/stopped.*status 101/) as unknown },
+        { photo_id: '2', reason: expect.stringMatching(/stopped.*status 101/) as unknown },
+      ],
+      remaining: [5, 4],
+    });
+  });
+
+  it('a_deadline_leaves_every_copy_remaining: an original not started in time leaves each of its requested photos remaining', async () => {
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const sent: string[] = [];
+    const stub: FocusWorker = {
+      start: async () => ({
+        assess: async (source) => {
+          sent.push(source.path);
+          clock += BUDGET_MS;
+          return { kind: 'assessed', blurOnEdges: 0.4 };
+        },
+        stop: () => {},
+      }),
+    };
+    const { dispatcher } = catalog({
+      1: { file: 'blur-0.4', capture_seconds: 0 },
+      2: { file: 'blur-0.1', capture_seconds: 1 },
+      3: { file: 'copy', capture_seconds: 1, master: 2 },
+    });
+    const reply = await assessFocus({ photo_ids: [3, 1, 2] }, dispatcher, BUDGET_MS, undefined, stub);
+    expect(finishReply(true, reply)).toMatchObject({
+      outcome: 'partial',
+      data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.4 }], not_assessed: [] }] },
+      remaining: [3, 2],
+    });
+    expect(sent).toEqual(['/shoot/1/blur-0.4.CR3']);
   });
 
   it('keeps the first spelling of a repeated input, as the catalog resolver does', async () => {

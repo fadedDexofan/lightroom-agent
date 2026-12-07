@@ -26,21 +26,39 @@ interface PhotoSource {
   path: string;
   orientation: string;
   capture_seconds?: number;
+  master_photo_id?: string;
 }
 
-type TimedSource = PhotoSource & { capture_seconds: number };
+interface Original {
+  lead: PhotoSource;
+  members: PhotoSource[];
+}
 
-function burstsOf(sources: readonly TimedSource[]): TimedSource[][] {
-  const bursts: TimedSource[][] = [];
+type TimedOriginal = Original & { lead: { capture_seconds: number } };
+
+function originalsOf(sources: readonly PhotoSource[]): Original[] {
+  const byOriginal = new Map<string, PhotoSource[]>();
   for (const source of sources) {
+    const key = source.master_photo_id ?? source.photo_id;
+    byOriginal.set(key, [...(byOriginal.get(key) ?? []), source]);
+  }
+  return [...byOriginal].map(([key, members]) => ({
+    lead: members.find(({ photo_id }) => photo_id === key) ?? members[0],
+    members,
+  }));
+}
+
+function burstsOf(originals: readonly TimedOriginal[]): TimedOriginal[][] {
+  const bursts: TimedOriginal[][] = [];
+  for (const original of originals) {
     const previous = bursts.at(-1)?.at(-1);
     if (
       previous !== undefined &&
-      Math.floor(source.capture_seconds) - Math.floor(previous.capture_seconds) <= BURST_GAP_SECONDS
+      Math.floor(original.lead.capture_seconds) - Math.floor(previous.lead.capture_seconds) <= BURST_GAP_SECONDS
     ) {
-      bursts[bursts.length - 1].push(source);
+      bursts[bursts.length - 1].push(original);
     } else {
-      bursts.push([source]);
+      bursts.push([original]);
     }
   }
   return bursts;
@@ -53,19 +71,44 @@ function lostReason(error: FocusWorkerLost, boundByBudget: boolean): string {
     : `The focus worker took more than ${FOCUS_PHOTO_SECONDS} s on it, so it was stopped`;
 }
 
-function burstReply(burst: readonly TimedSource[], answers: ReadonlyMap<string, FocusAnswer>) {
-  const answered = burst.flatMap((source) => {
-    const answer = answers.get(source.photo_id);
-    return answer === undefined ? [] : [{ photo_id: source.photo_id, answer }];
+function failedEach(original: Original, reason: string): ItemFailure[] {
+  return original.members.map(({ photo_id }) => ({ photo_id, reason }));
+}
+
+function inputsOf(originals: readonly Original[]): Input[] {
+  return originals.flatMap(({ members }) => members.map(({ input }) => input));
+}
+
+function sameOriginal({ lead, members }: Original) {
+  const others = members.filter((member) => member !== lead).map(({ photo_id }) => photo_id);
+  return others.length > 0 ? { same_original: others } : {};
+}
+
+function burstReply(burst: readonly TimedOriginal[], answers: ReadonlyMap<Original, FocusAnswer>) {
+  const answered = burst.flatMap((original) => {
+    const answer = answers.get(original);
+    return answer === undefined ? [] : [{ original, answer }];
   });
   return {
     ranked: answered
-      .flatMap(({ photo_id, answer }) => (answer.kind === "assessed" ? [{ photo_id, blur: answer.blurOnEdges }] : []))
+      .flatMap(({ original, answer }) => (answer.kind === "assessed" ? [{ original, blur: answer.blurOnEdges }] : []))
       .sort((a, b) => b.blur - a.blur)
-      .map(({ photo_id, blur }, index) => ({ photo_id, rank: index + 1, blur_on_edges: blur })),
-    not_assessed: answered.flatMap(({ photo_id, answer }) =>
+      .map(({ original, blur }, index) => ({
+        photo_id: original.lead.photo_id,
+        rank: index + 1,
+        blur_on_edges: blur,
+        ...sameOriginal(original),
+      })),
+    not_assessed: answered.flatMap(({ original, answer }) =>
       answer.kind === "not_assessed"
-        ? [{ photo_id, reason: answer.reason, ...(answer.detail === undefined ? {} : { detail: answer.detail }) }]
+        ? [
+            {
+              photo_id: original.lead.photo_id,
+              reason: answer.reason,
+              ...(answer.detail === undefined ? {} : { detail: answer.detail }),
+              ...sameOriginal(original),
+            },
+          ]
         : [],
     ),
   };
@@ -96,32 +139,33 @@ export async function assessFocus(
     }
     if (read.error !== undefined) return read;
     const sources = (read.result?.data as { photos: PhotoSource[] } | undefined)?.photos ?? [];
-    const failed: ItemFailure[] = sources
-      .filter(({ capture_seconds }) => capture_seconds === undefined)
-      .map(({ photo_id }) => ({ photo_id, reason: NO_CAPTURE_TIME }));
-    const timed = sources
-      .filter((source): source is TimedSource => source.capture_seconds !== undefined)
-      .sort((a, b) => a.capture_seconds - b.capture_seconds);
-    const answers = new Map<string, FocusAnswer>();
+    const originals = originalsOf(sources);
+    const failed: ItemFailure[] = originals
+      .filter(({ lead }) => lead.capture_seconds === undefined)
+      .flatMap((original) => failedEach(original, NO_CAPTURE_TIME));
+    const timed = originals
+      .filter((original): original is TimedOriginal => original.lead.capture_seconds !== undefined)
+      .sort((a, b) => a.lead.capture_seconds - b.lead.capture_seconds);
+    const answers = new Map<Original, FocusAnswer>();
     let remaining: Input[] = [];
-    for (const [index, source] of timed.entries()) {
+    for (const [index, original] of timed.entries()) {
       if (options?.signal?.aborted) throw new Error(REQUEST_CANCELLED);
       const limitMs = Math.min(photoLimitMs, deadline - performance.now());
       if (limitMs <= 0) {
-        remaining = timed.slice(index).map(({ input }) => input);
+        remaining = inputsOf(timed.slice(index));
         break;
       }
       let answer: FocusAnswer;
       try {
-        answer = await session.assess(source, limitMs);
+        answer = await session.assess(original.lead, limitMs);
       } catch (error) {
         if (!(error instanceof FocusWorkerLost)) throw error;
-        failed.push({ photo_id: source.photo_id, reason: lostReason(error, limitMs < photoLimitMs) });
-        remaining = timed.slice(index + 1).map(({ input }) => input);
+        failed.push(...failedEach(original, lostReason(error, limitMs < photoLimitMs)));
+        remaining = inputsOf(timed.slice(index + 1));
         break;
       }
-      if (answer.kind === "failed") failed.push({ photo_id: source.photo_id, reason: answer.reason });
-      else answers.set(source.photo_id, answer);
+      if (answer.kind === "failed") failed.push(...failedEach(original, answer.reason));
+      else answers.set(original, answer);
     }
     const bursts = burstsOf(timed)
       .map((burst) => burstReply(burst, answers))
