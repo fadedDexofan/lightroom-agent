@@ -17,6 +17,8 @@ import { Dispatcher, type CallOptions, type PluginResponse } from '../../src/bri
 import { brokerPath, type ToolCaller } from '../../src/bridge/broker.js';
 import { acquireInstanceLock } from '../../src/bridge/instance-lock.js';
 
+const OPEN_WORLD_TOOLS = new Set(['remove_distracting_people']);
+
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   search_photos: 'read-only',
   resolve_file_names: 'additive',
@@ -97,6 +99,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   update_spot: 'destructive',
   delete_spot: 'destructive',
   create_spot: 'additive',
+  remove_distracting_people: 'destructive',
   create_gradient_mask: 'destructive',
   update_gradient_mask: 'destructive',
   create_brush_mask: 'additive',
@@ -860,7 +863,11 @@ describe('createMcpServer', () => {
           annotations:
             classification === 'read-only'
               ? { readOnlyHint: true, openWorldHint: false }
-              : { readOnlyHint: false, destructiveHint: classification === 'destructive', openWorldHint: false },
+              : {
+                  readOnlyHint: false,
+                  destructiveHint: classification === 'destructive',
+                  openWorldHint: OPEN_WORLD_TOOLS.has(tool.name),
+                },
         });
       }
     });

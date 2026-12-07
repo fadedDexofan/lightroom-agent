@@ -21,6 +21,7 @@ import {
   RESET_LANDING_WAIT_SECONDS,
 } from "../tools/contracts/develop-operations.js";
 import { NEW_MASK_SAVE_WAIT_SECONDS } from "../tools/contracts/masks.js";
+import { DISTRACTING_PEOPLE_SECONDS } from "../tools/contracts/spots.js";
 import { STYLE_SUMMARY_MIN_RATING, STYLE_SUMMARY_PHOTO_LIMIT } from "../tools/contracts/style-summary.js";
 import {
   ADOBE_RAW_PROFILES,
@@ -121,6 +122,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     RESET_LANDING_WAIT_SECONDS,
     ENHANCE_SETTLE_WAIT_SECONDS,
     NEW_MASK_SAVE_WAIT_SECONDS,
+    DISTRACTING_PEOPLE_SECONDS,
     STORED_MASK_DECIMAL_PLACES,
     STYLE_SUMMARY_MIN_RATING,
     STYLE_SUMMARY_PHOTO_LIMIT,

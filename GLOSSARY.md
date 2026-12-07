@@ -46,6 +46,12 @@ One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchm
 
 - Avoid: spot removal (Lightroom's old panel name), retouch
 
+### People filter
+
+The photo's Distracting People result: the entry with `FilterID` 4 in its saved `FilterList`, which Lightroom names `remove_people`. `remove_distracting_people` commits it from Lightroom's detections and removes it with `undo`.
+
+- Avoid: people removal, people mask (an AI mask of a person)
+
 ### Pinned format
 
 The exact set of keys and value types a guarded write accepts for each kind of mask component it constructs or changes. Entries a write leaves alone are Lightroom's own data: they are not checked against it, only required to read back exactly.

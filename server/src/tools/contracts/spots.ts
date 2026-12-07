@@ -12,6 +12,8 @@ const removeTakesNoSourceOrFeather: ArgumentRule = {
   holds: (args) => args.type !== "remove" || (args.source === undefined && args.feather === undefined),
 };
 
+export const DISTRACTING_PEOPLE_SECONDS = { detection: 30, steady: 3, removal: 30, undo: 10 } as const;
+
 export const SPOT_TOOLS: readonly ToolContract[] = [
   {
     name: "list_spots",
@@ -111,6 +113,25 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
         source: normalizedPoint("Heal only: centre of the area the Heal copies from, in the preview"),
       },
       required: ["photo_ids", "type", "position", "size"],
+    },
+  },
+  {
+    name: "remove_distracting_people",
+    toolset: "develop",
+    title: "Remove distracting people",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    develop: "drives",
+    duration: "long",
+    run: { plugin: "spots/HandlerRemovePanel.removeDistractingPeople" },
+    description: `Remove the people Lightroom's Distracting People detection finds in one photo, through Develop's Remove panel: the call opens the photo in Develop, opens Remove's Distracting People panel and asks Lightroom to detect, then applies the removal once Lightroom's detection count is above 0 and has held for ${DISTRACTING_PEOPLE_SECONDS.steady} s. Lightroom generates the fill with Adobe's generative service (Firefly), so it needs an Adobe sign-in and a network connection; an alert or failure Lightroom shows for that service is not something the call can answer. The removal changes pixels: check the photo with render_photo. Returns photo_id, detections (the count Lightroom detected, not a verified number of people) and people_filter "applied" once both the saved settings and Develop show the people filter. Lightroom gives no signal that it found nobody: a count still 0 after ${DISTRACTING_PEOPLE_SECONDS.detection} s, or one that has not held by then, is unknown with nothing written. Once the removal is sent, anything but the people filter shown within ${DISTRACTING_PEOPLE_SECONDS.removal} s is unknown, naming what was read. Lightroom records the removal as the history step Remove Distracting People. Refused before anything is sent: a photo that already holds a people filter (undo it first), also when the filter appears while Lightroom detects, as when an earlier call that answered unknown lands late; a photo Lightroom does not open Remove for; a Lightroom without the Remove panel's functions; a call cancelled before the removal or undo is sent, and one whose time left no longer covers the wait for the filter after it and restoring the view, checked while detecting and again just before sending. undo: true removes the photo's people filter instead and returns people_filter "removed" once both show it gone; a photo without one is failed with nothing sent, and a filter still shown ${DISTRACTING_PEOPLE_SECONDS.undo} s after the undo was sent is unknown. The call restores the module, view source, selection and the Develop tool it found.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        undo: { type: "boolean", description: "Remove the photo's people filter instead (default false)" },
+      },
+      required: ["photo_ids"],
     },
   },
 ];

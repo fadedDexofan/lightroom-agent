@@ -405,6 +405,7 @@ const LONG_TOOLS = [
   'get_photo_detail',
   'import_photos',
   'match_photo_style',
+  'remove_distracting_people',
   'remove_photos_from_catalog',
   'reset_develop_adjustments',
   'rotate_photos',

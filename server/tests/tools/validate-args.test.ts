@@ -92,7 +92,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(36);
+    expect(single.length).toBe(37);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -282,6 +282,19 @@ describe('create_spot', () => {
     expect(problemOf({ ...remove, source: { x: 0.6, y: 0.6 } })).toContain('source');
     expect(problemOf({ ...remove, feather: 0.2 })).toContain('feather');
     expect(problemOf({ ...heal, size: undefined })).toContain('size');
+  });
+});
+
+describe('remove_distracting_people', () => {
+  const problemOf = (args: Record<string, unknown>) => validateToolArgs('remove_distracting_people', args);
+
+  it('remove_distracting_people_takes_one_photo_and_undo: one photo, undo a boolean, nothing else', () => {
+    expect(problemOf({ photo_ids: [914] })).toBeNull();
+    expect(problemOf({ photo_ids: ['/photos/crowd.arw'], undo: true })).toBeNull();
+    expect(problemOf({ photo_ids: [914, 915] })).toContain('photo_ids');
+    expect(problemOf({ photo_ids: [914], undo: 'yes' })).toContain('undo');
+    expect(problemOf({ photo_ids: [914], amount: 50 })).toContain('amount');
+    expect(problemOf({ undo: true })).toContain('photo_ids');
   });
 });
 
