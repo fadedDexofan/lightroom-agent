@@ -1204,6 +1204,7 @@ local function writeSettings(context, catalog, photo, requested)
     entry.warningOf = function(stored)
         return LensProfile.scaleWarning(settings, stored, tostring(photo.localIdentifier))
     end
+    entry.removable = DevelopReadBack.removable(settings)
     return entry
 end
 

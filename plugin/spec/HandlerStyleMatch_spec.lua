@@ -134,6 +134,30 @@ describe("reference style matching", function()
         assert.is_nil(applied["2"].LensProfileVignettingScale)
     end)
 
+    it("hdr_keys_stay_per_photo: no HDR or SDR key of an HDR-edited reference reaches an SDR target", function()
+        local hdr = {
+            HDREditMode = 1,
+            HDRMaxValue = 4,
+            SDRBrightness = 40,
+            SDRContrast = 30,
+            SDRClarity = 20,
+            SDRHighlights = -50,
+            SDRShadows = 30,
+            SDRWhites = -20,
+            SDRBlend = 50,
+        }
+        for key, value in pairs(hdr) do
+            reference:getDevelopSettings()[key] = value
+        end
+        targets[1]:getDevelopSettings().HDREditMode = 0
+        handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
+        for key in pairs(hdr) do
+            assert.is_nil(applied["2"][key], key)
+        end
+        assert.equals(0, targets[1]:getDevelopSettings().HDREditMode)
+        assert.equals(0.5, applied["2"].Exposure2012)
+    end)
+
     it("matches a target named twice once, with one snapshot and one result", function()
         local reply = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "2", 2 } })
         assert.same({ "snapshot:2", "apply:2" }, events)

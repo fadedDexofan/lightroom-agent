@@ -81,10 +81,11 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     DEVELOP_KEYS: DEVELOP_KEYS.map((key): LuaValue => ({
       name: key.name,
       ...(transfersStyle(key) ? { style: true } : {}),
-      ...(key.kind === "number" ? { precision: key.precision } : {}),
+      ...(key.kind === "number" && key.precision !== undefined ? { precision: key.precision } : {}),
       ...(key.kind === "curve" ? { extended: key.extended } : {}),
       ...(key.writtenWith ? { writtenWith: key.writtenWith } : {}),
       ...(key.derives ? { derives: [...key.derives] } : {}),
+      ...(key.removes ? { removes: { value: key.removes.value, keys: [...key.removes.keys] } } : {}),
     })),
     WHITE_BALANCE_KEYS,
     LOCAL_KEYS: LOCAL_KEYS.map(({ range: _range, ...key }): LuaValue => key),

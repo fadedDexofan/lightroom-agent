@@ -1063,6 +1063,21 @@ describe('set_develop_settings rules on stored values', () => {
     };
   }
 
+  it('hdr_keys_are_sent_unrounded: forwards in-range HDR and SDR values as given, with no rounding warning', async () => {
+    const settings = { HDRMaxValue: 2.345, SDRBrightness: 12.4, SDRBlend: -0.5, Exposure2012: 0.333333 };
+    const { calls, write } = photoWith({});
+    const result = await write(settings);
+    expect(calls).toEqual([
+      [
+        'write_develop_settings',
+        { photo_id: 914, settings: { HDRMaxValue: 2.345, SDRBrightness: 12.4, SDRBlend: -0.5, Exposure2012: 0.33 } },
+      ],
+    ]);
+    expect(envelopeOf(result).warnings).toEqual([
+      'Rounded to the precision Lightroom keeps: Exposure2012 0.333333 -> 0.33',
+    ]);
+  });
+
   it('answers a write the plug-in refused with nothing written failed, with no data', async () => {
     const busy = 'The catalog stayed busy with another write for 10 s, so Lightroom did not run Set Develop Settings';
     const result = await makeHandler({
@@ -1264,6 +1279,18 @@ describe('set_develop_settings_batch', () => {
     expect(envelopeOf(result).warnings).toEqual([
       'Rounded to the precision Lightroom keeps on photo 1: Exposure2012 0.333333 -> 0.33',
     ]);
+  });
+
+  it('batch_hdr_keys_are_sent_unrounded: forwards in-range HDR and SDR values as given', async () => {
+    const { calls, run } = batchWith({});
+    const result = await run([{ photo_id: 1, settings: { HDRMaxValue: 4.567, SDRContrast: 33.3 } }]);
+    expect(calls).toEqual([
+      [
+        'write_develop_settings_batch',
+        { photos: [{ photo_id: 1, settings: { HDRMaxValue: 4.567, SDRContrast: 33.3 } }] },
+      ],
+    ]);
+    expect(envelopeOf(result).warnings).toBeUndefined();
   });
 
   it('sends a photo refused on a rule against its stored values marked refused, so the plug-in still resolves every input', async () => {

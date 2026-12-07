@@ -124,6 +124,21 @@ return {
         { name = "Dehaze", style = true, precision = 1 },
         { name = "Vibrance", style = true, precision = 1 },
         { name = "Saturation", style = true, precision = 1 },
+        {
+            name = "HDREditMode",
+            removes = {
+                value = 0,
+                keys = { "ExtendedToneCurvePV2012", "ExtendedToneCurvePV2012Red", "ExtendedToneCurvePV2012Green", "ExtendedToneCurvePV2012Blue" },
+            },
+        },
+        { name = "HDRMaxValue" },
+        { name = "SDRBrightness" },
+        { name = "SDRContrast" },
+        { name = "SDRClarity" },
+        { name = "SDRHighlights" },
+        { name = "SDRShadows" },
+        { name = "SDRWhites" },
+        { name = "SDRBlend" },
         { name = "SaturationAdjustmentRed", style = true, precision = 1 },
         { name = "SaturationAdjustmentOrange", style = true, precision = 1 },
         { name = "SaturationAdjustmentYellow", style = true, precision = 1 },
@@ -420,5 +435,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.4.0",
-    BUILD = "17e9d60b19dd52e3",
+    BUILD = "400e63d19859299c",
 }
