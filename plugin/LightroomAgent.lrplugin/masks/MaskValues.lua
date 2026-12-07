@@ -8,6 +8,7 @@ local LocalSliders = PluginLoader.load "masks/LocalSliders"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskCurves = PluginLoader.load "masks/MaskCurves"
 local MaskPointColors = PluginLoader.load "masks/MaskPointColors"
+local PointColor = PluginLoader.load "develop/PointColor"
 local Reply = PluginLoader.load "shared/Reply"
 
 local MaskValues = {}
@@ -33,6 +34,7 @@ local IDENTITY_FIELDS = {
     CorrectionActive = true,
 }
 local COLORS_KEY = "LocalPointColors"
+local UNORDERED_RANGE_CONSEQUENCE = "Lightroom drops every swatch of a mask that holds such a range"
 local VARIANCE_KEY = "LocalColorVariance"
 
 local DECODERS = {
@@ -53,7 +55,7 @@ local DECODERS = {
         return curves
     end,
     swatches = function(entry)
-        return MaskPointColors.indexed(MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY]))
+        return PointColor.indexed(MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY]))
     end,
 }
 local ALL_KINDS = { "adjustments", "curves", "swatches" }
@@ -173,8 +175,8 @@ local function swatchUpdate(maskId, swatch)
         return swatches
     end
     local function storedOf(entry)
-        local merged = MaskPointColors.merge(swatchesOf(entry)[index], patch)
-        MaskPointColors.requireOrderedRanges(merged, index)
+        local merged = PointColor.merge(swatchesOf(entry)[index], patch)
+        PointColor.requireOrderedRanges(merged, index, UNORDERED_RANGE_CONSEQUENCE)
         return MaskPointColors.toStored(merged)
     end
     return {
@@ -236,7 +238,7 @@ local function swatchesClear()
 end
 
 local function swatchAdd(maskId, swatch)
-    local added = MaskPointColors.newSwatch(swatch.fields)
+    local added = PointColor.newSwatch(swatch.fields)
     local function existing(entry)
         local swatches = MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY])
         if #swatches >= Contract.POINT_COLOR.max_swatches then
@@ -248,18 +250,8 @@ local function swatchAdd(maskId, swatch)
                 )
             )
         end
-        for index, held in ipairs(swatches) do
-            if MaskPointColors.sameSource(held, added) then
-                Reply.refuse(
-                    string.format(
-                        "Mask %s already has a swatch with that source color at index %d; nothing" .. " was added",
-                        tostring(maskId),
-                        index
-                    )
-                )
-            end
-        end
-        MaskPointColors.requireOrderedRanges(added, #swatches + 1)
+        PointColor.requireNewSource(swatches, added, "Mask " .. tostring(maskId))
+        PointColor.requireOrderedRanges(added, #swatches + 1, UNORDERED_RANGE_CONSEQUENCE)
         return swatches
     end
     return {
