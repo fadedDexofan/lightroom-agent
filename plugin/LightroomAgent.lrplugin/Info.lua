@@ -7,7 +7,7 @@ return {
 
     LrPluginInfoUrl = "https://github.com/fadedDexofan/lightroom-agent",
 
-    VERSION = { major = 0, minor = 4, revision = 0, build = 0 },
+    VERSION = { major = 0, minor = 5, revision = 0, build = 0 },
 
     LrPluginInfoProvider = "PluginInfoProvider.lua",
     LrInitPlugin = "PluginInit.lua",
