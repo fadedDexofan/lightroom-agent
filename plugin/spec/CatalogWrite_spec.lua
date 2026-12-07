@@ -455,7 +455,13 @@ describe("CatalogWrite.createFolder", function()
 end)
 
 describe("Develop controller writes", function()
-    local READS_AND_VIEW = { stopTracking = true, setSelectedSpotIndex = true }
+    local READS_AND_VIEW = {
+        stopTracking = true,
+        setSelectedSpotIndex = true,
+        countAllSpots = true,
+        hasFilterWithName = true,
+        detectDistractingPeople = true,
+    }
 
     local function isReadOrView(name)
         return READS_AND_VIEW[name] or name:match("^get") or name:match("^select") or name:match("^goTo")

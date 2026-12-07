@@ -59,6 +59,7 @@ return {
         read_photo_metadata = { "catalog/HandlerMetadata", "getPhotoMetadata" },
         read_photos_by_file_name = { "catalog/HandlerSearch", "photosByFileName" },
         read_settings_by_input = { "develop/HandlerRawDevelopSettings", "byInput" },
+        remove_distracting_people = { "spots/HandlerRemovePanel", "removeDistractingPeople" },
         remove_from_collection = { "catalog/HandlerCollections", "removeFromCollection" },
         remove_keyword_subtree = { "catalog/HandlerOrganization", "removeKeywordSubtree" },
         remove_photos_from_catalog = { "catalog/HandlerRemoveFromCatalog", "removePhotos" },
@@ -408,6 +409,7 @@ return {
     RESET_LANDING_WAIT_SECONDS = 4,
     ENHANCE_SETTLE_WAIT_SECONDS = 40,
     NEW_MASK_SAVE_WAIT_SECONDS = 8,
+    DISTRACTING_PEOPLE_SECONDS = { detection = 30, steady = 3, removal = 30, undo = 10 },
     STORED_MASK_DECIMAL_PLACES = 6,
     STYLE_SUMMARY_MIN_RATING = 4,
     STYLE_SUMMARY_PHOTO_LIMIT = 200,
@@ -416,5 +418,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.1",
-    BUILD = "ea7be0239d62bca3",
+    BUILD = "31a9b72204e73c56",
 }

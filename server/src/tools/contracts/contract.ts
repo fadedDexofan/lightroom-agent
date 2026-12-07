@@ -20,7 +20,7 @@ export interface ToolContract {
   annotations: {
     readOnlyHint: boolean;
     destructiveHint?: boolean;
-    openWorldHint: false;
+    openWorldHint: boolean;
   };
   description: string;
   run: { plugin: string } | { server: ServerTool };

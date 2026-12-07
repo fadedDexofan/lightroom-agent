@@ -10,7 +10,7 @@ local RemoveTool = {}
 
 RemoveTool.TOOL = "dust"
 
-local TOOL_SWITCH_SECONDS = 5
+RemoveTool.SWITCH_SECONDS = 5
 
 function RemoveTool.current() return MaskSelection.selectableTool(LrDevelopController.getSelectedTool()) end
 
@@ -23,7 +23,7 @@ function RemoveTool.open(panel)
     if
         not DevelopSession.waitFor(
             function() return LrDevelopController.getSelectedTool() == RemoveTool.TOOL end,
-            TOOL_SWITCH_SECONDS
+            RemoveTool.SWITCH_SECONDS
         )
     then
         Reply.refuse("Lightroom did not open Remove")
@@ -33,7 +33,12 @@ end
 function RemoveTool.restore(previousTool)
     if previousTool == RemoveTool.TOOL then return end
     LrDevelopController.selectTool(previousTool)
-    if not DevelopSession.waitFor(function() return RemoveTool.current() == previousTool end, TOOL_SWITCH_SECONDS) then
+    if
+        not DevelopSession.waitFor(
+            function() return RemoveTool.current() == previousTool end,
+            RemoveTool.SWITCH_SECONDS
+        )
+    then
         error("Lightroom did not restore tool " .. tostring(previousTool))
     end
 end
