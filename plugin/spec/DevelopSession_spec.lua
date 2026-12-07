@@ -490,3 +490,86 @@ describe("DevelopSession source steps", function()
         assert.are.same({}, events)
     end)
 end)
+
+describe("DevelopSession.waitFor", function()
+    local function waiting(opts)
+        local clock = { t = 0 }
+        helper.installImport({
+            LrDate = { currentTime = function() return clock.t end },
+            LrTasks = {
+                pcall = pcall,
+                sleep = function(seconds) clock.t = clock.t + seconds * (opts.wakeLate or 1) end,
+            },
+            LrLogger = helper.defaultLrLogger(),
+        })
+        package.loaded["develop/DevelopSession"] = nil
+        local DevelopSession = require "develop/DevelopSession"
+        local met = DevelopSession.waitFor(function()
+            clock.t = clock.t + (opts.readCost or 0)
+            return clock.t >= opts.landsAt
+        end, opts.timeout)
+        return met, clock.t
+    end
+
+    for _, case in ipairs({
+        { what = "late wake-ups", wakeLate = 1.25, landsAt = 9, timeout = 8 },
+        { what = "costly reads", readCost = 0.4, landsAt = 8.3, timeout = 8 },
+    }) do
+        it("waits_by_elapsed_time: stops at the deadline under " .. case.what, function()
+            local met, now = waiting(case)
+
+            assert.is_false(met)
+            assert.is_true(now <= case.timeout + 0.6, "stopped at " .. now)
+        end)
+    end
+
+    it("waits_by_elapsed_time: rejects a sample whose read ends after the deadline", function()
+        local met = waiting({ readCost = 0.3, landsAt = 8.05, timeout = 8 })
+
+        assert.is_false(met)
+    end)
+
+    local function retrying(opts)
+        local clock, polls, actions = { t = 0 }, {}, {}
+        helper.installImport({
+            LrDate = { currentTime = function() return clock.t end },
+            LrTasks = {
+                pcall = pcall,
+                sleep = function(seconds) clock.t = clock.t + seconds * (opts.wakeLate or 1) end,
+            },
+            LrLogger = helper.defaultLrLogger(),
+        })
+        package.loaded["develop/DevelopSession"] = nil
+        local DevelopSession = require "develop/DevelopSession"
+        local met = DevelopSession.retryUntil(function()
+            polls[#polls + 1] = clock.t
+            clock.t = clock.t + (opts.readCost or 0)
+            return false
+        end, function() actions[#actions + 1] = clock.t end, 2, 1)
+        return met, polls, actions
+    end
+
+    for _, case in ipairs({
+        { what = "a late wake-up", wakeLate = 10.1 },
+        { what = "a done read that ends after it", readCost = 0.65 },
+    }) do
+        it("waits_by_elapsed_time: no poll or retry action starts after the deadline, past " .. case.what, function()
+            local met, polls, actions = retrying(case)
+
+            assert.is_false(met)
+            for _, at in ipairs(polls) do
+                assert.is_true(at <= 2, "polled at " .. at)
+            end
+            for _, at in ipairs(actions) do
+                assert.is_true(at <= 2, "acted at " .. at)
+            end
+        end)
+    end
+
+    it("waits_by_elapsed_time: accepts a sample read before the deadline", function()
+        local met, now = waiting({ wakeLate = 1.25, landsAt = 7.5, timeout = 8 })
+
+        assert.is_true(met)
+        assert.is_true(now < 8)
+    end)
+end)

@@ -399,6 +399,7 @@ const LONG_TOOLS = [
   'create_mask_batch',
   'create_spot',
   'create_virtual_copies',
+  'enhance_photo',
   'export_photo_metadata',
   'export_photos',
   'get_photo_detail',

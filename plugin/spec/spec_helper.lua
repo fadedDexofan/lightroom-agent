@@ -5,7 +5,7 @@
 --   helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
 --   local Handler = require "catalog/HandlerSearch"
 
-local M = {}
+local M = { clock = 0 }
 
 -- Make plugin sources requireable.
 local sep = package.config:sub(1, 1)
@@ -30,7 +30,7 @@ end
 local defaultImports = {
     LrStringUtils = { lower = string.lower },
     LrTasks = { pcall = pcall },
-    LrDate = { currentTime = function() return 0 end },
+    LrDate = { currentTime = function() return M.clock end },
     LrApplicationView = { getCurrentModuleName = function() return "library" end },
     LrDevelopController = {},
     LrSelection = {},
@@ -82,11 +82,23 @@ function M.pageOf(result, itemsKey, idOf)
     return { count = result.count, ids = ids, has_more = result.has_more }
 end
 
+local function clockedTasks(tasks)
+    if tasks == nil or tasks.sleep == nil then return tasks end
+    return setmetatable({
+        sleep = function(seconds, ...)
+            M.clock = M.clock + seconds
+            return tasks.sleep(seconds, ...)
+        end,
+    }, { __index = tasks })
+end
+
 function M.installImport(modules)
     package.loaded["catalog/CatalogWrite"] = nil
     package.loaded["export/ExportNames"] = nil
+    M.clock = 0
+    local tasks = clockedTasks(modules.LrTasks)
     _G.import = function(name)
-        local m = modules[name]
+        local m = name == "LrTasks" and tasks or modules[name]
         if m == nil then m = defaultImports[name] end
         if m == nil then error("No mock installed for import('" .. tostring(name) .. "')", 2) end
         return m

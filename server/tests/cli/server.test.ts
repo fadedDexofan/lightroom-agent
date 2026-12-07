@@ -89,6 +89,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   delete_develop_snapshot: 'destructive',
   reset_develop_adjustments: 'destructive',
   apply_denoise: 'destructive',
+  enhance_photo: 'destructive',
   apply_auto_adjustments: 'destructive',
   update_ai_settings: 'destructive',
   list_masks: 'read-only',

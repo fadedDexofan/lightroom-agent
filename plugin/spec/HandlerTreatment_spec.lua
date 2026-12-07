@@ -47,7 +47,6 @@ describe("HandlerTreatment", function()
                 switchToModule = function() end,
             },
             LrDevelopController = { stopTracking = function() opts.onCommit() end },
-            LrDate = { currentTime = function() return 0 end },
             LrLogger = helper.defaultLrLogger(),
             LrProgressScope = function()
                 return {

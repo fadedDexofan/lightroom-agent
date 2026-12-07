@@ -1249,10 +1249,7 @@ local waitFor = DevelopSession.waitFor
 
 -- Ground truth for "already has Denoise", independent of the panel, which may
 -- still describe the previously active photo. Any Enhance filter counts.
-local function enhanceDigest(catalog, photo)
-    local filter = HandlerEnhance.savedFilter(catalog, photo)
-    return filter and tostring(filter.CompressedSettings or "")
-end
+local function enhanceDigest(catalog, photo) return HandlerEnhance.savedDigest(catalog, photo) end
 
 local function waitForSavedChange(catalog, photo, before)
     return waitFor(function()

@@ -94,11 +94,7 @@ end
 
 function CatalogWrite.invokeAlone(context, catalog, photo, what, fn, ...)
     DevelopSession.commitPendingEdits()
-    if not DevelopSession.selectionMatches(catalog, photo) then
-        Reply.refuse(
-            "photo " .. tostring(photo.localIdentifier) .. " was no longer the only one selected before " .. what
-        )
-    end
+    DevelopSession.requireSelectedAlone(catalog, photo, what)
     return recordAndCall(context, what, fn, ...)
 end
 
@@ -124,6 +120,7 @@ end
 
 function CatalogWrite.develop(context, catalog, photo, name, ...)
     DevelopSession.requireActive(catalog, photo, name)
+    DevelopSession.requireSelectedAlone(catalog, photo, name)
     context.ledger:record(name, true)
     return LrDevelopController[name](...)
 end

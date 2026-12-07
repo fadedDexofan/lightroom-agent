@@ -14,6 +14,8 @@ export const AUTO_CHANGE_WAIT_SECONDS = 8;
 
 export const RESET_LANDING_WAIT_SECONDS = 4;
 
+export const ENHANCE_SETTLE_WAIT_SECONDS = 40;
+
 export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
   {
     name: "create_virtual_copies",
@@ -276,6 +278,30 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
         },
       },
       required: ["photo_ids", "amount"],
+    },
+  },
+  {
+    name: "enhance_photo",
+    toolset: "develop",
+    title: "Enhance photo",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    duration: "long",
+    develop: "drives",
+    run: { plugin: "develop/HandlerEnhance.set" },
+    description: `Turn Lightroom's Raw Details or Super Resolution on or off for one photo through Develop's Enhance panel; Lightroom changes the original in place (no new DNG or catalog photo). Opens the photo in Develop; shared restoration rules apply. Raw Details needs a Bayer or X-Trans raw; Super Resolution also takes eligible JPEGs, doubles the developed size (the file stays as it is) and excludes Denoise; on a raw it turns Raw Details on with it. A mode the panel does not enable for the photo is failed with nothing sent, naming Lightroom's own reason; so is a photo whose panel does not settle, and a photo that is no longer selected alone. Only turning a mode off on a photo with no saved Enhance filter is done with nothing sent; every other request is sent, even one the panel already shows. Lightroom computes in the background with no completion signal, so the tool waits up to ${ENHANCE_SETTLE_WAIT_SECONDS} s until the panel shows the mode as asked and the saved Enhance filter is present exactly while any Enhance mode is on, and, for Super Resolution turned on, the cropped dimensions have doubled. The panel does not name its photo and can lag behind a photo switch, so done can rarely come before Lightroom has changed the photo. Not settled in time is unknown and nothing more is sent: it may still finish, so check the photo before calling again. Returns photo_id, mode, on, and before and after: modes (raw_details, super_resolution, denoise as the panel reads them) and cropped_dimensions (width and height in whole pixels). Check the pixels with render_photo.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        mode: {
+          type: "string",
+          enum: ["raw_details", "super_resolution"],
+          description: "Enhance mode to turn on or off",
+        },
+        on: { type: "boolean", description: "true turns the mode on, false off" },
+      },
+      required: ["photo_ids", "mode", "on"],
     },
   },
 ];
