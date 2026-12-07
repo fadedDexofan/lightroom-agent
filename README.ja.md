@@ -1,0 +1,145 @@
+<p align="center"><a href="README.md">English</a> | <a href="README.ru.md">Русский</a> | <a href="README.zh-TW.md">繁體中文</a> | <b>日本語</b></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <img src="docs/assets/banner-light.png" alt="lightroom-agent：AI エージェントが Lightroom Classic で写真を編集し、その結果を自ら確認します" width="100%">
+  </picture>
+</p>
+
+<p align="center">Adobe Lightroom Classic での写真のセレクト、現像、マスク、書き出しを AI エージェントに任せられます。エージェントは変更のたびに、Lightroom が生成した画像で結果を確かめます。</p>
+
+<div align="center">
+
+[![npm](https://img.shields.io/npm/v/lightroom-agent?logo=npm&label=npm)](https://www.npmjs.com/package/lightroom-agent)
+[![npm downloads](https://img.shields.io/npm/dm/lightroom-agent?logo=npm&label=downloads)](https://www.npmjs.com/package/lightroom-agent)
+[![CI](https://img.shields.io/github/actions/workflow/status/fadedDexofan/lightroom-agent/ci.yml?branch=main&logo=github&label=CI)](https://github.com/fadedDexofan/lightroom-agent/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/fadedDexofan/lightroom-agent)](LICENSE)
+[![Lightroom Classic 15+](https://img.shields.io/badge/Lightroom_Classic-15%2B-31A8FF)](#quick-start)
+[![macOS](https://img.shields.io/badge/macOS-tested-000000?logo=apple&logoColor=white)](#when-not-to-use-it)
+
+**[クイックスタート](#quick-start)** · **[できること](#what-your-agent-can-do)** · **[インストール](docs/installation.ja.md)** · **[リファレンス](docs/reference.md)** · **[トラブルシューティング](#troubleshooting)**
+
+</div>
+
+lightroom-agent は MCP サーバーと Lightroom Classic プラグインです。Claude Code、Codex をはじめとするあらゆる MCP クライアントに、カタログ、「現像」モジュール（Develop）、マスク、書き出しを扱うツールを提供します。同梱のスキルを通じて、エージェントはこれらのツールで写真をセレクト・現像し、編集のたびに Lightroom が生成した画像で結果を確認する方法を学びます。
+
+<p align="center">
+  <img src="docs/assets/demo-before.jpg" alt="撮影したままのルーヴル美術館とセーヌ川" width="49%">
+  <img src="docs/assets/demo-after.jpg" alt="エージェントが編集した後の同じ写真" width="49%">
+</p>
+<p align="center"><sub>左：CC0 で公開されている Sony の RAW を撮影時のまま表示。右：下の 2 回の呼び出しでエージェントが編集した後。</sub></p>
+
+| エージェントの呼び出し | 変わったところ |
+| --- | --- |
+| `set_develop_settings` | 写真全体。10 本のスライダーを調整し、そのうちハイライト（Highlights）−45、シャドウ（Shadows）+30、コントラスト（Contrast）+12、自然な彩度（Vibrance）+18 |
+| `create_mask`（`sky`） | 空だけ：露光量（Exposure）−0.35、ハイライト −25、かすみの除去（Dehaze）+12、彩度（Saturation）+12、明瞭度（Clarity）+6 |
+
+> このドキュメントでは、Lightroom Classic の中で動くプラグインを「Lightroom プラグイン」、lightroom-agent をエージェントに追加する Claude Code や Codex の拡張機能を「エージェントのプラグイン」と呼び分けます。
+
+> **対応クライアント：** Claude Code、Codex CLI、Claude Desktop、そのほか stdio で接続するあらゆる MCP クライアント。<br>
+> **動作環境：** macOS 上の Lightroom Classic 15.0 以降（Windows は未検証）と Node.js 20 以降。
+
+<a id="quick-start"></a>
+
+## クイックスタート
+
+1. Claude Code で、エージェントのプラグインをインストールします：
+
+   ```text
+   /plugin marketplace add fadedDexofan/lightroom-agent
+   /plugin install lightroom-agent@lightroom-agent
+   ```
+
+2. Claude Code を終了して、もう一度起動します。セッションと一緒に lightroom-agent サーバーが起動し、Lightroom プラグインをインストールします。`~/Library/Application Support/Adobe/Lightroom/Modules/LightroomAgent.lrplugin` フォルダーができていれば成功です。
+3. Lightroom Classic が起動していれば終了し、もう一度開いてウィンドウを最前面に出します。**ファイル → プラグインマネージャー**（**File → Plug-in Manager**）で **Lightroom Agent** を選択すると、ステータスに `Running: true` と表示されます。`false` と表示される場合は **Start Server** をクリックします。
+4. Claude に頼んでみましょう：*Lightroom のコレクションを一覧にして。* コレクションがあれば Claude がその名前を返し、なければその旨を伝えます。
+
+Codex、Claude Desktop などのクライアントでの使い方や、アップデートとアンインストールの方法は[インストール](docs/installation.ja.md)を参照してください。
+
+<a id="something-not-working"></a>
+
+### うまく動かないときは
+
+1. Lightroom のウィンドウを一度最前面に出してください。Lightroom がプラグインを起動するのはそのときだけです。
+2. **プラグインマネージャー**（**Plug-in Manager**）で、Lightroom Agent の **Show Status** をクリックします。`Running` が `false` なら、ダイアログを閉じて **Start Server** をクリックします。エージェントのサーバーが接続すると、`Request socket connected` と `Response socket connected` がどちらも `true` になります。ダイアログに表示されるのは開いた時点の状態なので、最新の状態を見るには開き直してください。どちらかが `false` のままなら、クライアントが lightroom-agent サーバーを起動しているか、そのポートがプラグインマネージャーの設定と一致しているかを確認してください。
+3. エージェントのエラーメッセージを[トラブルシューティング](#troubleshooting)で探してください。
+
+<a id="what-your-agent-can-do"></a>
+
+## エージェントにできること
+
+| | 使うツール | 頼み方の例 |
+| --- | --- | --- |
+| **セレクト** | カタログを検索し、鳥の写真を連写ごとに瞳のぼけ具合で順位付けし（オプションのコンポーネントで、[別途インストール](docs/installation.ja.md#the-focus-component)が必要です）、プレビューでコマを比べ、フル解像度でレンダリングした画像の一部を等倍（1:1）で確認し、シャープネスを判断します | *昨日撮った鳥の写真をセレクトして。横幅 1080 px で見てピントが甘い写真には除外フラグを付けて、理由も教えて。* |
+| **現像** | スライダーの調整、切り抜き、回転、「ガイド付き Upright」での遠近補正、スポットの削除や修復、不要な人物や反射の除去ができます。「Raw ディテール」と「スーパー解像度」で細部の描写や解像度を高められます。写真に応じて Lightroom で選べるプロファイルを適用したり、マスクを含むプリセットを適用・保存したりできます。見本にした 1 枚に合わせて、ほかの写真を仕上げることもできます。元の編集内容はスナップショットや仮想コピーに残せます。 | *DSC_0412 を静かで温かみのある雰囲気に現像して。でも先に今の編集をスナップショットにしておいて。* |
+| **マスク** | AI、グラデーション、ブラシ、範囲の各マスクを作成し、それぞれに個別のスライダー、カーブ、ポイントカラーを設定します（[事前の設定が必要](docs/reference.md#mask-construction-and-certification)） | *選択中の写真すべてに「空を選択」でマスクを作って空を暗くして、編集前と編集後を見せて。* |
+| **整理** | レーティング、フラグ、カラーラベル、キーワード、コレクション、メタデータ、GPS を設定し、写真ごとに非公開のスコアと理由も記録できます | *アイスランドの写真に地名のキーワードを付けて、星 5 つの写真をコレクションにまとめて。* |
+| **書き出し** | フォルダーを指定して書き出すことも、プリセットを使って書き出すこともできます。シャープ出力、カラースペース、メタデータ、ファイル名は書き出しのたびに指定できます。 | *今週の星 5 つの写真を、Instagram のフィード用に 4:5 で用意して。* |
+
+詳しい説明と制限は、リファレンスの [What the tools do](docs/reference.md#what-the-tools-do)（英語）にあります。
+
+<a id="when-not-to-use-it"></a>
+
+## 使わないほうがよい場合
+
+- **Lightroom（クラウド版のアプリ）や 15.0 より前の Lightroom Classic。** このプラグインを実行できるのは Lightroom Classic 15.0 以降だけです。
+- **Windows での動作の実証が必要な場合。** サーバーは Windows でもビルドでき CI も通りますが、Windows 上の Lightroom と組み合わせて実際に動かした人はまだいません。
+- **Mac なしでのマスク作成。** マスク作成に必要な動作確認（certification）には、macOS 上で Lightroom を使うテストキットが必要です。
+- **変更してはならないカタログ。** ツールは開いているカタログに書き込むので、接続する前に Lightroom でカタログのコピーを開いてください。`LIGHTROOM_AGENT_READ_ONLY=true` にすると閲覧用に書き込みツールがオフになります。ただし、プレビューと `get_catalog_info` を除くすべての呼び出しは、読み取りも含めて、「現像」モジュールで確定していないスライダーの変更を確定させます。
+
+<a id="the-bundled-skill"></a>
+
+## 同梱のスキル
+
+[`skills/lightroom-agent`](skills/lightroom-agent/SKILL.md) は、これらのツールで写真を扱う方法をエージェントに教えます。セレクトは 2 段階（まず技術面、次に作品としての判断）で行い、光の条件ごとに代表の 1 枚を現像し、その現像設定を残りの写真にコピーして、マスクの境界を確認し、書き出したファイルを 1 つずつ確認します。
+
+Claude Code と Codex のプラグインはこのスキルを読み込み、サーバーはどのクライアントにも MCP プロンプト `lightroom-agent` として提供します。ほかのエージェントでは、`npx skills add fadedDexofan/lightroom-agent -g` でインストールでき、どのエージェントに入れるかを尋ねられます。サーバーには別途 MCP の設定が必要です。[その他の MCP クライアント](docs/installation.ja.md#any-other-mcp-client)を参照してください。手動でインストールするには、フォルダーを Claude Code なら `~/.claude/skills/`、Codex なら `~/.codex/skills/` にコピーするか、そこにシンボリックリンクを作成します。`agents/openai.yaml` には Codex 用のメタデータが入っています。スキルは同じリリースのサーバーのツールについて書かれているので、サーバーをアップデートするたびにスキルもインストールし直してください。
+
+## 設定とリファレンス
+
+サーバーは起動時に `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、`LIGHTROOM_AGENT_ALLOWED_CATALOGS`、2 つのポート変数、`LIGHTROOM_AGENT_TOKEN_PATH` を読み込みます。[docs/reference.md](docs/reference.md)（英語）には、これらの変数と既定値に加え、ツールセット、読み取り専用モード、許可するカタログ、コマンドライン、マスク作成の動作確認（certification）について書かれています。
+
+## セキュリティ
+
+プラグインのサーバーを起動すると、ランダムなトークンが `~/.config/lightroom-agent/token` に書き込まれます。MCP サーバーはリクエストのたびにこのトークンを送り、プラグインは localhost でのみ待ち受けるため、残るリスクは同じマシン上のほかのユーザーやプロセスです。Lightroom のプラグインのサンドボックスはファイルのパーミッションを設定できないので、共有のマシンでは `chmod 700 ~/.config/lightroom-agent` を実行してください。脆弱性の報告については [SECURITY.md](SECURITY.md) を参照してください。
+
+<a id="troubleshooting"></a>
+
+## トラブルシューティング
+
+サーバーは診断情報を stderr に出力し、MCP クライアントはそれをサーバーログに残します。**プラグインマネージャー（Plug-in Manager）→ Show Status** には、2 つのソケット、最後のイベント、処理したリクエスト数、プラグインログのパス（既定では `~/Documents/LrClassicLogs/LightroomAgent.log`）が表示されます。
+
+| 表示される内容 | 原因と対処 |
+| --- | --- |
+| ツールが "Lightroom plugin not connected" と返す | サーバーがプラグインのソケットの一方または両方に接続できていません。Lightroom はウィンドウが最前面に出るまでプラグインを起動しないので、バックグラウンドで起動した Lightroom ではまだ接続先がありません。Lightroom に切り替えるか、**Start Server** をクリックしてください。それ以外の場合は[うまく動かないときは](#something-not-working)の手順に従ってください。 |
+| サーバーログに `ECONNREFUSED`、または 「プラグインを再読み込み」（Reload Plug-in）の後にプラグインログに `failed to open localhost:58763` | 古いプラグインのタスクがまだポートを使っています。Lightroom を終了して開き直してください。 |
+| "Lightroom Agent token file not found" | **Start Server** がまだ実行されていないか、`LIGHTROOM_AGENT_TOKEN_PATH` がプラグインの書き込まない場所を指しています。 |
+| "The Lightroom Agent token does not match the running plug-in" | サーバーは接続のたびにトークンファイルを読み直すので、これは `LIGHTROOM_AGENT_TOKEN_PATH` が古いコピーを指しているときに起こります。**Stop Server**、続けて **Start Server** をクリックし、変数を確認してください。 |
+| "Lightroom has loaded a different plug-in build" | Lightroom が読み込んだプラグインが、このサーバーのビルドではありません。メッセージには両方が示されます。意図したビルドをインストールまたは修復した後なら、Lightroom を再起動してください。そうでなければ、接続中のクライアントを終了し、このビルドの `install-plugin` を実行して結果を確認し、Lightroom を再起動してから接続し直してください。別のビルドを実行している別のクライアントが原因のこともあります。すべてのクライアントで同じビルドを使ってください。 |
+| "Lightroom's installed plug-in is version …, newer than this server's" | このクライアントの lightroom-agent がインストール済みのプラグインより古いため、サーバーはプラグインに手を付けず、接続もしません。このクライアントの lightroom-agent をアップデートするか、古くなったサーバーの設定を削除してから、クライアントを再起動してください。 |
+| "Lightroom's installed plug-in is another build" | インストール済みのプラグインは、このサーバーと同じバージョンですがビルドが異なります。たとえば、サーバーをソースからビルドし、プラグインをリリースからインストールした場合です。ビルドが異なり、バージョンを比較できない場合にも同じエラーが出ます。メッセージには双方のバージョンとビルドが示されます。サーバーのビルドをインストールするには、ほかのクライアントを終了し、そのサーバーのビルドの `install-plugin` を実行して Lightroom を再起動し、それからクライアントを起動してください。 |
+| "This server and the server that owns the Lightroom connection differ in …" | 2 つのクライアントが異なるビルドの lightroom-agent を実行していて、先に起動した方が接続を持っています。すべてのクライアントで同じビルドを使い、再起動してください。 |
+| "This server's build does not match its plug-in folder" | チェックアウトを pull または編集した後、ビルドし直していません。チェックアウトで `npm --prefix server run build` を実行し、クライアントを再起動してください。 |
+| "This server's installation is damaged" | npm または Claude Desktop でインストールしたもので、プラグインがサーバーと一致しなくなっています。lightroom-agent をインストールし直し、クライアントを再起動してください。 |
+| "This server has no bundled Lightroom plug-in" | インストールが不完全です。lightroom-agent をインストールし直してください。 |
+| 呼び出しがタイムアウトする | Lightroom が時間内に応答しませんでした。書き込みはすでに適用されたかもしれませんし、まだ実行中かもしれません。Lightroom のダイアログ（たとえば書き出し時の AI 更新の確認）は、閉じるまで処理を止めます。Show Status の **Last event** とプラグインログを確認し、書き込みを再試行する前に、設定値を取得し直すか、対象のファイルを確認してください。 |
+
+## lightroom-mcp との違い
+
+| | lightroom-mcp | lightroom-agent |
+| --- | --- | --- |
+| 呼び出しの結果 | 単純なエラーのみ。失敗した書き込みが、結果の分からない書き込みと同じように見える | 1 つの共通形式：`done`、`partial`、`failed`、`unknown`。実際に書き込まれた内容で決まり、`failed` は何も変わっていないことを意味する |
+| マスクの編集 | スライダーやカーブの編集はマスク ID を受け取り、「現像」モジュールでそのマスクを選択してから選択中のマスクを調整するため、呼び出しの途中で別のマスクをクリックすると対象が変わりうる | 写真の保存済み設定の中のマスク ID で指定し、書き込み後に読み戻して確認する（`invert_mask` は引き続き「現像」モジュールで動作する） |
+| 新しい Lightroom ビルドでのマスク作成 | ソースコードに列挙されたバージョンで許可 | その Lightroom ビルドと写真の処理バージョンの組み合わせで、このマシン上の実機テストに合格すると作成可能 |
+| エージェント向けのガイド | プリセット作成のワークフロー：セレクト、結果を確かめながら進める編集、光の状況ごとのプリセット、XMP によるフォールバック | これらのツールでセレクト、現像、マスク、書き出しを行うためのスキル。技術面と作品面の両方に選定基準があります |
+
+最初の 3 行の背景にある決定は [docs/adr](docs/adr/)（英語）にあります。[ライブテストキット](tests/e2e/live/README.md)は、固定の画像から使い捨てのカタログを作り、Lightroom のレンダリングと照らし合わせてツールを検証します。
+
+## 開発
+
+[CONTRIBUTING.md](CONTRIBUTING.md) には、セットアップ、チェック、プルリクエストについて書かれています。予定している作業は [issues](https://github.com/fadedDexofan/lightroom-agent/issues) にあり、[マイルストーン](https://github.com/fadedDexofan/lightroom-agent/milestones)ごとにまとめられています。[GLOSSARY.md](GLOSSARY.md) はコードとドキュメントで使う用語を定義し、[CLAUDE.md](CLAUDE.md)（`AGENTS.md` としても参照できます）にはコーディングエージェント向けの指示があります。
+
+## ライセンス
+
+MIT。lightroom-agent は TypeScript 製の MCP サーバーで、Lightroom 内の Lua プラグインとローカルのソケットで通信します。Adobe との提携関係はなく、Adobe の承認も受けていません。オプションの[ピント判定コンポーネント](docs/installation.ja.md#the-focus-component)は、構成要素ごとのライセンスに基づいて別途配布されます。ワーカーは LGPL-2.1 の rawler とリンクしており、モデルのライセンスは AGPL-3.0 です。
