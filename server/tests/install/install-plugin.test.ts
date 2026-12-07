@@ -138,6 +138,25 @@ describe('installPlugin', () => {
     fs.rmSync(home, { recursive: true, force: true });
   });
 
+  it('refuses a first install whose destination fills while the copy is staged, leaving that bundle alone', () => {
+    const pairing = bundled(tmp);
+    const copy = fs.copyFileSync;
+    let placed = false;
+    const filling = vi.spyOn(fs, 'copyFileSync').mockImplementation((from, to, mode) => {
+      if (!placed && String(to).includes('.installing')) {
+        placed = true;
+        placeBundle(installed, { version: '0.8.0' });
+      }
+      copy(from, to, mode);
+    });
+    try {
+      expect(() => installPlugin(pairing)).toThrow();
+    } finally {
+      filling.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(installed, 'Contract.lua'), 'utf8')).toContain('VERSION = "0.8.0"');
+  });
+
   it("copies the plugin into Lightroom's Modules folder on first install", () => {
     const result = installPlugin(bundled(tmp));
 
@@ -306,6 +325,18 @@ describe('installPlugin', () => {
     expect(fs.readdirSync(lightroomModulesDir())).toEqual(['LightroomAgent.lrplugin']);
   });
 
+  it('restores a bundle that a killed 0.3.1 swap set aside under the bare .replaced name, then replaces it', () => {
+    placeBundle(`${installed}.replaced`);
+    const pairing = bundled(tmp);
+    expect(installPlugin(pairing)).toEqual({
+      status: 'replaced',
+      destination: installed,
+      from: { version: '0.9.0', build: 'b1' },
+      to: pairing.plugin,
+    });
+    expect(fs.readdirSync(lightroomModulesDir())).toEqual(['LightroomAgent.lrplugin']);
+  });
+
   it('puts the installed bundle back whole when moving the copy into place fails, then replaces it whole', () => {
     placeBundle(installed);
     const pairing = bundled(tmp);
@@ -333,12 +364,13 @@ describe('installPlugin', () => {
     const pairing = bundled(tmp);
     const rename = fs.renameSync;
     vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (String(from).includes('.installing') || String(from).endsWith('.replaced')) throw new Error('locked');
+      if (String(from).includes('.installing') || String(from).includes('.replaced-')) throw new Error('locked');
       rename(from, to);
     });
 
-    expect(() => installPlugin(pairing)).toThrow(`locked; the previous bundle stays at ${installed}.replaced`);
-    expect(fs.existsSync(path.join(`${installed}.replaced`, 'Info.lua'))).toBe(true);
+    const aside = `${installed}.replaced-${process.pid}`;
+    expect(() => installPlugin(pairing)).toThrow(`locked; the previous bundle stays at ${aside}`);
+    expect(fs.existsSync(path.join(aside, 'Info.lua'))).toBe(true);
   });
 
   it("reads an installed bundle checked out with CRLF line endings as this build's files", () => {

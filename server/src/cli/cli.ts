@@ -1,7 +1,7 @@
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "../bridge/ports.js";
 
 export type ParsedCli =
-  | { command: "stdio" | "install-plugin" | "help" | "version" }
+  | { command: "stdio" | "install-plugin" | "install-focus" | "help" | "version" }
   | { command: "tools"; name?: string }
   | { command: "call"; name: string; args: Record<string, unknown> };
 
@@ -12,6 +12,7 @@ USAGE
   lightroom-agent tools [name]       Print available tool schemas as JSON without connecting
   lightroom-agent call <tool> [json] Call a tool with JSON object arguments (default {})
   lightroom-agent install-plugin     Install or replace the bundled plug-in where Lightroom has it (else Modules)
+  lightroom-agent install-focus      Download the focus worker and its models (AGPL-3.0) from this version's release
   lightroom-agent --help | --version
 
 ENV
@@ -34,6 +35,7 @@ export function parseCli(argv: string[]): ParsedCli {
 
   if (first === "stdio") return { command: "stdio" };
   if (first === "install-plugin") return { command: "install-plugin" };
+  if (first === "install-focus") return { command: "install-focus" };
   if (first === "tools") {
     if (args.length > 2) throw new Error("Usage: lightroom-agent tools [name]");
     return args.length === 2 ? { command: "tools", name: args[1] } : { command: "tools" };

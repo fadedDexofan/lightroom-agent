@@ -33,8 +33,8 @@ describe('parseCli', () => {
     expect(p('stdio').command).toBe('stdio');
   });
 
-  it('parses install-plugin command', () => {
-    expect(p('install-plugin').command).toBe('install-plugin');
+  it.each(['install-plugin', 'install-focus'])('parses the %s command', (command) => {
+    expect(p(command).command).toBe(command);
   });
 
   it('parses help', () => {
@@ -1037,12 +1037,17 @@ fs.readdirSync = (dir, ...rest) => { if (String(dir) === ${JSON.stringify(module
         home,
         'kill-after-aside',
         `const rename = fs.renameSync;
-fs.renameSync = (from, to) => { rename(from, to); if (String(to).endsWith('.replaced')) process.reallyExit(9); };`,
+fs.renameSync = (from, to) => { rename(from, to); if (String(to).includes('.replaced-')) process.reallyExit(9); };`,
       );
+      const aside = () =>
+        fs
+          .readdirSync(modulesDir(home))
+          .filter((entry) => entry.startsWith('LightroomAgent.lrplugin.replaced-'))
+          .map((entry) => path.join(modulesDir(home), entry));
 
       await stdio(checkout(), home, env, [killer]).catch(() => undefined);
-      await waitUntilTrue(() => fs.existsSync(`${installed}.replaced`) && !fs.existsSync(installed));
-      expect(fs.readFileSync(path.join(`${installed}.replaced`, 'Contract.lua'), 'utf8')).toBe(old);
+      await waitUntilTrue(() => aside().length === 1 && !fs.existsSync(installed));
+      expect(fs.readFileSync(path.join(aside()[0], 'Contract.lua'), 'utf8')).toBe(old);
 
       const next = await stdio(checkout(), home, env);
       expect(isDone(await next.call('list_collections'))).toBe(true);

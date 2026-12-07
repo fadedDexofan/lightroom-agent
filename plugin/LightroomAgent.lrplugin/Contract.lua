@@ -55,6 +55,7 @@ return {
         match_photo_style = { "develop/HandlerDevelop", "matchPhotoStyle" },
         plan_crop = { "develop/HandlerCrop", "plan" },
         read_develop_ranges = { "develop/HandlerDevelopKeys", "ranges" },
+        read_focus_sources = { "catalog/HandlerMetadata", "getFocusSources" },
         read_lens_profiles = { "develop/HandlerLensProfile", "read" },
         read_photo_metadata = { "catalog/HandlerMetadata", "getPhotoMetadata" },
         read_photos_by_file_name = { "catalog/HandlerSearch", "photosByFileName" },
@@ -417,5 +418,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.1",
-    BUILD = "28a1e6dc2082b331",
+    BUILD = "d75f659436221fc2",
 }

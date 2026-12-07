@@ -30,9 +30,15 @@ The two kinds of profile Lightroom's Profile Browser offers. A Look profile is a
 
 ### Focus worker
 
-The separate Rust process that decodes a raw once, finds the bird and its eye with two ONNX models and measures `blur_on_edges` in a window around the eye (0 sharp, 1 blurred). A frame without a detected bird or without a confident eye is not assessed, with that reason. The models are an optional component, not part of the package.
+The separate Rust process that decodes a raw once, finds the bird and its eye with two ONNX models and measures `blur_on_edges` in a window around the eye (0 sharp, 1 blurred). A frame without a detected bird or without a confident eye is not assessed, with that reason. `assess_focus` starts it for each call and stops it at the end. The worker and its models are the focus component, an optional download `install-focus` puts in `~/.config/lightroom-agent/focus`, not part of the package; the worker must be the server's version.
 
 - Avoid: focus model, sharpness score (it measures blur)
+
+### Burst
+
+A run of photos sorted by capture time in which each photo follows the one before by at most 3 s, counted between capture times cut to whole seconds as the focus validation counted them, so photos at 0, 3 and 6 s are one burst, and so are 0.0 and 3.4 s. `assess_focus` ranks the assessed photos of each burst worst first. Not a duplicate group: `find_duplicate_groups` requires every pair within its window and with similar previews.
+
+- Avoid: sequence (the skill's editorial term), duplicate group
 
 ### Guarded write
 
