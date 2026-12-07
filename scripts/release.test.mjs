@@ -95,7 +95,9 @@ function focusTree({ ready = '{"kind":"ready","version":"0.4.0"}', exit = 0, lea
   const root = tree({ version: "0.4.0", notes: NOTES });
   const worker = path.join(repoRoot, "focus-worker");
   fs.cpSync(path.join(worker, "models"), path.join(root, "focus-worker", "models"), { recursive: true });
-  for (const name of fs.readdirSync(worker).filter((entry) => entry.startsWith("LICENSE"))) {
+  for (const name of fs
+    .readdirSync(worker)
+    .filter((entry) => entry.startsWith("LICENSE") || entry === "release-assets.json")) {
     fs.copyFileSync(path.join(worker, name), path.join(root, "focus-worker", name));
   }
   const assetsDir = path.join(root, "build", "focus");

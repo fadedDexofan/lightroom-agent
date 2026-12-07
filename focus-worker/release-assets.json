@@ -1,0 +1,18 @@
+{
+  "platforms": [
+    { "platform": "darwin-arm64", "runner": "macos-15", "binary": "focus-worker", "asset": "focus-worker-darwin-arm64" },
+    { "platform": "linux-x64", "runner": "ubuntu-latest", "binary": "focus-worker", "asset": "focus-worker-linux-x64" },
+    {
+      "platform": "win32-x64",
+      "runner": "windows-latest",
+      "binary": "focus-worker.exe",
+      "asset": "focus-worker-win32-x64.exe"
+    }
+  ],
+  "licences": {
+    "worker": "focus-worker-LICENSE-LGPL-2.1.txt",
+    "models": "focus-models-LICENSE-AGPL-3.0.txt"
+  },
+  "source": "focus-SOURCE.md",
+  "checksums": "focus-SHA256SUMS"
+}
