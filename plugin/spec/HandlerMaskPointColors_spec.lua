@@ -122,6 +122,30 @@ describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings",
         assert.are.same({ "0.300000" }, store.entries[2].LocalColorVariance)
     end)
 
+    it("accepts a saturation source outside a narrow ordered band", function()
+        local Handler, store = savedSetup()
+
+        local r = Handler.editMaskPointColors({
+            photo_ids = { "1" },
+            mask_id = "mask-b",
+            action = "add",
+            swatch = {
+                SrcHue = 2,
+                SrcSat = 0.9,
+                SrcLum = 0.5,
+                SatRange = { LowerNone = 0, LowerFull = 0.5, UpperFull = 0.502, UpperNone = 1 },
+            },
+        })
+
+        assert.is_true(r.changed)
+        assert.are.same({ LowerNone = 0, LowerFull = 0.5, UpperFull = 0.502, UpperNone = 1 }, r.swatches[1].SatRange)
+        assert.are.equal(0.9, r.swatches[1].SrcSat)
+        assert.are.same({
+            "2.000000, 0.900000, 0.500000, 0.000000, 0.000000, 0.000000, 0.500000, 0.000000, 0.333333,"
+                .. " 0.666667, 1.000000, 0.000000, 0.500000, 0.502000, 1.000000, 0.005357, 0.555357, 0.915357, 1.000000",
+        }, store.entries[2].LocalPointColors)
+    end)
+
     for _, case in ipairs({
         {
             what = "a ninth swatch",
