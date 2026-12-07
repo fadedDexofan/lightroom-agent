@@ -341,8 +341,7 @@ describe("HandlerRotate", function()
         {
             name = "Lightroom lacks the command",
             opts = { withoutCommands = true },
-            reason = "rotate_photos needs photo.rotateLeft, a function outside the Lightroom SDK that this"
-                .. " Lightroom does not offer",
+            reason = "rotate_photos needs photo.rotateLeft, a function this Lightroom does not offer",
             selectsNothing = true,
         },
         {

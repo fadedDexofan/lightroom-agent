@@ -359,12 +359,7 @@ function DevelopSession.requireFunctions(toolName, ownerName, owner, names)
     for _, name in ipairs(names) do
         if type(owner[name]) ~= "function" then
             Reply.refuse(
-                string.format(
-                    "%s needs %s.%s, a function outside the Lightroom SDK that this Lightroom does not offer",
-                    toolName,
-                    ownerName,
-                    name
-                )
+                string.format("%s needs %s.%s, a function this Lightroom does not offer", toolName, ownerName, name)
             )
         end
     end

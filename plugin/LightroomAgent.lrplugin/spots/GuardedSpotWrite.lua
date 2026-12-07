@@ -1,3 +1,4 @@
+local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
@@ -5,10 +6,12 @@ local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
+local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
 
 local GuardedSpotWrite = {}
@@ -23,10 +26,12 @@ local RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS
     + CatalogWrite.WAIT_SECONDS
     + RESTORE_SECONDS
     + DevelopReadBack.REPLY_SECONDS
+local GENERATIVE_SECONDS = Contract.GENERATIVE_REMOVE_SECONDS
 
 local deepClone = GuardedSettingsWrite.deepClone
 local closeEnough = GuardedSettingsWrite.closeEnough
 local describeProblems = GuardedSettingsWrite.describeProblems
+local maskIdOf = RemoveTool.maskIdOf
 
 local SERVED = { RAW = { heal = true, remove = true }, JPG = { heal = true } }
 local KEYS = { RetouchAreas = true, RetouchInfo = true }
@@ -184,9 +189,8 @@ local function spotNames(areas, chosen)
     local names = {}
     for index, entry in ipairs(areas) do
         if chosen(entry) then
-            local shape = ellipseOf(entry)
-            names[#names + 1] = shape and shape.MaskID ~= nil and index .. ": " .. tostring(shape.MaskID)
-                or tostring(index)
+            local maskId = maskIdOf(entry)
+            names[#names + 1] = maskId ~= nil and index .. ": " .. tostring(maskId) or tostring(index)
         end
     end
     return names
@@ -278,8 +282,9 @@ local function requireCurrent(photo)
     end
 end
 
-local function requireTime(context, route)
-    if context:timeLeft() < route.reserveSeconds then
+local function requireTime(context, route, request)
+    local conversion = request.generative and GENERATIVE_SECONDS + RemoveTool.AFTER_COMMAND_SECONDS or 0
+    if context:timeLeft() < route.reserveSeconds + conversion then
         Reply.refuse("too little time is left to create the spot and restore the photo's spots if it fails")
     end
 end
@@ -547,13 +552,140 @@ local function settleHeal(context, catalog, photo, request, state)
     )
 end
 
+local function requireListedOnce(list, maskId)
+    local indices = {}
+    for index, entry in ipairs(list) do
+        if maskIdOf(entry) == maskId then indices[#indices + 1] = index end
+    end
+    if #indices ~= 1 then
+        Reply.refuse(
+            string.format("Lightroom's spot list holds MaskID %s at %d indices, not exactly one", maskId, #indices)
+        )
+    end
+    return indices[1]
+end
+
+local function requireSelected(catalog, photo, maskId)
+    local selected = maskIdOf(DevelopSession.readBack(catalog, photo, LrDevelopController.getSelectedSpotParams))
+    if selected ~= maskId then
+        Reply.refuse(string.format("Develop's selected spot shows MaskID %s, not %s", tostring(selected), maskId))
+    end
+end
+
+local function conversionProblems(state, maskId, patch, spots)
+    local problems = earlierProblems(state, spots)
+    local converted = newSpotOf(state.previous, spots)
+    if maskIdOf(converted) ~= maskId then
+        problems[#problems + 1] = "Lightroom does not show the spot after the earlier spots"
+        return problems
+    end
+    if converted.fill_method ~= "firefly" then
+        problems[#problems + 1] = "its fill_method reads " .. tostring(converted.fill_method)
+    end
+    if not GuardedSpotWrite.computed(converted) or converted.pm_patch == patch then
+        problems[#problems + 1] = "its patch has not changed"
+    end
+    return problems
+end
+
+local function savedStateOf(spots, maskId)
+    if spots == nil then return "no saved read succeeded, so the spot's state is not known" end
+    for index, entry in ipairs(spots.RetouchAreas or {}) do
+        if maskIdOf(entry) == maskId then
+            return string.format(
+                "the last saved read shows the spot with MaskID %s at index %d with fill_method %s",
+                maskId,
+                index,
+                tostring(entry.fill_method)
+            )
+        end
+    end
+    return "the last saved read shows no spot with MaskID " .. maskId
+end
+
+local function awaitConversion(catalog, photo, state, maskId, patch, sendError)
+    local problems, spots = {}, nil
+    local converted = DevelopSession.waitFor(function()
+        local read, now = LrTasks.pcall(GuardedSettingsWrite.read, catalog, photo, SPOTS)
+        if not read then
+            state.unreadable = Reply.messageOf(now)
+            return false
+        end
+        spots = now
+        problems = conversionProblems(state, maskId, patch, spots)
+        return #problems == 0
+    end, GENERATIVE_SECONDS)
+    if converted and #state.earlier == 0 then return spots end
+    error(
+        stopText(
+            reasonOf(
+                state,
+                string.format(
+                    "The generative conversion of the confirmed Remove spot %s was sent, but Lightroom did not show it"
+                        .. " converted, with the earlier spots unchanged, within %d s%s",
+                    maskId,
+                    GENERATIVE_SECONDS,
+                    unreadableText(state)
+                ),
+                problems
+            ),
+            sendError and "setSelectedSpotType raised: " .. sendError,
+            savedStateOf(spots, maskId),
+            "no restore was attempted",
+            READ_FIRST
+        ),
+        0
+    )
+end
+
+local function convert(context, catalog, photo, state, spots)
+    local spot = newSpotOf(state.previous, spots)
+    local maskId = maskIdOf(spot)
+    local mark = context.ledger:mark()
+    local function dispatched() return context.ledger:controllerWroteSince(mark) end
+    local ok, result = LrTasks.pcall(DevelopSession.withPhoto, context, catalog, photo, function()
+        return RemoveTool.withSpots(context, catalog, photo, function(list)
+            local index = requireListedOnce(list, maskId)
+            RemoveTool.selectSpot(index, #list, "manualRemove")
+            requireSelected(catalog, photo, maskId)
+            DevelopSession.requireRoomFor(
+                context,
+                "the generative conversion",
+                GENERATIVE_SECONDS,
+                RemoveTool.AFTER_COMMAND_SECONDS
+            )
+            local sent, sendError = LrTasks.pcall(
+                CatalogWrite.develop,
+                context,
+                catalog,
+                photo,
+                "setSelectedSpotType",
+                "heal_patchmatch",
+                true
+            )
+            if not (sent or dispatched()) then error(sendError, 0) end
+            return awaitConversion(
+                catalog,
+                photo,
+                state,
+                maskId,
+                spot.pm_patch,
+                not sent and Reply.messageOf(sendError)
+            )
+        end)
+    end)
+    if ok then return { converted = true }, result end
+    if not dispatched() then return { converted = false, reason = Reply.messageOf(result) }, spots end
+    error(result, 0)
+end
+
 function GuardedSpotWrite.create(context, catalog, photo, request)
     local photoId = tostring(photo.localIdentifier)
     local route = ROUTES[request.type]
     requireServed(catalog, photo, request.type)
     requireAdmissible(route, GuardedSettingsWrite.read(catalog, photo, SPOTS))
     requireCurrent(photo)
-    requireTime(context, route)
+    requireTime(context, route, request)
     local planned = storedOf(ImageFrame.forPhoto(catalog, photo), request)
     local admission = MaskWriteAdmission.status(catalog)
     local state = { earlier = {} }
@@ -589,7 +721,7 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
             reasonOf(state, "The new spot was not confirmed", state.written.problems)
         )
     end
-    local writtenId = ellipseOf(newSpotOf(state.previous, state.written.actual)).MaskID
+    local writtenId = maskIdOf(newSpotOf(state.previous, state.written.actual))
     state.maskId = writtenId ~= nil and tostring(writtenId) or nil
     local updated, spots, collateral
     if request.type == "remove" then
@@ -598,11 +730,16 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
         updated, spots, collateral = settleHeal(context, catalog, photo, request, state)
     end
     if #collateral > 0 then context:warn("Photo " .. photoId .. ": " .. changedText(state, collateral)) end
+    local generative
+    if request.generative then
+        generative, spots = convert(context, catalog, photo, state, spots)
+    end
     return {
         frame = state.frame,
         entry = newSpotOf(state.previous, spots),
         index = #(state.previous.RetouchAreas or {}) + 1,
         ai_settings_updated = updated,
+        generative = generative,
     }
 end
 

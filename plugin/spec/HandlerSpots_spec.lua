@@ -48,6 +48,7 @@ local function setup(options)
         end,
         setSelectedSpotIndex = function(index)
             if options.refuse or not spots[index] then return false, "not selectable" end
+            if options.reselectRefused and index ~= 1 then return false, "not selectable" end
             selected = index
             return true
         end,
@@ -138,7 +139,8 @@ local function setup(options)
     return handler,
         calls,
         function() return spots end,
-        function() return { active = active.localIdentifier, module = module, tool = tool } end
+        function() return { active = active.localIdentifier, module = module, tool = tool } end,
+        function() return selected end
 end
 
 describe("Remove spots", function()
@@ -495,9 +497,40 @@ describe("Remove spots", function()
     end)
 
     it("restores Remove when it was already open", function()
-        local handler, _, _, state = setup({ tool = "dust" })
+        local handler, _, _, state, selection = setup({ tool = "dust" })
         handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.3 } })
         assert.are.equal("dust", state().tool)
+        assert.are.equal(2, selection())
+    end)
+
+    it("selects the same spot again by its MaskID after deleting an earlier spot", function()
+        local handler, _, spots, _, selection = setup({
+            tool = "dust",
+            spots = {
+                { SpotType = "heal", Opacity = 1, Masks = { { MaskID = "first" } } },
+                { SpotType = "heal", Opacity = 1, Masks = { { MaskID = "second" } } },
+                { SpotType = "heal", Opacity = 1, Masks = { { MaskID = "third" } } },
+            },
+        })
+        local context = helper.requestContext(nil, { title = "delete_spot" })
+
+        handler.delete({ photo_ids = { "1" }, index = 1, confirm = true }, context)
+
+        assert.are.equal("second", spots()[selection()].Masks[1].MaskID)
+        assert.are.same({}, context.warnings)
+    end)
+
+    it("warns when an open Remove tool's spot selection is not restored", function()
+        local handler, _, _, _, selection = setup({ tool = "dust", reselectRefused = true })
+        local context = helper.requestContext(nil, { title = "update_spot" })
+
+        handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.3 } }, context)
+
+        assert.are.equal(1, selection())
+        assert.are.same({
+            "Could not restore Remove tool state: spot 2 (MaskID second) was not selected again; Lightroom"
+                .. " shows spot 1 (MaskID first) selected",
+        }, context.warnings)
     end)
 
     it("restores Masking, not its local Point Color subtool, without a warning", function()
@@ -758,6 +791,7 @@ local function spotSetup(opts)
     opts = opts or {}
     local handler, stores, calls, catalog, photos = Store.guardedHandler("spots/HandlerSpots", {
         "spots/GuardedSpotWrite",
+        "spots/RemoveTool",
         "develop/GuardedSettingsWrite",
         "masks/AIMaskCompute",
         "develop/ImageFrame",
@@ -782,11 +816,44 @@ local function spotSetup(opts)
                 processingChanges = opts.processingChanges,
                 nativeRaises = opts.nativeRaises,
             },
+            opts.secondPhoto and { id = "2", fileFormat = "RAW", spots = opts.secondPhoto } or nil,
         },
         maskWrites = opts.maskWrites,
     })
     local store, photo = stores["1"], photos[1]
     calls.updateAI = 0
+    local develop =
+        { tool = opts.tool or "loupe", selected = opts.selected, selections = {}, conversions = {}, opens = 0 }
+    calls.develop = develop
+    local controller = import "LrDevelopController"
+    local function areas() return store.settings.RetouchAreas or {} end
+    controller.getSelectedTool = function() return develop.tool end
+    controller.selectTool = function(tool) develop.tool = tool end
+    controller.goToRemove = function()
+        develop.opens = develop.opens + 1
+        if not opts.removeDoesNotOpen then develop.tool = "dust" end
+    end
+    if opts.listedSpots then controller.getAllSpots = function() return opts.listedSpots(Store.clone(areas())) end end
+    controller.setSelectedSpotIndex = function(index, panel)
+        develop.selections[#develop.selections + 1] = { index = index, panel = panel }
+        if areas()[index] == nil or (opts.refuseReselect and panel == nil) then return false, "not selectable" end
+        develop.selected = index
+        return true
+    end
+    controller.getSelectedSpotIndex = function() return develop.selected end
+    controller.getSelectedSpotParams = function() return Store.clone(areas()[opts.shownSelection or develop.selected]) end
+    controller.setSelectedSpotType = function(spotType, generative)
+        develop.conversions[#develop.conversions + 1] = { spotType = spotType, generative = generative }
+        local entry = areas()[develop.selected]
+        develop.confirmedId = entry.Masks[1].MaskID
+        local result = opts.conversionResult or { fill_method = "firefly", pm_patch = "FIREFLY" }
+        entry.fill_method = result.fill_method
+        if result.pm_patch then entry.pm_patch = result.pm_patch .. entry.Masks[1].MaskID end
+        if opts.conversionChanges then opts.conversionChanges(store) end
+        if opts.switchAfterConversion then catalog:setSelectedPhotos(photos[2], { photos[2] }) end
+        if opts.conversionRaises then error("the switch failed", 0) end
+    end
+    if opts.noConversionFunction then controller.setSelectedSpotType = nil end
     photo.updateAISettings = function()
         calls.updateAI = calls.updateAI + 1
         if opts.computeProcesses ~= false then Store.processSpots(store) end
@@ -864,6 +931,13 @@ local function spotSetup(opts)
 end
 
 local REMOVE = { photo_ids = { "1" }, type = "remove", position = { x = 0.25, y = 0.4 }, size = 0.06, opacity = 0.8 }
+local GENERATIVE = {
+    photo_ids = { "1" },
+    type = "remove",
+    position = { x = 0.25, y = 0.4 },
+    size = 0.06,
+    generative = true,
+}
 local HEAL = {
     photo_ids = { "1" },
     type = "heal",
@@ -1623,6 +1697,312 @@ describe("create_spot", function()
         end)
     end
 
+    local function generativeSetup(opts)
+        opts = opts or {}
+        opts.spots, opts.retouchInfo = CLICKED_SPOTS, CLICKED_INFO
+        return spotSetup(opts)
+    end
+
+    local function assertDevelopRestored(calls, reply)
+        assert.are.same({ "develop", "library" }, calls.modules)
+        assert.are.equal("loupe", calls.develop.tool)
+        for _, warning in ipairs(reply.warnings or {}) do
+            assert.is_nil(warning:find("restore", 1, true), warning)
+        end
+    end
+
+    local function assertNotConverted(store, calls, class, reply, names)
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.same({}, calls.develop.conversions)
+        local new = store.settings.RetouchAreas[3]
+        assert.is_nil(new.fill_method)
+        assert.are.equal("PATCH" .. new.Masks[1].MaskID, new.pm_patch)
+        assert.are.same(new, reply.data.params)
+        assert.is_false(reply.data.generative.converted)
+        assert.is_truthy(reply.data.generative.reason:find(names, 1, true), reply.data.generative.reason)
+    end
+
+    it(
+        "generative_remove_converts_the_confirmed_spot: the spot by its MaskID reads firefly, others unchanged",
+        function()
+            local handler, store, calls = generativeSetup()
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            local areas = store.settings.RetouchAreas
+            assert.are.equal(3, #areas)
+            assert.are.same(CLICKED_SPOTS[1], areas[1])
+            assert.are.same(CLICKED_SPOTS[2], areas[2])
+            local maskId = areas[3].Masks[1].MaskID
+            assert.are.equal("firefly", areas[3].fill_method)
+            assert.are.equal("FIREFLY" .. maskId, areas[3].pm_patch)
+            assert.are.same({ { index = 3, panel = "manualRemove" } }, calls.develop.selections)
+            assert.are.same({ { spotType = "heal_patchmatch", generative = true } }, calls.develop.conversions)
+            assert.are.same({ converted = true }, reply.data.generative)
+            assert.are.same(areas[3], reply.data.params)
+            assert.are.equal(3, reply.data.index)
+            assertDevelopRestored(calls, reply)
+        end
+    )
+
+    for _, case in ipairs({
+        {
+            what = "a list without the confirmed MaskID",
+            listedSpots = function(listed)
+                listed[3].Masks[1].MaskID = "OTHER"
+                return listed
+            end,
+            names = "at 0 indices",
+        },
+        {
+            what = "a list holding the confirmed MaskID twice",
+            listedSpots = function(listed)
+                listed[2].Masks[1].MaskID = listed[3].Masks[1].MaskID
+                return listed
+            end,
+            names = "at 2 indices",
+        },
+    }) do
+        it("generative_refuses_without_a_unique_mask_id: " .. case.what, function()
+            local handler, store, calls = generativeSetup({ listedSpots = case.listedSpots })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assertNotConverted(store, calls, class, reply, case.names)
+            assert.are.same({}, calls.develop.selections)
+            assertDevelopRestored(calls, reply)
+        end)
+    end
+
+    it("generative_checks_the_selected_mask_id_before_converting: an unrestored selection is a warning", function()
+        local handler, store, calls = generativeSetup({ shownSelection = 2, tool = "dust" })
+
+        local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.same({
+            converted = false,
+            reason = "Develop's selected spot shows MaskID "
+                .. CLICKED_SPOTS[2].Masks[1].MaskID
+                .. ", not "
+                .. store.settings.RetouchAreas[3].Masks[1].MaskID,
+        }, reply.data.generative)
+        assert.are.same({}, calls.develop.conversions)
+        assert.are.equal(3, calls.develop.selected)
+        local warnings = table.concat(reply.warnings or {}, "\n")
+        assert.is_truthy(
+            warnings:find(
+                "Could not restore Remove tool state: no spot was selected before the call, but Lightroom keeps spot 3",
+                1,
+                true
+            ),
+            warnings
+        )
+    end)
+
+    it("generative_checks_the_selected_mask_id_before_converting: two Removes, another selected", function()
+        local handler, store, calls = generativeSetup({ shownSelection = 2 })
+
+        local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+        assert.are.equal("heal_patchmatch", CLICKED_SPOTS[2].SpotType)
+        assertNotConverted(store, calls, class, reply, CLICKED_SPOTS[2].Masks[1].MaskID)
+        assert.are.same({ { index = 3, panel = "manualRemove" } }, calls.develop.selections)
+        assertDevelopRestored(calls, reply)
+    end)
+
+    it("generative_stops_before_the_conversion_are_done_for_the_remove: Remove does not open", function()
+        local handler, store, calls = generativeSetup({ removeDoesNotOpen = true })
+
+        local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+        assertNotConverted(store, calls, class, reply, "Lightroom did not open Remove")
+    end)
+
+    it("generative_stops_before_the_conversion_are_done_for_the_remove: a call cancelled while Remove opens", function()
+        local handler, store, calls = generativeSetup()
+        local context = helper.requestContext()
+        local controller = import "LrDevelopController"
+        local open = controller.goToRemove
+        controller.goToRemove = function(...)
+            context.cancelled = true
+            return open(...)
+        end
+
+        local class, reply = helper.outcomeOf(function(given) return handler.create(GENERATIVE, given) end, context)
+
+        assertNotConverted(store, calls, class, reply, "cancelled before the generative conversion was sent")
+    end)
+
+    it("generative_stops_before_the_conversion_are_done_for_the_remove: a Lightroom without the switch", function()
+        local handler, store, calls = generativeSetup({ noConversionFunction = true })
+
+        local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+        assertNotConverted(store, calls, class, reply, "LrDevelopController.setSelectedSpotType")
+    end)
+
+    it(
+        "generative_remove_converts_the_confirmed_spot: a switch that raises after converting is decided by the saved read",
+        function()
+            local handler, store, calls = generativeSetup({ conversionRaises = true })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({ converted = true }, reply.data.generative)
+            assert.are.equal("firefly", store.settings.RetouchAreas[3].fill_method)
+            assert.are.equal(1, #calls.develop.conversions)
+        end
+    )
+
+    for _, case in ipairs({
+        { what = "spot 2 selected gets spot 2 back", selected = 2, restored = 2 },
+        {
+            what = "a refused reselection of spot 2 is a restore warning",
+            selected = 2,
+            refuseReselect = true,
+            restored = 3,
+            warns = "spot 2 (MaskID "
+                .. CLICKED_SPOTS[2].Masks[1].MaskID
+                .. ") was not selected again; Lightroom"
+                .. " shows spot 3 (MaskID SPOT-1) selected",
+        },
+        {
+            what = "no spot selected keeps the converted spot selected, with a restore warning",
+            restored = 3,
+            warns = "no spot was selected before the call, but Lightroom keeps spot 3 (MaskID SPOT-1) selected",
+        },
+    }) do
+        it("generative_remove_converts_the_confirmed_spot: in an open Remove tool, " .. case.what, function()
+            local handler, _, calls = generativeSetup({
+                tool = "dust",
+                selected = case.selected,
+                refuseReselect = case.refuseReselect,
+            })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({ converted = true }, reply.data.generative)
+            assert.are.equal("dust", calls.develop.tool)
+            assert.are.equal(case.restored, calls.develop.selected)
+            local warnings = table.concat(reply.warnings or {}, "\n")
+            if case.warns then
+                assert.is_truthy(
+                    warnings:find("Could not restore Remove tool state: " .. case.warns, 1, true),
+                    warnings
+                )
+            else
+                assert.is_nil(warnings:find("restore", 1, true), warnings)
+            end
+        end)
+    end
+
+    it(
+        "generative_remove_converts_the_confirmed_spot: a photo switch before the selection restore sends nothing to the other photo",
+        function()
+            local handler, store, calls = generativeSetup({
+                tool = "dust",
+                selected = 2,
+                switchAfterConversion = true,
+                secondPhoto = Store.clone(CLICKED_SPOTS),
+            })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({ converted = true }, reply.data.generative)
+            assert.are.equal("firefly", store.settings.RetouchAreas[3].fill_method)
+            assert.are.same({ { index = 3, panel = "manualRemove" } }, calls.develop.selections)
+            local warnings = table.concat(reply.warnings or {}, "\n")
+            assert.is_truthy(
+                warnings:find("Could not restore Remove tool state: another photo became active", 1, true),
+                warnings
+            )
+        end
+    )
+
+    local function blipsEarlierSpotOnce(photo, calls)
+        local read, blipped = photo.getDevelopSettings, false
+        photo.getDevelopSettings = function(...)
+            local settings = read(...)
+            if #calls.develop.conversions == 1 and not blipped then
+                blipped = true
+                settings.RetouchAreas[1].Opacity = 0.5
+            end
+            return settings
+        end
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a conversion Lightroom never shows",
+            opts = { conversionResult = {} },
+            names = "fill_method reads nil",
+            shows = "at index 3 with fill_method nil",
+        },
+        {
+            what = "a new patch without firefly",
+            opts = { conversionResult = { pm_patch = "OTHER" } },
+            names = "fill_method reads nil",
+            shows = "at index 3 with fill_method nil",
+        },
+        {
+            what = "firefly with the confirmed patch",
+            opts = { conversionResult = { fill_method = "firefly" } },
+            names = "patch has not changed",
+            shows = "at index 3 with fill_method firefly",
+        },
+        {
+            what = "a conversion that changes another spot",
+            opts = {
+                conversionChanges = function(store) store.settings.RetouchAreas[1].Opacity = 0.5 end,
+            },
+            names = "RetouchAreas[1]",
+            shows = "at index 3 with fill_method firefly",
+        },
+        {
+            what = "another spot changed at one read and back",
+            blip = true,
+            names = "RetouchAreas[1]",
+            shows = "at index 3 with fill_method firefly",
+        },
+        {
+            what = "a conversion that gives the spot another MaskID",
+            opts = {
+                conversionChanges = function(store) store.settings.RetouchAreas[3].Masks[1].MaskID = "RENAMED" end,
+            },
+            names = "does not show the spot",
+            shows = "shows no spot with MaskID",
+        },
+        {
+            what = "a switch that raises and converts nothing",
+            opts = { conversionResult = {}, conversionRaises = true },
+            names = "setSelectedSpotType raised: the switch failed",
+            shows = "at index 3 with fill_method nil",
+        },
+    }) do
+        it("an_unsettled_conversion_is_unknown: " .. case.what, function()
+            local handler, store, calls, photo = generativeSetup(case.opts)
+            if case.blip then blipsEarlierSpotOnce(photo, calls) end
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("unknown", class, tostring(reply))
+            assert.is_truthy(reply:find(calls.develop.confirmedId, 1, true), reply)
+            assert.is_truthy(reply:find(case.names, 1, true), reply)
+            assert.is_truthy(reply:find("the last saved read shows", 1, true), reply)
+            assert.is_truthy(reply:find(case.shows, 1, true), reply)
+            assert.is_truthy(reply:find("no restore was attempted", 1, true), reply)
+            assert.are.equal(1, #calls.develop.conversions)
+            assert.are.equal(1, #store.spotWrites)
+            assert.are.same({ "develop", "library" }, calls.modules)
+            assert.are.equal("loupe", calls.develop.tool)
+        end)
+    end
+
     local leftSpot = { { SpotType = "heal_patchmatch", Masks = { { MaskID = "LEFT" } } } }
     for _, case in ipairs({
         { what = "failed when nothing else changed", class = "failed", names = "the photo was restored to no spots" },
@@ -2071,6 +2451,13 @@ describe("create_spot", function()
             refused = true,
         },
         { what = "a Heal's 137 s path takes 138 s", args = HEAL, budget = 138 },
+        {
+            what = "a generative Remove's 154 s path, with the conversion's wait and restores, refuses 153 s",
+            args = GENERATIVE,
+            budget = 153,
+            refused = true,
+        },
+        { what = "a generative Remove's 154 s path takes 155 s", args = GENERATIVE, budget = 155 },
     }) do
         it("reserve_covers_the_longest_path_of_each_route: " .. case.what, function()
             local handler, store = spotSetup()

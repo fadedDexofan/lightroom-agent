@@ -182,6 +182,7 @@ function HandlerSpots.create(args, context)
         opacity = args.opacity or DEFAULT_OPACITY,
         feather = args.type == "heal" and (args.feather or DEFAULT_HEAL_FEATHER) or nil,
         source = args.source,
+        generative = args.generative == true,
     })
     local frame, entry = created.frame, created.entry
     local ellipse = entry.Masks[1]
@@ -198,6 +199,7 @@ function HandlerSpots.create(args, context)
             or nil,
         params = JsonValue.of(entry),
         ai_settings_updated = created.ai_settings_updated,
+        generative = created.generative,
     }
 end
 

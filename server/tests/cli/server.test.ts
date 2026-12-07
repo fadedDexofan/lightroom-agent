@@ -17,7 +17,7 @@ import { Dispatcher, type CallOptions, type PluginResponse } from '../../src/bri
 import { brokerPath, type ToolCaller } from '../../src/bridge/broker.js';
 import { acquireInstanceLock } from '../../src/bridge/instance-lock.js';
 
-const OPEN_WORLD_TOOLS = new Set(['remove_distracting_people']);
+const OPEN_WORLD_TOOLS = new Set(['create_spot', 'remove_distracting_people']);
 
 const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   search_photos: 'read-only',
