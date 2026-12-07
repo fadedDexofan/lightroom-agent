@@ -9,15 +9,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const NOTES_TITLE = "lightroom-agent";
 const UNRELEASED = `# ${NOTES_TITLE} (unreleased)`;
 const FOCUS_WORKER = path.join(repoRoot, "focus-worker");
-const MODELS_LICENCE = "focus-models-LICENSE-AGPL-3.0.txt";
-const WORKER_LICENCE = "focus-worker-LICENSE-LGPL-2.1.txt";
-const FOCUS_SOURCE = "focus-SOURCE.md";
-const FOCUS_CHECKSUMS = "focus-SHA256SUMS";
-const FOCUS_PLATFORMS = [
-  { platform: "darwin-arm64", runner: "macos-15", binary: "focus-worker" },
-  { platform: "linux-x64", runner: "ubuntu-latest", binary: "focus-worker" },
-  { platform: "win32-x64", runner: "windows-latest", binary: "focus-worker.exe" },
-].map((entry) => ({ ...entry, asset: `focus-worker-${entry.platform}${path.extname(entry.binary)}` }));
+const focusRelease = () => JSON.parse(fs.readFileSync(path.join(FOCUS_WORKER, "release-assets.json"), "utf8"));
 
 function fail(message) {
   console.error(`[release] ${message}`);
@@ -60,7 +52,7 @@ function notes(version, allowUnreleased) {
   process.stdout.write(`${body}\n`);
 }
 
-function sourceNotice(models, source) {
+function sourceNotice({ licences }, models, source) {
   const rows = models.map(
     ({ asset, repository, file, revision, sha256 }) =>
       `| \`${asset}\` | [${repository} \`${file}\` at ${revision}](https://huggingface.co/${repository}/blob/${revision}/${file}) | \`${sha256}\` |`,
@@ -70,11 +62,11 @@ function sourceNotice(models, source) {
     "",
     "## Worker",
     "",
-    `The focus worker's own code is MIT. Its binaries statically link rawler, licensed under the GNU Lesser General Public License version 2.1 (LGPL-2.1), whose text is \`${WORKER_LICENCE}\`. The worker's source, ${source}/focus-worker, builds the binary again with a modified rawler.`,
+    `The focus worker's own code is MIT. Its binaries statically link rawler, licensed under the GNU Lesser General Public License version 2.1 (LGPL-2.1), whose text is \`${licences.worker}\`. The worker's source, ${source}/focus-worker, builds the binary again with a modified rawler.`,
     "",
     "## Models",
     "",
-    `The ONNX models are conversions of the synthet bird-detect and eye-pose weights, licensed under the GNU Affero General Public License version 3 (AGPL-3.0), whose text is \`${MODELS_LICENCE}\`. They are separate assets, outside the MIT packages.`,
+    `The ONNX models are conversions of the synthet bird-detect and eye-pose weights, licensed under the GNU Affero General Public License version 3 (AGPL-3.0), whose text is \`${licences.models}\`. They are separate assets, outside the MIT packages.`,
     "",
     `Their corresponding source is the original weights below and the conversion script, ${source}/focus-worker/models/convert.py, which reads the pins in ${source}/focus-worker/models/models.json and pins the converter.`,
     "",
@@ -86,11 +78,11 @@ function sourceNotice(models, source) {
 }
 
 function focusMatrix() {
-  process.stdout.write(`focus_platforms=${JSON.stringify(FOCUS_PLATFORMS)}\n`);
+  process.stdout.write(`focus_platforms=${JSON.stringify(focusRelease().platforms)}\n`);
 }
 
-function requireInventory(dir, models) {
-  const expected = [...FOCUS_PLATFORMS.map(({ asset }) => asset), ...models.map(({ asset }) => asset)];
+function requireInventory(dir, { platforms }, models) {
+  const expected = [...platforms.map(({ asset }) => asset), ...models.map(({ asset }) => asset)];
   const present = fs.readdirSync(dir);
   const missing = expected.filter((name) => !present.includes(name));
   const unexpected = present.filter((name) => !expected.includes(name));
@@ -101,9 +93,9 @@ function requireInventory(dir, models) {
   }
 }
 
-function requireWorkerStarts(dir, models) {
+function requireWorkerStarts(dir, { platforms }, models) {
   const host = `${process.platform}-${process.arch}`;
-  const worker = FOCUS_PLATFORMS.find(({ platform }) => platform === host);
+  const worker = platforms.find(({ platform }) => platform === host);
   if (worker === undefined) fail(`no focus worker is built for ${host}, so none can be started here`);
   const binary = path.join(dir, worker.asset);
   fs.chmodSync(binary, 0o755);
@@ -129,15 +121,16 @@ function requireWorkerStarts(dir, models) {
 
 function focusAssets(dir, source) {
   if (!dir || !source) fail("usage: release.mjs focus-assets <dir> <source-url>");
+  const release = focusRelease();
   const models = focusModels();
-  requireInventory(dir, models);
-  requireWorkerStarts(dir, models);
-  fs.copyFileSync(path.join(FOCUS_WORKER, "models", "LICENSE-AGPL-3.0.txt"), path.join(dir, MODELS_LICENCE));
-  fs.copyFileSync(path.join(FOCUS_WORKER, "LICENSE-LGPL-2.1.txt"), path.join(dir, WORKER_LICENCE));
-  fs.writeFileSync(path.join(dir, FOCUS_SOURCE), sourceNotice(models, source));
+  requireInventory(dir, release, models);
+  requireWorkerStarts(dir, release, models);
+  fs.copyFileSync(path.join(FOCUS_WORKER, "models", "LICENSE-AGPL-3.0.txt"), path.join(dir, release.licences.models));
+  fs.copyFileSync(path.join(FOCUS_WORKER, "LICENSE-LGPL-2.1.txt"), path.join(dir, release.licences.worker));
+  fs.writeFileSync(path.join(dir, release.source), sourceNotice(release, models, source));
   const sums = fs
     .readdirSync(dir)
-    .filter((name) => name !== FOCUS_CHECKSUMS)
+    .filter((name) => name !== release.checksums)
     .sort()
     .map(
       (name) =>
@@ -145,7 +138,7 @@ function focusAssets(dir, source) {
           .update(fs.readFileSync(path.join(dir, name)))
           .digest("hex")}  ${name}\n`,
     );
-  fs.writeFileSync(path.join(dir, FOCUS_CHECKSUMS), sums.join(""));
+  fs.writeFileSync(path.join(dir, release.checksums), sums.join(""));
 }
 
 function entriesOf(archive) {
@@ -158,7 +151,7 @@ function entriesOf(archive) {
 function checkPackages(archives) {
   if (archives.length === 0) fail("usage: release.mjs check-packages <archive>...");
   const focusFiles = new Set([
-    ...FOCUS_PLATFORMS.flatMap(({ binary, asset }) => [binary, asset]),
+    ...focusRelease().platforms.flatMap(({ binary, asset }) => [binary, asset]),
     ...focusModels().flatMap(({ asset, file }) => [asset, file]),
   ]);
   const carried = archives.flatMap((archive) =>
