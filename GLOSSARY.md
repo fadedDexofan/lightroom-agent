@@ -60,7 +60,7 @@ The photo's Distracting People result: the entry with `FilterID` 4 in its saved 
 
 ### Reflection filter
 
-The photo's Reflection Removal result: the entry with `FilterID` 3 in its saved `FilterList`, holding the amount and quality Lightroom computed it with. `set_reflection_removal` adds it, changes it and removes it; its amount and quality are read from Develop's Remove panel, which reads them from the filter while it is present.
+The photo's Reflection Removal result: the entry with `FilterID` 3 in its saved `FilterList`, holding the amount and quality Lightroom computed it with. `set_reflection_removal` adds it, changes it and removes it. The amount is saved in the filter's `BlendParams`, as a fraction of 100; the quality is not decoded and is read from Develop's Remove panel, which reads it from the filter while it is present.
 
 - Avoid: reflection mask
 
