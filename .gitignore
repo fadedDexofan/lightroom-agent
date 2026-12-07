@@ -35,6 +35,9 @@ CLAUDE.local.md
 *~
 .claude/
 
+# Rust build output
+focus-worker/target/
+
 # Testing
 coverage/
 .nyc_output/

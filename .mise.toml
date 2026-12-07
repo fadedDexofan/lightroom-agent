@@ -5,6 +5,7 @@ lua = "5.1.5"
 # plug-in and its specs, and StyLua checks the plug-in's formatting — see lua:lint.
 "aqua:Kampfkarren/selene" = "0.32.0"
 "aqua:JohnnyMorganz/StyLua" = "2.6.0"
+"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
 
 [env]
 # Project-local LuaRocks tree (busted, luacheck) installed by `lua:deps`.
@@ -64,6 +65,16 @@ run = [
   "lua_modules/bin/luacheck plugin",
   "stylua --check plugin",
 ]
+
+[tasks."focus:lint"]
+description = "Check the focus worker's formatting, Clippy lints, dependency licences and advisories"
+dir = "focus-worker"
+run = ["cargo fmt --check", "cargo clippy --all-targets --locked -- -D warnings", "cargo deny --locked check"]
+
+[tasks."focus:test"]
+description = "Run the focus worker's tests on synthetic images"
+dir = "focus-worker"
+run = "cargo test --locked"
 
 [tasks."live:fixtures"]
 description = "Generate the live-test fixtures, download the CC0 raw samples and verify both"

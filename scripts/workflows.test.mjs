@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (...parts) => fs.readFileSync(path.join(repoRoot, ...parts), "utf8").replaceAll("\r\n", "\n");
+
+const PERMISSIVE = new Set([
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",
+]);
+
+const section = (toml, header) => {
+  const start = toml.indexOf(`${header}\n`);
+  assert.notEqual(start, -1, `${header} is missing`);
+  const rest = toml.slice(start + header.length + 1);
+  const end = rest.search(/^\[/m);
+  return end === -1 ? rest : rest.slice(0, end);
+};
+
+const stringsOf = (text) => [...text.matchAll(/"([^"]*)"/g)].map((match) => match[1]);
+
+const sourcesOf = (folder) =>
+  fs.readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(folder, entry.name);
+    if (entry.isDirectory()) return sourcesOf(full);
+    return entry.name.endsWith(".rs") ? [full] : [];
+  });
+
+test("focus_worker_job_runs_clippy_fmt_and_deny: CI lints, formats, vets and tests the worker without suppressions", () => {
+  const workflow = read(".github/workflows/focus-worker.yml");
+  assert.match(workflow, /^ {2}push:\n {4}branches: \[main\]$/m);
+  assert.match(workflow, /^ {2}pull_request:\n {4}branches: \[main\]$/m);
+  assert.match(workflow, /install_args: aqua:EmbarkStudios\/cargo-deny$/m);
+  const runs = [...workflow.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1].trim());
+  assert.deepEqual(runs, ["mise run focus:lint", "mise run focus:test"]);
+
+  const mise = read(".mise.toml");
+  assert.match(section(mise, "[tools]"), /^"aqua:EmbarkStudios\/cargo-deny" = "\d+\.\d+\.\d+"$/m);
+  const lint = section(mise, '[tasks."focus:lint"]');
+  assert.match(lint, /^dir = "focus-worker"$/m);
+  assert.deepEqual(stringsOf(lint.match(/^run = \[(.*)\]$/m)?.[1] ?? ""), [
+    "cargo fmt --check",
+    "cargo clippy --all-targets --locked -- -D warnings",
+    "cargo deny --locked check",
+  ]);
+  const tests = section(mise, '[tasks."focus:test"]');
+  assert.match(tests, /^dir = "focus-worker"$/m);
+  assert.match(tests, /^run = "cargo test --locked"$/m);
+
+  const manifest = read("focus-worker", "Cargo.toml");
+  const clippy = section(manifest, "[lints.clippy]");
+  for (const group of ["all", "pedantic"]) {
+    assert.match(clippy, new RegExp(`^${group} = \\{ level = "deny", priority = -1 \\}$`, "m"), group);
+  }
+  for (const lint of ["unwrap_used", "expect_used", "panic", "indexing_slicing", "cast_possible_truncation"]) {
+    assert.match(clippy, new RegExp(`^${lint} = "deny"$`, "m"), lint);
+  }
+  assert.doesNotMatch(manifest, /"(allow|warn|expect)"/);
+  assert.match(section(manifest, "[lints.rust]"), /^unsafe_code = "forbid"$/m);
+  assert.equal(fs.existsSync(path.join(repoRoot, "focus-worker", "clippy.toml")), false);
+  for (const file of sourcesOf(path.join(repoRoot, "focus-worker", "src"))) {
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /#!?\[(allow|expect)\(/, file);
+  }
+
+  const deny = read("focus-worker", "deny.toml");
+  const licences = section(deny, "[licenses]");
+  const allowed = stringsOf(licences.match(/^allow = \[(.*)\]$/m)?.[1] ?? "");
+  assert.notEqual(allowed.length, 0);
+  assert.deepEqual(
+    allowed.filter((licence) => !PERMISSIVE.has(licence)),
+    [],
+  );
+  assert.deepEqual(stringsOf(licences.match(/^exceptions = \[(.*)\]$/m)?.[1] ?? ""), ["rawler", "LGPL-2.1"]);
+  assert.doesNotMatch(deny, /^ignore\s*=/m);
+});

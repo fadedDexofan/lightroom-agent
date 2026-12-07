@@ -22,6 +22,8 @@ const VERSIONED_FILES = [
   "codex/.codex-plugin/plugin.json",
   "codex/.mcp.json",
   "plugin/LightroomAgent.lrplugin/Info.lua",
+  "focus-worker/Cargo.toml",
+  "focus-worker/Cargo.lock",
 ];
 
 const roots = [];
@@ -53,7 +55,15 @@ test("the repository's version sources and launch lines agree", () => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
+const crateVersionLine = /(name = "focus-worker"\r?\nversion = )"[^"]+"/;
+const editCrateVersion = (root, file) => {
+  const full = path.join(root, file);
+  fs.writeFileSync(full, fs.readFileSync(full, "utf8").replace(crateVersionLine, '$1"9.9.9"'));
+};
+
 const drifts = [
+  ["the focus worker's crate version", "focus-worker/Cargo.toml", editCrateVersion],
+  ["the focus worker's locked version", "focus-worker/Cargo.lock", editCrateVersion],
   [
     "a manifest version",
     ".claude-plugin/plugin.json",
@@ -241,6 +251,13 @@ test("a bump writes the version, the package's description and author, and the p
     fs.readFileSync(path.join(root, "server/src/version.ts"), "utf8"),
     /export const VERSION = "9\.8\.7-rc\.1";/,
   );
+  for (const file of ["focus-worker/Cargo.toml", "focus-worker/Cargo.lock"]) {
+    assert.match(
+      fs.readFileSync(path.join(root, file), "utf8"),
+      /name = "focus-worker"\nversion = "9\.8\.7-rc\.1"/,
+      file,
+    );
+  }
   assert.match(
     fs.readFileSync(path.join(root, "plugin/LightroomAgent.lrplugin/Info.lua"), "utf8"),
     /VERSION = \{ major = 9, minor = 8, revision = 7, build = 0 \}/,
@@ -257,6 +274,23 @@ test("a bump writes the version, the package's description and author, and the p
   assert.equal(readJson(root, ".claude-plugin/marketplace.json").plugins[0].description, "A new description.");
   for (const file of ["plugin.json", ".claude-plugin/plugin.json", "mcpb/manifest.json"]) {
     assert.deepEqual(readJson(root, file).author, { name: "someone-new" }, file);
+  }
+});
+
+test("crlf_cargo_files: --check reads and a bump rewrites CRLF Cargo files, keeping their line endings", () => {
+  const root = copyOfRepo();
+  const cargoFiles = ["focus-worker/Cargo.toml", "focus-worker/Cargo.lock"];
+  for (const file of cargoFiles) {
+    const full = path.join(root, file);
+    fs.writeFileSync(full, fs.readFileSync(full, "utf8").replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"));
+  }
+  const checked = run(root, "--check");
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.equal(run(root, "9.8.7").status, 0);
+  for (const file of cargoFiles) {
+    const text = fs.readFileSync(path.join(root, file), "utf8");
+    assert.match(text, /name = "focus-worker"\r\nversion = "9\.8\.7"\r\n/, file);
+    assert.doesNotMatch(text, /[^\r]\n/, file);
   }
 });
 

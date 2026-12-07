@@ -28,6 +28,12 @@ A Develop preset that holds only a profile reference (`CameraProfile` and a stub
 
 - Avoid: profile stub, profile-only file
 
+### Focus worker
+
+The separate Rust process that decodes a raw once, finds the bird and its eye with two ONNX models and measures `blur_on_edges` in a window around the eye (0 sharp, 1 blurred). A frame without a detected bird or without a confident eye is not assessed, with that reason. The models are an optional component, not part of the package.
+
+- Avoid: focus model, sharpness score (it measures blur)
+
 ### Guarded write
 
 A write of the photo's mask array through Lightroom's undocumented mask setting, made only through the one module that writes the whole array in one gate, reads it back and restores it on a mismatch. A guarded write that constructs a mask entry or component also needs admission and is checked against the pinned format; one that only changes values or deletes constructs nothing and needs neither. A full copy that copies or removes masks counts as constructing.
