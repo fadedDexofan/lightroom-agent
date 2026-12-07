@@ -63,10 +63,50 @@ export const POINT_COLOR_SWATCH_FIELDS = Object.keys(pointColorSwatchProperties)
   .join(", ")
   .replace(/, (\w+)$/, " and $1");
 
-export const pointColorSwatchSchema = {
+const pointColorSwatchSchema = {
   type: "object",
   additionalProperties: false,
   minProperties: 1,
   properties: pointColorSwatchProperties,
   description: "Swatch fields; add needs SrcHue, SrcSat and SrcLum, update takes any subset",
 };
+
+export const pointColorEditRules: ArgumentRule[] = [
+  {
+    text: "add needs a swatch with SrcHue, SrcSat and SrcLum and no index",
+    holds: (args) => {
+      const swatch = args.swatch as Record<string, unknown> | undefined;
+      return (
+        args.action !== "add" ||
+        (args.index === undefined && ["SrcHue", "SrcSat", "SrcLum"].every((field) => swatch?.[field] !== undefined))
+      );
+    },
+  },
+  {
+    text: "update needs index and swatch",
+    holds: (args) => args.action !== "update" || (args.index !== undefined && args.swatch !== undefined),
+  },
+  {
+    text: "delete needs index and no swatch",
+    holds: (args) => args.action !== "delete" || (args.index !== undefined && args.swatch === undefined),
+  },
+  {
+    text: "clear takes no index or swatch",
+    holds: (args) => args.action !== "clear" || (args.index === undefined && args.swatch === undefined),
+  },
+];
+
+export const pointColorEditProperties = (holder: string) => ({
+  action: {
+    type: "string",
+    enum: ["add", "update", "delete", "clear"],
+    description: `What to do with ${holder} Point Color swatches`,
+  },
+  index: {
+    type: "integer",
+    minimum: 1,
+    maximum: POINT_COLOR.max_swatches,
+    description: "Swatch number, from 1; required for update and delete",
+  },
+  swatch: pointColorSwatchSchema,
+});

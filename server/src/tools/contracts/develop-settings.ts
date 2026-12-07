@@ -10,7 +10,8 @@ import { setCrop } from "../../develop/crop.js";
 import { describeDevelopKeys } from "../../develop/describe-develop-keys.js";
 import { setDevelopSettings, setDevelopSettingsBatch } from "../../develop/develop-write.js";
 import { getDevelopSettingsFile } from "../../develop/develop-settings-file.js";
-import { PROCESS_VERSIONS } from "../lightroom-tables.js";
+import { POINT_COLOR, PROCESS_VERSIONS } from "../lightroom-tables.js";
+import { pointColorEditProperties, pointColorEditRules } from "./point-color.js";
 import { type ToolContract, type ToolArgs, type ArgumentRule, serverTool } from "./contract.js";
 import {
   WRITTEN_ELSEWHERE,
@@ -156,6 +157,25 @@ export const DEVELOP_SETTINGS_TOOLS: readonly ToolContract[] = [
       required: ["photos"],
     },
     rules: [photosOnceRule, ...developSettingsRules.map(eachPhotoRule)],
+  },
+  {
+    name: "edit_point_colors",
+    toolset: "develop",
+    title: "Edit point colors",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    develop: "settings",
+    run: { plugin: "develop/HandlerPointColors.editPointColors" },
+    description: `Edit the photo's global Point Color swatches (PointColors in get_develop_settings) in its saved settings, without opening Develop. Up to ${POINT_COLOR.max_swatches} swatches, indexed from 1 in stored order. add needs swatch SrcHue (0..6), SrcSat and SrcLum (0..1) and appends a swatch; like Lightroom's own add it rounds the source to two decimals; the fields it omits take Lightroom's defaults (shifts, scales and Variance 0, RangeAmount 0.5, Hue range 0/0.33/0.67/1, Saturation and Luminance ranges centred on the rounded source as Lightroom's own add centres them); an add to a photo already holding ${POINT_COLOR.max_swatches} swatches (the tool's current limit; Lightroom's global maximum is not measured), or of a source color it already holds, is refused. update needs index and changed swatch fields and writes them to that swatch; delete needs index and removes that swatch, the later ones moving up by one; clear removes every swatch, and a photo without swatches is left unchanged. Every value written is rounded to hundredths, as Lightroom stores them, except a field an update supplies at its stored value (sources compared at six decimals, the rest at hundredths), which is kept as stored like the other swatches and the fields the update leaves out; an update that changes nothing writes nothing. Lightroom silently drops a swatch it finds invalid, so an added or updated swatch is refused before the write unless, after rounding, each range orders its edges (LowerNone <= LowerFull <= UpperFull <= UpperNone), has a full-strength band (LowerFull to UpperFull) at least 0.01 wide, SrcSat lies in the saturation range's band and the sRGB-encoded SrcLum in the luminance range's band. The stored list is read back 2.5 s after the write and compared with the written one, sources at six decimals and the rest at hundredths; a difference is unknown, naming the swatches. Masks' Point Color (edit_mask_point_colors) is unchanged. Returns action, affected index (for add, the new swatch's), changed flag and resulting swatches.`,
+    rules: pointColorEditRules,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        ...pointColorEditProperties("the photo's global"),
+      },
+      required: ["photo_ids", "action"],
+    },
   },
   {
     name: "describe_develop_keys",

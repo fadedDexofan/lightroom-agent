@@ -25,6 +25,22 @@ local MASKS = {
     },
 }
 
+local POINT_COLORS = {
+    {
+        SrcHue = 4,
+        SrcSat = 0.5,
+        SrcLum = 0.3,
+        HueShift = 0,
+        SatScale = -1,
+        LumScale = 0,
+        RangeAmount = 0.5,
+        Variance = 0.3,
+        HueRange = { LowerNone = 0, LowerFull = 0.33, UpperFull = 0.67, UpperNone = 1 },
+        SatRange = { LowerNone = 0, LowerFull = 0.32, UpperFull = 0.68, UpperNone = 1 },
+        LumRange = { LowerNone = 0, LowerFull = 0.4, UpperFull = 0.76, UpperNone = 1 },
+    },
+}
+
 local function setup(settingsById)
     local inside = {}
     local photos = {}
@@ -155,22 +171,23 @@ describe("HandlerRawDevelopSettings.get", function()
 
     it("returns each photo's requested keys unrenamed and lists per photo the names it does not carry", function()
         local Handler = setup({
-            ["7"] = { ProcessVersion = "15.4", MaskGroupBasedCorrections = MASKS },
+            ["7"] = { ProcessVersion = "15.4", MaskGroupBasedCorrections = MASKS, PointColors = POINT_COLORS },
             ["8"] = { ProcessVersion = "15.4", DepthMapInfo = { 1 } },
         })
 
         local reply = Handler.get({
             photo_ids = { "7", "/8.cr2", "404" },
-            keys = { "ProcessVersion", "MaskGroupBasedCorrections", "DepthMapInfo" },
+            keys = { "ProcessVersion", "MaskGroupBasedCorrections", "PointColors", "DepthMapInfo" },
         }, helper.requestContext())
 
         local first, second = reply.data.photos[1], reply.data.photos[2]
         assert.are.equal("7", first.photo_id)
         assert.are.same(MASKS, first.settings.MaskGroupBasedCorrections)
+        assert.are.same(POINT_COLORS, first.settings.PointColors)
         assert.are.same({ "DepthMapInfo" }, first.absent)
         assert.are.equal("8", second.photo_id)
         assert.are.same({ 1 }, second.settings.DepthMapInfo)
-        assert.are.same({ "MaskGroupBasedCorrections" }, second.absent)
+        assert.are.same({ "MaskGroupBasedCorrections", "PointColors" }, second.absent)
         assert.are.same({ "404" }, reply.not_found)
         local JSON = require "shared/JSON"
         assert.are.same(MASKS, JSON:decode(JSON:encode(reply.data)).photos[1].settings.MaskGroupBasedCorrections)

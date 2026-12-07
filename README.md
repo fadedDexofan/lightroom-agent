@@ -62,7 +62,7 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 | | With these tools | Ask, for example |
 | --- | --- | --- |
 | **Cull** | Search the catalog, rank each burst of bird photos by how blurred the eye is (an optional component, [installed separately](docs/installation.md#the-focus-component)), compare frames on previews, and judge sharpness on 1:1 crops of a full-resolution render | *Cull yesterday's bird photos. Reject what is soft at 1080 px wide and tell me why.* |
-| **Develop** | Set sliders, crop, rotate, straighten perspective along guide lines, remove or heal spots, remove distracting people and reflections, add detail and resolution with Raw Details and Super Resolution, choose among the profiles Lightroom offers a photo, apply and save presets (masks included), match one photo's look on others; keep the old edit in snapshots and virtual copies | *Develop DSC_0412 for a quiet, warm look, but snapshot the current edit first.* |
+| **Develop** | Set sliders, crop, rotate, straighten perspective along guide lines, remove or heal spots, remove distracting people and reflections, shift one colour family across the whole photo with global Point Color, add detail and resolution with Raw Details and Super Resolution, choose among the profiles Lightroom offers a photo, apply and save presets (masks included), match one photo's look on others; keep the old edit in snapshots and virtual copies | *Develop DSC_0412 for a quiet, warm look, but snapshot the current edit first.* |
 | **Mask** | Make AI, gradient, brush and range masks, each with its own sliders, curves and Point Color ([setup needed](docs/reference.md#mask-construction-and-certification)) | *Darken the sky on the selected photos with a Sky mask and show me before and after.* |
 | **Organise** | Set ratings, flags, labels, keywords, collections, metadata and GPS, plus a private score and reason per photo | *Give my Iceland photos place keywords and put the five-star ones in a collection.* |
 | **Export** | Export to a folder or through a preset, with sharpening, colour space, metadata and file names set per call | *Prepare my five-star photos from this week for an Instagram feed at 4:5.* |
@@ -135,7 +135,6 @@ Next on the list, each tracked in its issue:
 
 - HDR: [export HDR files](https://github.com/fadedDexofan/lightroom-agent/issues/82) and [single-photo HDR editing](https://github.com/fadedDexofan/lightroom-agent/issues/21)
 - [Publishing through Lightroom's publish services](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [Global Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)
 - [Switching Lightroom's module and view](https://github.com/fadedDexofan/lightroom-agent/issues/84) and [leaving Develop's crop tool](https://github.com/fadedDexofan/lightroom-agent/issues/85)
 - Masks and spots edited without Develop's selection ([#11](https://github.com/fadedDexofan/lightroom-agent/issues/11), [#12](https://github.com/fadedDexofan/lightroom-agent/issues/12))
 - [Windows tested live](https://github.com/fadedDexofan/lightroom-agent/issues/23)

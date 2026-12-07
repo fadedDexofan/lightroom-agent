@@ -68,9 +68,15 @@ local function convert(value, depth)
     return { [MARKER] = "table", entries = out }
 end
 
-local function collectDifferences(expected, actual, path, out)
+local function collectDifferences(expected, actual, path, out, sameLeaf)
     if type(expected) ~= "table" or type(actual) ~= "table" then
-        if type(expected) ~= type(actual) or expected ~= actual then out[#out + 1] = path end
+        local differs
+        if sameLeaf and type(expected) ~= "table" and type(actual) ~= "table" then
+            differs = not sameLeaf(expected, actual, path)
+        else
+            differs = type(expected) ~= type(actual) or expected ~= actual
+        end
+        if differs then out[#out + 1] = path end
         return
     end
     local keys = {}
@@ -86,14 +92,15 @@ local function collectDifferences(expected, actual, path, out)
             expected[key],
             actual[key],
             path == "" and tostring(key) or path .. "." .. tostring(key),
-            out
+            out,
+            sameLeaf
         )
     end
 end
 
-function JsonValue.differences(expected, actual)
+function JsonValue.differences(expected, actual, sameLeaf)
     local out = {}
-    collectDifferences(expected, actual, "", out)
+    collectDifferences(expected, actual, "", out, sameLeaf)
     return out
 end
 

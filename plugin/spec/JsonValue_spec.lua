@@ -51,4 +51,23 @@ describe("JsonValue.differences", function()
         )
         assert.are.same({ "" }, JsonValue.differences(1, "1"))
     end)
+
+    it("judges leaves with the caller's comparison and still lists a leaf missing on one side", function()
+        local withinHundredth = function(expected, actual, path)
+            if path == "Name" then return expected == actual end
+            return math.abs(expected - actual) < 0.01
+        end
+
+        assert.are.same(
+            { "Range", "b" },
+            JsonValue.differences(
+                { a = 0.5, b = 0.5, Name = "x", Range = { Low = 0 } },
+                { a = 0.505, b = 0.6, Name = "x" },
+                function(expected, actual, path)
+                    if type(expected) ~= "number" or type(actual) ~= "number" then return expected == actual end
+                    return withinHundredth(expected, actual, path)
+                end
+            )
+        )
+    end)
 end)

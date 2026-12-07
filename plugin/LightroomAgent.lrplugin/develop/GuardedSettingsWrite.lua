@@ -66,6 +66,7 @@ local function pollUntil(catalog, photo, part, read, seconds, problemsOf)
 end
 
 function GuardedSettingsWrite.readBack(catalog, photo, part, problemsOf)
+    if part.settleSeconds then LrTasks.sleep(part.settleSeconds) end
     return pollUntil(catalog, photo, part, GuardedSettingsWrite.read, part.readBackSeconds, problemsOf)
 end
 
