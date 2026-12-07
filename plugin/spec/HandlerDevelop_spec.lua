@@ -141,7 +141,7 @@ local function setup(opts)
             getCurrentModuleName = function() return "library" end,
             switchToModule = function() end,
         },
-        LrDate = opts.date or { currentTime = function() return 0 end },
+        LrDate = opts.date,
         LrDevelopController = opts.developController or {},
         LrSelection = opts.selection or { selectNone = function() end },
         LrStringUtils = opts.stringUtils or { lower = string.lower },
@@ -5691,14 +5691,14 @@ describe("HandlerDevelop.applyDenoise", function()
         assert.are.same({}, calls.enhance)
     end)
 
-    it("trusts the photo's own settings over a panel still showing the previous photo", function()
+    it("refuses, sending nothing, while the panel disagrees with the photo's saved Enhance filter", function()
         local stale = { denoiseEnabled = true, denoiseState = true, denoiseAmount = 30 }
         local Handler, calls = denoiseSetup({ photos = { { id = "1", panel = stale } } })
 
         local r = Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 })
 
-        assert.are.same({ "1:applied" }, statuses(r))
-        assert.are.equal(1, #calls.enhance)
+        assert.are.same({ "1:Lightroom's Enhance panel did not settle on photo 1 within 8 s" }, reasonsOf(r.failed))
+        assert.are.same({}, calls.enhance)
     end)
 
     it("refuses photos Denoise does not support and lists missing photos as not_found", function()
@@ -5775,6 +5775,7 @@ describe("HandlerDevelop's controller writes", function()
     for _, case in ipairs({
         {
             refused = "setEnhance",
+            caughtBefore = "the result was read back",
             run = function()
                 local Handler, calls = denoiseSetup({ photos = { { id = "1" }, { id = "2" } }, onRead = switchOnRead })
                 return Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }), calls.enhance
@@ -5782,6 +5783,7 @@ describe("HandlerDevelop's controller writes", function()
         },
         {
             refused = "changeDenoiseAmount",
+            caughtBefore = "the result was read back",
             run = function()
                 local Handler, calls = denoiseSetup({
                     photos = { { id = "1", denoise = 40 }, { id = "2", denoise = 40 } },
@@ -5819,7 +5821,10 @@ describe("HandlerDevelop's controller writes", function()
                 assert.are.same({}, written)
                 assert.is_nil(reply.data)
                 assert.is_nil(reply.unknown)
-                assert.are.same({ "1:another photo became active before " .. case.refused }, reasonsOf(reply.failed))
+                assert.are.same(
+                    { "1:another photo became active before " .. (case.caughtBefore or case.refused) },
+                    reasonsOf(reply.failed)
+                )
             end
         )
     end

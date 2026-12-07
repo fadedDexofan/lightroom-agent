@@ -15,7 +15,11 @@ import {
   DEFAULT_PAGE_LIMIT,
   MAX_BULK_PHOTO_IDS,
 } from "../tools/contracts/shared.js";
-import { AUTO_CHANGE_WAIT_SECONDS, RESET_LANDING_WAIT_SECONDS } from "../tools/contracts/develop-operations.js";
+import {
+  AUTO_CHANGE_WAIT_SECONDS,
+  ENHANCE_SETTLE_WAIT_SECONDS,
+  RESET_LANDING_WAIT_SECONDS,
+} from "../tools/contracts/develop-operations.js";
 import { NEW_MASK_SAVE_WAIT_SECONDS } from "../tools/contracts/masks.js";
 import { STYLE_SUMMARY_MIN_RATING, STYLE_SUMMARY_PHOTO_LIMIT } from "../tools/contracts/style-summary.js";
 import {
@@ -115,6 +119,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     AI_MASK_COMPUTE_WAIT_SECONDS,
     AUTO_CHANGE_WAIT_SECONDS,
     RESET_LANDING_WAIT_SECONDS,
+    ENHANCE_SETTLE_WAIT_SECONDS,
     NEW_MASK_SAVE_WAIT_SECONDS,
     STORED_MASK_DECIMAL_PLACES,
     STYLE_SUMMARY_MIN_RATING,

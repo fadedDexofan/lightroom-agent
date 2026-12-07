@@ -64,7 +64,6 @@ describe("HandlerVirtualCopies", function()
                 switchToModule = function() end,
             },
             LrDevelopController = { stopTracking = function() opts.onCommit() end },
-            LrDate = { currentTime = function() return 0 end },
             LrProgressScope = function()
                 return {
                     setCancelable = function() end,

@@ -53,6 +53,7 @@ local function setup(options)
         end,
         getSelectedSpotIndex = function() return selected end,
         getSelectedSpotParams = function()
+            if options.widenSelectionOnce and calls.widened == nil then calls.widened = true end
             if calls.writes == 1 then calls.readsAfterWrite = calls.readsAfterWrite + 1 end
             if options.lastReadRaises and calls.readsAfterWrite == 2 then error(options.lastReadMessage, 0) end
             return clone(shownSpots()[selected])
@@ -100,7 +101,13 @@ local function setup(options)
         if options.switchBack and calls.writes > 0 and active == photos[2] then active = photos[1] end
         return target
     end
-    catalog.getTargetPhotos = function() return { active } end
+    catalog.getTargetPhotos = function()
+        if calls.widened == true then
+            calls.widened = false
+            return { active, photos[2] }
+        end
+        return { active }
+    end
     catalog.getActiveSources = function() return { "source" } end
     catalog.setActiveSources = function() end
     helper.installImport({
@@ -248,6 +255,20 @@ describe("Remove spots", function()
             assert.are.same(before, spots())
         end
     )
+
+    it("update_refuses_after_photo_switch: a selection that widens and returns starts no recovery write", function()
+        local handler, calls, spots = setup({ widenSelectionOnce = true })
+        local before = clone(spots())
+        local class, message = helper.outcomeOf(
+            function(context)
+                return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+            end
+        )
+        assert.are.equal(0, calls.writes)
+        assert.are.equal("failed", class)
+        assert.are.equal("photo 1 was no longer the only one selected before setSelectedSpotParams", message)
+        assert.are.same(before, spots())
+    end)
 
     local function healSpots(first, second)
         return {

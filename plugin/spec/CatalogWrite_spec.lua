@@ -308,7 +308,8 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
 
     it("records a controller write as one before calling Develop's controller", function()
         local calls, photo = {}, {}
-        local catalog = { getTargetPhoto = function() return photo end }
+        local catalog =
+            { getTargetPhoto = function() return photo end, getTargetPhotos = function() return { photo } end }
         local CatalogWrite, context = load({
             LrDevelopController = {
                 setValue = function(key, value)
@@ -342,6 +343,27 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
         assert.are.same({}, context.ledger:live())
         assert.are.equal("failed", class)
         assert.are.equal("another photo became active before setValue", message)
+    end)
+
+    it("develop_refuses_shared_selection: records and calls nothing while another photo is selected too", function()
+        local photo, other, calls = { localIdentifier = 7 }, {}, 0
+        local CatalogWrite, context = load({
+            LrDevelopController = { setValue = function() calls = calls + 1 end },
+        })
+        local catalog = {
+            getTargetPhoto = function() return photo end,
+            getTargetPhotos = function() return { photo, other } end,
+        }
+
+        local class, message = helper.outcomeOf(
+            function() CatalogWrite.develop(context, catalog, photo, "setValue", "Exposure", 1) end,
+            context
+        )
+
+        assert.are.equal(0, calls)
+        assert.are.same({}, context.ledger:live())
+        assert.are.equal("failed", class)
+        assert.are.equal("photo 7 was no longer the only one selected before setValue", message)
     end)
 
     for _, case in ipairs({

@@ -288,15 +288,16 @@ describe("HandlerRemoveFromCatalog.removePhotos", function()
             1,
             true
         )
-        assert.are.equal(16, #calls.selections)
+        assert.are.equal(15, #calls.selections)
+        assert.is_true(calls.elapsed() <= 30.2)
         assert.are.equal(0, calls.removes)
     end)
 
     it("accepts a selection that sticks on the last attempt", function()
-        local handler, calls, photos = setup({ ignoreSelections = 15 })
+        local handler, calls, photos = setup({ ignoreSelections = 14 })
         local result = handler.removePhotos({ photo_ids = { "1" } })
         assert.are.equal(1, result.data.removed)
-        assert.is_true(#calls.selections >= 16)
+        assert.is_true(#calls.selections >= 15)
         assert.are.same({ photos[1] }, calls.removed)
     end)
 

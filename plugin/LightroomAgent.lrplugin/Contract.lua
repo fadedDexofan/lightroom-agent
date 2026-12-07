@@ -27,6 +27,7 @@ return {
         delete_masks = { "masks/HandlerMaskDelete", "deleteMasks" },
         delete_spot = { "spots/HandlerSpots", "delete" },
         edit_mask_point_colors = { "masks/HandlerMaskPointColors", "editMaskPointColors" },
+        enhance_photo = { "develop/HandlerEnhance", "set" },
         export_develop_preset = { "develop/HandlerDevelop", "exportDevelopPreset" },
         export_photo_metadata = { "export/HandlerExport", "exportPhotoMetadata" },
         export_photos = { "export/HandlerExport", "exportPhotos" },
@@ -405,6 +406,7 @@ return {
     AI_MASK_COMPUTE_WAIT_SECONDS = 30,
     AUTO_CHANGE_WAIT_SECONDS = 8,
     RESET_LANDING_WAIT_SECONDS = 4,
+    ENHANCE_SETTLE_WAIT_SECONDS = 40,
     NEW_MASK_SAVE_WAIT_SECONDS = 8,
     STORED_MASK_DECIMAL_PLACES = 6,
     STYLE_SUMMARY_MIN_RATING = 4,
@@ -414,5 +416,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.1",
-    BUILD = "37814fdb1c47e598",
+    BUILD = "784d9983703a68ba",
 }

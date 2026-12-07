@@ -1,4 +1,5 @@
 local LrApplicationView = import "LrApplicationView"
+local LrDate = import "LrDate"
 local LrDevelopController = import "LrDevelopController"
 local LrSelection = import "LrSelection"
 local LrTasks = import "LrTasks"
@@ -27,30 +28,31 @@ DevelopSession.VIEW_RESTORE = {
 
 local runningTool = nil
 
+local function pastDeadline(deadline) return LrDate.currentTime() > deadline end
+
 function DevelopSession.waitFor(predicate, timeoutSeconds)
-    local waited = 0
-    while waited < timeoutSeconds do
-        if predicate() then return true end
+    local deadline = LrDate.currentTime() + timeoutSeconds
+    while true do
+        local met = predicate(deadline)
+        if pastDeadline(deadline) then return false end
+        if met then return true end
         LrTasks.sleep(POLL_SECONDS)
-        waited = waited + POLL_SECONDS
+        if pastDeadline(deadline) then return false end
     end
-    return predicate()
 end
 
 function DevelopSession.retryUntil(done, action, timeoutSeconds, intervalSeconds)
     intervalSeconds = intervalSeconds or RESELECT_SECONDS
-    local sinceAction = intervalSeconds
-    local reached = DevelopSession.waitFor(function()
+    local actedAt
+    return DevelopSession.waitFor(function(deadline)
         if done() then return true end
-        if sinceAction >= intervalSeconds then
+        if pastDeadline(deadline) then return false end
+        if actedAt == nil or LrDate.currentTime() - actedAt >= intervalSeconds then
             action()
-            sinceAction = 0
+            actedAt = LrDate.currentTime()
         end
-        sinceAction = sinceAction + POLL_SECONDS
         return false
     end, timeoutSeconds or SELECT_TIMEOUT_SECONDS)
-    -- the closing poll may fire one last action, so judge its result
-    return reached or done()
 end
 
 local retryUntil = DevelopSession.retryUntil
@@ -95,6 +97,15 @@ function DevelopSession.selectionMatches(catalog, photo, selection)
     return next(expected) == nil
 end
 
+function DevelopSession.requireSelectedAlone(catalog, photo, step)
+    if not DevelopSession.selectionMatches(catalog, photo) then
+        Reply.refuse(
+            "photo " .. tostring(photo.localIdentifier) .. " was no longer the only one selected before " .. step,
+            PHOTO_SWITCHED
+        )
+    end
+end
+
 function DevelopSession.selectExactly(catalog, photo, selection, timeoutSeconds, intervalSeconds)
     return retryUntil(
         function() return DevelopSession.selectionMatches(catalog, photo, selection) end,
@@ -105,11 +116,14 @@ function DevelopSession.selectExactly(catalog, photo, selection, timeoutSeconds,
 end
 
 local function selectNoneAndWait(catalog, timeoutSeconds, intervalSeconds)
-    local quietChecks = 0
+    local clearedAt, quiet
     return retryUntil(function()
-        quietChecks = catalog:getTargetPhoto() == nil and quietChecks + 1 or 0
-        return quietChecks >= intervalSeconds / POLL_SECONDS + 1
-    end, function() LrSelection.selectNone() end, timeoutSeconds, intervalSeconds)
+        quiet = quiet and catalog:getTargetPhoto() == nil
+        return quiet and LrDate.currentTime() - clearedAt >= intervalSeconds
+    end, function()
+        LrSelection.selectNone()
+        clearedAt, quiet = LrDate.currentTime(), true
+    end, timeoutSeconds, intervalSeconds)
 end
 
 function DevelopSession.showSources(catalog, state, sources)
