@@ -1,7 +1,7 @@
 import { ALLOWED_CATALOGS_SETTING } from "../tools/allowed-catalogs.js";
 import { treeDigest } from "./build-identity.js";
 import { DEVELOP_KEYS, LOCAL_KEYS, WHITE_BALANCE_KEYS, transfersStyle } from "../develop/develop-keys.js";
-import { EXPORT_SETTINGS } from "../export/export-settings.js";
+import { EXPORT_FORMATS, EXPORT_SETTINGS, HDR_OUTPUTS, HDR_OUTPUTS_TEXT } from "../export/export-settings.js";
 import { DETAIL_RENDER_FOLDER } from "../export/photo-detail.js";
 import { INTERNAL_RENDITION_EDGE, RENDITION_JPEG_QUALITY } from "../export/photo-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
@@ -94,6 +94,9 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       type,
       ...(values ? { values } : {}),
     })),
+    EXPORT_FORMATS: EXPORT_FORMATS.map((format): LuaValue => ({ ...format })),
+    HDR_OUTPUTS: HDR_OUTPUTS.map((output): LuaValue => ({ ...output })),
+    HDR_OUTPUTS_TEXT,
     MASK_TYPES,
     PEOPLE_MASK_PARTS,
     LANDSCAPE_MASK_CATEGORIES,

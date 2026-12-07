@@ -96,7 +96,7 @@ describe('allowed catalogs', () => {
   it.each([
     ['a write in the plug-in', 'set_rating_and_flag', { photo_ids: [914], rating: 3 }, ['set_rating_and_flag']],
     ['a queued write in the plug-in', 'apply_denoise', { photo_ids: [914], amount: 50 }, ['apply_denoise']],
-    ['an export', 'export_photos', { photo_ids: [914], destination: '/tmp/out' }, ['export_photos']],
+    ['an export', 'export_photos', { photo_ids: [914], destination: '/tmp/out' }, ['write_exports']],
     ['a render', 'render_photo', { photo_ids: [914] }, ['render_source']],
     [
       'a detail render and its crop read',
@@ -441,7 +441,7 @@ describe('time budget', () => {
       await handler('export_photos', { photo_ids: [1], destination: '/tmp/out' });
       await handler('list_collections', {});
       expect(budgets).toEqual([
-        ['export_photos', 300_000],
+        ['write_exports', 300_000],
         ['list_collections', 30_000],
       ]);
     } finally {
@@ -846,6 +846,112 @@ describe('Develop call queue', () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe('export_photos admission', () => {
+  type Sent = { action: string; params: Record<string, unknown>; resolve: (reply: PluginResponse) => void };
+  function lightroom() {
+    const sent: Sent[] = [];
+    const call = async (action: string, params: unknown) =>
+      new Promise<PluginResponse>((resolve) => {
+        sent.push({ action, params: params as Record<string, unknown>, resolve });
+      });
+    const handler = createCallToolHandler({ admitted: () => 0, dispatcher: { call } });
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    const actions = () => sent.map(({ action }) => action);
+    return { sent, handler, settle, actions };
+  }
+  const RUNNING = 'export_photos is already running; wait for it to finish, then call again';
+  const refused = (id: string): PluginResponse => ({ id, error: RUNNING, effect: 'none' });
+  const sdr = { photo_ids: [1], destination: '/out' };
+  const hdr = { photo_ids: [1, 2], destination: '/out', format: 'avif', settings: { enableHDRDisplay: true } };
+  const reset = ['reset_develop_adjustments', { photo_ids: [9], confirm: true }] as const;
+
+  it('sdr_export_skips_the_develop_queue: is refused at once while a Develop call holds the queue and the lock', async () => {
+    const { sent, handler, settle, actions } = lightroom();
+    void handler(...reset);
+    await settle();
+    const exporting = handler('export_photos', sdr);
+    await settle();
+    expect(actions()).toEqual(['reset_develop_adjustments', 'write_exports']);
+    expect(sent[1].params).toEqual(sdr);
+    sent[1].resolve(refused('2'));
+    expect(envelopeOf(await exporting)).toEqual({ outcome: 'failed', error: RUNNING });
+  });
+
+  it('hdr_export_waits_for_its_mode_read: reads HDREditMode behind the Develop call, then exports with the modes', async () => {
+    const { sent, handler, settle, actions } = lightroom();
+    void handler(...reset);
+    await settle();
+    const exporting = handler('export_photos', hdr);
+    await settle();
+    expect(actions()).toEqual(['reset_develop_adjustments', 'write_exports']);
+    sent[1].resolve({ id: '2', result: { data: { needs_hdr_modes: true } } });
+    await settle();
+    expect(actions()).toEqual(['reset_develop_adjustments', 'write_exports']);
+
+    sent[0].resolve({ id: '1', result: { data: {} } });
+    await settle();
+    expect(actions()).toEqual(['reset_develop_adjustments', 'write_exports', 'read_settings_by_input']);
+    expect(sent[2].params).toEqual({ photo_ids: [1, 2], keys: ['HDREditMode'] });
+    const rows = [
+      { photo_id: '1', settings: { HDREditMode: 1 } },
+      { photo_id: '2', settings: {} },
+    ];
+    sent[2].resolve({ id: '3', result: { data: { rows } } });
+    await settle();
+    expect(actions()).toEqual([
+      'reset_develop_adjustments',
+      'write_exports',
+      'read_settings_by_input',
+      'write_exports',
+    ]);
+    expect(sent[3].params).toEqual({ ...hdr, hdr_modes: rows });
+    const files = [{ photo_id: '1', path: '/out/a.avif' }];
+    const failed = [{ photo_id: '2', reason: 'HDR output needs an HDR edit, and this photo has no HDREditMode' }];
+    sent[3].resolve({ id: '4', result: { data: { files }, failed } });
+    expect(envelopeOf(await exporting)).toMatchObject({ outcome: 'partial', data: { files }, failed });
+  });
+
+  it('hdr_export_fails_when_its_modes_are_not_read: sends no export and says nothing was written', async () => {
+    const { sent, handler, settle, actions } = lightroom();
+    const exporting = handler('export_photos', hdr);
+    await settle();
+    sent[0].resolve({ id: '1', result: { data: { needs_hdr_modes: true } } });
+    await settle();
+    sent[1].resolve({ id: '2', result: { data: { rows: [] } } });
+    expect(envelopeOf(await exporting)).toEqual({
+      outcome: 'failed',
+      error: 'Lightroom did not return one row of stored settings per photo; nothing was written',
+    });
+    expect(actions()).toEqual(['write_exports', 'read_settings_by_input']);
+  });
+
+  it.each([
+    ['without HDR output', sdr, false],
+    ['with HDR output', hdr, false],
+    ['with HDR output, the first export ending before the refusal arrives', hdr, true],
+  ] as const)(
+    'overlapping_exports_are_refused_at_once: %s, the second is not queued and reads no modes',
+    async (_what, args, firstEnds) => {
+      const { sent, handler, settle, actions } = lightroom();
+      const first = handler('export_photos', sdr);
+      await settle();
+      const second = handler('export_photos', args);
+      await settle();
+      expect(actions()).toEqual(['write_exports', 'write_exports']);
+      if (firstEnds) {
+        sent[0].resolve({ id: '1', result: { data: { files: [{ photo_id: '1', path: '/out/a.jpg' }] } } });
+        await first;
+      }
+      sent[1].resolve(refused('2'));
+      expect(envelopeOf(await second)).toEqual({ outcome: 'failed', error: RUNNING });
+      await settle();
+      expect(actions()).toEqual(['write_exports', 'write_exports']);
+    },
+  );
 });
 
 describe("plug-in actions that touch a photo's develop state", () => {

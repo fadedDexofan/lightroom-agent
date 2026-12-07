@@ -232,6 +232,9 @@ describe("ExportPresets.resolve", function()
             { 'size_maxWidth = "x"', "invalid setting: size_maxWidth must be a number" },
             { "format = 5", "invalid setting: format must be a string" },
             { 'size_doConstrain = "yes"', "invalid setting: size_doConstrain must be true or false" },
+            { 'enableHDRDisplay = "yes"', "invalid setting: enableHDRDisplay must be true or false" },
+            { "maximumCompatibility = 1", "invalid setting: maximumCompatibility must be true or false" },
+            { 'export_bitDepth = "16"', "invalid setting: export_bitDepth must be a number" },
             {
                 'size_doConstrain = true, size_resizeType = "percentage"',
                 "invalid setting: size_percentage must be above 0",
@@ -621,6 +624,45 @@ s = {
         assert.is_table(request.settings)
         Handler.exportPhotos(request)
         assert.are.same(calls[1].exportSettings, calls[2].exportSettings)
+    end)
+
+    it("listed_hdr_keys_round_trip: an SDR AVIF preset's listed bit depth and compatibility pass back", function()
+        local files = defaultFiles()
+        files[ROOT .. "/User Presets/Plain AVIF.lrtemplate"] = [[
+s = {
+	title = "Plain AVIF",
+	type = "Export",
+	value = {
+		exportServiceProvider = "com.adobe.ag.export.file",
+		format = "AVIF",
+		export_colorSpace = "sRGB",
+		export_bitDepth = 8,
+		maximumCompatibility = true,
+	},
+	version = 0,
+}
+]]
+        local _, Handler, calls = setup({ files = files, photos = { photo() } })
+        local request = { photo_ids = { "1" }, destination = "/out", export_preset = "Plain AVIF" }
+        Handler.exportPhotos(request)
+        local listed = byName(Handler.listExportPresets({}).presets, "Plain AVIF")
+        assert.are.same(
+            { export_colorSpace = "sRGB", export_bitDepth = 8, maximumCompatibility = true },
+            listed.settings
+        )
+        assert.is_nil(listed.settings_left_out)
+        request.settings = listed.settings
+        Handler.exportPhotos(request)
+        assert.are.equal(2, #calls)
+        assert.are.same(calls[1].exportSettings, calls[2].exportSettings)
+
+        request.settings = { maximumCompatibility = false }
+        assert.truthy(
+            helper.failedOf(function() Handler.exportPhotos(request) end):find("maximumCompatibility", 1, true)
+        )
+        request.settings = { export_bitDepth = 10 }
+        assert.truthy(helper.failedOf(function() Handler.exportPhotos(request) end):find("export_bitDepth", 1, true))
+        assert.are.equal(2, #calls)
     end)
 
     it(

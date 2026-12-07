@@ -31,7 +31,6 @@ return {
         enhance_photo = { "develop/HandlerEnhance", "set" },
         export_develop_preset = { "develop/HandlerDevelop", "exportDevelopPreset" },
         export_photo_metadata = { "export/HandlerExport", "exportPhotoMetadata" },
-        export_photos = { "export/HandlerExport", "exportPhotos" },
         get_ai_metadata = { "catalog/HandlerAiMetadata", "getAiMetadata" },
         get_catalog_info = { "catalog/HandlerCatalogInfo", "get" },
         get_collection_photos = { "catalog/HandlerCollections", "getCollectionPhotos" },
@@ -95,6 +94,7 @@ return {
         write_develop_preset = { "develop/HandlerDevelop", "createDevelopPreset" },
         write_develop_settings = { "develop/HandlerDevelop", "setDevelopSettings" },
         write_develop_settings_batch = { "develop/HandlerDevelop", "setDevelopSettingsBatch" },
+        write_exports = { "export/HandlerExport", "exportPhotos" },
         write_profile = { "develop/HandlerDevelop", "setProfile" },
     },
     DEVELOP_KEYS = {
@@ -329,8 +329,15 @@ return {
         {
             name = "export_colorSpace",
             type = "string",
-            values = { "sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3" },
+            values = { "sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3", "Rec2020_hdr" },
         },
+        {
+            name = "export_bitDepth",
+            type = "number",
+            values = { 8, 10, 16 },
+        },
+        { name = "enableHDRDisplay", type = "boolean" },
+        { name = "maximumCompatibility", type = "boolean" },
         {
             name = "embeddedMetadataOption",
             type = "string",
@@ -347,6 +354,45 @@ return {
             values = { "lowercase", "uppercase" },
         },
     },
+    EXPORT_FORMATS = {
+        { name = "jpeg", session = "JPEG" },
+        { name = "png", session = "PNG" },
+        { name = "tiff", session = "TIFF" },
+        { name = "original", session = "ORIGINAL" },
+        { name = "avif", session = "AVIF", argumentNeedsHdr = true, refusesQuality = true },
+        { name = "jxl", session = "JXL", argumentNeedsHdr = true, refusesQuality = true },
+    },
+    HDR_OUTPUTS = {
+        {
+            format = "JPEG",
+            colorSpace = "Rec2020_hdr",
+            bitDepth = 8,
+            bitDepthSent = false,
+            maximumCompatibility = {  },
+        },
+        {
+            format = "AVIF",
+            colorSpace = "Rec2020_hdr",
+            bitDepth = 10,
+            bitDepthSent = true,
+            maximumCompatibility = { true, false },
+        },
+        {
+            format = "AVIF",
+            colorSpace = "sRGB",
+            bitDepth = 8,
+            bitDepthSent = true,
+            maximumCompatibility = {  },
+        },
+        {
+            format = "JXL",
+            colorSpace = "Rec2020_hdr",
+            bitDepth = 16,
+            bitDepthSent = true,
+            maximumCompatibility = { true, false },
+        },
+    },
+    HDR_OUTPUTS_TEXT = "jpeg in Rec2020_hdr with export_bitDepth 8 or unset (unset by default) and no maximumCompatibility; avif in Rec2020_hdr with export_bitDepth 10 and maximumCompatibility true or false (default true); avif in sRGB with export_bitDepth 8 and no maximumCompatibility; jxl in Rec2020_hdr with export_bitDepth 16 and maximumCompatibility true or false (default true)",
     MASK_TYPES = {
         {
             name = "subject",
@@ -436,5 +482,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.4.0",
-    BUILD = "c08220c70b3261c6",
+    BUILD = "2647214520cfe3a4",
 }

@@ -1009,7 +1009,7 @@ function M.aiUpdatesCancelled(photo)
     return ai and ai.stale and "<AgErrorID>canceled</AgErrorID>" or nil
 end
 
-local EXPORT_EXTENSIONS = { JPEG = "jpg", PNG = "png", TIFF = "tif" }
+local EXPORT_EXTENSIONS = { JPEG = "jpg", PNG = "png", TIFF = "tif", AVIF = "avif", JXL = "jxl" }
 
 local function exportExtension(photo, settings)
     if settings.LR_format == "ORIGINAL" then return photo:getRawMetadata("path"):match("%.([^./]*)$") end

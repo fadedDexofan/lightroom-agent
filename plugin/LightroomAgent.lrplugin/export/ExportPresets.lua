@@ -325,6 +325,7 @@ local TYPED_SETTINGS = {
             "size_percentage",
             "size_resolution",
             "initialSequenceNumber",
+            "export_bitDepth",
         },
     },
     {
@@ -349,6 +350,8 @@ local TYPED_SETTINGS = {
             "export_useSubfolder",
             "outputSharpeningOn",
             "useWatermark",
+            "enableHDRDisplay",
+            "maximumCompatibility",
         },
     },
 }

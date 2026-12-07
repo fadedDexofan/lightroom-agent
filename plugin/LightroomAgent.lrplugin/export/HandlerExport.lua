@@ -16,6 +16,7 @@ local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local Log = PluginLoader.load "shared/Log"
 local ExportNames = PluginLoader.load "export/ExportNames"
+local ExportOutput = PluginLoader.load "export/ExportOutput"
 local ExportPresets = PluginLoader.load "export/ExportPresets"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
@@ -36,13 +37,6 @@ local DEFAULT_COLLISION_HANDLING = "rename"
 local DEFAULT_JPEG_QUALITY = 90
 -- Lightroom's largest exported edge; leaves an edge nobody limited unconstrained.
 local MAX_EXPORT_EDGE = 65000
-
-local EXPORT_FORMATS = {
-    jpeg = "JPEG",
-    png = "PNG",
-    tiff = "TIFF",
-    original = "ORIGINAL",
-}
 
 local STANDARD_FOLDER_DESTINATIONS = { desktop = true, home = true, documents = true, pictures = true }
 
@@ -87,24 +81,24 @@ local function refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings
     end
 end
 
-local function requireFormat(requestedFormat) return EXPORT_FORMATS[requestedFormat or "jpeg"] end
-
 -- Lightroom's jpeg_quality is 0-1; the tool's quality is 0-100.
 local function jpegQuality(quality) return quality / 100 end
 
 -- Export settings when no preset is given: the tool's own defaults.
 local function defaultSettings(args)
-    local settings = {
-        LR_jpeg_quality = jpegQuality(args.quality or DEFAULT_JPEG_QUALITY),
-    }
-    local format = requireFormat(args.format)
-    settings.LR_format = format
-    if format == "JPEG" then
-        settings.LR_export_colorSpace = "sRGB"
-    elseif format == "TIFF" then
-        settings.LR_tiff_compressionMethod = "compressionMethod_LZW"
+    local format = ExportOutput.session(args.format)
+    local settings = { LR_format = format }
+    if not ExportOutput.refusesQuality(format) then
+        settings.LR_jpeg_quality = jpegQuality(args.quality or DEFAULT_JPEG_QUALITY)
     end
+    if format == "TIFF" then settings.LR_tiff_compressionMethod = "compressionMethod_LZW" end
     return settings
+end
+
+local function fillDefaultColorSpace(settings)
+    if settings.LR_format == "JPEG" and settings.LR_export_colorSpace == nil and not ExportOutput.isHdr(settings) then
+        settings.LR_export_colorSpace = "sRGB"
+    end
 end
 
 -- Export settings from a saved preset, with only the arguments the caller
@@ -112,7 +106,7 @@ end
 -- watermark settings survive a quality or size override.
 local function presetSettings(preset, args)
     local settings = preset.settings
-    if args.format ~= nil then settings.LR_format = requireFormat(args.format) end
+    if args.format ~= nil then settings.LR_format = ExportOutput.session(args.format) end
     if args.quality ~= nil then
         settings.LR_jpeg_quality = jpegQuality(args.quality)
         -- Lightroom ignores the quality while a file size limit is on.
@@ -211,11 +205,18 @@ local function prepareExport(args)
     -- call leaves nothing behind.
     local collisionHandling = args.on_existing or DEFAULT_COLLISION_HANDLING
 
+    local supplied = {}
+    for key, value in pairs(preset and preset.settings or {}) do
+        supplied[key] = value
+    end
     local exportSettings = preset and presetSettings(preset, args) or defaultSettings(args)
     applySizeLimit(exportSettings, args)
     for key, value in pairs(ExportPresets.sessionSettings(args.settings or {})) do
         exportSettings[key] = value
     end
+    if not preset then fillDefaultColorSpace(exportSettings) end
+    local problem = ExportOutput.complete(exportSettings, args, supplied)
+    if problem then error(problem, 0) end
     exportSettings.LR_collisionHandling = COLLISION_HANDLING[collisionHandling]
     -- Opening another application would leave it waiting for a user.
     exportSettings.LR_export_postProcessing = "doNothing"
@@ -226,6 +227,7 @@ local function prepareExport(args)
         preset = preset,
         exportSettings = exportSettings,
         collisionHandling = collisionHandling,
+        hdr = ExportOutput.isHdr(exportSettings),
     }
 end
 
@@ -350,25 +352,68 @@ local function namedSettingsFor(plan, photo, index, total)
     return photoSettings
 end
 
-local function runExport(args, context, run)
+local function hdrHold(row, photo)
+    local photoId = tostring(photo.localIdentifier)
+    if type(row) ~= "table" then return { reason = "its HDR mode was not read; nothing was exported" } end
+    if row.remaining then return { remaining = true } end
+    if row.not_found then return { reason = "it was not found when its HDR mode was read; nothing was exported" } end
+    if row.photo_id ~= photoId then
+        return { reason = "its HDR mode was read for photo " .. tostring(row.photo_id) .. "; nothing was exported" }
+    end
+    if row.failed then return { reason = "its HDR mode was not read: " .. tostring(row.failed) } end
+    local mode = type(row.settings) == "table" and row.settings.HDREditMode or nil
+    if mode == 1 then return nil end
+    return {
+        reason = "HDR output needs an HDR edit, and this photo has "
+            .. (mode == nil and "no HDREditMode" or "HDREditMode " .. tostring(mode))
+            .. ": Lightroom would write SDR content into an HDR file, so it was not exported; turn HDR editing on"
+            .. " (HDREditMode 1) with set_develop_settings, or export it without HDR output",
+    }
+end
+
+local function runExport(args, plan, context, run)
     local catalog = LrApplication.activeCatalog()
-    local prepared, plan = LrTasks.pcall(prepareExport, args)
-    if not prepared then Reply.refuse(Reply.messageOf(plan)) end
 
     -- Never hold read access across the export: doExportOnCurrentTask() can
     -- run for minutes on a large batch, and holding it for that span blocks
     -- every other handler (list_collections, get_selected_photos, ...) and on
     -- macOS wedged the bridge until a manual restart (issue #128).
     -- LrExportSession acquires its own catalog access during rendering.
-    local files, skipped, started, total = {}, {}, 0, 0
+    local files, skipped, started, total, holds = {}, {}, 0, 0, {}
+    local destinationProblem, heldRows = nil, { failed = {}, remaining = {} }
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
         reserveSeconds = ExportHandler.PHOTO_RESERVE_SECONDS,
         progress = "Exporting photos",
+        held = plan.hdr and function(entry) return holds[entry] end or nil,
         around = function(body, entries)
-            local ready, problem = LrTasks.pcall(prepareDestination, context, catalog, plan, entries)
-            if not ready then Reply.refuse(Reply.messageOf(problem)) end
-            total = #entries
+            local eligible = entries
+            if plan.hdr then
+                eligible = {}
+                for _, entry in ipairs(entries) do
+                    holds[entry] = hdrHold(args.hdr_modes[entry.index], entry.photo)
+                    if not holds[entry] then eligible[#eligible + 1] = entry end
+                end
+                if #eligible == 0 then return body() end
+            end
+            local ready, problem = LrTasks.pcall(prepareDestination, context, catalog, plan, eligible)
+            if not ready then
+                if #eligible == #entries then Reply.refuse(Reply.messageOf(problem)) end
+                destinationProblem = Reply.messageOf(problem)
+                for _, entry in ipairs(entries) do
+                    local hold = holds[entry]
+                    if hold and hold.remaining then
+                        heldRows.remaining[#heldRows.remaining + 1] = entry.id
+                    else
+                        heldRows.failed[#heldRows.failed + 1] = {
+                            photo_id = tostring(entry.photo.localIdentifier),
+                            reason = hold and hold.reason or destinationProblem,
+                        }
+                    end
+                end
+                return
+            end
+            total = #eligible
             if total > 1 then plan.names = ExportNames.new() end
             return body()
         end,
@@ -394,6 +439,14 @@ local function runExport(args, context, run)
         )
     )
 
+    if destinationProblem then
+        return Reply.parts({
+            problem = destinationProblem,
+            failed = #heldRows.failed > 0 and heldRows.failed or nil,
+            not_found = #batch.not_found > 0 and batch.not_found or nil,
+            remaining = #heldRows.remaining > 0 and heldRows.remaining or nil,
+        })
+    end
     local preset = plan.preset
     return Reply.parts({
         data = (#files > 0 or #skipped > 0) and {
@@ -420,11 +473,15 @@ local currentRun = nil
 -- that one call would refuse every later export until the plug-in reloads.
 local STALE_PHOTO_SECONDS = 300
 
-function ExportHandler.withExportLock(tool, body)
-    local now = LrDate.currentTime()
+local function refuseWhileRunning(now)
     if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
         Reply.refuse(currentRun.tool .. " is already running; wait for it to finish, then call again")
     end
+end
+
+function ExportHandler.withExportLock(tool, body)
+    local now = LrDate.currentTime()
+    refuseWhileRunning(now)
     local run = { lastPhotoAt = now, tool = tool }
     currentRun = run
     local ok, result = LrTasks.pcall(body, run)
@@ -434,7 +491,13 @@ function ExportHandler.withExportLock(tool, body)
 end
 
 function ExportHandler.exportPhotos(args, context)
-    return ExportHandler.withExportLock("export_photos", function(run) return runExport(args, context, run) end)
+    local prepared, plan = LrTasks.pcall(prepareExport, args)
+    if not prepared then Reply.refuse(Reply.messageOf(plan)) end
+    if plan.hdr and args.hdr_modes == nil then
+        refuseWhileRunning(LrDate.currentTime())
+        return { needs_hdr_modes = true }
+    end
+    return ExportHandler.withExportLock("export_photos", function(run) return runExport(args, plan, context, run) end)
 end
 
 local detailRenders = 0

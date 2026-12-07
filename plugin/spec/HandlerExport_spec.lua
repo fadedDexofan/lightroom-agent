@@ -2325,3 +2325,518 @@ describe("HandlerExport.renderSource", function()
         end
     )
 end)
+
+describe("HandlerExport.exportPhotos HDR output", function()
+    local HDR_ON = { enableHDRDisplay = true }
+
+    local function modeRow(id, mode) return { photo_id = id, settings = { HDREditMode = mode } } end
+
+    local function hdrModes(photos, modes)
+        local rows = {}
+        for index, photo in ipairs(photos) do
+            rows[index] = modes and modes[index] or modeRow(photo.localIdentifier, 1)
+        end
+        return rows
+    end
+
+    local function hdrRun(args, opts)
+        opts = opts or {}
+        local photos = opts.photos or { photoOf("1", nil, "/a.jpg") }
+        local setupOpts = { photos = photos, paths = { ["/new"] = false }, onExport = opts.onExport }
+        local _, Handler, exported, createdDirs, sessions = setup(setupOpts)
+        local request = requestFor(photos, args)
+        if opts.modes ~= false then request.hdr_modes = hdrModes(photos, opts.modes) end
+        local context = helper.requestContext()
+        local class, reply = helper.outcomeOf(function() return Handler.exportPhotos(request, context) end, context)
+        return {
+            class = class,
+            reply = reply,
+            exported = exported,
+            sessions = sessions,
+            createdDirs = createdDirs,
+            written = context.ledger:live(),
+        }
+    end
+
+    local function settingsOf(args)
+        local run = hdrRun(args)
+        assert.are.equal("answered", run.class, tostring(run.reply))
+        assert.are.equal(1, #run.exported)
+        return run.exported[1].exportSettings
+    end
+
+    local function hdrKeys(settings)
+        for key in pairs(settings) do
+            assert.is_nil(key:find("^LR_LR_"), key)
+        end
+        return {
+            format = settings.LR_format,
+            hdr = settings.LR_enableHDRDisplay,
+            colorSpace = settings.LR_export_colorSpace,
+            bitDepth = settings.LR_export_bitDepth,
+            compatibility = settings.LR_maximumCompatibility,
+            quality = settings.LR_jpeg_quality,
+        }
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a JPEG in Rec2020_hdr with no bit depth or compatibility",
+            args = { settings = HDR_ON },
+            expected = { format = "JPEG", hdr = true, colorSpace = "Rec2020_hdr", quality = 0.9 },
+        },
+        {
+            what = "an AVIF at 10 bits with a gain map",
+            args = { format = "avif", settings = HDR_ON },
+            expected = { format = "AVIF", hdr = true, colorSpace = "Rec2020_hdr", bitDepth = 10, compatibility = true },
+        },
+        {
+            what = "a native PQ AVIF when compatibility is off",
+            args = { format = "avif", settings = { enableHDRDisplay = true, maximumCompatibility = false } },
+            expected = { format = "AVIF", hdr = true, colorSpace = "Rec2020_hdr", bitDepth = 10, compatibility = false },
+        },
+        {
+            what = "an sRGB AVIF at 8 bits with no compatibility key",
+            args = { format = "avif", settings = { enableHDRDisplay = true, export_colorSpace = "sRGB" } },
+            expected = { format = "AVIF", hdr = true, colorSpace = "sRGB", bitDepth = 8 },
+        },
+        {
+            what = "a JPEG XL at 16 bits with a gain map",
+            args = { format = "jxl", settings = HDR_ON },
+            expected = { format = "JXL", hdr = true, colorSpace = "Rec2020_hdr", bitDepth = 16, compatibility = true },
+        },
+        {
+            what = "a native PQ JPEG XL when compatibility is off",
+            args = { format = "jxl", settings = { enableHDRDisplay = true, maximumCompatibility = false } },
+            expected = { format = "JXL", hdr = true, colorSpace = "Rec2020_hdr", bitDepth = 16, compatibility = false },
+        },
+    }) do
+        it(
+            "hdr_session_settings: exports " .. case.what,
+            function() assert.are.same(case.expected, hdrKeys(settingsOf(case.args))) end
+        )
+    end
+
+    for _, case in ipairs({
+        {
+            what = "an HDR JPEG in sRGB",
+            args = { settings = { enableHDRDisplay = true, export_colorSpace = "sRGB" } },
+            names = { "enableHDRDisplay", "export_colorSpace sRGB", "Rec2020_hdr" },
+        },
+        {
+            what = "an AVIF without HDR output",
+            args = { format = "avif" },
+            names = { "format avif", "enableHDRDisplay" },
+        },
+        {
+            what = "a JPEG XL without HDR output",
+            args = { format = "jxl", settings = { export_colorSpace = "sRGB" } },
+            names = { "format jxl", "enableHDRDisplay" },
+        },
+        {
+            what = "a quality with JPEG XL",
+            args = { format = "jxl", quality = 80, settings = HDR_ON },
+            names = { "quality", "JXL" },
+        },
+        {
+            what = "a quality with AVIF",
+            args = { format = "avif", quality = 80, settings = HDR_ON },
+            names = { "quality", "AVIF" },
+        },
+        {
+            what = "maximumCompatibility on an HDR JPEG",
+            args = { settings = { enableHDRDisplay = true, maximumCompatibility = true } },
+            names = { "maximumCompatibility true", "format JPEG" },
+        },
+        {
+            what = "an HDR PNG",
+            args = { format = "png", settings = HDR_ON },
+            names = { "format PNG", "enableHDRDisplay" },
+        },
+        {
+            what = "an HDR AVIF in Rec2020_hdr at 8 bits",
+            args = { format = "avif", settings = { enableHDRDisplay = true, export_bitDepth = 8 } },
+            names = { "export_bitDepth 8", "format AVIF" },
+        },
+        {
+            what = "compatibility on an sRGB AVIF",
+            args = {
+                format = "avif",
+                settings = { enableHDRDisplay = true, export_colorSpace = "sRGB", maximumCompatibility = true },
+            },
+            names = { "maximumCompatibility true", "export_colorSpace sRGB" },
+        },
+    }) do
+        it("hdr_rule_refuses: fails " .. case.what .. " naming the settings, with nothing written", function()
+            local run = hdrRun(case.args, { modes = false })
+            assert.are.equal("failed", run.class, tostring(run.reply))
+            for _, part in ipairs(case.names) do
+                assert.truthy(run.reply:find(part, 1, true), run.reply .. " lacks " .. part)
+            end
+            assert.are.same({}, run.sessions)
+            assert.are.same({}, run.written)
+        end)
+    end
+
+    it("hdr_rule_comes_before_the_folder: creates no destination folder for a refused request", function()
+        local run = hdrRun(
+            { destination = "/new", settings = { enableHDRDisplay = true, export_colorSpace = "sRGB" } },
+            { modes = false }
+        )
+        assert.are.equal("failed", run.class)
+        assert.are.same({}, run.createdDirs)
+    end)
+
+    for _, case in ipairs({
+        { what = "maximumCompatibility on a JPEG", args = { settings = { maximumCompatibility = true } } },
+        { what = "maximumCompatibility false on a JPEG", args = { settings = { maximumCompatibility = false } } },
+        { what = "Rec2020_hdr", args = { settings = { export_colorSpace = "Rec2020_hdr" } } },
+        { what = "a bit depth on a TIFF", args = { format = "tiff", settings = { export_bitDepth = 16 } } },
+    }) do
+        it("sdr_settings_need_hdr_output: fails " .. case.what .. " asked without HDR output", function()
+            local run = hdrRun(case.args, { modes = false })
+            assert.are.equal("failed", run.class, tostring(run.reply))
+            local key = next(case.args.settings)
+            assert.truthy(run.reply:find(key, 1, true), run.reply)
+            assert.truthy(run.reply:find("enableHDRDisplay", 1, true), run.reply)
+            assert.are.same({}, run.sessions)
+            assert.are.same({}, run.written)
+        end)
+    end
+
+    for _, case in ipairs({
+        { what = "a missing folder", paths = { ["/new"] = false } },
+        { what = "a file at the destination", paths = { ["/new"] = "file" } },
+    }) do
+        it("hdr_all_held_creates_nothing: answers each photo's mode with " .. case.what, function()
+            local photos = { photoOf("1", nil, "/a.jpg"), photoOf("2", nil, "/b.jpg"), photoOf("3", nil, "/c.jpg") }
+            local _, Handler, exported, createdDirs = setup({ photos = photos, paths = case.paths })
+            local request = requestFor(photos, { destination = "/new", settings = HDR_ON })
+            request.hdr_modes = { modeRow("1", 0), { photo_id = "2", settings = {} }, { remaining = true } }
+            local context = helper.requestContext()
+            local class, reply = helper.outcomeOf(function() return Handler.exportPhotos(request, context) end, context)
+            assert.are.equal("answered", class, tostring(reply))
+            local ids = {}
+            for index, item in ipairs(reply.failed) do
+                ids[index] = item.photo_id
+                assert.truthy(item.reason:find("HDREditMode", 1, true), item.reason)
+            end
+            assert.are.same({ "1", "2" }, ids)
+            assert.are.same({ "3" }, reply.remaining)
+            assert.is_nil(reply.data)
+            assert.are.same({}, exported)
+            for _, dir in ipairs(createdDirs) do
+                assert.are_not.equal("/new", dir)
+            end
+            assert.are.same({}, context.ledger:live())
+        end)
+    end
+
+    it("hdr_held_rows_survive_a_destination_error: keeps the mode failures beside the refusal", function()
+        local photos = { photoOf("1", nil, "/a.jpg"), photoOf("2", nil, "/b.jpg"), photoOf("3", nil, "/c.jpg") }
+        local _, Handler, exported = setup({ photos = photos, paths = { ["/new"] = "file" } })
+        local request = requestFor(photos, { destination = "/new", settings = HDR_ON })
+        request.hdr_modes = { modeRow("1", 1), modeRow("2", 0), { remaining = true } }
+        local context = helper.requestContext()
+        local class, reply = helper.outcomeOf(function() return Handler.exportPhotos(request, context) end, context)
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.equal("destination is not a directory: /new", reply.problem)
+        assert.are.same({ "1", "2" }, { reply.failed[1].photo_id, reply.failed[2].photo_id })
+        assert.are.equal(2, #reply.failed)
+        assert.are.equal("destination is not a directory: /new", reply.failed[1].reason)
+        assert.truthy(reply.failed[2].reason:find("HDREditMode 0", 1, true), reply.failed[2].reason)
+        assert.are.same({ "3" }, reply.remaining)
+        assert.is_nil(reply.data)
+        assert.is_nil(reply.written)
+        assert.are.same({}, exported)
+        assert.are.same({}, context.ledger:live())
+    end)
+
+    it("sdr_preset_keys_pass_back_unchanged: refuses only a value the preset does not supply", function()
+        local files = FakeExportPresets.defaultFiles()
+        files[FakeExportPresets.ROOT .. "/User Presets/Plain AVIF.lrtemplate"] = [[
+s = {
+	title = "Plain AVIF",
+	type = "Export",
+	value = {
+		exportServiceProvider = "com.adobe.ag.export.file",
+		format = "AVIF",
+		export_colorSpace = "Rec2020_hdr",
+		export_bitDepth = 10,
+		maximumCompatibility = true,
+	},
+	version = 0,
+}
+]]
+        local _, Handler, exported =
+            FakeExportPresets.setup({ files = files, photos = { photoOf("1", nil, "/a.jpg") } })
+        local function run(settings)
+            local request =
+                { photo_ids = { "1" }, destination = "/out", export_preset = "Plain AVIF", settings = settings }
+            local context = helper.requestContext()
+            return helper.outcomeOf(function() return Handler.exportPhotos(request, context) end, context)
+        end
+        assert.are.equal(
+            "answered",
+            (run({ export_colorSpace = "Rec2020_hdr", export_bitDepth = 10, maximumCompatibility = true }))
+        )
+        assert.are.equal(1, #exported)
+        for _, settings in ipairs({ { export_bitDepth = 16 }, { export_colorSpace = "sRGB", export_bitDepth = 10 } }) do
+            local class = run(settings)
+            if settings.export_colorSpace then
+                assert.are.equal("answered", class)
+            else
+                assert.are.equal("failed", class)
+            end
+        end
+    end)
+
+    it("hdr_waits_for_no_running_export: refuses at once while another export runs, asking no modes", function()
+        local now = 1000
+        local p = photoOf("1", nil, "/a.jpg")
+        local _, Handler = setup({ photos = { p }, clock = function() return now end })
+        local outcomes, asked = {}, false
+        Handler.exportPhotos(
+            { photo_ids = { "1" }, destination = "/out" },
+            helper.requestContext(nil, {
+                isCanceled = function()
+                    if asked then return false end
+                    asked = true
+                    outcomes.running = helper.failedOf(
+                        function()
+                            Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", settings = HDR_ON })
+                        end
+                    )
+                    now = now + 300
+                    outcomes.stale =
+                        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", settings = HDR_ON })
+                    return false
+                end,
+            })
+        )
+        assert.are.same({
+            running = "export_photos is already running; wait for it to finish, then call again",
+            stale = { needs_hdr_modes = true },
+        }, outcomes)
+    end)
+
+    it("hdr_mode_question_takes_no_lock: an export right after it runs", function()
+        local p = photoOf("1", nil, "/a.jpg")
+        local _, Handler = setup({ photos = { p } })
+        local request = { photo_ids = { "1" }, destination = "/out", settings = HDR_ON }
+        assert.are.same({ needs_hdr_modes = true }, Handler.exportPhotos(request))
+        assert.are.equal(1, #Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out" }).data.files)
+    end)
+
+    it("hdr_asks_for_modes_first: answers that it needs the modes before taking the lock or the folder", function()
+        local run = hdrRun({ destination = "/new", settings = HDR_ON }, { modes = false })
+        assert.are.equal("answered", run.class)
+        assert.are.same({ needs_hdr_modes = true }, run.reply.data)
+        assert.are.same({}, run.sessions)
+        assert.are.same({}, run.createdDirs)
+        assert.are.same({}, run.written)
+    end)
+
+    it("sdr_exports_without_modes: an export without HDR output never asks for modes", function()
+        local run = hdrRun({}, { modes = false })
+        assert.are.equal(1, #run.reply.data.files)
+        assert.is_nil(run.exported[1].exportSettings.LR_enableHDRDisplay)
+        assert.are.equal("sRGB", run.exported[1].exportSettings.LR_export_colorSpace)
+    end)
+
+    it(
+        "hdr_mode_holds_each_photo: fails a photo whose HDR mode is not 1 before its export, exporting the rest",
+        function()
+            local photos = {
+                photoOf("1", nil, "/a.jpg"),
+                photoOf("2", nil, "/b.jpg"),
+                photoOf("3", nil, "/c.jpg"),
+                photoOf("4", nil, "/d.jpg"),
+                photoOf("5", nil, "/e.jpg"),
+            }
+            local run = hdrRun({ settings = HDR_ON }, {
+                photos = photos,
+                modes = {
+                    modeRow("1", 1),
+                    { photo_id = "2", settings = {} },
+                    modeRow("3", 0),
+                    { photo_id = "4", failed = "no settings" },
+                    { remaining = true },
+                },
+            })
+            assert.are.equal("answered", run.class)
+            assert.are.same(
+                { { photos = { "1" } } },
+                (function()
+                    local exported = {}
+                    for index, session in ipairs(plainSessions(run.exported)) do
+                        exported[index] = { photos = session.photos }
+                    end
+                    return exported
+                end)()
+            )
+            assert.are.same({ "1" }, { run.reply.data.files[1].photo_id })
+            local reasons = {}
+            for _, item in ipairs(run.reply.failed) do
+                reasons[item.photo_id] = item.reason
+            end
+            assert.are.same(
+                { "2", "3", "4" },
+                (function()
+                    local ids = {}
+                    for index, item in ipairs(run.reply.failed) do
+                        ids[index] = item.photo_id
+                    end
+                    return ids
+                end)()
+            )
+            for _, id in ipairs({ "2", "3" }) do
+                assert.truthy(reasons[id]:find("HDREditMode", 1, true), reasons[id])
+                assert.is_nil(reasons[id]:find("written before this stopped", 1, true))
+            end
+            assert.truthy(reasons["2"]:find("no HDREditMode", 1, true), reasons["2"])
+            assert.truthy(reasons["3"]:find("HDREditMode 0", 1, true), reasons["3"])
+            assert.truthy(reasons["4"]:find("no settings", 1, true), reasons["4"])
+            assert.are.same({ "5" }, run.reply.remaining)
+        end
+    )
+
+    it("hdr_error_after_start_stays_unknown: names the export left on the photo", function()
+        local ai = { stale = false }
+        local photos = { photoOf("1", nil, "/a.jpg", ai) }
+        local run = hdrRun({ settings = HDR_ON }, { photos = photos, onExport = function() ai.stale = true end })
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "<AgErrorID>canceled</AgErrorID>; written before this stopped: Export photo 1 (one Export"
+                    .. " history step and the exported mark)",
+            },
+        }, run.reply.unknown)
+    end)
+
+    describe("with saved presets", function()
+        local HDR_JPEG_PRESET = [[
+s = {
+	title = "HDR Feed",
+	type = "Export",
+	value = {
+		exportServiceProvider = "com.adobe.ag.export.file",
+		export_destinationPathPrefix = "/hdr",
+		export_destinationType = "specificFolder",
+		export_useSubfolder = false,
+		format = "JPEG",
+		jpeg_quality = 0.9,
+		enableHDRDisplay = true,
+		export_colorSpace = "Rec2020_hdr",
+	},
+	version = 0,
+}
+]]
+        local HDR_PQ_AVIF_PRESET = [[
+s = {
+	title = "HDR PQ",
+	type = "Export",
+	value = {
+		exportServiceProvider = "com.adobe.ag.export.file",
+		export_destinationPathPrefix = "/hdr",
+		export_destinationType = "specificFolder",
+		format = "AVIF",
+		enableHDRDisplay = true,
+		export_colorSpace = "Rec2020_hdr",
+		export_bitDepth = 10,
+		maximumCompatibility = false,
+	},
+	version = 0,
+}
+]]
+        local SDR_AVIF_PRESET = [[
+s = {
+	title = "Plain AVIF",
+	type = "Export",
+	value = {
+		exportServiceProvider = "com.adobe.ag.export.file",
+		export_destinationPathPrefix = "/avif",
+		export_destinationType = "specificFolder",
+		format = "AVIF",
+		export_colorSpace = "sRGB",
+		export_bitDepth = 8,
+		maximumCompatibility = true,
+	},
+	version = 0,
+}
+]]
+
+        local function presetRun(args, withModes)
+            local files = FakeExportPresets.defaultFiles()
+            files[FakeExportPresets.ROOT .. "/User Presets/HDR Feed.lrtemplate"] = HDR_JPEG_PRESET
+            files[FakeExportPresets.ROOT .. "/User Presets/HDR PQ.lrtemplate"] = HDR_PQ_AVIF_PRESET
+            files[FakeExportPresets.ROOT .. "/User Presets/Plain AVIF.lrtemplate"] = SDR_AVIF_PRESET
+            local photo = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local _, Handler, exported = FakeExportPresets.setup({ files = files, photos = { photo } })
+            local request = { photo_ids = { "1" } }
+            for key, value in pairs(args) do
+                request[key] = value
+            end
+            if withModes then request.hdr_modes = { modeRow("1", 1) } end
+            local context = helper.requestContext()
+            local class, reply = helper.outcomeOf(function() return Handler.exportPhotos(request, context) end, context)
+            return class, reply, exported, (import "LrFileUtils").exists
+        end
+
+        it("hdr_preset_with_png_fails: names the settings and creates no folder", function()
+            local class, reply, exported, exists = presetRun({ export_preset = "HDR Feed", format = "png" }, true)
+            assert.are.equal("failed", class)
+            assert.truthy(reply:find("format PNG", 1, true), reply)
+            assert.truthy(reply:find("enableHDRDisplay", 1, true), reply)
+            assert.are.same({}, exported)
+            assert.is_false(exists("/hdr"))
+        end)
+
+        it("hdr_preset_completes_the_request: exports with the preset's HDR settings and the format asked", function()
+            local class, reply, exported = presetRun({ export_preset = "HDR Feed", format = "jxl" }, true)
+            assert.are.equal("answered", class, tostring(reply))
+            local jxl = hdrKeys(exported[1].exportSettings)
+            assert.are.same(
+                { format = "JXL", hdr = true, colorSpace = "Rec2020_hdr", bitDepth = 16, compatibility = true },
+                {
+                    format = jxl.format,
+                    hdr = jxl.hdr,
+                    colorSpace = jxl.colorSpace,
+                    bitDepth = jxl.bitDepth,
+                    compatibility = jxl.compatibility,
+                }
+            )
+            assert.are.equal(0.9, jxl.quality)
+
+            class, reply, exported = presetRun({ export_preset = "HDR PQ" }, true)
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same(
+                { format = "AVIF", hdr = true, colorSpace = "Rec2020_hdr", bitDepth = 10, compatibility = false },
+                hdrKeys(exported[1].exportSettings)
+            )
+        end)
+
+        it("hdr_preset_asks_for_modes: an HDR preset needs the photos' modes first", function()
+            local class, reply, exported = presetRun({ export_preset = "HDR PQ" }, false)
+            assert.are.equal("answered", class)
+            assert.are.same({ needs_hdr_modes = true }, reply.data)
+            assert.are.same({}, exported)
+        end)
+
+        it("sdr_avif_preset_passes_through: exports a saved AVIF preset with HDR off as in 0.4.0", function()
+            local class, reply, exported = presetRun({ export_preset = "Plain AVIF" }, false)
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same(
+                { format = "AVIF", colorSpace = "sRGB", bitDepth = 8, compatibility = true },
+                hdrKeys(exported[1].exportSettings)
+            )
+        end)
+
+        it("sdr_avif_preset_refuses_quality: the quality argument is judged, not the preset's own", function()
+            local class, reply, exported = presetRun({ export_preset = "Plain AVIF", quality = 70 }, false)
+            assert.are.equal("failed", class)
+            assert.truthy(reply:find("quality", 1, true), reply)
+            assert.are.same({}, exported)
+        end)
+    end)
+end)

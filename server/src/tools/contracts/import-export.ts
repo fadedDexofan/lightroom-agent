@@ -1,5 +1,6 @@
-import { exportSettingsSchema } from "../../export/export-settings.js";
-import type { ToolContract } from "./contract.js";
+import { exportPhotos } from "../../export/export-photos.js";
+import { EXPORT_FORMATS, HDR_OUTPUTS_TEXT, exportSettingsSchema } from "../../export/export-settings.js";
+import { serverTool, type ToolContract } from "./contract.js";
 import {
   anyGiven,
   MAX_BULK_PHOTO_IDS,
@@ -49,8 +50,8 @@ export const IMPORT_EXPORT_TOOLS: readonly ToolContract[] = [
     title: "Export photos",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
-    run: { plugin: "export/HandlerExport.exportPhotos" },
-    description: `Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. In a call for several photos, when an earlier one has a photo's file name (letter case ignored), that photo's name gets _ and its copy name, or _ and its photo id if it has no copy name or that name is taken too; in such a call, a photo whose id name is also taken, or whose file name Lightroom does not give, is failed and not exported. Names are kept apart only within one call: resending remaining or failed photos into the same folder can replace a file of the first call (overwrite) or leave a photo out (skip), so resend into a new folder. To keep names apart, a call for several photos reads each photo's file name from Lightroom before exporting it; for a preset that exports to the desktop into a subfolder that did not exist, that read created the empty subfolder (seen once on Lightroom Classic 16.0.1, macOS; a missing subfolder beside the source photos was not created). When every photo of such a call then fails, the answer says nothing was written although that empty folder stays. While apply_guided_upright (from before it opens the photo until it ends), get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. ${OUTDATED_AI_SETTINGS} The check comes before on_existing skip, so it also fails a photo whose file already exists. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing.`,
+    run: { server: serverTool(exportPhotos) },
+    description: `Export photos, optionally with a saved export preset; format/quality/width/height override only those preset settings, and settings is layered last. Skips the preset's collision prompt and after-export action. In a call for several photos, when an earlier one has a photo's file name (letter case ignored), that photo's name gets _ and its copy name, or _ and its photo id if it has no copy name or that name is taken too; in such a call, a photo whose id name is also taken, or whose file name Lightroom does not give, is failed and not exported. Names are kept apart only within one call: resending remaining or failed photos into the same folder can replace a file of the first call (overwrite) or leave a photo out (skip), so resend into a new folder. To keep names apart, a call for several photos reads each photo's file name from Lightroom before exporting it; for a preset that exports to the desktop into a subfolder that did not exist, that read created the empty subfolder (seen once on Lightroom Classic 16.0.1, macOS; a missing subfolder beside the source photos was not created). When every photo of such a call then fails, the answer says nothing was written although that empty folder stays. While apply_guided_upright (from before it opens the photo until it ends), get_photo_detail or another export runs, the call is refused, not queued: failed with nothing exported; call again once it finishes. ${OUTDATED_AI_SETTINGS} The check comes before on_existing skip, so it also fails a photo whose file already exists. Returns written files {photo_id, path}, skipped photo_ids (on_existing skip), destination and preset; a photo whose export failed before its session started is failed, and one whose session failed after it started is unknown, naming the export and what it leaves on the photo (one Export history step and the exported mark); both keep the files already written; photos not reached before the time budget are remaining. Argument and overwrite refusals change nothing. HDR output (settings enableHDRDisplay true, or a preset's) writes ${HDR_OUTPUTS_TEXT}; nothing else: any other combination, HDR png, tiff or original, avif or jxl asked by format without HDR output, maximumCompatibility, export_bitDepth or export_colorSpace Rec2020_hdr in the settings argument without HDR output, unless the preset supplies the same value, and quality with AVIF or JPEG XL (their quality settings are not established) fail with nothing written, naming the settings. These are judged on the settings after the preset, the arguments and settings are layered, before the folder is made; an unset colour space, bit depth or maximumCompatibility takes the first value listed, and the tool's sRGB default for JPEG does not apply. A saved AVIF or JPEG XL preset without HDR output exports as it stands. An HDR export first waits for the Develop calls before it to read each photo's HDREditMode once; a photo whose HDREditMode is not 1 (no HDR edit) is failed before its export starts, since Lightroom would write SDR content into the HDR file, and the others export; when none is HDR-edited nothing is written, not even the destination folder, and a destination error keeps those failures beside it. While another export runs, an HDR export is refused before its modes are read. A mode changed during the export is not checked again. Without HDR output the export waits for no Develop call.`,
     rules: [
       { text: "give destination or export_preset", holds: anyGiven("destination", "export_preset") },
       {
@@ -80,13 +81,13 @@ export const IMPORT_EXPORT_TOOLS: readonly ToolContract[] = [
         },
         format: {
           type: "string",
-          description: "Export format (jpeg, png, tiff, original)",
-          enum: ["jpeg", "png", "tiff", "original"],
+          description: "Export format; avif and jxl only with HDR output",
+          enum: EXPORT_FORMATS.map(({ name }) => name),
         },
         quality: {
           type: "number",
           description:
-            "JPEG quality (0-100), default 90; with a preset it overrides the preset's quality and turns off its file size limit",
+            "JPEG quality (0-100), default 90; with a preset it overrides the preset's quality and turns off its file size limit; refused with AVIF and JPEG XL",
           minimum: 0,
           maximum: 100,
         },
@@ -95,7 +96,7 @@ export const IMPORT_EXPORT_TOOLS: readonly ToolContract[] = [
         settings: {
           ...exportSettingsSchema(),
           description:
-            "Export-dialog settings under the names export presets store (list_export_presets returns a preset's), layered over the preset or the tool's defaults (sRGB for JPEG)",
+            "Export-dialog settings under the names export presets store (list_export_presets returns a preset's), layered over the preset or the tool's defaults (sRGB for JPEG without HDR output)",
         },
         on_existing: {
           type: "string",
