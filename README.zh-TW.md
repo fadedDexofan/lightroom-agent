@@ -70,10 +70,10 @@ Codex、Claude Desktop 與其他用戶端的安裝方式，以及更新與解除
 | | 工具的功能 | 可以這樣要求 |
 | --- | --- | --- |
 | **挑圖** | 搜尋編目、依眼睛的模糊程度為每組鳥類連拍排序（選用元件，[需另外安裝](docs/installation.zh-TW.md#the-focus-component)）、在預覽圖上比較相片，並從全解析度算圖結果中裁出局部，以 1:1 檢查銳利度 | *幫我篩選昨天拍的鳥照。以 1080 px 寬檢視時，把不夠銳利的相片標為「排除」，並告訴我原因。* |
-| **編修** | 調整滑桿、裁切、旋轉、依參考線校正透視、移除或修復污點（Remove、Heal）、移除干擾人物與反射、以 Raw Details 與 Super Resolution 增加細節與解析度、從 Lightroom 為相片提供的描述檔中挑選、套用與儲存預設集（可含遮色片），並比照一張相片的風格調整其他相片；可用快照與虛擬副本保留先前的編修 | *先為目前的編修建立快照，再把 DSC_0412 調成寧靜、溫暖的風格。* |
+| **編修** | 調整滑桿、以 HDR 編修並調整其 SDR 版本、調整鏡頭描述檔校正的程度、裁切、旋轉、依參考線校正透視、移除或修復污點（Remove、Heal）、移除干擾人物與反射、以全域點顏色在整張相片中調整單一色系、以 Raw Details 與 Super Resolution 增加細節與解析度、從 Lightroom 為相片提供的描述檔中挑選、套用與儲存預設集（可含遮色片），並比照一張相片的風格調整其他相片；可用快照與虛擬副本保留先前的編修 | *先為目前的編修建立快照，再把 DSC_0412 調成寧靜、溫暖的風格。* |
 | **遮色片** | 建立 AI、漸層、筆刷與範圍遮色片，各有自己的滑桿、曲線與點顏色（[需要先設定](docs/reference.md#mask-construction-and-certification)） | *用天空遮色片壓暗所選相片的天空，並讓我看前後對照。* |
 | **整理** | 設定評等、旗標、標籤、關鍵字、集合、中繼資料與 GPS，也能為每張相片另記私人評分與理由 | *為我的冰島相片加上地點關鍵字，並把五星相片放進一個集合。* |
-| **轉存** | 轉存到資料夾或透過預設集轉存，並可在每次呼叫中指定銳利化、色彩空間、中繼資料與檔名 | *幫我把這週評為五星的相片整理成 4:5 比例，方便我在 Instagram 動態消息中發文。* |
+| **轉存** | 轉存到資料夾或透過預設集轉存，並可在每次呼叫中指定銳利化、色彩空間、中繼資料與檔名；也能為支援 HDR 的螢幕轉存 HDR 的 JPEG、AVIF 與 JPEG XL 檔案 | *幫我把這週評為五星的相片整理成 4:5 比例，方便我在 Instagram 動態消息中發文。* |
 
 詳細說明與限制請見參考資料的 [What the tools do](docs/reference.md#what-the-tools-do)（英文）。
 
@@ -147,9 +147,8 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 接下來要做的項目，各自有對應的 issue 追蹤：
 
-- HDR：[轉存 HDR 檔案](https://github.com/fadedDexofan/lightroom-agent/issues/82)與[單張相片的 HDR 編修](https://github.com/fadedDexofan/lightroom-agent/issues/21)
 - [透過 Lightroom 的發佈服務發佈相片](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [切換 Lightroom 的模組與檢視](https://github.com/fadedDexofan/lightroom-agent/issues/84)，以及[離開「編輯相片」的裁切工具](https://github.com/fadedDexofan/lightroom-agent/issues/85)
+- [切換 Lightroom 的模組與檢視](https://github.com/fadedDexofan/lightroom-agent/issues/84)
 - 不經「編輯相片」的選取來編修遮色片與污點（[#11](https://github.com/fadedDexofan/lightroom-agent/issues/11)、[#12](https://github.com/fadedDexofan/lightroom-agent/issues/12)）
 - [在 Windows 上以 Lightroom 實測](https://github.com/fadedDexofan/lightroom-agent/issues/23)
 
