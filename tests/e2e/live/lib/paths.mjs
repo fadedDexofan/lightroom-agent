@@ -25,3 +25,12 @@ export const THROWAWAY_CATALOG_ENV = "LRAGENT_LIVE_THROWAWAY_CATALOG";
 
 export const PLUGINS_DIR = path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Modules");
 export const INSTALLED_BUNDLE_DIR = path.join(PLUGINS_DIR, "LightroomAgent.lrplugin");
+export const PLUGIN_PRESETS_DIR = path.join(
+  os.homedir(),
+  "Library",
+  "Application Support",
+  "Adobe",
+  "Lightroom",
+  "Plugin Develop Presets",
+  "io.github.fadeddexofan.lightroomagent",
+);

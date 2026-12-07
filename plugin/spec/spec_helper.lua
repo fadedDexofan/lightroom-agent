@@ -382,7 +382,7 @@ function M.fakePhoto(meta)
             meta.developSettings = meta.developSettings or {}
             for key, value in pairs(preset.stores or preset:getSetting()) do
                 if key == "MaskGroupBasedCorrections" then
-                    local masks = copiedValue(meta.developSettings.MaskGroupBasedCorrections) or {}
+                    local masks = plugin == nil and copiedValue(meta.developSettings.MaskGroupBasedCorrections) or {}
                     for _, entry in ipairs(value) do
                         masks[#masks + 1] = copiedValue(entry)
                     end

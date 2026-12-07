@@ -142,12 +142,20 @@ describe('create_develop_preset values', () => {
       { photo_ids: [914], settings: ['Exposure2012'] },
       { photo_ids: [914] },
       { settings: ['Exposure2012'] },
+      { photo_ids: [914], masks: true },
+      { masks: true },
     ]) {
       const problem = problemOf({ Exposure2012: 0.5 }, source);
       expect(problem).toContain('photo_ids');
       expect(problem).toContain('values');
     }
     expect(validateToolArgs('create_develop_preset', { preset_name: 'look v1' })).toContain('values');
+    expect(
+      validateToolArgs('create_develop_preset', { preset_name: 'look v1', photo_ids: [914], masks: true }),
+    ).toBeNull();
+    expect(
+      validateToolArgs('create_develop_preset', { preset_name: 'look v1', photo_ids: [914], masks: false }),
+    ).toContain('masks: true');
     expect(problemOf({ GlowStyle: 2, Glow: 0 })).toContain(ruleOf('GlowStyle'));
     expect(problemOf({ Glow: 20, GlowStyle: 1, GlowDirection: 45 })).toContain(ruleOf('GlowDirection'));
     expect(problemOf({ CropLeft: 0.5, CropRight: 0.5 })).toContain(ruleOf('CropLeft'));

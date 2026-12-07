@@ -65,6 +65,10 @@ local function pollUntil(catalog, photo, part, read, seconds, problemsOf)
     end
 end
 
+function GuardedSettingsWrite.readBack(catalog, photo, part, problemsOf)
+    return pollUntil(catalog, photo, part, GuardedSettingsWrite.read, part.readBackSeconds, problemsOf)
+end
+
 function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
     local mark = context.ledger:mark()
     local write = part.restoresNatively and part.restoresNatively(previous) and CatalogWrite.nativeDevelopSettings
@@ -126,8 +130,7 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
         return result
     end
     result.written = context.ledger:mark()
-    local read, actual, problems =
-        LrTasks.pcall(pollUntil, catalog, photo, part, GuardedSettingsWrite.read, part.readBackSeconds, spec.mismatches)
+    local read, actual, problems = LrTasks.pcall(GuardedSettingsWrite.readBack, catalog, photo, part, spec.mismatches)
     if not read then
         result.problems = { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
     else

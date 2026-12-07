@@ -30,6 +30,13 @@ local DERIVED_FIELDS = {
     Flipped = true,
 }
 
+local ABSENT_MEANS = { CorrectionActive = true, MaskActive = true }
+
+local function storedAs(name, value)
+    if value == nil then return ABSENT_MEANS[name] end
+    return value
+end
+
 local ENTRY_REQUIRED_FIELDS = { What = "string", CorrectionID = "string", CorrectionMasks = "table" }
 local ENTRY_OPTIONAL_FIELDS = {
     CorrectionName = "string",
@@ -229,14 +236,16 @@ local function validateEntry(entry, where, problems, before)
     end
 end
 
-function GuardedMaskWrite.formatProblems(entries)
+local function problemsOf(entries, label)
     local problems = {}
     for index, entry in ipairs(entries) do
-        validateEntry(entry, "existing mask " .. index, problems)
+        validateEntry(entry, label .. " " .. index, problems)
     end
     table.sort(problems)
     return problems
 end
+
+function GuardedMaskWrite.formatProblems(entries) return problemsOf(entries, "existing mask") end
 
 local function newId() return LrUUID.generateUUID():upper() end
 
@@ -270,6 +279,12 @@ local function nameAdded(proposed)
             end
         end
     end
+end
+
+function GuardedMaskWrite.constructionProblems(entries)
+    local proposed = deepClone(entries)
+    nameAdded(proposed)
+    return problemsOf(proposed, "mask")
 end
 
 local function plannedEntries(read, proposed)
@@ -420,6 +435,7 @@ local function compareValue(name, expected, actual, parent, problems, valueIsWri
         end
         return
     end
+    actual = storedAs(name, actual)
     local same
     if type(expected) == "number" then
         same = (type(actual) == "number" and closeEnough(expected, actual))
@@ -460,6 +476,50 @@ local function mismatchesFor(plan)
     end
 end
 
+local function allowedAddition(name, value, what)
+    return DERIVED_FIELDS[name]
+        or name == "CorrectionID"
+        or name == "MaskID"
+        or (ABSENT_MEANS[name] ~= nil and value == ABSENT_MEANS[name])
+        or (ABSENT_MEANS[name] == nil and value == false)
+        or (what == AIMaskData.KIND and AIMaskData.isComputed(name))
+        or (
+            isLocalAdjustment(name)
+            and type(value) == "number"
+            and closeEnough(value, LocalSliders.storedNeutralOf(name))
+        )
+end
+
+local function additions(expected, actual, where, problems)
+    for name, value in pairs(actual) do
+        local wanted = expected[name]
+        if wanted == nil then
+            if not allowedAddition(name, value, actual.What) then
+                addProblem(
+                    problems,
+                    pathOf(where, name)
+                        .. ": read back "
+                        .. (type(value) == "table" and "a table" or tostring(value))
+                        .. ", which was not written"
+                )
+            end
+        elseif type(wanted) == "table" and type(value) == "table" and name ~= "Dabs" then
+            additions(wanted, value, pathOf(where, name), problems)
+        end
+    end
+end
+
+function GuardedMaskWrite.constructionMismatches(expected, actual)
+    local problems = mismatchesFor({})(expected, actual)
+    if #expected == #actual then
+        for index, entry in ipairs(expected) do
+            if type(actual[index]) == "table" then additions(entry, actual[index], pathOf("masks", index), problems) end
+        end
+    end
+    table.sort(problems)
+    return problems
+end
+
 local MASKS = {
     noun = "masks",
     readBackSeconds = READ_BACK_TIMEOUT_SECONDS,
@@ -472,6 +532,10 @@ local MASKS = {
 }
 
 function GuardedMaskWrite.readEntries(catalog, photo) return (GuardedSettingsWrite.read(catalog, photo, MASKS)) end
+
+function GuardedMaskWrite.readBack(catalog, photo, mismatches)
+    return GuardedSettingsWrite.readBack(catalog, photo, MASKS, mismatches)
+end
 
 function GuardedMaskWrite.inspect(catalog, photo)
     local entries, settings = GuardedSettingsWrite.read(catalog, photo, MASKS)
