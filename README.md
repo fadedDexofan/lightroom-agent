@@ -109,16 +109,38 @@ The server writes its diagnostics to stderr, which MCP clients keep in their ser
 | "This server has no bundled Lightroom plug-in" | The installation is incomplete. Reinstall lightroom-agent. |
 | A call times out | Lightroom did not answer in time. A write may have been applied or may still be running. A Lightroom dialog (an AI update prompt during export, for example) blocks until you dismiss it. Check **Last event** in Show Status and the plug-in log, and read the settings or files back before retrying a write. |
 
-## How it differs from lightroom-mcp
+## How it differs from other Lightroom MCP servers
 
-| | lightroom-mcp | lightroom-agent |
-| --- | --- | --- |
-| Result of a call | Plain errors; a failed write looks like one whose result is unknown | One envelope: `done`, `partial`, `failed`, `unknown`, decided by what was written; `failed` means nothing changed |
-| Mask edits | Slider and curve edits take a mask id, select that mask in Develop and adjust the selection, which a click on another mask can change mid-call | By mask id in the photo's saved settings, read back after the write (`invert_mask` still works in Develop) |
-| Mask construction on a new Lightroom build | Allowed for a list of versions in the source | Allowed once the live test suite has passed on this machine for that build and the photo's process version |
-| Agent guidance | A preset-building workflow: culling, closed-loop edits, lighting-cluster presets, XMP fallback | A skill for culling, developing, masking and exporting with these tools, with technical and editorial gates |
+None of the other Lightroom Classic servers adds Remove, Heal or Generative Remove spots, removes distracting people or reflections, or runs Raw Details and Super Resolution. lightroom-agent does all of these, and it reports each write by what Lightroom stored: `done`, `partial`, `failed` or `unknown`, where `failed` means nothing changed.
 
-The decisions behind the first three rows are in [docs/adr](docs/adr/). A [live test kit](tests/e2e/live/README.md) builds a throwaway catalog from fixed images and checks the tools against Lightroom's renders.
+| | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
+| --- | --- | --- | --- | --- |
+| Spots | Add Remove (also Generative Remove) and Heal spots, change a Heal's opacity, delete | List, change a Heal's opacity, delete; no adding | None | None |
+| Distracting People, Reflection Removal | Both | Neither | Neither | Neither |
+| Denoise, Raw Details, Super Resolution | All three | Denoise | Denoise | None |
+| Mask construction | AI, gradient, brush and range masks, allowed once the live test suite has passed on this machine for the Lightroom build and the photo's process version | AI, gradient, brush and range masks on Lightroom 15.6 and 16.0 only | AI, gradient, brush and range masks; two-part masks only in combinations checked in Lightroom | Subject, Sky and Background through Lightroom's own call; other masks through XMP, on masters you authorise |
+| Mask edits | By mask id in the photo's saved settings, read back | Select the mask in Develop and adjust the selection | Select the mask in Develop, selecting it again if another mask takes the selection | In the saved settings, refused if they changed since the agent's last read |
+| Result of a write | One envelope: `done`, `partial`, `failed`, `unknown`, decided by what was written; `failed` means nothing changed | Error text; a failed write and one with an unknown result look alike | Named error codes; `WRITE_NOT_TAKEN` when a key reads back otherwise | Per-photo before, after and read-back records |
+| Develop sliders | Out-of-range values refused before the write; returns the stored values, read back | `set_develop_settings` returns `success` and the photo id, with no read-back | In a session of passes: each pass read back, slider moves capped, clipping kept within limits measured on a fresh render | Written to a virtual copy by default; read back, with mismatches named |
+| Checking the result | Previews, whole-frame renders, 1:1 crops of a full-resolution render, optional ranking of bird bursts by eye blur | Previews up to 2048 px with region crops, preview statistics | A fresh render and its measurements before each pass | Full-resolution renders, numeric measurement and comparison of renders |
+| Limits on writes | Read-only mode; writes only on the catalogs you list | Read-only mode | A snapshot before each session, restored on Abort; optional approval of each pass | A safe mode bound to one registered catalog; Develop work on virtual copies |
+| Tested against Lightroom on | macOS | macOS (its live kit); Windows is listed as supported | Windows 11 only | macOS; Windows partly |
+| Licence | MIT | MIT | MIT | AGPL-3.0 |
+
+Compared at lightroom-mcp `01b22d3`, LrC-AVG `9ce6a4f` and ToneRelay `9713a98`. The decisions behind the result, mask-edit and mask-construction rows are in [docs/adr](docs/adr/). A [live test kit](tests/e2e/live/README.md) builds a throwaway catalog from fixed images and checks the tools against Lightroom's renders.
+
+## What's next
+
+Next on the list, each tracked in its issue:
+
+- HDR: [export HDR files](https://github.com/fadedDexofan/lightroom-agent/issues/82) and [single-photo HDR editing](https://github.com/fadedDexofan/lightroom-agent/issues/21)
+- [Publishing through Lightroom's publish services](https://github.com/fadedDexofan/lightroom-agent/issues/83)
+- [Global Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15) and [lens profile distortion and vignetting](https://github.com/fadedDexofan/lightroom-agent/issues/40)
+- [Switching Lightroom's module and view](https://github.com/fadedDexofan/lightroom-agent/issues/84) and [leaving Develop's crop tool](https://github.com/fadedDexofan/lightroom-agent/issues/85)
+- Masks and spots edited without Develop's selection ([#11](https://github.com/fadedDexofan/lightroom-agent/issues/11), [#12](https://github.com/fadedDexofan/lightroom-agent/issues/12))
+- [Windows tested live](https://github.com/fadedDexofan/lightroom-agent/issues/23)
+
+The [coverage tracker](https://github.com/fadedDexofan/lightroom-agent/issues/81) lists what each release covers and every known gap; the [milestones](https://github.com/fadedDexofan/lightroom-agent/milestones) group the planned work.
 
 ## Development
 
