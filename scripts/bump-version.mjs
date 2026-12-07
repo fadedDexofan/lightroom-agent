@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Single source of truth for the release version, description and author: server/package.json.
-// Propagates them to the manifests, version.ts and Info.lua; the build writes Contract.lua.
+// Propagates them to the manifests, version.ts, Info.lua and the focus worker's crate; the build writes Contract.lua.
 //
 //   node scripts/bump-version.mjs 0.4.0       set explicit version
 //   node scripts/bump-version.mjs --bump=minor bump from package.json
@@ -31,6 +31,22 @@ function versionTs(v) {
     "",
   ].join("\n");
 }
+
+const crateVersion = (file, header) => {
+  const pattern = new RegExp(`^(${header}\\r?\\nname = "focus-worker"\\r?\\nversion = )"([^"]+)"`, "m");
+  return {
+    name: file,
+    expected: (r) => r.version,
+    read() {
+      return fs.readFileSync(p(file), "utf8").match(pattern)?.[2] ?? null;
+    },
+    write(release) {
+      const src = fs.readFileSync(p(file), "utf8");
+      if (!pattern.test(src)) throw new Error(`${file}: the focus-worker version line was not found`);
+      fs.writeFileSync(p(file), src.replace(pattern, `$1"${release.version}"`));
+    },
+  };
+};
 
 const INFO_LUA = /VERSION = \{ major = (\d+), minor = (\d+), revision = (\d+), build = \d+ \}/;
 
@@ -165,6 +181,8 @@ const targets = [
   version("codex/.codex-plugin/plugin.json"),
   description("codex/.codex-plugin/plugin.json"),
   launchLine("codex/.mcp.json", (spec) => ({ type: "stdio", ...spec, env_vars: settingsPassedOn(spec.env) })),
+  crateVersion("focus-worker/Cargo.toml", "\\[package\\]"),
+  crateVersion("focus-worker/Cargo.lock", "\\[\\[package\\]\\]"),
   {
     name: "plugin/LightroomAgent.lrplugin/Info.lua",
     expected: (r) => core(r.version),

@@ -108,6 +108,7 @@ jobs:
           test -f scripts/codex-package.test.mjs
           test -f scripts/package-contents.test.mjs
           test -f scripts/release.test.mjs
+          test -f scripts/workflows.test.mjs
           node --test "scripts/*.test.mjs"
 
       - name: Generated files are up to date

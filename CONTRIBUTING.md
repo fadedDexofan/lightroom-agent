@@ -13,7 +13,7 @@ For a new tool or a change in how an existing tool behaves, open an issue first,
 
 ## Set up
 
-You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene and StyLua.
+You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua and cargo-deny, and [rustup](https://rustup.rs/), which installs the focus worker's pinned Rust toolchain on first use.
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
@@ -42,6 +42,8 @@ cd ..
 mise run lua:lint
 mise run lua:test
 mise run live:test
+mise run focus:lint
+mise run focus:test
 node --test "scripts/*.test.mjs"
 node scripts/bump-version.mjs --check
 ```
