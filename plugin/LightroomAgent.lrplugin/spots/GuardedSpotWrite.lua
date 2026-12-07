@@ -6,7 +6,6 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
-local HandlerExport = PluginLoader.load "export/HandlerExport"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
@@ -19,6 +18,7 @@ local RESTORE_SECONDS = 5
 local RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS
     + LANDING_SECONDS
     + CatalogWrite.WAIT_SECONDS
+    + Contract.AI_MASK_COMPUTE_WAIT_SECONDS
     + Contract.AI_MASK_COMPUTE_WAIT_SECONDS
     + CatalogWrite.WAIT_SECONDS
     + RESTORE_SECONDS
@@ -33,8 +33,9 @@ local KEYS = { RetouchAreas = true, RetouchInfo = true }
 local NOT_KEPT = "Lightroom does not show the new spot after the write"
 local NOT_LANDED = "Lightroom has not processed the new spot"
 local READ_FIRST = "read list_spots before writing to this photo"
-local IN_PLACE = "the spot is in place"
-local LEFT_BY_EXPORT = table.concat(HandlerExport.LEFT_BY_EXPORT, " and ")
+local FREEZE =
+    "Do not write to this photo until Lightroom has finished: a write while it computes can freeze Lightroom."
+local SOURCE_POSITION_TYPES = { heal = true, clone = true }
 
 local function isEmptyPair(pair) return next(pair.RetouchAreas or {}) == nil and next(pair.RetouchInfo or {}) == nil end
 
@@ -118,38 +119,81 @@ local function newSpotOf(previous, actual)
     return areas[index]
 end
 
-local function writtenProblems(previous, written, actual, new)
+local function listed(list, item)
+    for _, value in ipairs(list) do
+        if value == item then return true end
+    end
+    return false
+end
+
+local function earlierProblems(state, actual)
     local problems = {}
     for _, key in ipairs({ "RetouchAreas", "RetouchInfo" }) do
         local now = actual[key] or {}
-        for index, entry in ipairs(previous[key] or {}) do
+        for index, entry in ipairs(state.previous[key] or {}) do
             if not JsonValue.equal(entry, now[index]) then
-                problems[#problems + 1] = string.format("Lightroom changed the earlier %s[%d]", key, index)
+                local problem = string.format("Lightroom changed the earlier %s[%d]", key, index)
+                problems[#problems + 1] = problem
+                if not listed(state.earlier, problem) then state.earlier[#state.earlier + 1] = problem end
             end
         end
     end
-    compareWritten(written, new, "new spot", problems)
     return problems
 end
 
-local function kept(previous, written, actual)
-    local new = newSpotOf(previous, actual)
-    if not new then return { NOT_KEPT } end
-    return writtenProblems(previous, written, actual, new)
+local function kept(state, actual)
+    local problems = earlierProblems(state, actual)
+    local new = newSpotOf(state.previous, actual)
+    if new then
+        compareWritten(state.entry, new, "new spot", problems)
+    else
+        problems[#problems + 1] = NOT_KEPT
+    end
+    return problems
 end
 
-local function judged(previous, written, actual)
+local function processedSpotOf(previous, actual)
     local new = newSpotOf(previous, actual)
     local derived = actual.RetouchInfo or {}
     local ellipse = ellipseOf(new)
     if
-        not (ellipse and ellipse.MaskID ~= nil)
-        or #derived ~= #(previous.RetouchInfo or {}) + 1
-        or not derivedMatches(new, derived[#derived])
+        ellipse
+        and ellipse.MaskID ~= nil
+        and #derived == #(previous.RetouchInfo or {}) + 1
+        and derivedMatches(new, derived[#derived])
     then
-        return { NOT_LANDED }, false
+        return new
     end
-    return writtenProblems(previous, written, actual, new), true
+    return nil
+end
+
+local function judged(state, actual)
+    local problems = earlierProblems(state, actual)
+    local new = processedSpotOf(state.previous, actual)
+    if not new then
+        problems[#problems + 1] = NOT_LANDED
+        return problems, false
+    end
+    compareWritten(state.entry, new, "new spot", problems)
+    return problems, true
+end
+
+function GuardedSpotWrite.hasSourcePosition(entry) return SOURCE_POSITION_TYPES[entry.SpotType] == true end
+
+local function spotNames(areas, chosen)
+    local names = {}
+    for index, entry in ipairs(areas) do
+        if chosen(entry) then
+            local shape = ellipseOf(entry)
+            names[#names + 1] = shape and shape.MaskID ~= nil and index .. ": " .. tostring(shape.MaskID)
+                or tostring(index)
+        end
+    end
+    return names
+end
+
+local function autoSourced(entry)
+    return GuardedSpotWrite.hasSourcePosition(entry) and entry.SourceState == "sourceAutoComputed"
 end
 
 function GuardedSpotWrite.computed(entry) return type(entry.pm_patch) == "string" and entry.pm_patch ~= "" end
@@ -199,11 +243,14 @@ local function requireAdmissible(route, spots, settings)
     if settings.RemoveAreas ~= nil then
         Reply.refuse("The photo holds object-aware Remove areas (RemoveAreas), which create_spot does not handle")
     end
-    if route.spotless and not isEmptyPair(spots) then
+    local automatic = route.keepsSources and spotNames(spots.RetouchAreas or {}, autoSourced) or {}
+    if #automatic > 0 then
         Reply.refuse(
-            "The photo already holds spots, and create_spot writes a Heal only to a photo without spots: on"
-                .. " Lightroom Classic 16.0.1 a Heal it wrote beside existing spots was not processed, so"
-                .. " calling again does not help; add further Heal spots with Lightroom's Remove tool"
+            "The photo holds spots with an automatic source ("
+                .. table.concat(automatic, ", ")
+                .. "), and writing a Heal beside such a spot made Lightroom Classic 16.0.1 recompute its source,"
+                .. " so create_spot writes no Heal to this photo; add a Remove instead, or add the Heal with"
+                .. " Lightroom's Remove tool"
         )
     end
     if next(spots.RetouchAreas or {}) == nil and next(spots.RetouchInfo or {}) ~= nil then
@@ -237,24 +284,12 @@ local function requireTime(context, route)
     end
 end
 
-local function render(context, photo, run, state)
-    state.render = {}
-    local rendition, problem, _, stage = HandlerExport.render(context, photo, run, Contract.INTERNAL_RENDITION_EDGE)
-    if rendition then
-        state.render.exported = true
-        HandlerExport.discardRender(context, rendition)
-        return nil
-    end
-    state.render.stage = stage
-    return Reply.messageOf(problem)
-end
-
 local ROUTES = {
     heal = {
         title = "Create Heal Spot",
-        reserveSeconds = RESERVE_SECONDS + HandlerExport.PHOTO_RESERVE_SECONDS,
-        spotless = true,
-        trigger = render,
+        reserveSeconds = RESERVE_SECONDS + Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
+        write = CatalogWrite.nativeDevelopSettings,
+        keepsSources = true,
         afterWrite = judged,
         entry = function(request, stored)
             return {
@@ -273,6 +308,7 @@ local ROUTES = {
     remove = {
         title = "Create Remove Spot",
         reserveSeconds = RESERVE_SECONDS,
+        write = CatalogWrite.developSettings,
         afterWrite = kept,
         entry = function(request, stored)
             return {
@@ -287,22 +323,63 @@ local ROUTES = {
     },
 }
 
-local function exportText(state)
-    local rendered = state.render or {}
-    if rendered.exported then return "the render left " .. LEFT_BY_EXPORT .. " on the photo" end
-    if rendered.stage == "attempted" then return "the export that was started may have left " .. LEFT_BY_EXPORT end
-    return nil
-end
-
-local function stopText(state, ...)
+local function stopText(...)
     local parts = {}
     for index = 1, select("#", ...) do
         local part = select(index, ...)
         if part then parts[#parts + 1] = part end
     end
-    local export = exportText(state)
-    if export then parts[#parts + 1] = export end
     return table.concat(parts, "; ")
+end
+
+local function reasonOf(state, lead, problems)
+    local others = {}
+    for _, problem in ipairs(problems) do
+        if not listed(state.earlier, problem) then others[#others + 1] = problem end
+    end
+    return stopText(
+        #others > 0 and lead .. " (" .. describeProblems(others) .. ")" or lead,
+        #state.earlier > 0 and table.concat(state.earlier, "; ") or nil
+    )
+end
+
+local function unreadableText(state) return state.unreadable and " (" .. state.unreadable .. ")" or "" end
+
+local function readSample(catalog, photo, state)
+    local read, sample = LrTasks.pcall(AIMaskCompute.sample, catalog, photo)
+    if not read then sample = { detail = Reply.messageOf(sample) } end
+    if sample.detail then state.unreadable = sample.detail end
+    if sample.settings then earlierProblems(state, SPOTS.read(sample.settings)) end
+    return sample
+end
+
+local function requireNothingComputing(catalog, photo, state, reason)
+    local ready = AIMaskCompute.waitFor(function()
+        local read, spots, settings = LrTasks.pcall(GuardedSettingsWrite.read, catalog, photo, SPOTS)
+        if not read then
+            state.unreadable = Reply.messageOf(spots)
+            return false
+        end
+        earlierProblems(state, spots)
+        return not AIMaskCompute.pending(settings)
+    end)
+    if not ready then
+        error(
+            stopText(
+                reason,
+                string.format(
+                    "an AI mask on photo %s was still computing, or the photo could not be read, %d s later%s, so"
+                        .. " its spots were not written back. %s",
+                    tostring(photo.localIdentifier),
+                    Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
+                    unreadableText(state),
+                    FREEZE
+                ),
+                READ_FIRST
+            ),
+            0
+        )
+    end
 end
 
 local function changedText(state, changes)
@@ -311,16 +388,13 @@ local function changedText(state, changes)
 end
 
 local function earlierSpots(areas)
-    local names = {}
-    for index, entry in ipairs(areas) do
-        local shape = ellipseOf(entry)
-        names[#names + 1] = shape and shape.MaskID ~= nil and index .. ": " .. tostring(shape.MaskID) or tostring(index)
-    end
+    local names = spotNames(areas, function() return true end)
     if #names == 0 then return "the photo's earlier spot lists" end
     return "the photo's earlier spots (" .. table.concat(names, ", ") .. ")"
 end
 
 local function restoreAndStop(context, catalog, photo, state, reason, collateral)
+    requireNothingComputing(catalog, photo, state, reason)
     local restored = GuardedSettingsWrite.restore(context, catalog, photo, SPOTS, state.previous)
     local changed = collateral or {}
     if restored.sample then
@@ -331,7 +405,6 @@ local function restoreAndStop(context, catalog, photo, state, reason, collateral
         local earlier = earlierSpots(state.previous.RetouchAreas or {})
         error(
             stopText(
-                state,
                 reason,
                 restored.proven
                         and earlier .. " were written back, but no read tells Lightroom's processed list from the echo of the write"
@@ -345,7 +418,6 @@ local function restoreAndStop(context, catalog, photo, state, reason, collateral
     if not restored.proven then
         error(
             stopText(
-                state,
                 reason,
                 "the photo could not be confirmed restored to no spots: " .. restored.problem,
                 changedPart,
@@ -355,35 +427,57 @@ local function restoreAndStop(context, catalog, photo, state, reason, collateral
         )
     end
     if changedPart then
-        error(stopText(state, reason, "the photo was restored to no spots, but " .. changedPart, READ_FIRST), 0)
+        error(stopText(reason, "the photo was restored to no spots, but " .. changedPart, READ_FIRST), 0)
     end
     context.ledger:undone(state.written.mark, state.written.written)
     context.ledger:undone(restored.mark)
     if state.computeMark then context.ledger:undone(state.computeMark) end
-    Reply.refuse(stopText(state, reason, "the photo was restored to no spots"))
+    Reply.refuse(stopText(reason, "the photo was restored to no spots"))
+end
+
+local function stillComputing(state, photo, after)
+    return reasonOf(
+        state,
+        string.format(
+            "The AI settings of photo %s did not read current, or an AI mask was still computing, %d s after"
+                .. " %s%s, so nothing more was written to it. %s",
+            tostring(photo.localIdentifier),
+            Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
+            after,
+            unreadableText(state),
+            FREEZE
+        ),
+        {}
+    )
 end
 
 local function sampled(catalog, photo, state)
-    local read, sample = LrTasks.pcall(AIMaskCompute.sample, catalog, photo)
-    if not read then sample = { detail = Reply.messageOf(sample) } end
-    if sample.detail then state.unreadable = sample.detail end
+    local sample = readSample(catalog, photo, state)
     return sample.settled == true, sample
 end
 
-local function needsCompute(photo, kind, state)
-    if kind == "remove" then return true end
-    local freshness, detail = AIMaskCompute.freshness(photo)
-    if freshness == "outdated" then return true end
-    if freshness == "current" then return false end
-    error(
-        stopText(
-            state,
-            "Lightroom could not report whether the new Heal left this photo's AI settings out of date ("
-                .. detail
-                .. "), so Update AI Settings was not run; read the photo before writing to it"
-        ),
-        0
-    )
+local function settledProblems(request, state, spots)
+    local problems, landed = judged(state, spots)
+    if landed then
+        local final = newSpotOf(state.previous, spots)
+        if state.maskId and tostring(ellipseOf(final).MaskID) ~= state.maskId then
+            problems[#problems + 1] = "the new spot's id changed after the write"
+        end
+        if request.type == "remove" and not GuardedSpotWrite.computed(final) then
+            problems[#problems + 1] = "Lightroom gave the new Remove no patch"
+        end
+    end
+    return problems
+end
+
+local function confirmed(context, catalog, photo, request, state, settings, reason)
+    local spots = SPOTS.read(settings)
+    local collateral = AIMaskCompute.changesBetween(state.written.settings, settings, KEYS)
+    local problems = settledProblems(request, state, spots)
+    if #problems > 0 or #state.earlier > 0 then
+        restoreAndStop(context, catalog, photo, state, reasonOf(state, reason, problems), collateral)
+    end
+    return spots, collateral
 end
 
 local function compute(context, catalog, photo, request, state)
@@ -397,25 +491,10 @@ local function compute(context, catalog, photo, request, state)
             catalog,
             photo,
             state,
-            "Lightroom could not compute the new spot: " .. Reply.messageOf(settled.error)
+            reasonOf(state, "Lightroom could not compute the new spot: " .. Reply.messageOf(settled.error), {})
         )
     end
-    if not settled.settled then
-        error(
-            stopText(
-                state,
-                string.format(
-                    "The AI settings of photo %s did not read current, or an AI mask was still computing, %d s after"
-                        .. " Update AI Settings%s, so nothing more was written to it. Do not write to this photo"
-                        .. " until Lightroom has finished: a write while it computes can freeze Lightroom.",
-                    photoId,
-                    Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
-                    state.unreadable and " (" .. state.unreadable .. ")" or ""
-                )
-            ),
-            0
-        )
-    end
+    if not settled.settled then error(stillComputing(state, photo, "Update AI Settings"), 0) end
     if settled.error then
         context:warn(
             string.format(
@@ -426,68 +505,49 @@ local function compute(context, catalog, photo, request, state)
             )
         )
     end
-    local spots = SPOTS.read(settled.value.settings)
-    local collateral = AIMaskCompute.changesBetween(state.written.settings, settled.value.settings, KEYS)
-    local problems, landed = judged(state.previous, state.entry, spots)
-    if landed then
-        local final = newSpotOf(state.previous, spots)
-        if state.maskId and tostring(ellipseOf(final).MaskID) ~= state.maskId then
-            problems[#problems + 1] = "the new spot's id changed while Lightroom computed"
-        end
-        if request.type == "remove" and not GuardedSpotWrite.computed(final) then
-            problems[#problems + 1] = "Lightroom gave the new Remove no patch"
-        end
+    return confirmed(
+        context,
+        catalog,
+        photo,
+        request,
+        state,
+        settled.value.settings,
+        "The new spot was not confirmed after Update AI Settings"
+    )
+end
+
+local function settleHeal(context, catalog, photo, request, state)
+    local _, sample = AIMaskCompute.waitFor(function()
+        local now = readSample(catalog, photo, state)
+        return now.state ~= nil and (now.state ~= "current" or now.settled), now
+    end)
+    if sample.state == "outdated" then return true, compute(context, catalog, photo, request, state) end
+    if sample.state == "current" then
+        if not sample.settled then error(stillComputing(state, photo, "the Heal"), 0) end
+        return false,
+            confirmed(
+                context,
+                catalog,
+                photo,
+                request,
+                state,
+                sample.settings,
+                "The new spot was not confirmed after Lightroom reported the photo current"
+            )
     end
-    if #problems > 0 then
-        restoreAndStop(
-            context,
-            catalog,
-            photo,
+    error(
+        reasonOf(
             state,
-            "The new spot was not confirmed after Update AI Settings (" .. describeProblems(problems) .. ")",
-            collateral
-        )
-    end
-    return spots, collateral
+            "Lightroom could not report whether the new Heal left this photo's AI settings out of date ("
+                .. sample.detail
+                .. "), so Update AI Settings was not run; read the photo before writing to it",
+            {}
+        ),
+        0
+    )
 end
 
-local function warnOfTrigger(context, photoId, state)
-    local problem = state.written.triggerProblem
-    if not problem then return end
-    local stage = state.render and state.render.stage
-    if stage == "refused" then
-        context:warn(
-            string.format(
-                "Photo %s: the render was refused because the photo read out of date; Lightroom had processed the"
-                    .. " spot anyway: %s",
-                photoId,
-                IN_PLACE
-            )
-        )
-    elseif stage == "attempted" then
-        context:warn(
-            string.format(
-                "Photo %s: an export was started to make Lightroom process the spot (%s); it may have left %s; %s",
-                photoId,
-                problem,
-                LEFT_BY_EXPORT,
-                IN_PLACE
-            )
-        )
-    else
-        context:warn(
-            string.format(
-                "Photo %s: the render meant to make Lightroom process the spot did not run (%s); Lightroom had"
-                    .. " processed it anyway: %s",
-                photoId,
-                problem,
-                IN_PLACE
-            )
-        )
-    end
-end
-
-function GuardedSpotWrite.create(context, catalog, photo, request, run)
+function GuardedSpotWrite.create(context, catalog, photo, request)
     local photoId = tostring(photo.localIdentifier)
     local route = ROUTES[request.type]
     requireServed(catalog, photo, request.type)
@@ -496,9 +556,10 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
     requireTime(context, route)
     local planned = storedOf(ImageFrame.forPhoto(catalog, photo), request)
     local admission = MaskWriteAdmission.status(catalog)
-    local state = {}
+    local state = { earlier = {} }
     state.written = GuardedSettingsWrite.submit(context, catalog, photo, SPOTS, {
         description = route.title,
+        write = route.write,
         build = function(previous, settings)
             requireAdmissible(route, previous, settings)
             state.previous = previous
@@ -516,8 +577,7 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
             areas[#areas + 1] = state.entry
             return { RetouchAreas = areas }
         end,
-        trigger = route.trigger and function() return route.trigger(context, photo, run, state) end,
-        mismatches = function(actual) return route.afterWrite(state.previous, state.entry, actual) end,
+        mismatches = function(actual) return route.afterWrite(state, actual) end,
     })
     if state.written.rejected then Reply.refuse(state.written.problems[1]) end
     if #state.written.problems > 0 then
@@ -526,27 +586,23 @@ function GuardedSpotWrite.create(context, catalog, photo, request, run)
             catalog,
             photo,
             state,
-            "The new spot was not confirmed (" .. describeProblems(state.written.problems) .. ")"
+            reasonOf(state, "The new spot was not confirmed", state.written.problems)
         )
     end
-    local spots = state.written.actual
-    local writtenId = ellipseOf(newSpotOf(state.previous, spots)).MaskID
+    local writtenId = ellipseOf(newSpotOf(state.previous, state.written.actual)).MaskID
     state.maskId = writtenId ~= nil and tostring(writtenId) or nil
-    local collateral
-    local updated = needsCompute(photo, request.type, state)
-    if updated then
-        spots, collateral = compute(context, catalog, photo, request, state)
+    local updated, spots, collateral
+    if request.type == "remove" then
+        updated, spots, collateral = true, compute(context, catalog, photo, request, state)
     else
-        collateral = AIMaskCompute.changesBetween(state.written.settings, state.written.readSettings, KEYS)
+        updated, spots, collateral = settleHeal(context, catalog, photo, request, state)
     end
     if #collateral > 0 then context:warn("Photo " .. photoId .. ": " .. changedText(state, collateral)) end
-    warnOfTrigger(context, photoId, state)
     return {
         frame = state.frame,
         entry = newSpotOf(state.previous, spots),
         index = #(state.previous.RetouchAreas or {}) + 1,
         ai_settings_updated = updated,
-        exported = state.render ~= nil and state.render.exported == true,
     }
 end
 

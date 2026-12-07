@@ -7,7 +7,6 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local GuardedSpotWrite = PluginLoader.load "spots/GuardedSpotWrite"
-local HandlerExport = PluginLoader.load "export/HandlerExport"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
@@ -196,7 +195,7 @@ local function displayedPoint(frame, x, y)
     return { x = u, y = v }
 end
 
-local function create(args, context, run)
+function HandlerSpots.create(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local created = GuardedSpotWrite.create(context, catalog, photo, {
@@ -206,7 +205,7 @@ local function create(args, context, run)
         opacity = args.opacity or DEFAULT_OPACITY,
         feather = args.type == "heal" and (args.feather or DEFAULT_HEAL_FEATHER) or nil,
         source = args.source,
-    }, run)
+    })
     local frame, entry = created.frame, created.entry
     local ellipse = entry.Masks[1]
     if frame.warning then context:warn(frame.warning) end
@@ -218,15 +217,11 @@ local function create(args, context, run)
         size = ellipse.SizeX / frame.longEdgeToStored(1),
         opacity = entry.Opacity,
         feather = entry.Feather,
-        source = entry.SpotType == "heal" and displayedPoint(frame, entry.SourceX, entry.OffsetY) or nil,
+        source = GuardedSpotWrite.hasSourcePosition(entry) and displayedPoint(frame, entry.SourceX, entry.OffsetY)
+            or nil,
         params = JsonValue.of(entry),
         ai_settings_updated = created.ai_settings_updated,
-        left_on_photo = created.exported and HandlerExport.LEFT_BY_EXPORT or nil,
     }
-end
-
-function HandlerSpots.create(args, context)
-    return HandlerExport.withExportLock("create_spot", function(run) return create(args, context, run) end)
 end
 
 return HandlerSpots

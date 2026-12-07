@@ -178,6 +178,7 @@ local function setup(opts)
         or { status = function() return {} end, requireAdmitted = function() end }
     package.loaded["develop/HandlerDevelop"] = nil
     package.loaded["develop/HandlerEnhance"] = nil
+    package.loaded["catalog/CatalogWrite"] = nil
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["develop/DevelopBatch"] = nil
     package.loaded["develop/DevelopReadBack"] = nil

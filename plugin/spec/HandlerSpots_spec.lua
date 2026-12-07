@@ -745,6 +745,11 @@ local CLICKED_INFO = {
         spotType = "heal_patchmatch",
     },
 }
+local fixedSpots, fixedInfo = Store.clone(CLICKED_SPOTS), Store.clone(CLICKED_INFO)
+fixedSpots[1].SourceState, fixedSpots[1].sourceState = "sourceSetExplicitly", "sourceSetExplicitly"
+fixedInfo[1].sourceState = "sourceSetExplicitly"
+local removeOnly, removeInfo = { Store.clone(CLICKED_SPOTS[2]) }, { Store.clone(CLICKED_INFO[2]) }
+
 local TURNED_CROP = { CropLeft = 0.1, CropTop = 0, CropRight = 0.6, CropBottom = 1, CropAngle = 0 }
 
 local function near(expected, actual) assert.is_true(math.abs(expected - actual) < 1e-9, tostring(actual)) end
@@ -774,15 +779,11 @@ local function spotSetup(opts)
                 transformSpotInfo = opts.transformSpotInfo,
                 rejectWrite = opts.rejectWrite,
                 resolved = opts.resolved,
-                render = opts.render,
                 processingChanges = opts.processingChanges,
                 nativeRaises = opts.nativeRaises,
             },
         },
         maskWrites = opts.maskWrites,
-        renderFolderStays = opts.renderFolderStays,
-        renderFolderRaises = opts.renderFolderRaises,
-        renderDeleteRaises = opts.renderDeleteRaises,
     })
     local store, photo = stores["1"], photos[1]
     calls.updateAI = 0
@@ -806,11 +807,19 @@ local function spotSetup(opts)
     if opts.landingReadsFail then
         local failed = 0
         failing(function()
-            if #store.spotWrites == 1 and store.exports == 1 and failed < opts.landingReadsFail then
+            if #store.spotWrites == 1 and failed < opts.landingReadsFail then
                 failed = failed + 1
                 return true
             end
             return false
+        end)
+    end
+    if opts.landingReadsFailAfter then
+        local reads = 0
+        failing(function()
+            if #store.spotWrites ~= 1 then return false end
+            reads = reads + 1
+            return reads > opts.landingReadsFailAfter
         end)
     end
     if opts.settleReadFails then
@@ -871,11 +880,9 @@ local function stoppedOf(handler, args)
     return helper.outcomeOf(function(context) return handler.create(args, context) end)
 end
 
-local function assertRestoredBesideExport(class, message)
-    assert.are.equal("unknown", class, message)
+local function assertRestoredToNoSpots(class, message)
+    assert.are.equal("failed", class, message)
     assert.is_truthy(message:find("the photo was restored to no spots", 1, true), message)
-    local written = message:find("written before this stopped:", 1, true)
-    assert.is_truthy(written and message:find("Export photo 1", written, true), message)
 end
 
 local function changeNew(field, value)
@@ -970,40 +977,16 @@ describe("create_spot", function()
         assert.is_false(result.ai_settings_updated)
     end)
 
-    local function withSecondMask(spots, mask)
-        local changed = Store.clone(spots)
-        changed[2].Masks[1] = mask
-        return changed
-    end
     local unnamed = Store.clone(CLICKED_SPOTS)
     unnamed[1].Masks[1].MaskID = nil
-    local unequal = Store.clone(CLICKED_SPOTS)
-    unequal[1].Masks[1].SizeY = 0.06
-    local otherType = Store.clone(CLICKED_INFO)
-    otherType[2].spotType = "heal"
     for _, case in ipairs({
-        { what = "Lightroom's settled clicked spots", spots = CLICKED_SPOTS, info = CLICKED_INFO },
-        { what = "clicked spots Lightroom has not derived yet", spots = CLICKED_SPOTS, info = false },
-        { what = "a derived entry of another spot type", spots = CLICKED_SPOTS, info = otherType },
-        { what = "a derived list shorter than the spots", spots = CLICKED_SPOTS, info = { CLICKED_INFO[1] } },
-        { what = "a spot without an id", spots = unnamed, info = CLICKED_INFO },
-        { what = "a non-circular spot", spots = unequal, info = CLICKED_INFO },
+        { what = "derived entries without spots", settings = { RetouchInfo = CLICKED_INFO }, reason = "rebuild" },
         {
-            what = "a brushed spot",
-            spots = withSecondMask(CLICKED_SPOTS, { What = "Mask/Paint", MaskID = "BRUSH", Radius = 0.05 }),
-            info = { CLICKED_INFO[1] },
-        },
-        {
-            what = "an object-aware spot",
-            spots = withSecondMask(CLICKED_SPOTS, { What = "Mask/Image", MaskID = "OBJECT" }),
-            info = { CLICKED_INFO[1] },
-        },
-        { what = "derived entries without spots", settings = { RetouchInfo = CLICKED_INFO } },
-        {
-            what = "spots whose AI settings are out of date",
-            spots = CLICKED_SPOTS,
-            info = CLICKED_INFO,
+            what = "fixed-source spots whose AI settings are out of date",
+            spots = fixedSpots,
+            info = fixedInfo,
             aiState = { answer = function() return true end },
+            reason = "run update_ai_settings on the photo",
         },
     }) do
         it("keeps_existing_spots_when_adding_a_heal: refuses a photo holding " .. case.what, function()
@@ -1020,29 +1003,10 @@ describe("create_spot", function()
 
             local message = helper.failedOf(run(handler, HEAL))
 
-            assert.is_truthy(message:find("Remove tool", 1, true), message)
-            assert.is_nil(message:find("call again", 1, true), message)
+            assert.is_truthy(message:find(case.reason, 1, true), message)
             assert.are.equal(0, #store.spotWrites)
-            assert.are.equal(0, store.exports)
         end)
     end
-
-    it("keeps_existing_spots_when_adding_a_heal: refuses spots made while the call waited for the catalog", function()
-        local handler, store = spotSetup({
-            gateHook = function(gate, current)
-                if gate == 1 then
-                    current.settings.RetouchAreas = Store.clone(CLICKED_SPOTS)
-                    current.settings.RetouchInfo = Store.clone(CLICKED_INFO)
-                end
-            end,
-        })
-
-        local message = helper.failedOf(run(handler, HEAL))
-
-        assert.is_truthy(message:find("Remove tool", 1, true), message)
-        assert.are.equal(0, #store.spotWrites)
-        assert.are.equal(0, store.exports)
-    end)
 
     for _, case in ipairs({
         { what = "", aiState = nil },
@@ -1071,7 +1035,7 @@ describe("create_spot", function()
 
         local class, message = stoppedOf(handler, HEAL)
 
-        assertRestoredBesideExport(class, message)
+        assertRestoredToNoSpots(class, message)
         assert.is_truthy(message:find("Opacity", 1, true))
         assert.are.equal(2, #store.spotWrites)
         assert.is_nil(store.settings.RetouchAreas)
@@ -1123,11 +1087,10 @@ describe("create_spot", function()
     it("restores_spots_after_a_mismatched_read_back: a rejected write is failed with no restore", function()
         local handler, store = spotSetup({ rejectWrite = function(attempt) return attempt == 1 end })
 
-        local message = helper.failedOf(run(handler, HEAL))
+        local message = helper.failedOf(run(handler, REMOVE))
 
         assert.is_truthy(message:find("Lightroom rejected the write", 1, true))
         assert.are.equal(1, store.attempts)
-        assert.are.equal(0, store.exports)
     end)
 
     it("restores_spots_after_a_mismatched_read_back: a current photo with a patchless Remove", function()
@@ -1279,8 +1242,6 @@ describe("create_spot", function()
 
         assert.is_truthy(message:find("could not compute the new spot", 1, true), message)
         assert.is_truthy(message:find("the photo was restored to no spots", 1, true), message)
-        assert.is_nil(message:find("Export photo", 1, true), message)
-        assert.is_nil(message:find("left one Export history step", 1, true), message)
         assert.are.equal(2, #store.spotWrites)
         assert.is_nil(store.settings.RetouchAreas)
     end)
@@ -1293,7 +1254,7 @@ describe("create_spot", function()
 
         local class, message = stoppedOf(handler, HEAL)
 
-        assertRestoredBesideExport(class, message)
+        assertRestoredToNoSpots(class, message)
         assert.is_truthy(message:find("id changed", 1, true), message)
         assert.is_nil(store.settings.RetouchAreas)
     end)
@@ -1308,7 +1269,7 @@ describe("create_spot", function()
 
         local class, message = stoppedOf(handler, HEAL)
 
-        assertRestoredBesideExport(class, message)
+        assertRestoredToNoSpots(class, message)
         assert.is_truthy(message:find("has not processed the new spot", 1, true), message)
     end)
 
@@ -1322,7 +1283,7 @@ describe("create_spot", function()
 
         local class, message = stoppedOf(handler, HEAL)
 
-        assertRestoredBesideExport(class, message)
+        assertRestoredToNoSpots(class, message)
         assert.is_truthy(message:find("has not processed the new spot", 1, true), message)
     end)
 
@@ -1407,94 +1368,6 @@ describe("create_spot", function()
 
     local function recomputeSubject(current) current.entries[1].CorrectionMasks[1].MaskDigest = "RECOMPUTED" end
 
-    it("creates_a_remove_spot_in_the_stored_frame: the spot lands only after the render", function()
-        local handler, store, calls = spotSetup()
-
-        local result = handler.create(HEAL, helper.requestContext())
-
-        local order = {}
-        for _, event in ipairs(store.events) do
-            if order[#order] ~= event then order[#order + 1] = event end
-        end
-        assert.are.same({ "read", "write", "export", "read" }, order)
-        assert.are.equal(1, #store.spotWrites)
-        assert.are.equal(1, store.exports)
-        assert.are.equal("SPOT-1", result.params.Masks[1].MaskID)
-        assert.are.same(require("export/HandlerExport").LEFT_BY_EXPORT, result.left_on_photo)
-        for folder in pairs(calls.disk.folders) do
-            assert.is_nil(folder:find("/tmp/lightroom-agent-detail/", 1, true), folder)
-        end
-        assert.are.same({}, calls.disk.files)
-    end)
-
-    it("creates_a_remove_spot_in_the_stored_frame: a render folder that stays is named in a warning", function()
-        local handler = spotSetup({ renderFolderStays = true })
-        local context = helper.requestContext()
-
-        handler.create(HEAL, context)
-
-        assert.is_truthy(table.concat(context.warnings, "\n"):find("Could not remove the render folder", 1, true))
-    end)
-
-    it(
-        "creates_a_remove_spot_in_the_stored_frame: a render refused because the photo reads out of date still lands",
-        function()
-            local handler, store, calls = spotSetup({ resolved = true, aiState = { aiContent = true } })
-            local context = helper.requestContext()
-
-            local result = handler.create(HEAL, context)
-
-            local warnings = table.concat(context.warnings, "\n")
-            assert.is_truthy(
-                warnings:find("the render was refused because the photo read out of date", 1, true),
-                warnings
-            )
-            assert.is_truthy(warnings:find("the spot is in place", 1, true), warnings)
-            assert.is_nil(warnings:find("call again", 1, true), warnings)
-            assert.are.equal(0, store.exports)
-            assert.are.equal(1, calls.updateAI)
-            assert.is_true(result.ai_settings_updated)
-            assert.is_nil(result.left_on_photo)
-        end
-    )
-
-    it("creates_a_remove_spot_in_the_stored_frame: a landed spot is done when the export raised", function()
-        local handler, store = spotSetup({ resolved = true, render = { exportRaises = true } })
-
-        local class, reply = helper.outcomeOf(function(context) return handler.create(HEAL, context) end)
-
-        assert.are.equal("answered", class)
-        assert.are.equal(1, store.exports)
-        assert.is_nil(reply.data.left_on_photo)
-        local warnings = table.concat(reply.warnings, "\n")
-        assert.is_truthy(
-            warnings:find("an export was started to make Lightroom process the spot (the export failed)", 1, true),
-            warnings
-        )
-        assert.is_truthy(warnings:find("it may have left one Export history step and the exported mark", 1, true))
-        assert.is_truthy(warnings:find("the spot is in place", 1, true), warnings)
-    end)
-
-    for _, case in ipairs({
-        { what = "the export session could not be made", opts = { render = { constructorRaises = true } } },
-        { what = "the render folder could not be made", opts = { renderFolderRaises = true } },
-    }) do
-        it("creates_a_remove_spot_in_the_stored_frame: a landed spot is done when " .. case.what, function()
-            local opts = Store.clone(case.opts)
-            opts.resolved = true
-            local handler, store = spotSetup(opts)
-
-            local class, reply = helper.outcomeOf(function(context) return handler.create(HEAL, context) end)
-
-            assert.are.equal("answered", class)
-            assert.are.equal(0, store.exports)
-            assert.is_nil(reply.data.left_on_photo)
-            local warnings = table.concat(reply.warnings, "\n")
-            assert.is_truthy(warnings:find("did not run (" .. case.what .. ")", 1, true), warnings)
-            assert.is_truthy(warnings:find("the spot is in place", 1, true), warnings)
-        end)
-    end
-
     it(
         "creates_a_remove_spot_in_the_stored_frame: names what Lightroom changed beside a Heal without a compute",
         function()
@@ -1525,7 +1398,7 @@ describe("create_spot", function()
     it(
         "restores_spots_after_a_mismatched_read_back: a freshness raise right after a Heal lands is unknown without a compute",
         function()
-            local handler, store, calls = spotSetup({ aiState = { answer = answersInTurn(3) } })
+            local handler, store, calls = spotSetup({ aiState = { answer = answersInTurn(2) } })
 
             local message = helper.unknownOf(run(handler, HEAL))
 
@@ -1536,89 +1409,23 @@ describe("create_spot", function()
         end
     )
 
-    it(
-        "restores_spots_after_a_mismatched_read_back: a Heal the render does not process is restored by the native write",
-        function()
-            local handler, store = spotSetup({ render = { processes = false } })
-
-            local class, message = stoppedOf(handler, HEAL)
-
-            assertRestoredBesideExport(class, message)
-            assert.is_truthy(message:find("has not processed the new spot", 1, true), message)
-            assert.are.same({ { RetouchAreas = {}, RetouchInfo = {} } }, store.nativeWrites)
-            assert.is_nil(store.settings.RetouchAreas)
-            assert.is_nil(store.settings.RetouchInfo)
-        end
-    )
-
-    it("restores_spots_after_a_mismatched_read_back: a render folder that could not be made comes first", function()
-        local handler = spotSetup({ renderFolderRaises = true })
+    it("restores_spots_after_a_mismatched_read_back: a proven restore is unknown when another key changed", function()
+        local handler = spotSetup({
+            transformSpots = changeNew("Opacity", 0.5),
+            processingChanges = { Exposure2012 = 0.25 },
+        })
 
         local message = helper.unknownOf(run(handler, HEAL))
 
-        local folder = message:find("the render folder could not be made", 1, true)
-        local landed = message:find("has not processed the new spot", 1, true)
-        assert.is_truthy(folder and landed and folder < landed, message)
+        assert.is_truthy(message:find("the photo was restored to no spots, but", 1, true), message)
+        assert.is_truthy(message:find("Exposure2012", 1, true), message)
+        assert.is_nil(message:find("Update AI Settings", 1, true), message)
     end)
-
-    it("restores_spots_after_a_mismatched_read_back: the restore after a landed spot needs no second render", function()
-        local handler, store = spotSetup({ transformSpots = changeNew("Opacity", 0.5) })
-
-        helper.unknownOf(run(handler, HEAL))
-
-        assert.are.equal(1, store.exports)
-        assert.is_nil(store.settings.RetouchAreas)
-        assert.is_nil(store.settings.RetouchInfo)
-    end)
-
-    it("restores_spots_after_a_mismatched_read_back: a proven restore keeps a render folder left behind", function()
-        local handler = spotSetup({ renderFolderStays = true, transformSpots = changeNew("Opacity", 0.5) })
-
-        local class, message = stoppedOf(handler, HEAL)
-
-        assertRestoredBesideExport(class, message)
-        assert.is_truthy(message:find("/tmp/lightroom-agent-detail/", 1, true), message)
-    end)
-
-    it("restores_spots_after_a_mismatched_read_back: a proven restore with no export submitted is failed", function()
-        local handler, store = spotSetup({
-            resolved = true,
-            render = { constructorRaises = true },
-            transformSpots = changeNew("Opacity", 0.5),
-        })
-
-        local message = helper.failedOf(run(handler, HEAL))
-
-        assert.is_truthy(message:find("the photo was restored to no spots", 1, true), message)
-        assert.is_nil(message:find("Export photo", 1, true), message)
-        assert.is_nil(message:find("left one Export history step", 1, true), message)
-        assert.is_nil(store.settings.RetouchAreas)
-    end)
-
-    it(
-        "restores_spots_after_a_mismatched_read_back: a proven restore with no export submitted is unknown when another key changed",
-        function()
-            local handler = spotSetup({
-                resolved = true,
-                render = { constructorRaises = true },
-                transformSpots = changeNew("Opacity", 0.5),
-                processingChanges = { Exposure2012 = 0.25 },
-            })
-
-            local message = helper.unknownOf(run(handler, HEAL))
-
-            assert.is_truthy(message:find("the photo was restored to no spots, but", 1, true), message)
-            assert.is_truthy(message:find("Exposure2012", 1, true), message)
-            assert.is_nil(message:find("Update AI Settings", 1, true), message)
-        end
-    )
 
     it(
         "restores_spots_after_a_mismatched_read_back: a restore no read can sample is unknown, naming the cause",
         function()
             local handler = spotSetup({
-                resolved = true,
-                render = { constructorRaises = true },
                 transformSpots = changeNew("Opacity", 0.5),
                 restoreReadsFail = true,
             })
@@ -1693,21 +1500,6 @@ describe("create_spot", function()
         end
     )
 
-    it("refuses_a_photo_the_route_cannot_serve: another export is running", function()
-        local handler, store = spotSetup()
-
-        local message = helper.failedOf(function()
-            return require("export/HandlerExport").withExportLock(
-                "render_photo",
-                function() return handler.create(HEAL, helper.requestContext()) end
-            )
-        end)
-
-        assert.is_truthy(message:find("render_photo is already running", 1, true), message)
-        assert.are.equal(0, #store.spotWrites)
-        assert.are.equal(0, store.exports)
-    end)
-
     it("refuses_a_photo_the_route_cannot_serve: too little time is left", function()
         local handler, store = spotSetup()
 
@@ -1715,39 +1507,7 @@ describe("create_spot", function()
 
         assert.is_truthy(message:find("too little time is left", 1, true), message)
         assert.are.equal(0, #store.spotWrites)
-        assert.are.equal(0, store.exports)
     end)
-    it(
-        "creates_a_remove_spot_in_the_stored_frame: a failed export's folder that stays is named on a done call",
-        function()
-            local handler = spotSetup({ resolved = true, render = { exportRaises = true }, renderFolderStays = true })
-
-            local class, reply = helper.outcomeOf(function(context) return handler.create(HEAL, context) end)
-
-            assert.are.equal("answered", class)
-            local warnings = table.concat(reply.warnings, "\n")
-            assert.is_truthy(
-                warnings:find("Could not remove the render folder /tmp/lightroom-agent-detail", 1, true),
-                warnings
-            )
-        end
-    )
-
-    it("creates_a_remove_spot_in_the_stored_frame: a finished export counts even when its cleanup raises", function()
-        local handler = spotSetup({ renderDeleteRaises = true })
-
-        local class, reply = helper.outcomeOf(function(context) return handler.create(HEAL, context) end)
-
-        assert.are.equal("answered", class)
-        assert.are.same(require("export/HandlerExport").LEFT_BY_EXPORT, reply.data.left_on_photo)
-        local warnings = table.concat(reply.warnings, "\n")
-        assert.is_truthy(
-            warnings:find("Could not remove the render folder /tmp/lightroom-agent-detail", 1, true),
-            warnings
-        )
-        assert.is_truthy(warnings:find("the render folder could not be deleted", 1, true), warnings)
-    end)
-
     it("creates_a_remove_spot_in_the_stored_frame: an unreadable landing read is read again", function()
         local handler, store = spotSetup({ landingReadsFail = 2 })
 
@@ -1769,7 +1529,7 @@ describe("create_spot", function()
     )
 
     it(
-        "restores_spots_after_a_mismatched_read_back: a landing read unreadable to the end restores, naming its cause",
+        "restores_spots_after_a_mismatched_read_back: a photo unreadable to the end gets nothing written back, naming its cause",
         function()
             local handler, store = spotSetup({ landingReadsFail = 1000 })
 
@@ -1780,7 +1540,8 @@ describe("create_spot", function()
                 message:find("Lightroom returned no develop settings", 1, true) or message:find("photo 1", 1, true),
                 message
             )
-            assert.are.equal(2, #store.spotWrites)
+            assert.is_truthy(message:find("its spots were not written back", 1, true), message)
+            assert.are.equal(1, #store.spotWrites)
         end
     )
 
@@ -1857,7 +1618,6 @@ describe("create_spot", function()
             assert.is_false(photo:needsUpdateAISettings())
             assert.are.same(masks, store.entries)
             assert.are.equal(1, calls.updateAI)
-            assert.are.equal(0, store.exports)
             assert.are.same({}, store.nativeWrites)
             assert.is_nil(reply.data.left_on_photo)
         end)
@@ -1904,7 +1664,6 @@ describe("create_spot", function()
             assert.are.equal(case.class or "unknown", class, message)
             assert.is_truthy(message:find(case.names, 1, true), message)
             assert.are.same({ { RetouchAreas = {}, RetouchInfo = {} } }, store.nativeWrites)
-            assert.are.equal(0, store.exports)
         end)
     end
 
@@ -2030,24 +1789,411 @@ describe("create_spot", function()
         end)
     end
 
+    it("heal_judges_the_read_after_its_freshness_answer: an earlier spot moved during the query is not done", function()
+        local seen = { asked = 0 }
+        local handler, store = spotSetup({
+            spots = fixedSpots,
+            retouchInfo = fixedInfo,
+            aiState = {
+                answer = function()
+                    seen.asked = seen.asked + 1
+                    if seen.asked == 2 then
+                        seen.store.settings.RetouchAreas[1].SourceX = 0.470117
+                        seen.store.settings.RetouchInfo[1].sourceX = 0.470117
+                    end
+                    return false
+                end,
+            },
+        })
+        seen.store = store
+
+        local class, message = stoppedOf(handler, HEAL)
+
+        assert.are.equal("unknown", class, message)
+        assert.is_truthy(message:find("changed the earlier RetouchAreas[1]", 1, true), message)
+        assert.is_truthy(message:find("changed the earlier RetouchInfo[1]", 1, true), message)
+        assert.are.same({ RetouchAreas = fixedSpots, RetouchInfo = fixedInfo }, store.spotWrites[2])
+    end)
+
     for _, case in ipairs({
-        { what = "a Remove fits in 100 s", args = REMOVE },
-        { what = "a Heal, which renders, does not", args = HEAL, refused = true },
+        {
+            what = "a Heal whose write lost an earlier derived row",
+            args = HEAL,
+            opts = {
+                transformSpotInfo = function(info, write)
+                    if write == 1 then table.remove(info, 1) end
+                    return info
+                end,
+            },
+            names = "changed the earlier RetouchInfo[1]",
+        },
+        {
+            what = "a Remove whose write moved an earlier spot and shows no new one",
+            args = REMOVE,
+            opts = {
+                resolved = true,
+                transformSpots = function(stored, write)
+                    if write == 1 then
+                        table.remove(stored)
+                        stored[1].Opacity = 0.5
+                    end
+                    return stored
+                end,
+            },
+            names = "changed the earlier RetouchAreas[1]",
+        },
     }) do
-        it("reserve_counts_the_render_only_for_a_heal: " .. case.what, function()
+        it("earlier_spot_changes_are_named_whatever_the_new_spot_shows: " .. case.what, function()
+            local opts = Store.clone(case.opts)
+            opts.spots, opts.retouchInfo = fixedSpots, fixedInfo
+            local handler = spotSetup(opts)
+
+            local message = helper.unknownOf(run(handler, case.args))
+
+            assert.is_truthy(message:find(case.names, 1, true), message)
+        end)
+    end
+
+    local function movedEarlierSpot(current)
+        current.settings.RetouchAreas[1].SourceX = 0.470117
+        current.settings.RetouchInfo[1].sourceX = 0.470117
+    end
+
+    it("heal_is_unknown_while_a_mask_computes: a current photo with a mask pending through the wait", function()
+        local seen = { asked = 0 }
+        local handler, store = spotSetup({
+            entries = computedSubject(),
+            aiState = {
+                answer = function()
+                    seen.asked = seen.asked + 1
+                    if seen.asked == 2 then seen.store.entries[1].CorrectionMasks[1].MaskDigest = nil end
+                    return false
+                end,
+            },
+        })
+        seen.store = store
+
+        local message = helper.unknownOf(run(handler, HEAL))
+
+        assert.is_truthy(message:find("an AI mask was still computing", 1, true), message)
+        assert.is_truthy(message:find("Do not write to this photo", 1, true), message)
+        assert.are.equal(1, #store.spotWrites)
+    end)
+
+    for _, case in ipairs({
+        { what = "an AI mask that never finishes keeps the photo as it is", settlesAt = nil },
+        { what = "an AI mask that finishes lets the restore run", settlesAt = 5 },
+    }) do
+        it("heal_writes_nothing_while_a_mask_computes: " .. case.what, function()
+            local seen = { asked = 0 }
+            local handler, store = spotSetup({
+                spots = fixedSpots,
+                retouchInfo = fixedInfo,
+                entries = computedSubject(),
+                aiState = {
+                    answer = function()
+                        seen.asked = seen.asked + 1
+                        local subject = seen.store.entries[1].CorrectionMasks[1]
+                        if seen.asked == 2 then
+                            movedEarlierSpot(seen.store)
+                            subject.MaskDigest = nil
+                        elseif seen.asked == case.settlesAt then
+                            subject.MaskDigest = Store.DIGEST
+                        end
+                        return false
+                    end,
+                },
+            })
+            seen.store = store
+
+            local message = helper.unknownOf(run(handler, HEAL))
+
+            assert.is_truthy(message:find("changed the earlier RetouchAreas[1]", 1, true), message)
+            if case.settlesAt then
+                assert.are.equal(2, #store.spotWrites)
+            else
+                assert.are.equal(1, #store.spotWrites)
+                assert.is_truthy(message:find("Do not write to this photo", 1, true), message)
+            end
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            what = "landing reads that fail after an earlier derived row was lost",
+            opts = {
+                spotEchoReads = 0,
+                landingReadsFailAfter = 1,
+                transformSpotInfo = function(info, write)
+                    if write == 1 then table.remove(info, 1) end
+                    return info
+                end,
+            },
+            names = { "changed the earlier RetouchInfo[1]", "could not be read back" },
+            writes = 1,
+        },
+        {
+            what = "an Update that never settles after a sample showed a moved earlier spot",
+            outdatedFrom = 2,
+            names = { "changed the earlier RetouchAreas[1]", "Do not write to this photo" },
+            writes = 1,
+        },
+    }) do
+        it("earlier_spot_changes_survive_later_reads: " .. case.what, function()
+            local opts = Store.clone(case.opts or {})
+            opts.spots, opts.retouchInfo = fixedSpots, fixedInfo
+            local seen = { asked = 0 }
+            if case.outdatedFrom then
+                opts.aiState = {
+                    answer = function()
+                        seen.asked = seen.asked + 1
+                        if seen.asked == case.outdatedFrom then movedEarlierSpot(seen.store) end
+                        return seen.asked >= case.outdatedFrom
+                    end,
+                }
+            end
+            local handler, store = spotSetup(opts)
+            seen.store = store
+
+            local message = helper.unknownOf(run(handler, HEAL))
+
+            for _, name in ipairs(case.names) do
+                assert.is_truthy(message:find(name, 1, true), message)
+            end
+            assert.are.equal(case.writes, #store.spotWrites)
+        end)
+    end
+
+    local function pendingAndMoved(seen, asked, moved)
+        local subject = seen.store.entries[1].CorrectionMasks[1]
+        if asked == 2 then
+            for index = 1, moved do
+                seen.store.settings.RetouchAreas[index].SourceX = 0.470117
+            end
+            seen.store.settings.RetouchInfo[1].sourceX = 0.470117
+            subject.MaskDigest = nil
+        end
+        return subject
+    end
+
+    local sevenSpots = {}
+    for index = 1, 7 do
+        sevenSpots[index] = Store.clone(fixedSpots[1])
+        sevenSpots[index].Masks[1].MaskID = "SEVEN-" .. index
+    end
+
+    for _, case in ipairs({
+        {
+            what = "an Update gate refused after a pending sample writes nothing back",
+            answer = function(seen, asked)
+                pendingAndMoved(seen, asked, 1)
+                return asked >= 3
+            end,
+            computeGateAborts = true,
+            names = { "changed the earlier RetouchAreas[1]", "Do not write to this photo" },
+            writes = 1,
+        },
+        {
+            what = "a change that reverts before the settled sample is still unknown",
+            answer = function(seen, asked)
+                local subject = pendingAndMoved(seen, asked, 1)
+                if asked == 3 then
+                    seen.store.settings.RetouchAreas[1].SourceX = fixedSpots[1].SourceX
+                    seen.store.settings.RetouchInfo[1].sourceX = fixedInfo[1].sourceX
+                    subject.MaskDigest = Store.DIGEST
+                end
+                return false
+            end,
+            names = { "changed the earlier RetouchAreas[1]", "changed the earlier RetouchInfo[1]" },
+            writes = 2,
+        },
+        {
+            what = "a Heal sample whose saved read fails keeps the changes beside the cause",
+            answer = function(seen, asked)
+                pendingAndMoved(seen, asked, 1)
+                return false
+            end,
+            landingReadsFailAfter = 3,
+            names = { "changed the earlier RetouchAreas[1]", "Lightroom returned no saved settings" },
+            writes = 1,
+        },
+        {
+            what = "seven changed spots are all named",
+            spots = sevenSpots,
+            answer = function(seen, asked)
+                pendingAndMoved(seen, asked, 7)
+                return false
+            end,
+            names = { "changed the earlier RetouchAreas[1]", "changed the earlier RetouchAreas[7]", "RetouchInfo[1]" },
+            writes = 1,
+        },
+    }) do
+        it("observed_spot_changes_decide_and_nothing_is_restored_while_a_mask_computes: " .. case.what, function()
+            local seen = { asked = 0 }
+            local spots = case.spots or fixedSpots
+            local handler, store = spotSetup({
+                spots = spots,
+                retouchInfo = not case.spots and fixedInfo or nil,
+                entries = computedSubject(),
+                landingReadsFailAfter = case.landingReadsFailAfter,
+                gateHook = case.computeGateAborts and function(gate) return gate == 2 and "aborted" or nil end,
+                aiState = {
+                    answer = function()
+                        seen.asked = seen.asked + 1
+                        return case.answer(seen, seen.asked)
+                    end,
+                },
+            })
+            seen.store = store
+
+            local message = helper.unknownOf(run(handler, HEAL))
+
+            for _, name in ipairs(case.names) do
+                assert.is_truthy(message:find(name, 1, true), message)
+            end
+            assert.is_nil(message:find("more;", 1, true), message)
+            assert.are.equal(case.writes, #store.spotWrites)
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a Remove's 107 s path, with the restore's wait for a computing mask, refuses 106 s",
+            args = REMOVE,
+            budget = 106,
+            refused = true,
+        },
+        { what = "a Remove's 107 s path takes 108 s", args = REMOVE, budget = 108 },
+        {
+            what = "a Heal's 137 s path, with its own wait for a pending mask, refuses 136 s",
+            args = HEAL,
+            budget = 136,
+            refused = true,
+        },
+        { what = "a Heal's 137 s path takes 138 s", args = HEAL, budget = 138 },
+    }) do
+        it("reserve_covers_the_longest_path_of_each_route: " .. case.what, function()
             local handler, store = spotSetup()
 
             local class, reply = helper.outcomeOf(
                 function(context) return handler.create(case.args, context) end,
-                helper.requestContext(100)
+                helper.requestContext(case.budget)
             )
 
             if case.refused then
-                assert.are.equal("failed", class)
+                assert.are.equal("failed", class, tostring(reply))
                 assert.is_truthy(tostring(reply):find("too little time is left", 1, true), tostring(reply))
                 assert.are.equal(0, #store.spotWrites)
             else
                 assert.are.equal("answered", class, tostring(reply))
+                assert.are.equal(1, #store.spotWrites)
+            end
+        end)
+    end
+
+    for _, case in ipairs({
+        { what = "on a photo without spots", earlier = {}, info = {} },
+        { what = "beside a fixed-source Heal and a clicked Remove", earlier = fixedSpots, info = fixedInfo },
+        { what = "beside a clicked Remove, whose source Lightroom computes", earlier = removeOnly, info = removeInfo },
+    }) do
+        it("heal_lands_through_the_native_write: " .. case.what, function()
+            local spots = #case.earlier > 0 and case.earlier or nil
+            local handler, store, calls, photo = spotSetup({ spots = spots, retouchInfo = spots and case.info })
+            local context = helper.requestContext()
+
+            local class, reply = helper.outcomeOf(function() return handler.create(HEAL, context) end, context)
+
+            assert.are.equal("answered", class, tostring(reply))
+            local count = #case.earlier + 1
+            assert.are.same({ store.spotWrites[1] }, store.nativeWrites)
+            assert.are.same({ "Create Heal Spot" }, context.ledger:live())
+            assert.are.equal(0, calls.updateAI)
+            assert.is_false(photo:needsUpdateAISettings())
+            local areas, info = store.settings.RetouchAreas, store.settings.RetouchInfo
+            assert.are.equal(count, #areas)
+            assert.are.equal(count, #info)
+            for index = 1, #case.earlier do
+                assert.are.same(case.earlier[index], areas[index])
+                assert.are.same(case.info[index], info[index])
+            end
+            assert.is_string(areas[count].Masks[1].MaskID)
+            assert.are.equal("heal", info[count].spotType)
+            near(areas[count].Masks[1].X, info[count].centerX)
+            assert.are.same(areas[count], reply.data.params)
+            assert.are.equal(count, reply.data.index)
+            assert.is_nil(reply.data.left_on_photo)
+        end)
+    end
+
+    local cloneSpot = Store.clone(fixedSpots[1])
+    cloneSpot.SpotType, cloneSpot.spotType = "clone", "clone"
+    cloneSpot.SourceState, cloneSpot.sourceState = "sourceAutoComputed", "sourceAutoComputed"
+    for _, case in ipairs({
+        { what = "Lightroom's clicked spots", spots = CLICKED_SPOTS, info = CLICKED_INFO, names = "(1: 64CE5619" },
+        { what = "clicked spots Lightroom has not derived yet", spots = CLICKED_SPOTS, info = false, names = "(1: " },
+        { what = "a spot without an id", spots = unnamed, info = CLICKED_INFO, names = "source (1)" },
+        { what = "an automatic-source Clone", spots = { removeOnly[1], cloneSpot }, names = "(2: 64CE5619" },
+        {
+            what = "automatic-source spots made while the call waited for the catalog",
+            gateSpots = true,
+            names = "(1: 64CE5619",
+        },
+    }) do
+        it("heal_refuses_a_photo_with_an_auto_source_spot: " .. case.what, function()
+            local handler, store = spotSetup({
+                spots = case.spots,
+                retouchInfo = case.info,
+                gateHook = case.gateSpots and function(gate, current)
+                    if gate == 1 then
+                        current.settings.RetouchAreas = Store.clone(CLICKED_SPOTS)
+                        current.settings.RetouchInfo = Store.clone(CLICKED_INFO)
+                    end
+                end,
+            })
+
+            local message = helper.failedOf(run(handler, HEAL))
+
+            assert.is_truthy(message:find("automatic source", 1, true), message)
+            assert.is_truthy(message:find(case.names, 1, true), message)
+            assert.are.equal(0, #store.spotWrites)
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a native write that moves an earlier spot's source",
+            opts = {
+                transformSpots = function(stored, write)
+                    if write == 1 then stored[1].SourceX = 0.470117 end
+                    return stored
+                end,
+            },
+            names = "changed the earlier RetouchAreas[1]",
+            restored = true,
+        },
+        {
+            what = "a native write that raises after submission",
+            opts = { nativeRaises = true },
+            names = "the native write raised",
+        },
+    }) do
+        it("heal_is_unknown_when_an_earlier_spot_changed: " .. case.what, function()
+            local opts = Store.clone(case.opts)
+            opts.spots, opts.retouchInfo = fixedSpots, fixedInfo
+            local handler, store = spotSetup(opts)
+
+            local class, message = stoppedOf(handler, HEAL)
+
+            assert.are.equal("unknown", class, message)
+            assert.is_truthy(message:find(case.names, 1, true), message)
+            assert.is_nil(message:find("rejected", 1, true), message)
+            local written = message:find("written before this stopped:", 1, true)
+            assert.is_truthy(written and message:find("Create Heal Spot", written, true), message)
+            assert.are.equal(1, #store.nativeWrites)
+            if case.restored then
+                assert.are.same({ RetouchAreas = fixedSpots, RetouchInfo = fixedInfo }, store.spotWrites[2])
+                assert.are.same(fixedSpots, store.settings.RetouchAreas)
+            else
                 assert.are.equal(1, #store.spotWrites)
             end
         end)

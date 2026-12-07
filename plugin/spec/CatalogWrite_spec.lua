@@ -47,15 +47,24 @@ describe("CatalogWrite.developSettings", function()
         assert.are.same({ { apply = { Exposure2012 = 1 }, history = "Set Develop Settings" } }, events)
         assert.are.same({ "Set Develop Settings" }, context.ledger:live())
     end)
+end)
 
-    it("records no gate when there is nothing to apply", function()
-        local CatalogWrite, context, catalog, photo, events = developing()
+describe("CatalogWrite's settings writes", function()
+    for _, write in ipairs({ "developSettings", "nativeDevelopSettings" }) do
+        it(
+            "settings_writes_send_nothing_without_settings: " .. write .. " records no gate and sends nothing",
+            function()
+                local CatalogWrite, context = load()
+                local sent = 0
+                local photo = { applyDevelopSettings = function() sent = sent + 1 end }
 
-        CatalogWrite.developSettings(context, catalog, photo, "Set Mask", function() return nil end)
+                CatalogWrite[write](context, catalogAnswering("executed"), photo, "Set Mask", function() return nil end)
 
-        assert.are.same({}, events)
-        assert.are.same({}, context.ledger:live())
-    end)
+                assert.are.equal(0, sent)
+                assert.are.same({}, context.ledger:live())
+            end
+        )
+    end
 end)
 
 describe("CatalogWrite.nativeDevelopSettings", function()

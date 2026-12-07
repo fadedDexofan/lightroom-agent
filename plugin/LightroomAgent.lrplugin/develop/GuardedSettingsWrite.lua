@@ -95,22 +95,26 @@ end
 function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
     local previous, payload, sent, settings
     local mark = context.ledger:mark()
-    local wrote, writeError = LrTasks.pcall(
-        CatalogWrite.developSettings,
-        context,
-        catalog,
-        photo,
-        spec.description,
-        function()
-            settings = DevelopReadBack.saved(photo)
-            previous = part.read(settings)
-            payload = spec.build(deepClone(previous), settings)
-            if payload == nil then return nil end
-            sent = true
-            return deepClone(payload)
-        end
-    )
+    local wrote, writeError = LrTasks.pcall(spec.write, context, catalog, photo, spec.description, function()
+        settings = DevelopReadBack.saved(photo)
+        previous = part.read(settings)
+        payload = spec.build(deepClone(previous), settings)
+        if payload == nil then return nil end
+        sent = true
+        return deepClone(payload)
+    end)
     if not wrote and not sent then error(writeError, 0) end
+    if not wrote and #context.ledger:since(mark) > 0 then
+        error(
+            string.format(
+                "Lightroom raised after %s was submitted, so the %s may have changed: %s",
+                spec.description,
+                part.noun,
+                tostring(writeError)
+            ),
+            0
+        )
+    end
     local result = { previous = previous, settings = settings, mark = mark }
     if not wrote then
         result.rejected = true
@@ -122,22 +126,13 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
         return result
     end
     result.written = context.ledger:mark()
-    if spec.trigger then
-        local triggered, problem = LrTasks.pcall(spec.trigger)
-        if triggered then
-            result.triggerProblem = problem
-        else
-            result.triggerProblem = tostring(problem)
-        end
-    end
-    local read, actual, problems, readSettings =
+    local read, actual, problems =
         LrTasks.pcall(pollUntil, catalog, photo, part, GuardedSettingsWrite.read, part.readBackSeconds, spec.mismatches)
     if not read then
         result.problems = { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
     else
-        result.actual, result.problems, result.readSettings = actual, problems, readSettings
+        result.actual, result.problems = actual, problems
     end
-    if #result.problems > 0 and result.triggerProblem then table.insert(result.problems, 1, result.triggerProblem) end
     return result
 end
 

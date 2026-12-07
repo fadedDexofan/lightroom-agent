@@ -343,7 +343,6 @@ function FakeMaskStore.attach(photo, opts)
         nativeWrites = {},
         processed = opts.resolved == true,
         spotOpts = opts,
-        exports = 0,
         events = {},
         staleCountdown = 0,
         asked = 0,
@@ -535,79 +534,6 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
 
     helper.admitMaskWrites(opts.maskWrites)
 
-    local disk = { files = {}, folders = {} }
-    local function renderOf(photo) return storeOf[photo].spotOpts.render or {} end
-    local renders = {
-        LrDate = { currentTime = function() return 0 end },
-        LrFileUtils = {
-            exists = function(path)
-                if path == "/tmp" or disk.folders[path] then return "directory" end
-                return disk.files[path] and "file" or false
-            end,
-            files = function(directory)
-                local found = {}
-                for path in pairs(disk.files) do
-                    if path:sub(1, #directory + 1) == directory .. "/" then found[#found + 1] = path end
-                end
-                local index = 0
-                return function()
-                    index = index + 1
-                    return found[index]
-                end
-            end,
-            directoryEntries = function()
-                return function() end
-            end,
-            delete = function(path)
-                if opts.renderDeleteRaises then error("the render folder could not be deleted", 0) end
-                if opts.renderFolderStays then return end
-                disk.files[path], disk.folders[path] = nil, nil
-            end,
-            createAllDirectories = function(path)
-                if opts.renderFolderRaises then error("the render folder could not be made", 0) end
-                disk.folders["/tmp/lightroom-agent-detail"] = true
-                disk.folders[path] = true
-            end,
-        },
-        LrPathUtils = {
-            parent = function(path) return path:match("^(.+)/[^/]+$") end,
-            child = function(directory, name) return directory .. "/" .. name end,
-            leafName = function(path) return path:match("[^/]+$") end,
-            getStandardFilePath = function() return "/tmp" end,
-        },
-        LrExportSession = function(session)
-            local photo = session.photosToExport[1]
-            local render = renderOf(photo)
-            if render.constructorRaises then error("the export session could not be made", 0) end
-            return {
-                doExportOnCurrentTask = function()
-                    local store = storeOf[photo]
-                    store.exports = store.exports + 1
-                    store.events[#store.events + 1] = "export"
-                    if render.exportRaises then error("the export failed", 0) end
-                    if render.processes ~= false then FakeMaskStore.processSpots(store) end
-                end,
-                renditions = function()
-                    local given = false
-                    return function()
-                        if given then return nil end
-                        given = true
-                        return 1,
-                            {
-                                waitForRender = function()
-                                    if render.noFile then return false, "the rendition could not be written" end
-                                    local path = session.exportSettings.LR_export_destinationPathPrefix .. "/1.jpg"
-                                    disk.files[path] = "jpeg"
-                                    return true, path
-                                end,
-                            }
-                    end
-                end,
-            }
-        end,
-    }
-    calls.disk = disk
-
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrApplicationView = {
@@ -621,10 +547,6 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
         LrSelection = { selectNone = function() active = nil end },
         LrTasks = { pcall = pcall, sleep = function() end },
         LrLogger = helper.defaultLrLogger(),
-        LrDate = renders.LrDate,
-        LrFileUtils = renders.LrFileUtils,
-        LrPathUtils = renders.LrPathUtils,
-        LrExportSession = renders.LrExportSession,
     })
     for _, name in ipairs(modules) do
         package.loaded[name] = nil
@@ -638,8 +560,6 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
         "masks/MaskValues",
         "masks/MaskSelection",
         "masks/LocalSliders",
-        "export/ExportPresets",
-        "export/HandlerExport",
     }) do
         package.loaded[name] = nil
     end
