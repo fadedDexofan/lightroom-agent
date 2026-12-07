@@ -115,7 +115,6 @@ local function setup(opts)
         },
         LrFileUtils = {
             exists = function(path) return files[path] or false end,
-            readFile = function(path) return (opts.fileTexts or {})[path] end,
             createAllDirectories = function(path)
                 files[path] = "directory"
                 return true
@@ -1599,46 +1598,85 @@ end
 describe("HandlerDevelop.setProfile", function()
     local COLOR =
         { Name = "Adobe Color", UUID = "B952C231111CD8E0ECCF14B86BAA7077", Amount = 1, SupportsAmount = false }
-    local LANDSCAPE_UUID = "6F9C877E84273F4E8271E6B91BEB36A1"
-    local PRESET_FILE = "/CameraRaw/Settings/lightroom-agent Adobe Landscape.xmp"
-    local OURS = 'crs:UUID="6C1F3E0A9B2D4E7F8A5C0B1D2E3F4A52"'
-
-    local function landscapeLook(extraParameters)
-        local parameters = {
-            Version = "19.0.1",
-            ProcessVersion = "15.4",
+    local LISTED = (function()
+        local file = assert(io.open("server/tests/fixtures/profiles/listed.json", "r"))
+        local listed = require("shared/JSON"):decode(file:read("*a"))
+        file:close()
+        return listed
+    end)()
+    local WRITES = {
+        ["Adobe Color"] = {
             CameraProfile = "Adobe Standard",
-            ConvertToGrayscale = false,
-            LookTable = "0B3BFB5CFB7DBF7FF175E98F24D316B0",
-            ToneCurveName2012 = "",
-            ToneCurvePV2012 = { 0, 0, 64, 60, 128, 128, 192, 196, 255, 255 },
-            ToneCurvePV2012Red = {},
-            ToneCurvePV2012Green = {},
-            ToneCurvePV2012Blue = {},
-            Highlights2012 = -12,
-            Shadows2012 = 12,
-            Clarity2012 = 10,
-            AILook = {},
-            FilterList = {},
-        }
-        for key, value in pairs(extraParameters or {}) do
-            parameters[key] = value
+            Look = {
+                Name = "Adobe Color",
+                UUID = "B952C231111CD8E0ECCF14B86BAA7077",
+                Amount = 1,
+                SupportsAmount = false,
+                SupportsMonochrome = false,
+                SupportsOutputReferred = false,
+                Copyright = "© 2018 Adobe Systems, Inc.",
+                Group = { ["x-default"] = "Profiles" },
+                Parameters = {
+                    Version = "10.3",
+                    CameraProfile = "Adobe Standard",
+                    LookTable = "E1095149FDB39D7A057BAB208837E2E1",
+                    ToneCurvePV2012 = { 0, 0, 22, 16, 255, 255 },
+                },
+            },
+            Table_E1095149FDB39D7A057BAB208837E2E1 = "fixture-look-table",
+        },
+        ["Artistic 01"] = {
+            Look = {
+                Name = "Artistic 01",
+                UUID = "DEA6FAEE53043AC17C1EB384D11F32F7",
+                Amount = 1,
+                SupportsAmount = true,
+                SupportsMonochrome = false,
+                SupportsOutputReferred = true,
+                Copyright = "© 2018 Adobe Systems, Inc.",
+                Group = { ["x-default"] = "Artistic" },
+                Parameters = { Version = "10.3", RGBTable = "BD510A12D9BF555B0328CD473B1392E0", RGBTableAmount = 0.5 },
+            },
+            Table_BD510A12D9BF555B0328CD473B1392E0 = "fixture-rgb-table",
+        },
+    }
+
+    local function listedAs(name, camera)
+        for _, profile in ipairs(LISTED) do
+            if profile.name == name and (camera == nil or profile.camera == camera) then return deepCopy(profile) end
         end
-        return {
-            UUID = LANDSCAPE_UUID,
-            Name = "Adobe Landscape",
-            Amount = 1,
-            Group = { ["x-default"] = "Profiles" },
-            Parameters = parameters,
-            SupportsAmount = false,
-            SupportsMonochrome = false,
-            SupportsOutputReferred = false,
-            Copyright = "© 2018 Adobe Systems, Inc.",
-        }
+        error("no listed profile " .. name)
     end
 
-    local function rawPhoto(settings, format)
-        return helper.fakePhoto({ id = "1", path = "/a.cr2", fileFormat = format or "RAW", developSettings = settings })
+    local function candidate(name, camera)
+        local profile = listedAs(name, camera)
+        profile.settings = WRITES[name] and deepCopy(WRITES[name]) or { CameraProfile = name, Look = {} }
+        return profile
+    end
+
+    local function basesOf(candidates)
+        local wanted, bases = {}, {}
+        for _, profile in ipairs(candidates) do
+            if profile.base then wanted[profile.base] = true end
+        end
+        for _, profile in ipairs(LISTED) do
+            if profile.kind == "dcp" and wanted[profile.name] then bases[#bases + 1] = deepCopy(profile) end
+        end
+        return bases
+    end
+
+    local function photoOf(settings, opts)
+        opts = opts or {}
+        local meta = {
+            id = "1",
+            path = "/a.cr3",
+            fileFormat = opts.format or "RAW",
+            cameraMake = opts.make == nil and "Canon" or opts.make or nil,
+            cameraModel = opts.model or "Canon EOS R7",
+            developSettings = settings,
+            applyAlso = opts.also,
+        }
+        return helper.fakePhoto(meta)
     end
 
     local function colorRaw(extra)
@@ -1651,81 +1689,296 @@ describe("HandlerDevelop.setProfile", function()
         for key, value in pairs(extra or {}) do
             settings[key] = value
         end
-        return rawPhoto(settings)
+        return photoOf(settings)
     end
 
-    local function landscapePreset(stored, opts)
-        opts = opts or {}
-        local preset = fakePreset("lightroom-agent Adobe Landscape", {
-            settings = opts.declared or { AILook = {}, FilterList = {}, Version = "19.0.1", Look = landscapeLook() },
-            file = opts.file or PRESET_FILE,
-            uuid = opts.uuid,
-        })
-        preset.stores = { CameraProfile = "Adobe Standard", Look = landscapeLook({ PointColors = {} }) }
-        for key, value in pairs(stored or {}) do
-            preset.stores[key] = value
+    local function rawPhoto(settings) return photoOf(settings) end
+
+    local function setProfile(Handler, candidates)
+        return Handler.setProfile(
+            { photo_ids = { "1" }, candidates = candidates, bases = basesOf(candidates) },
+            helper.requestContext()
+        )
+    end
+
+    local function setColor(Handler) return setProfile(Handler, { candidate("Adobe Color") }) end
+
+    it(
+        "lists_the_profiles_a_photo_can_take: each photo gets its compatible profiles, settable or with the reason",
+        function()
+            local function listed(photo)
+                local _, Handler = setup({ photos = { photo } })
+                local reply = Handler.profileChoices({ photo_ids = { "1" }, profiles = LISTED })
+                local choices = {}
+                for _, choice in ipairs(reply.choices) do
+                    local profile = LISTED[choice.index]
+                    local name = profile.name .. (profile.camera and " (" .. profile.camera .. ")" or "")
+                    assert.are.equal(choice.settable, choice.reason == nil)
+                    choices[name] = choice.reason or true
+                end
+                return choices, reply
+            end
+            local function expect(expected, actual)
+                local names = {}
+                for name in pairs(actual) do
+                    names[name] = true
+                end
+                for name, reason in pairs(expected) do
+                    assert.is_true(names[name], name)
+                    if reason == true then
+                        assert.are.equal(true, actual[name], name)
+                    else
+                        assert.is_string(actual[name], name)
+                        assert.matches(reason, actual[name], 1, true)
+                    end
+                    names[name] = nil
+                end
+                assert.are.same({}, names)
+            end
+            local BW, ADAPTIVE =
+                "a black and white profile is not settable yet", "an Adaptive profile is not settable yet"
+            local APPLE = "its base camera profile Apple Embedded Color Profile is not installed for this camera"
+            local RENDERED = "a profile on a rendered photo (JPEG, TIFF) is not settable yet"
+
+            local r7, r7Reply = listed(colorRaw())
+            expect({
+                ["Adobe Color"] = true,
+                ["Artistic 01"] = true,
+                ["B&W 01"] = BW,
+                ["Apple Embedded Look"] = APPLE,
+                ["Adaptive: Portrait"] = ADAPTIVE,
+                ["Warm Base"] = true,
+                ["Adobe Standard (Canon EOS R7)"] = true,
+                ["Camera Monochrome (Canon EOS R7)"] = BW,
+                ["Camera Standard (Canon EOS R7)"] = true,
+                ["My Portrait (Canon EOS R7)"] = true,
+                ["ND Filter (Canon EOS R7)"] = true,
+                ["Studio (B&W) (Canon EOS R7)"] = BW,
+            }, r7)
+            assert.are.same(
+                { photo_id = "1", camera = "Canon EOS R7", camera_matched = true },
+                { photo_id = r7Reply.photo_id, camera = r7Reply.camera, camera_matched = r7Reply.camera_matched }
+            )
+
+            local fuji =
+                listed(photoOf({ CameraProfile = "Camera PROVIA/Standard" }, { make = "FUJIFILM", model = "X-T4" }))
+            expect({
+                ["Adobe Color"] = true,
+                ["Artistic 01"] = "settable only on a photo on Adobe Standard; this photo is on Camera PROVIA/Standard",
+                ["B&W 01"] = BW,
+                ["Camera Sepia"] = "its table 918A032B5CD5DD34BC6CEF2DADD6372B is not in its file",
+                ["Apple Embedded Look"] = APPLE,
+                ["Adaptive: Portrait"] = ADAPTIVE,
+                ["Warm Base"] = true,
+                ["Adobe Standard (Fujifilm X-T4)"] = true,
+                ["Camera Monotone (Fujifilm X-T4)"] = BW,
+                ["Camera PROVIA/Standard (Fujifilm X-T4)"] = true,
+            }, fuji)
+
+            local jpeg, jpegReply = listed(photoOf({ CameraProfile = "Embedded" }, { format = "JPG" }))
+            expect({ ["Artistic 01"] = RENDERED, ["B&W 01"] = RENDERED, ["Adaptive: Portrait"] = RENDERED }, jpeg)
+            assert.is_nil(jpegReply.camera_matched)
+
+            local _, unmatched = listed(photoOf({ CameraProfile = "Adobe Standard" }, { model = "Canon EOS Kiss X10" }))
+            assert.are.equal(false, unmatched.camera_matched)
+
+            local sony, sonyReply =
+                listed(photoOf({ CameraProfile = "Adobe Standard" }, { make = "SONY", model = "ILCE-7M4" }))
+            local SONY_BASE = "its base camera profile Adobe Standard is not installed for this camera"
+            expect({
+                ["Adobe Color"] = SONY_BASE,
+                ["Artistic 01"] = true,
+                ["B&W 01"] = BW,
+                ["Apple Embedded Look"] = APPLE,
+                ["Adaptive: Portrait"] = ADAPTIVE,
+                ["Warm Base"] = SONY_BASE,
+                ["Camera BW (Sony ILCE-7M4)"] = BW,
+            }, sony)
+            assert.are.equal("SONY ILCE-7M4", sonyReply.camera)
+
+            local _, makeless = listed(photoOf({ CameraProfile = "Adobe Standard" }, { make = false }))
+            assert.are.same({ "Canon EOS R7", true }, { makeless.camera, makeless.camera_matched })
+
+            local DNG = "a profile on a DNG is not settable yet: whether this DNG holds raw data is not established"
+            local dng = listed(photoOf({ CameraProfile = "Adobe Standard" }, { format = "DNG" }))
+            expect({ ["Artistic 01"] = DNG, ["B&W 01"] = DNG, ["Adaptive: Portrait"] = DNG }, dng)
         end
-        return preset
-    end
+    )
 
-    local function setupProfile(photo, presets, texts)
-        return setup({
-            photos = { photo },
-            folders = { fakeFolder("lightroom-agent profiles", presets) },
-            fileTexts = texts or { [PRESET_FILE] = "<x:xmpmeta " .. OURS .. ">" },
-        })
-    end
+    it("lists_unaddressable_duplicates_as_not_settable: two profiles no selector tells apart", function()
+        local profiles = deepCopy(LISTED)
+        local copy = listedAs("Camera Standard", "Canon EOS R7")
+        local artistic = listedAs("Artistic 01")
+        artistic.uuid = "0000000000000000000000000000A001"
+        profiles[#profiles + 1] = copy
+        profiles[#profiles + 1] = artistic
+        local _, Handler = setup({ photos = { colorRaw() } })
 
-    local function named(Handler)
-        return Handler.setProfile({ photo_ids = { "1" }, profile = "Adobe Landscape" }, helper.requestContext())
-    end
+        local reply = Handler.profileChoices({ photo_ids = { "1" }, profiles = profiles })
 
-    it("applies lightroom-agent's profile preset and confirms the stored profile Lightroom shows", function()
-        for _, start in ipairs({
-            colorRaw(),
-            rawPhoto({ CameraProfile = "Camera Standard", ConvertToGrayscale = false, Exposure2012 = 0.3 }),
-        }) do
-            local preset = landscapePreset()
-            local _, Handler = setupProfile(start, { preset })
-
-            local reply = named(Handler)
-
-            assert.are.equal(preset, start:getRawMetadata("__appliedPreset"))
-            assert.are.same({ photo_id = "1", profile = "Adobe Landscape", amount = 100 }, reply)
+        local seen = {}
+        for _, choice in ipairs(reply.choices) do
+            local profile = profiles[choice.index]
+            if profile.name == "Camera Standard" or profile.name == "Artistic 01" then
+                seen[#seen + 1] = { profile.name, choice.settable, choice.reason }
+            end
         end
+        local SAME = "another profile listed for this photo has the same name and group, so set_profile cannot pick it"
+        assert.are.same({
+            { "Artistic 01", true },
+            { "Camera Standard", false, SAME },
+            { "Camera Standard", false, SAME },
+            { "Artistic 01", true },
+        }, seen)
     end)
 
-    it("confirms a profile whose write bumped Lightroom's writer stamp Version on an older photo", function()
-        local photo = colorRaw({ Version = "15.0" })
-        local _, Handler = setupProfile(photo, { landscapePreset({ Version = "19.0.1" }) })
+    it(
+        "set_profile_writes_look_or_dcp: one ordinary write the photo reads back, and the amount mode after it",
+        function()
+            local ARTISTIC = deepCopy(WRITES["Artistic 01"].Look)
+            for _, case in ipairs({
+                {
+                    start = { CameraProfile = "Adobe Standard", Look = deepCopy(ARTISTIC) },
+                    name = "Adobe Color",
+                    reply = { photo_id = "1", profile = "Adobe Color", amount = 100 },
+                },
+                {
+                    start = { CameraProfile = "Camera Standard", ConvertToGrayscale = false },
+                    name = "Adobe Color",
+                    reply = { photo_id = "1", profile = "Adobe Color", amount = 100 },
+                },
+                {
+                    start = { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) },
+                    name = "Artistic 01",
+                    reply = { photo_id = "1", profile = "Artistic 01", amount = 100 },
+                    amount = 70,
+                },
+                {
+                    start = { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) },
+                    name = "Camera Standard",
+                    camera = "Canon EOS R7",
+                    reply = { photo_id = "1", profile = "Camera Standard" },
+                },
+            }) do
+                local photo = rawPhoto(case.start)
+                local _, Handler = setup({ photos = { photo } })
+                local written = candidate(case.name, case.camera)
 
-        assert.are.same({ photo_id = "1", profile = "Adobe Landscape", amount = 100 }, named(Handler))
+                local reply = setProfile(Handler, { written })
+
+                assert.are.same(case.reply, reply)
+                assert.are.same({ "apply" }, photo:getRawMetadata("__writes"))
+                assert.are.equal("Set Profile", photo:getRawMetadata("__appliedHistoryName"))
+                assert.are.same(written.settings, photo:getRawMetadata("__appliedSettings"))
+                local stored = photo:getDevelopSettings()
+                assert.are.equal(written.settings.CameraProfile or case.start.CameraProfile, stored.CameraProfile)
+                assert.are.same(written.settings.Look, stored.Look)
+                if case.amount then
+                    assert.are.same(
+                        { photo_id = "1", profile = case.name, amount = case.amount },
+                        Handler.setProfile({ photo_ids = { "1" }, amount = case.amount }, helper.requestContext())
+                    )
+                    assert.are.equal(case.amount / 100, photo:getDevelopSettings().Look.Amount)
+                end
+            end
+        end
+    )
+
+    it(
+        "set_profile_refusals_write_nothing: refuses inside the gate a profile it does not set, writing nothing",
+        function()
+            local fiveCameras = {}
+            for index = 1, 5 do
+                local other = candidate("Camera PROVIA/Standard", "Fujifilm X-T4")
+                other.camera = "Fujifilm X-T" .. index
+                fiveCameras[index] = other
+            end
+            local twin = candidate("Camera Standard", "Canon EOS R7")
+            twin.group = "My Profiles"
+            for _, case in ipairs({
+                { colorRaw(), { candidate("B&W 01") }, "B&W 01 in B&W .*black and white profile is not settable" },
+                { colorRaw(), { candidate("Camera Monochrome") }, "black and white profile is not settable" },
+                {
+                    photoOf({ CameraProfile = "Adobe Standard" }, { make = "SONY", model = "ILCE-7M4" }),
+                    { candidate("Camera BW", "Sony ILCE-7M4") },
+                    "Camera BW in Camera Matching %(Sony ILCE%-7M4%): a black and white profile is not settable",
+                },
+                {
+                    photoOf({ CameraProfile = "Adobe Standard" }, { format = "DNG" }),
+                    { candidate("Camera Standard", "Canon EOS R7") },
+                    "whether this DNG holds raw data is not established",
+                },
+                { colorRaw(), { candidate("Adaptive: Portrait") }, "Adaptive profile is not settable" },
+                { colorRaw(), { candidate("Apple Embedded Look") }, "Apple Embedded Color Profile is not installed" },
+                {
+                    colorRaw(),
+                    { candidate("Camera PROVIA/Standard", "Fujifilm X-T4") },
+                    "No profile of that name is listed for photo 1 %(Canon EOS R7%): .*for the Fujifilm X%-T4",
+                },
+                { colorRaw(), fiveCameras, "Fujifilm X%-T3; 2 more$" },
+                { colorRaw(), { candidate("Camera Standard"), twin }, "2 profiles of that name are listed" },
+                { colorRaw({ ConvertToGrayscale = true }), { candidate("Adobe Color") }, "set_treatment" },
+                {
+                    rawPhoto({ Look = { Name = "Adaptive Color", isAdobeAdaptive = true, Amount = 1 } }),
+                    { candidate("Adobe Color") },
+                    "Adaptive profile Adaptive Color",
+                },
+                {
+                    photoOf({ Look = deepCopy(COLOR) }, { format = "JPG" }),
+                    { candidate("Artistic 01") },
+                    "rendered photo",
+                },
+            }) do
+                local photo = case[1]
+                local catalog, Handler = setup({ photos = { photo } })
+                local gates = {}
+                local withWriteAccessDo = catalog.withWriteAccessDo
+                catalog.withWriteAccessDo = function(self, name, ...)
+                    gates[#gates + 1] = name
+                    return withWriteAccessDo(self, name, ...)
+                end
+
+                assert.matches(case[3], helper.failedOf(function() setProfile(Handler, case[2]) end))
+                assert.are.same({ "Set Profile" }, gates)
+                assert.is_nil(photo:getRawMetadata("__appliedSettings"))
+            end
+        end
+    )
+
+    it("confirms a profile whose write bumped Lightroom's writer stamp Version on an older photo", function()
+        local photo = photoOf(
+            { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR), Version = "15.0" },
+            { also = { Version = "19.0.1" } }
+        )
+        local _, Handler = setup({ photos = { photo } })
+
+        assert.are.same(
+            { photo_id = "1", profile = "Artistic 01", amount = 100 },
+            setProfile(Handler, { candidate("Artistic 01") })
+        )
     end)
 
     it("confirms a profile whose write left an empty table where the photo had none", function()
-        local photo = colorRaw()
-        local _, Handler = setupProfile(photo, { landscapePreset({ MaskGroupBasedCorrections = {} }) })
+        local photo = photoOf(
+            { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) },
+            { also = { MaskGroupBasedCorrections = {} } }
+        )
+        local _, Handler = setup({ photos = { photo } })
 
-        assert.are.same({ photo_id = "1", profile = "Adobe Landscape", amount = 100 }, named(Handler))
+        assert.are.same(
+            { photo_id = "1", profile = "Artistic 01", amount = 100 },
+            setProfile(Handler, { candidate("Artistic 01") })
+        )
     end)
 
     it("set_profile_ignores_as_shot_materialisation: confirms Adobe Color on an untouched raw", function()
         for _, label in ipairs({ { WhiteBalance = "As Shot" }, {} }) do
             local settings = { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) }
             settings.WhiteBalance = label.WhiteBalance
-            local preset = fakePreset("lightroom-agent Adobe Color", {
-                settings = { Look = deepCopy(COLOR) },
-                file = PRESET_FILE,
-            })
-            preset.stores = { Look = deepCopy(COLOR), Temperature = 5750, Tint = 12 }
-            local photo = rawPhoto(settings)
-            local _, Handler = setupProfile(
-                photo,
-                { preset },
-                { [PRESET_FILE] = 'crs:UUID="6C1F3E0A9B2D4E7F8A5C0B1D2E3F4A51"' }
-            )
+            local photo = photoOf(settings, { also = { Temperature = 5750, Tint = 12 } })
+            local _, Handler = setup({ photos = { photo } })
 
-            local reply = Handler.setProfile({ photo_ids = { "1" }, profile = "Adobe Color" }, helper.requestContext())
+            local reply = setColor(Handler)
 
             assert.are.same({ photo_id = "1", profile = "Adobe Color", amount = 100 }, reply)
             assert.are.equal(5750, photo:getDevelopSettings().Temperature)
@@ -1780,9 +2033,13 @@ describe("HandlerDevelop.setProfile", function()
                 "Temperature (was 5200, now 5750)",
             },
         }) do
-            local _, Handler = setupProfile(colorRaw(case[1]), { landscapePreset(case[2]) })
+            local settings = { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) }
+            for key, value in pairs(case[1]) do
+                settings[key] = value
+            end
+            local _, Handler = setup({ photos = { photoOf(settings, { also = case[2] }) } })
 
-            local reason = helper.unknownOf(function() named(Handler) end)
+            local reason = helper.unknownOf(function() setProfile(Handler, { candidate("Artistic 01") }) end)
 
             assert.truthy(reason:find(case[3], 1, true), reason)
         end
@@ -1807,56 +2064,30 @@ describe("HandlerDevelop.setProfile", function()
         assert.truthy(reason:find("Temperature (was 5200, now absent)", 1, true), reason)
     end)
 
-    it("refuses before writing a black and white raw, a photo that is not raw and an Adaptive profile", function()
-        for _, case in ipairs({
-            { colorRaw({ ConvertToGrayscale = true }), "set_treatment" },
-            { rawPhoto({ Look = deepCopy(COLOR) }, "JPG"), "JPG" },
-            { rawPhoto({ Look = { Name = "Adaptive Color", isAdobeAdaptive = true, Amount = 1 } }), "Adaptive" },
-        }) do
-            local _, Handler = setupProfile(case[1], { landscapePreset() })
-
-            assert.matches(case[2], helper.failedOf(function() named(Handler) end))
-            assert.is_nil(case[1]:getRawMetadata("__appliedPreset"))
-        end
-    end)
-
-    it("set_profile_refuses_on_its_gate_read: judges the settings the preset is applied over", function()
+    it("set_profile_refuses_on_its_gate_read: judges the settings the profile is written over", function()
         local photo = colorRaw()
-        local catalog, Handler = setupProfile(photo, { landscapePreset() })
+        local catalog, Handler = setup({ photos = { photo } })
         editedBeforeGate(photo, "Set Profile", function(stored) stored.ConvertToGrayscale = true end).arrange(catalog)
 
-        assert.matches("set_treatment", helper.failedOf(function() named(Handler) end))
-        assert.is_nil(photo:getRawMetadata("__appliedPreset"))
+        assert.matches("set_treatment", helper.failedOf(function() setColor(Handler) end))
+        assert.is_nil(photo:getRawMetadata("__appliedSettings"))
     end)
 
-    it("refuses a missing preset, two presets of that name and a preset that is not lightroom-agent's", function()
-        local other = landscapePreset(nil, { file = "/elsewhere.xmp", uuid = "another" })
-        for _, case in ipairs({
-            { {}, nil, "reinstall the plug%-in" },
-            { { landscapePreset(), other }, { [PRESET_FILE] = OURS, ["/elsewhere.xmp"] = OURS }, "two presets" },
-            { { landscapePreset() }, { [PRESET_FILE] = "someone else's" }, "not lightroom%-agent's" },
-            { { landscapePreset(nil, { declared = { Look = { UUID = "OTHER" } } }) }, nil, "not lightroom%-agent's" },
-        }) do
-            local photo = colorRaw()
-            local _, Handler = setupProfile(photo, case[1], case[2])
-
-            assert.matches(case[3], helper.failedOf(function() named(Handler) end))
-            assert.is_nil(photo:getRawMetadata("__appliedPreset"))
-        end
-    end)
-
-    it("answers unknown, naming what is wrong, when the stored result is not the preset's profile", function()
+    it("answers unknown, naming what is wrong, when the stored result is not the written profile", function()
         for _, case in ipairs({
             { { Exposure2012 = 1 }, "Exposure2012" },
             { { ConvertToGrayscale = true }, "treatment" },
             { { CameraProfile = "Camera Standard" }, "CameraProfile" },
             { { MissingCameraProfile = true }, "missing" },
-            { { Look = deepCopy(COLOR) }, "Adobe Color" },
+            { { Look = deepCopy(WRITES["Artistic 01"].Look) }, "Artistic 01" },
         }) do
-            local photo = colorRaw()
-            local _, Handler = setupProfile(photo, { landscapePreset(case[1]) })
+            local photo = photoOf(
+                { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) },
+                { also = case[1] }
+            )
+            local _, Handler = setup({ photos = { photo } })
 
-            assert.matches(case[2], helper.unknownOf(function() named(Handler) end))
+            assert.matches(case[2], helper.unknownOf(function() setColor(Handler) end))
         end
     end)
 

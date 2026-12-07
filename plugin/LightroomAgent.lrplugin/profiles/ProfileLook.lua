@@ -1,5 +1,4 @@
 local PluginLoader = require "PluginLoader"
-local Contract = PluginLoader.load "Contract"
 local FileKind = PluginLoader.load "develop/FileKind"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
@@ -24,29 +23,6 @@ local AMOUNT_TOLERANCE = 1e-6
 function ProfileLook.inFamily(key) return FAMILY[key] == true or (type(key) == "string" and key:match("^Table_") ~= nil) end
 
 function ProfileLook.isAdaptive(look) return type(look) == "table" and look.isAdobeAdaptive == true end
-
-function ProfileLook.adobeRaw(name)
-    for _, profile in ipairs(Contract.ADOBE_RAW_PROFILES) do
-        if profile.name == name then return profile end
-    end
-    Reply.refuse("set_profile offers no profile named " .. tostring(name))
-end
-
-function ProfileLook.requireNamedTarget(fileFormat, settings)
-    if fileFormat ~= "RAW" then
-        Reply.refuse("set_profile sets an Adobe Raw profile on a raw photo; this photo is " .. tostring(fileFormat))
-    end
-    if settings.ConvertToGrayscale == true then
-        Reply.refuse("The photo is black and white: convert it with set_treatment first, then set its profile")
-    end
-    if ProfileLook.isAdaptive(settings.Look) then
-        Reply.refuse(
-            "The photo has the Adaptive profile "
-                .. tostring(settings.Look.Name)
-                .. ", which set_profile leaves as it is"
-        )
-    end
-end
 
 local function filled(value) return type(value) == "string" and value ~= "" end
 
@@ -109,20 +85,25 @@ local function settle(problems)
     if #problems > 0 then Reply.refuse(table.concat(problems, "; ")) end
 end
 
-function ProfileLook.requireNamed(before, after, profile)
+function ProfileLook.requireNamed(before, after, written)
     local look = type(after.Look) == "table" and after.Look or {}
+    local cameraProfile = written.CameraProfile or before.CameraProfile
+    local name = written.Look.Name or written.CameraProfile
     local problems = {}
-    if after.CameraProfile ~= profile.camera_profile then
+    if after.CameraProfile ~= cameraProfile then
         problems[#problems + 1] = "CameraProfile reads "
             .. tostring(after.CameraProfile)
             .. ", not "
-            .. profile.camera_profile
+            .. tostring(cameraProfile)
     end
     if after.MissingCameraProfile == true then
         problems[#problems + 1] = "Lightroom reports the camera profile missing"
     end
-    if look.UUID ~= profile.look_uuid or look.Name ~= profile.name then
-        problems[#problems + 1] = "the photo shows the profile " .. tostring(look.Name) .. ", not " .. profile.name
+    if look.UUID ~= written.Look.UUID or look.Name ~= written.Look.Name then
+        problems[#problems + 1] = "the photo shows the profile "
+            .. tostring(ProfileLook.nameOf(after))
+            .. ", not "
+            .. tostring(name)
     end
     if after.ConvertToGrayscale ~= before.ConvertToGrayscale then problems[#problems + 1] = "the treatment changed" end
     problems[#problems + 1] = outsideProblem(SettingsChanges.between, before, after)

@@ -92,7 +92,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(37);
+    expect(single.length).toBe(38);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -194,17 +194,26 @@ describe('create_develop_preset values', () => {
 });
 
 describe('set_profile', () => {
-  it('takes a proven Adobe Raw profile name or a whole amount, not both', () => {
+  it('takes one of a profile name, with or without its group, a Look uuid and a whole amount', () => {
     expect(validateToolArgs('set_profile', { photo_ids: [1], profile: 'Adobe Color' })).toBeNull();
-    expect(validateToolArgs('set_profile', { photo_ids: [1], profile: 'Adobe Landscape' })).toBeNull();
+    expect(
+      validateToolArgs('set_profile', { photo_ids: [1], profile: 'Camera Standard', group: 'Camera Matching' }),
+    ).toBeNull();
+    expect(validateToolArgs('set_profile', { photo_ids: [1], uuid: 'DEA6FAEE53043AC17C1EB384D11F32F7' })).toBeNull();
     expect(validateToolArgs('set_profile', { photo_ids: [1], amount: 50 })).toBeNull();
-    expect(validateToolArgs('set_profile', { photo_ids: [1], profile: 'Adobe Color', amount: 50 })).toContain(
-      'give profile or amount, not both',
+    for (const args of [
+      { profile: 'Adobe Color', amount: 50 },
+      { profile: 'Adobe Color', uuid: 'DEA6FAEE53043AC17C1EB384D11F32F7' },
+      {},
+    ]) {
+      expect(validateToolArgs('set_profile', { photo_ids: [1], ...args })).toContain(
+        'give one of profile, uuid and amount',
+      );
+    }
+    expect(validateToolArgs('set_profile', { photo_ids: [1], uuid: 'DEA6', group: 'Artistic' })).toContain(
+      'give group only with profile',
     );
-    expect(validateToolArgs('set_profile', { photo_ids: [1] })).toContain('give profile or amount, not both');
-    expect(validateToolArgs('set_profile', { photo_ids: [1], profile: 'Adobe Vivid' })).toContain(
-      'profile must be one of',
-    );
+    expect(validateToolArgs('set_profile', { photo_ids: [1], profile: ' ' })).toContain('profile must match');
     expect(validateToolArgs('set_profile', { photo_ids: [1], amount: 50.5 })).toContain('amount must be integer');
     expect(validateToolArgs('set_profile', { photo_ids: [1], amount: 201 })).toContain('amount must be <= 200');
   });

@@ -28,6 +28,8 @@ export const PLUGIN_ACTIONS: readonly PluginAction[] = [
     develop: "settings",
   },
   { name: "plan_crop", plugin: "develop/HandlerCrop.plan", develop: "reads" },
+  { name: "read_profile_choices", plugin: "develop/HandlerDevelop.profileChoices", develop: "reads" },
+  { name: "write_profile", plugin: "develop/HandlerDevelop.setProfile", develop: "settings" },
   { name: "read_develop_ranges", plugin: "develop/HandlerDevelopKeys.ranges", develop: "drives" },
 ];
 

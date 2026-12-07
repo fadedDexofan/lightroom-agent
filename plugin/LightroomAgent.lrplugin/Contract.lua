@@ -58,6 +58,7 @@ return {
         read_lens_profiles = { "develop/HandlerLensProfile", "read" },
         read_photo_metadata = { "catalog/HandlerMetadata", "getPhotoMetadata" },
         read_photos_by_file_name = { "catalog/HandlerSearch", "photosByFileName" },
+        read_profile_choices = { "develop/HandlerDevelop", "profileChoices" },
         read_settings_by_input = { "develop/HandlerRawDevelopSettings", "byInput" },
         remove_distracting_people = { "spots/HandlerRemovePanel", "removeDistractingPeople" },
         remove_from_collection = { "catalog/HandlerCollections", "removeFromCollection" },
@@ -81,7 +82,6 @@ return {
         set_mask_curves = { "masks/HandlerMaskCurves", "setMaskCurves" },
         set_metadata = { "catalog/HandlerMetadata", "setMetadata" },
         set_process_version = { "develop/HandlerDevelop", "setProcessVersion" },
-        set_profile = { "develop/HandlerDevelop", "setProfile" },
         set_rating_and_flag = { "catalog/HandlerOrganization", "setRatingAndFlag" },
         set_treatment = { "develop/HandlerTreatment", "set" },
         summarize_develop_settings = { "develop/HandlerStyleSummary", "summarize" },
@@ -92,6 +92,7 @@ return {
         write_develop_preset = { "develop/HandlerDevelop", "createDevelopPreset" },
         write_develop_settings = { "develop/HandlerDevelop", "setDevelopSettings" },
         write_develop_settings_batch = { "develop/HandlerDevelop", "setDevelopSettingsBatch" },
+        write_profile = { "develop/HandlerDevelop", "setProfile" },
     },
     DEVELOP_KEYS = {
         {
@@ -391,11 +392,6 @@ return {
         range_edges = { "LowerNone", "LowerFull", "UpperFull", "UpperNone" },
         max_swatches = 8,
     },
-    ADOBE_RAW_PROFILES = {
-        { name = "Adobe Color", look_uuid = "B952C231111CD8E0ECCF14B86BAA7077", preset_name = "lightroom-agent Adobe Color", preset_uuid = "6C1F3E0A9B2D4E7F8A5C0B1D2E3F4A51", camera_profile = "Adobe Standard" },
-        { name = "Adobe Landscape", look_uuid = "6F9C877E84273F4E8271E6B91BEB36A1", preset_name = "lightroom-agent Adobe Landscape", preset_uuid = "6C1F3E0A9B2D4E7F8A5C0B1D2E3F4A52", camera_profile = "Adobe Standard" },
-    },
-    PROFILE_PRESET_GROUP = "lightroom-agent profiles",
     PROFILE_UNIT = "profile",
     ALLOWED_CATALOGS_SETTING = "LIGHTROOM_AGENT_ALLOWED_CATALOGS",
     PREVIEW_REPLY_RESERVE_SECONDS = 10,
@@ -418,5 +414,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.1",
-    BUILD = "23a871fb0c62ed05",
+    BUILD = "e3dafcb1272a94ee",
 }

@@ -6463,6 +6463,40 @@
       "develop": "drives"
     },
     {
+      "name": "list_profiles",
+      "title": "List profiles",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "List the profiles one photo can take, read from Lightroom Classic's bundled profiles and the user's Camera Raw Settings and CameraProfiles folders, grouped, each with name, uuid (Looks only), settable and why_not. Listed: the Look profiles whose camera restriction, if any, names the photo's camera and that take the photo's input (a raw takes Looks made for raw input, a JPEG or TIFF those made for rendered input), and, for a raw, the camera profiles (DCP) made for its camera. The camera is the model, prefixed by the make's first word unless it starts with it (SONY ILCE-7M3, Canon EOS R7), matched case-insensitively against the camera names in Lightroom's files and returned as camera; a warning says when no camera-specific profile matched a raw, which can mean a model name the rule does not match. Groups: a profile's own group (Artistic, B&W, Modern, Vintage, Adaptive and the like), except Lightroom's generic one: camera-restricted Looks and camera profiles are under Camera Matching, the Adobe Standard camera profile under Legacy, other Looks under Adobe Raw; this grouping is inferred, not yet compared with the Profile Browser. Settable: a colour Look naming a base camera profile installed for the photo's camera, a colour Look without a base camera profile on a photo on Adobe Standard, and a colour camera profile. Not settable yet, each with its reason: black and white profiles (a camera profile counts as one when its name holds Monochrome, Monochrom, Monotone, BW or B&W as a word, in any case, or, for Lightroom's own camera profiles, names a filter), Adaptive profiles, every profile on a rendered photo or a DNG (whether a DNG holds raw data is not established, so a DNG lists only the Looks made for both raw and rendered input), a Look whose file lacks its table or holds data set_profile does not build, a profile that shares its name and group with another listed one unless a uuid only it has selects it, and every profile on a black and white raw or on a photo with an Adaptive profile. Favourites, hidden groups and the Profile Browser's order are not reported; groups and names are sorted. Fails, sending nothing to Lightroom, when Lightroom Classic's folder is missing.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+            },
+            "minItems": 1,
+            "maxItems": 1,
+            "description": "One photo ID or file path"
+          }
+        },
+        "required": [
+          "photo_ids"
+        ]
+      },
+      "toolset": "develop",
+      "run": "server"
+    },
+    {
       "name": "set_profile",
       "title": "Set profile",
       "annotations": {
@@ -6470,7 +6504,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Set a colour raw photo's profile by name, or the amount of the profile it has. profile (Adobe Color, Adobe Landscape) applies the matching preset that installing the plug-in places in Lightroom's \"lightroom-agent profiles\" group, so Lightroom resolves the profile for the photo's camera itself; one history step. Refused before writing, decided inside the write, on the settings the preset is applied over: a photo that is not raw, a black and white raw (convert it with set_treatment first) and a photo on an Adaptive profile; refused before that: a missing preset (reinstall the plug-in, then restart Lightroom), two presets of that name, and one that is not the plug-in's. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after the write the photo is read back: by name, CameraProfile Adobe Standard, no missing camera profile, the profile's name and id, the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance \"As Shot\" or absent before and after). Any other difference is unknown and names it. Returns photo_id, profile and amount. Rules: give profile or amount, not both.",
+      "description": "Set a raw photo's profile, or the amount of the profile it has. profile names a profile list_profiles lists for the photo, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses when no profile of that name fits the photo (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. Then one ordinary write, one history step: a Look writes the base CameraProfile its file names, if it names one, and the whole Look with its tables; a camera profile writes CameraProfile and removes the photo's Look. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after the write the photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance \"As Shot\" or absent before and after). Any other difference is unknown and names it. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns photo_id, profile and amount (none for a camera profile). Rules: give one of profile, uuid and amount; give group only with profile.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -6491,11 +6525,18 @@
           },
           "profile": {
             "type": "string",
-            "enum": [
-              "Adobe Color",
-              "Adobe Landscape"
-            ],
-            "description": "Adobe Raw profile to set"
+            "pattern": "\\S",
+            "description": "Name of a profile list_profiles lists for the photo"
+          },
+          "group": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "The profile's group, when two groups use its name"
+          },
+          "uuid": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "uuid of a Look profile list_profiles lists"
           },
           "amount": {
             "type": "integer",
@@ -6509,11 +6550,11 @@
         ]
       },
       "toolset": "develop",
-      "run": "develop/HandlerDevelop.setProfile",
+      "run": "server",
       "duration": "long",
-      "develop": "settings",
       "rules": [
-        "give profile or amount, not both"
+        "give one of profile, uuid and amount",
+        "give group only with profile"
       ]
     },
     {
@@ -6524,7 +6565,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Switch photos to black_and_white or color through Lightroom's own conversion: on a raw it also swaps the profile (Adobe Color and Adobe Monochrome) and removes or restores the HSL keys. Lightroom's command acts on the selection, so the tool selects each photo alone while it runs and restores the selection afterwards; a dispatch Lightroom dropped (it can refuse one while Library is starting) is sent once more, and a photo still unchanged after that is unknown. Returns per photo convert_to_grayscale as read back and profile {before, after}; compare the two, since the conversion can change the profile: set_profile sets Adobe Color or Adobe Landscape back, and no tool sets any other profile back. GrayMixer* keys act only on a black and white photo. Stops starting photos when one more would not fit its time budget; resend remaining.",
+      "description": "Switch photos to black_and_white or color through Lightroom's own conversion: on a raw it also swaps the profile (Adobe Color and Adobe Monochrome) and removes or restores the HSL keys. Lightroom's command acts on the selection, so the tool selects each photo alone while it runs and restores the selection afterwards; a dispatch Lightroom dropped (it can refuse one while Library is starting) is sent once more, and a photo still unchanged after that is unknown. Returns per photo convert_to_grayscale as read back and profile {before, after}; compare the two, since the conversion can change the profile: set_profile sets back a profile list_profiles lists as settable. GrayMixer* keys act only on a black and white photo. Stops starting photos when one more would not fit its time budget; resend remaining.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -10223,6 +10264,16 @@
       "name": "plan_crop",
       "plugin": "develop/HandlerCrop.plan",
       "develop": "reads"
+    },
+    {
+      "name": "read_profile_choices",
+      "plugin": "develop/HandlerDevelop.profileChoices",
+      "develop": "reads"
+    },
+    {
+      "name": "write_profile",
+      "plugin": "develop/HandlerDevelop.setProfile",
+      "develop": "settings"
     },
     {
       "name": "read_develop_ranges",

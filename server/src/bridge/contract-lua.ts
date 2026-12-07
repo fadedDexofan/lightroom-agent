@@ -24,7 +24,6 @@ import { NEW_MASK_SAVE_WAIT_SECONDS } from "../tools/contracts/masks.js";
 import { DISTRACTING_PEOPLE_SECONDS } from "../tools/contracts/spots.js";
 import { STYLE_SUMMARY_MIN_RATING, STYLE_SUMMARY_PHOTO_LIMIT } from "../tools/contracts/style-summary.js";
 import {
-  ADOBE_RAW_PROFILES,
   COLOR_LABELS,
   LANDSCAPE_MASK_CATEGORIES,
   MASK_CURVE_CHANNELS,
@@ -33,7 +32,6 @@ import {
   PHOTO_FLAGS,
   POINT_COLOR,
   PROCESS_VERSIONS,
-  PROFILE_PRESET_GROUP,
   PROFILE_UNIT,
   STORED_MASK_DECIMAL_PLACES,
 } from "../tools/lightroom-tables.js";
@@ -99,16 +97,6 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     COLOR_LABELS,
     PROCESS_VERSIONS,
     POINT_COLOR,
-    ADOBE_RAW_PROFILES: ADOBE_RAW_PROFILES.map(
-      ({ name, look_uuid, preset_name, preset_uuid, camera_profile }): LuaValue => ({
-        name,
-        look_uuid,
-        preset_name,
-        preset_uuid,
-        camera_profile,
-      }),
-    ),
-    PROFILE_PRESET_GROUP,
     PROFILE_UNIT,
     ALLOWED_CATALOGS_SETTING,
     PREVIEW_REPLY_RESERVE_SECONDS: BATCH_REPLY_RESERVE_MS / 1000,

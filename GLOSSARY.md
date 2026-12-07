@@ -6,7 +6,7 @@ Terms used by lightroom-agent's API, its documentation and the live kit that tes
 
 ### Profile Look
 
-The `Look` develop setting: Lightroom's stored form of a profile (name, id, amount, parameters, and the tables its parameters reference), beside `CameraProfile` and its digest. Lightroom builds it; the tools set it only through Lightroom (`set_profile`) or rewrite its amount.
+The `Look` develop setting: Lightroom's stored form of a profile (name, id, amount, parameters, and the tables its parameters reference), beside `CameraProfile` and its digest. `set_profile` writes the Look a Look profile's own file holds, with its tables, removes it when it sets a camera profile, and rewrites its amount.
 
 - Avoid: profile settings, look (the skill's photographic look)
 
@@ -22,11 +22,11 @@ The white-balance family (`WhiteBalance`, `Temperature`, `Tint` and the incremen
 
 - Avoid: converted white balance (the tools convert no values)
 
-### Profile preset
+### Look profile and camera profile
 
-A Develop preset that holds only a profile reference (`CameraProfile` and a stubbed Look naming the profile's id), with no Baseline. `install-plugin` writes one per offered Adobe Raw profile into Camera Raw's settings folder, in the group "lightroom-agent profiles"; `set_profile` applies it, so Lightroom builds the profile Look for the photo's own camera.
+The two kinds of profile Lightroom's Profile Browser offers. A Look profile is an XMP file with `PresetType="Look"`: its settings become the photo's profile Look, and it may name a base camera profile. A camera profile is a DCP file made for one camera model (its `UniqueCameraModel`), set as `CameraProfile` with no Look. `list_profiles` reads both from Lightroom's bundled folders and Camera Raw's user folders and lists those the photo can take; `set_profile` sets one only when it is settable, a class the probes showed renders the same as Lightroom's own pick.
 
-- Avoid: profile stub, profile-only file
+- Avoid: profile preset, DCP look
 
 ### Focus worker
 
