@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -80,4 +80,40 @@ test("the packed plug-in is the checkout's Lua with a contract and a build recor
   assert.ok(fs.readFileSync(path.join(bundle, EDITED_LUA), "utf8").endsWith(EDIT));
   assert.equal(build, expectedIdentity(bundle).build);
   assert.deepEqual(record, { build });
+});
+
+test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .mcpb carry no focus worker binary or model", () => {
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
+  assert.match(
+    workflow,
+    /^ +run: node scripts\/release\.mjs check-packages "build\/lightroom-agent-\$VERSION\.tgz" "build\/LightroomAgent\.lrplugin-\$VERSION\.zip" "build\/lightroom-agent-\$VERSION\.mcpb"$/m,
+  );
+  const check = (...archives) =>
+    spawnSync(process.execPath, [path.join(copy, "scripts", "release.mjs"), "check-packages", ...archives], {
+      encoding: "utf8",
+    });
+  const pluginZip = path.join(root, "LightroomAgent.lrplugin.zip");
+  execFileSync("zip", ["-r", "-X", "-q", pluginZip, "LightroomAgent.lrplugin"], { cwd: path.join(copy, "plugin") });
+  const tarball = path.join(root, packed.filename);
+  const clean = check(tarball, pluginZip);
+  assert.equal(clean.status, 0, clean.stderr);
+
+  const leaky = path.join(root, "leaky");
+  for (const file of [
+    "LightroomAgent.lrplugin/Info.lua",
+    "models/eye_pose_v0_dyn.onnx",
+    "bin/focus-worker-win32-x64.exe",
+    "LightroomAgent.lrplugin/models/bird_detect_v1.pt",
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(leaky, file)), { recursive: true });
+    fs.writeFileSync(path.join(leaky, file), file);
+  }
+  const leakyBundle = path.join(root, "leaky.mcpb");
+  execFileSync("zip", ["-r", "-X", "-q", leakyBundle, "."], { cwd: leaky });
+  const refused = check(tarball, leakyBundle);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /^leaky\.mcpb: models\/eye_pose_v0_dyn\.onnx$/m);
+  assert.match(refused.stderr, /^leaky\.mcpb: bin\/focus-worker-win32-x64\.exe$/m);
+  assert.match(refused.stderr, /^leaky\.mcpb: LightroomAgent\.lrplugin\/models\/bird_detect_v1\.pt$/m);
+  assert.doesNotMatch(refused.stderr, /Info\.lua|\.tgz:/);
 });
