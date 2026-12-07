@@ -1,8 +1,49 @@
-# lightroom-agent 0.4.1
+# lightroom-agent 0.5.0
+
+This release adds HDR to both ends of an edit: `set_develop_settings` turns Lightroom's HDR editing on and sets the HDR limit and the SDR rendition sliders, and `export_photos` writes HDR files in JPEG, AVIF and JPEG XL. A new tool, `edit_point_colors`, edits global Point Color, and the lens profile's distortion and vignetting corrections can be dosed. It ships 99 tools.
+
+## Install
+
+- Claude Code: `/plugin marketplace add fadedDexofan/lightroom-agent`, then `/plugin install lightroom-agent@lightroom-agent`; to update, `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`.
+- Codex CLI: `codex plugin marketplace add fadedDexofan/lightroom-agent`, then `codex plugin add lightroom-agent@lightroom-agent`; to update, `codex plugin marketplace upgrade lightroom-agent`, then start a new session.
+- Claude Desktop: open the `.mcpb` attached to this release; to update, open a newer release's `.mcpb`.
+- Any MCP client: `npx -y lightroom-agent@0.5.0` over stdio. The default toolset, `core`, leaves out the develop and mask tools; set `LIGHTROOM_AGENT_TOOLSETS=all` to load every tool.
+- From a checkout: run `npm --prefix server run build`, quit every client, run `node server/dist/index.js install-plugin`, restart Lightroom, then start the clients.
+- The focus component for `assess_focus`: run `npx -y lightroom-agent@0.5.0 install-focus`, which downloads it from this release.
+
+After updating, restart every client, then restart Lightroom Classic and bring its window to the front once. The plug-in has new files, and Reload Plug-in does not load files added after Lightroom started. Run the mask certification again (`docs/reference.md`), since its record does not name the plug-in revision it was made with, and run `install-focus` again: the focus worker must be the server's version.
+
+## New tools and capabilities
+
+- **`edit_point_colors`** (develop) edits the photo's global Point Color swatches in its saved settings, without opening Develop, with the actions of `edit_mask_point_colors`: `add`, `update`, `delete` and `clear`, swatches indexed from 1 in stored order. An added swatch's source is rounded to two decimals, as Lightroom's own add rounds it, and its other fields take Lightroom's defaults; every value written is rounded to hundredths, the form Lightroom stores, while the other swatches and the fields an update leaves out are written back as stored. Lightroom silently drops a swatch it finds invalid, so a swatch is refused before the write unless each range orders its edges, has a full-strength band at least 0.01 wide, and holds the source's saturation and its sRGB-encoded luminance in those bands. The list is read back 2.5 s after the write; a stored list that differs from the written one is `unknown`, naming the swatches. Masks' Point Color is unchanged. It returns the action, the affected index, whether anything changed and the resulting swatches.
+- **HDR editing.** `set_develop_settings` and `set_develop_settings_batch` take nine per-photo keys: `HDREditMode` (0 off, 1 on), `HDRMaxValue` (the HDR limit, 1 to 8, the scale Lightroom stores and the gain map's capacity) and the SDR rendition sliders `SDRBrightness`, `SDRContrast`, `SDRClarity`, `SDRHighlights`, `SDRShadows`, `SDRWhites` and `SDRBlend` (-100 to 100). `HDRMaxValue` and the SDR sliders act only on an HDR-edited photo, the SDR sliders on its SDR rendition. The keys are written as saved settings and read back; they are sent as given, because Lightroom's storage increments for them are not established, so a value stored differently comes back in `adjusted`. `match_photo_style` does not carry them.
+- **HDR export.** `export_photos` writes HDR files when `settings.enableHDRDisplay` is true or its preset turns HDR output on: JPEG with a gain map in Rec2020_hdr; AVIF in Rec2020_hdr at 10 bits, with an SDR base and a gain map or, with `maximumCompatibility` false, as native PQ; AVIF in sRGB at 8 bits with a gain map; JPEG XL in Rec2020_hdr at 16 bits, with a gain map or as native PQ. These are the combinations Lightroom Classic 16.0.1 was seen to export. `format` takes `avif` and `jxl`, both only with HDR output.
+- **Lens profile scales.** `LensProfileDistortionScale` and `LensProfileVignettingScale` (0 to 200 per photo, 100 the profile's full correction) are written as saved settings, since writing them through Develop switched the lens profile setup to Custom. A photo without an enabled lens profile Lightroom resolved keeps the scale, which renders nothing until a profile resolves, and its result carries a warning.
+
+## Changes
+
+- **HDR export settings and refusals.** Every HDR combination is judged on the settings after the preset, the arguments and `settings` are layered, before any folder is made; a combination outside the list above, HDR PNG, TIFF or original, and `quality` with AVIF or JPEG XL (their quality settings are not established) fail with nothing written, naming the settings. A setting left unset takes the combination's default: Rec2020_hdr, `maximumCompatibility` true for a Rec2020_hdr AVIF or JPEG XL and none for an sRGB AVIF, 10 bits for a Rec2020_hdr AVIF, 8 for an sRGB AVIF, 16 for JPEG XL and no bit depth for JPEG. The tool's sRGB default for JPEG applies only without HDR output, so a preset's own sRGB fails an HDR JPEG or JPEG XL, naming the colour space. Without HDR output, `maximumCompatibility`, `export_bitDepth` and `export_colorSpace` Rec2020_hdr in the `settings` argument are refused unless the preset supplies the same value, and `avif` and `jxl` by `format` are refused; a saved AVIF or JPEG XL preset without HDR output exports as it stands.
+- **HDR export only of HDR-edited photos.** An HDR export first waits for the Develop calls queued before it and reads each photo's `HDREditMode` once. A photo not edited in HDR is failed before its export starts, since Lightroom would write its SDR rendition into the HDR file, and the others export; when none is HDR-edited, nothing is written, not even the destination folder. While another export runs, an HDR export is refused before the modes are read. An export without HDR output waits for no Develop call and works as in 0.4.0.
+- **Turning HDR editing off can remove the extended tone curves.** A write of `HDREditMode` 0 reads the four `ExtendedToneCurvePV2012` curves back and lists those Lightroom removed in `removed`, with a warning, without changing the outcome.
+- **`rotate_photos` closes Develop's crop tool.** When the crop tool is open as the call starts, on any photo, and the time left covers it, the tool closes it once, which may save a pending crop on the photo active in Develop, and watches that photo's saved crop for 5 to 7 s after Lightroom confirms the close. A reply with data carries `crop_tool_closed` `[{photo_id, crop_changed}]`: false when the crop stayed as it was, true when the close saved a changed crop (a warning gives both crops), null when the close was not confirmed or the crop could not be read or did not settle (a warning asks for a read). A crop that may have been saved counts as written: when every photo fails, the call is `unknown`, naming that crop, and `failed`, with a warning naming the close, only when the crop read back unchanged. When the active photo or tool changes during the close, the call was cancelled or too little time is left, the crop tool stays open and a warning names each crop the commit of pending edits may have saved. A photo is still refused when the crop tool opens again while it is selected, or when Lightroom does not report its open tool.
+- **The skill exports HDR for feeds that show it.** Its publishing step offers an SDR JPEG, an HDR JPEG and an HDR AVIF or JPEG XL recipe, and checks each file against the recipe's colour space and gain map.
 
 ## Fixes
 
 - **`assess_focus` ranks a virtual copy with its master.** The requested photos of one original are assessed once, in the master's orientation, and take one place in the burst, under the master when it was requested, otherwise under the first requested copy; that entry lists the others in `same_original`.
+- **Stop Server cancels the requests in flight after the plug-in's panel was drawn again.** A redraw evaluates the plug-in's provider again, and Stop Server from the new panel now reaches the requests the first one started (#65).
+
+## Known issues
+
+The known issues of 0.4.0 still apply. New in this release:
+
+- Lightroom's global Point Color swatch limit is not measured; `edit_point_colors` takes up to 8, the mask limit. Whether `clear` over a non-empty list is kept is not verified.
+- P3 HDR output is not offered, and AVIF and JPEG XL quality cannot be set.
+- The storage increments of the HDR keys, each SDR slider's range and effect on the render, and what turning HDR off does to custom extended tone curves have not been checked against Lightroom.
+- A photo's HDR mode is read once, before the export; a mode another client changes during the export is not checked again.
+- Whether closing the crop tool commits a person's unfinished drag, and whether a crop can land after the 7 s window, are not established.
+- A lens profile scale on a photo with an embedded profile, and enabling the profile and setting a scale in one write, were not tried.
+- The Stop Server fix was proved on the plug-in's test fakes, not on a panel redraw in Lightroom.
 
 # lightroom-agent 0.4.0
 
