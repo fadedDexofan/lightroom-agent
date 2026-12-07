@@ -1,0 +1,176 @@
+[
+  {
+    "kind": "look",
+    "group": "Adobe Raw",
+    "name": "Adobe Color",
+    "uuid": "B952C231111CD8E0ECCF14B86BAA7077",
+    "restriction": null,
+    "raw": true,
+    "rendered": false,
+    "base": "Adobe Standard",
+    "monochrome": false,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
+    "group": "Artistic",
+    "name": "Artistic 01",
+    "uuid": "DEA6FAEE53043AC17C1EB384D11F32F7",
+    "restriction": null,
+    "raw": true,
+    "rendered": true,
+    "base": null,
+    "monochrome": false,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
+    "group": "B&W",
+    "name": "B&W 01",
+    "uuid": "D4C8F3E1A9B24B6C8E7F0A1B2C3D4E01",
+    "restriction": null,
+    "raw": true,
+    "rendered": true,
+    "base": null,
+    "monochrome": true,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
+    "group": "Camera Matching",
+    "name": "Camera Sepia",
+    "uuid": "9FC87A7CD48ADCF54DB9B0D087E0518D",
+    "restriction": "Fujifilm X-T4",
+    "raw": true,
+    "rendered": false,
+    "base": "Camera PROVIA/Standard",
+    "monochrome": false,
+    "adaptive": false,
+    "unbuilt": "its table 918A032B5CD5DD34BC6CEF2DADD6372B is not in its file"
+  },
+  {
+    "kind": "look",
+    "group": "Adobe Raw",
+    "name": "Apple Embedded Look",
+    "uuid": "7C2D9E4F1A3B5C6D7E8F9A0B1C2D3E4F",
+    "restriction": null,
+    "raw": true,
+    "rendered": false,
+    "base": "Apple Embedded Color Profile",
+    "monochrome": false,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
+    "group": "Camera Matching",
+    "name": "Google Pixel Monochrome",
+    "uuid": "5A1E8C3B7D9F4E2A8B6C0D1E2F3A4B5C",
+    "restriction": "Google Pixel Camera",
+    "raw": true,
+    "rendered": false,
+    "base": "Google Embedded Camera Profile",
+    "monochrome": true,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
+    "group": "Adaptive",
+    "name": "Adaptive: Portrait",
+    "uuid": "3E5F7A9B1C2D4E6F8A0B2C4D6E8F0A1B",
+    "restriction": null,
+    "raw": true,
+    "rendered": true,
+    "base": null,
+    "monochrome": false,
+    "adaptive": true,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
+    "group": "My Looks",
+    "name": "Warm Base",
+    "uuid": "11112222333344445555666677778888",
+    "restriction": null,
+    "raw": true,
+    "rendered": false,
+    "base": "Adobe Standard",
+    "monochrome": false,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "dcp",
+    "group": "Legacy",
+    "name": "Adobe Standard",
+    "camera": "Canon EOS R7",
+    "monochrome": false
+  },
+  {
+    "kind": "dcp",
+    "group": "Legacy",
+    "name": "Adobe Standard",
+    "camera": "Fujifilm X-T4",
+    "monochrome": false
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "Camera Monochrome",
+    "camera": "Canon EOS R7",
+    "monochrome": true
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "Camera Standard",
+    "camera": "Canon EOS R7",
+    "monochrome": false
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "Camera Monotone",
+    "camera": "Fujifilm X-T4",
+    "monochrome": true
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "Camera PROVIA/Standard",
+    "camera": "Fujifilm X-T4",
+    "monochrome": false
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "Camera BW",
+    "camera": "Sony ILCE-7M4",
+    "monochrome": true
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "My Portrait",
+    "camera": "Canon EOS R7",
+    "monochrome": false
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "ND Filter",
+    "camera": "Canon EOS R7",
+    "monochrome": false
+  },
+  {
+    "kind": "dcp",
+    "group": "Camera Matching",
+    "name": "Studio (B&W)",
+    "camera": "Canon EOS R7",
+    "monochrome": true
+  }
+]
