@@ -11,7 +11,23 @@ export const EXPORT_SETTINGS: readonly ExportSetting[] = [
   { name: "outputSharpeningOn", type: "boolean" },
   { name: "outputSharpeningMedia", type: "string", values: ["screen", "matte", "glossy"] },
   { name: "outputSharpeningLevel", type: "number", values: [1, 2, 3], note: "1 low, 2 standard, 3 high" },
-  { name: "export_colorSpace", type: "string", values: ["sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3"] },
+  {
+    name: "export_colorSpace",
+    type: "string",
+    values: ["sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3", "Rec2020_hdr"],
+    note: "Rec2020_hdr is the HDR colour space, for HDR output",
+  },
+  { name: "export_bitDepth", type: "number", values: [8, 10, 16], note: "Bits per channel" },
+  {
+    name: "enableHDRDisplay",
+    type: "boolean",
+    note: "HDR output: JPEG, AVIF or JPEG XL in the combinations the description lists, of HDR-edited photos only",
+  },
+  {
+    name: "maximumCompatibility",
+    type: "boolean",
+    note: "HDR AVIF and JPEG XL in Rec2020_hdr: true writes an SDR base with a gain map, false native PQ",
+  },
   {
     name: "embeddedMetadataOption",
     type: "string",
@@ -28,6 +44,50 @@ export const EXPORT_SETTINGS: readonly ExportSetting[] = [
   { name: "tokenCustomString", type: "string", note: "The template's custom text" },
   { name: "extensionCase", type: "string", values: ["lowercase", "uppercase"] },
 ];
+
+interface ExportFormat {
+  readonly name: string;
+  readonly session: string;
+  readonly argumentNeedsHdr?: true;
+  readonly refusesQuality?: true;
+}
+
+export const EXPORT_FORMATS: readonly ExportFormat[] = [
+  { name: "jpeg", session: "JPEG" },
+  { name: "png", session: "PNG" },
+  { name: "tiff", session: "TIFF" },
+  { name: "original", session: "ORIGINAL" },
+  { name: "avif", session: "AVIF", argumentNeedsHdr: true, refusesQuality: true },
+  { name: "jxl", session: "JXL", argumentNeedsHdr: true, refusesQuality: true },
+];
+
+interface HdrOutput {
+  readonly format: string;
+  readonly colorSpace: string;
+  readonly bitDepth: number;
+  readonly bitDepthSent: boolean;
+  readonly maximumCompatibility: readonly boolean[];
+}
+
+export const HDR_OUTPUTS: readonly HdrOutput[] = [
+  { format: "JPEG", colorSpace: "Rec2020_hdr", bitDepth: 8, bitDepthSent: false, maximumCompatibility: [] },
+  { format: "AVIF", colorSpace: "Rec2020_hdr", bitDepth: 10, bitDepthSent: true, maximumCompatibility: [true, false] },
+  { format: "AVIF", colorSpace: "sRGB", bitDepth: 8, bitDepthSent: true, maximumCompatibility: [] },
+  { format: "JXL", colorSpace: "Rec2020_hdr", bitDepth: 16, bitDepthSent: true, maximumCompatibility: [true, false] },
+];
+
+function hdrOutputText({ format, colorSpace, bitDepth, bitDepthSent, maximumCompatibility }: HdrOutput): string {
+  const depth = bitDepthSent
+    ? `export_bitDepth ${bitDepth}`
+    : `export_bitDepth ${bitDepth} or unset (unset by default)`;
+  const compatibility = maximumCompatibility.length
+    ? `maximumCompatibility ${maximumCompatibility.join(" or ")} (default ${maximumCompatibility[0]})`
+    : "no maximumCompatibility";
+  const name = EXPORT_FORMATS.find(({ session }) => session === format)?.name ?? format;
+  return `${name} in ${colorSpace} with ${depth} and ${compatibility}`;
+}
+
+export const HDR_OUTPUTS_TEXT = HDR_OUTPUTS.map(hdrOutputText).join("; ");
 
 export function exportSettingsSchema(): JSONObject {
   return {

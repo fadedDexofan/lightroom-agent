@@ -37,7 +37,7 @@ export async function beforeWrite(read: Promise<PluginReply>): Promise<PluginRep
   }
 }
 
-async function storedRows(
+export async function storedRows(
   inputs: Input[],
   keys: string[],
   dispatcher: Pick<Dispatcher, "call">,

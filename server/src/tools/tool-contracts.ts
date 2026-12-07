@@ -20,6 +20,7 @@ export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "render_preview", plugin: "export/HandlerPreview.renderPreview" },
   { name: "render_duplicate_preview", plugin: "export/HandlerPreview.renderDuplicatePreview" },
   { name: "render_source", plugin: "export/HandlerExport.renderSource" },
+  { name: "write_exports", plugin: "export/HandlerExport.exportPhotos" },
   { name: "read_settings_by_input", plugin: "develop/HandlerRawDevelopSettings.byInput", develop: "reads" },
   { name: "write_develop_preset", plugin: "develop/HandlerDevelop.createDevelopPreset", develop: "reads" },
   { name: "write_develop_settings", plugin: "develop/HandlerDevelop.setDevelopSettings", develop: "settings" },
