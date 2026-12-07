@@ -16,12 +16,6 @@ local HandlerSpots = {}
 
 local copy = GuardedSettingsWrite.deepClone
 
-local function readSpots()
-    local spots = LrDevelopController.getAllSpots()
-    if type(spots) ~= "table" then error("Lightroom could not read the spots") end
-    return copy(spots)
-end
-
 local function indexed(spots)
     local result = {}
     for index, params in ipairs(spots) do
@@ -51,39 +45,22 @@ local function withPhoto(context, args, body)
 end
 
 local function withSelected(context, catalog, photo, index, body)
-    local previousTool = RemoveTool.current()
-    local previousIndex
-    if previousTool == RemoveTool.TOOL then previousIndex = LrDevelopController.getSelectedSpotIndex() end
-    return RemoveTool.restoring(context, function()
-        if previousTool ~= RemoveTool.TOOL then RemoveTool.open() end
-        local spots = DevelopSession.readBack(catalog, photo, readSpots)
+    return RemoveTool.withSpots(context, catalog, photo, function(spots)
         requireIndex(index, #spots)
-        local selected, message = LrDevelopController.setSelectedSpotIndex(index)
-        if selected ~= true or LrDevelopController.getSelectedSpotIndex() ~= index then
-            Reply.refuse(
-                string.format("Could not select spot %d; valid range: 1..%d (%s)", index, #spots, tostring(message))
-            )
-        end
+        RemoveTool.selectSpot(index, #spots)
         return body(spots)
-    end, function()
-        if previousIndex then
-            local count = #readSpots()
-            if previousIndex <= count then LrDevelopController.setSelectedSpotIndex(previousIndex) end
-        else
-            RemoveTool.restore(previousTool)
-        end
     end)
 end
 
 function HandlerSpots.list(args, context)
     return withPhoto(context, args, function()
-        local spots = readSpots()
+        local spots = RemoveTool.readSpots()
         return { count = #spots, spots = indexed(spots) }
     end)
 end
 
 local function problemWithOtherSpots(catalog, photo, before, index)
-    local after = DevelopSession.readBack(catalog, photo, readSpots)
+    local after = DevelopSession.readBack(catalog, photo, RemoveTool.readSpots)
     if #after ~= #before then return "Lightroom changed the spot count" end
     for otherIndex, spot in ipairs(before) do
         if otherIndex ~= index and not JsonValue.equal(spot, after[otherIndex]) then
@@ -171,7 +148,7 @@ function HandlerSpots.delete(args, context)
             local after
             if
                 not DevelopSession.waitFor(function()
-                    after = DevelopSession.readBack(catalog, photo, readSpots)
+                    after = DevelopSession.readBack(catalog, photo, RemoveTool.readSpots)
                     return #after == #before - 1
                 end, 5)
             then
