@@ -5,6 +5,7 @@ local LrSelection = import "LrSelection"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoSources = PluginLoader.load "catalog/PhotoSources"
@@ -16,6 +17,8 @@ local PHOTO_SWITCHED = "photo_switched"
 local READ_BACK = "the result was read back"
 
 local SELECT_TIMEOUT_SECONDS = 10
+local PANEL_READY_SECONDS = 12
+local PANEL_STEADY_SECONDS = 4
 local FIRST_TRY_SECONDS = 2
 local RESELECT_SECONDS = 1
 local POLL_SECONDS = 0.1
@@ -294,6 +297,62 @@ function DevelopSession.withPhoto(context, catalog, photo, fn)
         DevelopSession.openPhoto(catalog, photo, state)
         return fn()
     end)
+end
+
+function DevelopSession.requireRoomFor(context, command, waitSeconds, afterSeconds)
+    if context:isCanceled() then Reply.refuse("the call was cancelled before " .. command .. " was sent") end
+    if context:timeLeft() < waitSeconds + afterSeconds then
+        Reply.refuse(
+            string.format(
+                "too little time is left to send %s and wait %d s for Lightroom to show it",
+                command,
+                waitSeconds
+            )
+        )
+    end
+end
+
+function DevelopSession.admitPanel(context, photo, panel)
+    local room = context:timeLeft() - panel.afterSeconds
+    if room < PANEL_STEADY_SECONDS then
+        Reply.refuse(
+            string.format(
+                "too little time is left to wait for Lightroom's %s panel to settle on photo %s",
+                panel.name,
+                tostring(photo.localIdentifier)
+            )
+        )
+    end
+    local limit = math.min(PANEL_READY_SECONDS, room)
+    local sample, agrees, enabled = panel.sample, panel.agrees, panel.enabled
+    local latest, admitted, reference, since
+    local admittedEnabled = DevelopSession.waitFor(function(deadline)
+        local read = sample()
+        local now = LrDate.currentTime()
+        if now > deadline then return false end
+        latest = read
+        if since == nil or not JsonValue.equal(reference, read.panel) then
+            reference, since = read.panel, now
+        end
+        local steady = read.panel ~= nil and now - since >= PANEL_STEADY_SECONDS and agrees(read)
+        admitted = steady and read or nil
+        return steady and enabled(read)
+    end, limit)
+    if admittedEnabled then return admitted end
+    if admitted == nil and latest ~= nil and latest.panel == nil then
+        Reply.refuse("Develop panel state unavailable")
+    end
+    if admitted == nil or enabled(admitted) then
+        Reply.refuse(
+            string.format(
+                "Lightroom's %s panel did not settle on photo %s within %.0f s",
+                panel.name,
+                tostring(photo.localIdentifier),
+                limit
+            )
+        )
+    end
+    return admitted
 end
 
 function DevelopSession.requireFunctions(toolName, ownerName, owner, names)

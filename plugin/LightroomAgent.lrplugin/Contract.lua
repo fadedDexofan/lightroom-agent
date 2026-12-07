@@ -83,6 +83,7 @@ return {
         set_metadata = { "catalog/HandlerMetadata", "setMetadata" },
         set_process_version = { "develop/HandlerDevelop", "setProcessVersion" },
         set_rating_and_flag = { "catalog/HandlerOrganization", "setRatingAndFlag" },
+        set_reflection_removal = { "spots/HandlerRemovePanel", "setReflectionRemoval" },
         set_treatment = { "develop/HandlerTreatment", "set" },
         summarize_develop_settings = { "develop/HandlerStyleSummary", "summarize" },
         undo_last_step = { "catalog/HandlerUndo", "undoLastStep" },
@@ -406,6 +407,7 @@ return {
     ENHANCE_SETTLE_WAIT_SECONDS = 40,
     NEW_MASK_SAVE_WAIT_SECONDS = 8,
     DISTRACTING_PEOPLE_SECONDS = { detection = 30, steady = 3, removal = 30, undo = 10 },
+    REFLECTION_REMOVAL_WAIT_SECONDS = 40,
     STORED_MASK_DECIMAL_PLACES = 6,
     STYLE_SUMMARY_MIN_RATING = 4,
     STYLE_SUMMARY_PHOTO_LIMIT = 200,
@@ -414,5 +416,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.3.1",
-    BUILD = "298cbc1d004b5b30",
+    BUILD = "441916e03fb96e70",
 }

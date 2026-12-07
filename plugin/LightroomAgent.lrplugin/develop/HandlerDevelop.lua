@@ -1246,7 +1246,7 @@ local function revertAmount(context, catalog, photo, amount)
 end
 
 local function denoisePhoto(context, catalog, photo, amount)
-    local panel = HandlerEnhance.panelEnabling(catalog, photo, "denoise")
+    local panel = HandlerEnhance.panelEnabling(context, catalog, photo, "denoise")
     local digestBefore = enhanceDigest(catalog, photo)
     local hasDenoise = digestBefore ~= nil
     if not panel.denoiseEnabled then

@@ -15,20 +15,35 @@ local function setup(opts)
         tool = "loupe",
         filters = opts.filters or {},
         enabled = false,
+        reflection = { checkboxState = false, amount = 100, quality = "preview", enabled = true, isSupported = true },
     }
-    local calls = { opens = {}, detects = {}, applies = {}, resets = {}, tools = {} }
+    for key, value in pairs(opts.reflection or {}) do
+        state.reflection[key] = value
+    end
+    local calls = { opens = {}, detects = {}, applies = {}, resets = {}, tools = {}, reflections = {} }
     local counts = opts.counts or { { at = 15.2, count = 2 } }
+    local landings = {}
 
-    local function hasPeopleFilter()
+    local function hasFilter(id)
         for _, filter in ipairs(state.filters) do
-            if filter.FilterID == 4 then return true end
+            if filter.FilterID == id then return true end
         end
         return false
     end
 
+    local function hasPeopleFilter() return hasFilter(4) end
+
     local function since(event) return event and state.clock - event end
 
+    local function later(seconds, land) landings[#landings + 1] = { sent = state.clock, seconds = seconds, land = land } end
+
     local function settle()
+        for _, landing in ipairs(landings) do
+            if not landing.landed and state.clock - landing.sent >= landing.seconds then
+                landing.landed = true
+                landing.land()
+            end
+        end
         local detected = since(calls.detects[1])
         if opts.committedDuringDetection and detected and detected >= opts.committedDuringDetection then
             if not hasPeopleFilter() then
@@ -67,6 +82,7 @@ local function setup(opts)
         end,
         goToRemove = function(_, panel)
             calls.opens[#calls.opens + 1] = panel
+            state.openedAt = state.clock
             if not opts.removeUnavailable then state.tool = "dust" end
         end,
         detectDistractingPeople = function() calls.detects[#calls.detects + 1] = state.clock end,
@@ -92,6 +108,52 @@ local function setup(opts)
         resetFilterWithName = function(name)
             assert.are.equal("remove_people", name)
             calls.resets[#calls.resets + 1] = state.clock
+        end,
+        getReflectionRemovalPanelState = function()
+            settle()
+            local panel = {}
+            for key, value in pairs(state.reflection) do
+                panel[key] = value
+            end
+            if opts.readyAfter and state.clock - state.openedAt < opts.readyAfter then panel.enabled = false end
+            if opts.mixed and state.clock - state.openedAt < opts.mixed.seconds then
+                for key, value in pairs(opts.mixed.panel) do
+                    panel[key] = value
+                end
+            end
+            return panel
+        end,
+        toggleReflectionRemoval = function(amount, quality)
+            calls.reflections[#calls.reflections + 1] = { "toggleReflectionRemoval", amount, quality }
+            if hasFilter(3) then
+                later(0.05, function()
+                    for index, filter in ipairs(state.filters) do
+                        if filter.FilterID == 3 then table.remove(state.filters, index) end
+                    end
+                end)
+                later(0.3, function() state.reflection.checkboxState = false end)
+            elseif not opts.onLeavesNoFilter then
+                later(17.6, function()
+                    state.filters[#state.filters + 1] = { FilterID = 3, Name = "Reflections" }
+                    state.reflection.checkboxState = true
+                    state.reflection.amount, state.reflection.quality = amount, quality
+                end)
+            end
+        end,
+        changeReflectionRemovalAmount = function(amount)
+            calls.reflections[#calls.reflections + 1] = { "changeReflectionRemovalAmount", amount }
+            later(0.01, function()
+                state.reflection.amount = amount
+                if opts.checkboxOffWithAmount then state.reflection.checkboxState = false end
+                if state.cancelOnAmount then state.cancelOnAmount.cancelled = true end
+            end)
+        end,
+        changeReflectionRemovalQuality = function(quality)
+            calls.reflections[#calls.reflections + 1] = { "changeReflectionRemovalQuality", quality }
+            if not opts.qualityNeverLands then later(5.9, function() state.reflection.quality = quality end) end
+            if opts.amountDuringQuality then
+                later(2, function() state.reflection.amount = opts.amountDuringQuality end)
+            end
         end,
         stopTracking = function() end,
     }
@@ -365,5 +427,273 @@ describe("HandlerRemovePanel remove_distracting_people", function()
 
         assert.are.equal("9", helper.notFoundOf(function() remove(handler, { photo_ids = { "9" } }) end))
         assert.are.equal(0, #calls.opens)
+    end)
+end)
+
+local REFLECTION_ON = {
+    filters = { { FilterID = 3, Name = "Reflections" } },
+    reflection = { checkboxState = true, amount = 80, quality = "standard" },
+}
+
+local function reflect(handler, args, context)
+    args.photo_ids = { "1" }
+    return handler.setReflectionRemoval(args, context or helper.requestContext(nil, { title = "test" }))
+end
+
+describe("HandlerRemovePanel set_reflection_removal", function()
+    it(
+        "reflection_transitions_are_confirmed: on, an amount change, a quality change and off each wait for the panel and filter 3",
+        function()
+            local handler, state, calls, assertRestored = setup()
+            local function step(args, sent, after, settles)
+                local started = state.clock
+                local result = reflect(handler, args)
+                assert.are.same(sent, calls.reflections[#calls.reflections])
+                assert.are.same(after, result.after)
+                assert.is_true(state.clock - started >= settles)
+                assertRestored()
+                return result
+            end
+
+            local on = step(
+                { on = true, amount = 80, quality = "standard" },
+                { "toggleReflectionRemoval", 80, "standard" },
+                { on = true, amount = 80, quality = "standard" },
+                17.6
+            )
+            assert.are.equal("1", on.photo_id)
+            assert.are.same({ on = false, amount = 100, quality = "preview" }, on.before)
+            assert.are.same({ { FilterID = 3, Name = "Reflections" } }, state.filters)
+            step(
+                { on = true, amount = 40 },
+                { "changeReflectionRemovalAmount", 40 },
+                { on = true, amount = 40, quality = "standard" },
+                0
+            )
+            step(
+                { on = true, quality = "preview" },
+                { "changeReflectionRemovalQuality", "preview" },
+                { on = true, amount = 40, quality = "preview" },
+                5.9
+            )
+            step({ on = false }, { "toggleReflectionRemoval" }, { on = false, amount = 40, quality = "preview" }, 0.3)
+
+            assert.are.same({}, state.filters)
+            assert.are.equal(4, #calls.reflections)
+            assert.are.same(
+                { "reflectionRemoval", "reflectionRemoval", "reflectionRemoval", "reflectionRemoval" },
+                calls.opens
+            )
+        end
+    )
+
+    it("reflection_transitions_are_confirmed: an amount and a quality change are sent in turn", function()
+        local handler, _, calls, assertRestored = setup(REFLECTION_ON)
+
+        local result = reflect(handler, { on = true, amount = -20, quality = "best" })
+
+        assert.are.same({
+            { "changeReflectionRemovalAmount", -20 },
+            { "changeReflectionRemovalQuality", "best" },
+        }, calls.reflections)
+        assert.are.same({ on = true, amount = -20, quality = "best" }, result.after)
+        assertRestored()
+    end)
+
+    it("a_pending_quality_change_is_unknown: the old filter still present at the end of the wait", function()
+        local handler, state, calls, assertRestored = setup({
+            filters = REFLECTION_ON.filters,
+            reflection = REFLECTION_ON.reflection,
+            qualityNeverLands = true,
+        })
+
+        local class, message = helper.outcomeOf(
+            function(context) return reflect(handler, { on = true, quality = "preview" }, context) end
+        )
+
+        assert.are.equal("unknown", class)
+        assert.truthy(message:find("written before this stopped: changeReflectionRemovalQuality", 1, true), message)
+        assert.truthy(message:find("quality standard", 1, true), message)
+        assert.are.same({ { "changeReflectionRemovalQuality", "preview" } }, calls.reflections)
+        assert.is_true(state.clock >= 40)
+        assertRestored()
+    end)
+
+    it("a_pending_quality_change_is_unknown: an amount that moves during the quality wait is not confirmed", function()
+        local handler, state, calls = setup({
+            filters = REFLECTION_ON.filters,
+            reflection = REFLECTION_ON.reflection,
+            amountDuringQuality = 40,
+        })
+
+        local class, message = helper.outcomeOf(
+            function(context) return reflect(handler, { on = true, amount = -20, quality = "best" }, context) end
+        )
+
+        assert.are.equal("unknown", class)
+        assert.truthy(message:find("changeReflectionRemovalQuality within 40 s", 1, true), message)
+        assert.truthy(message:find("amount 40, quality best", 1, true), message)
+        assert.are.equal(2, #calls.reflections)
+        assert.is_true(state.clock >= 40)
+    end)
+
+    it(
+        "an_amount_change_needs_the_checkbox_on: no quality change follows an amount shown with the checkbox off",
+        function()
+            local handler, _, calls = setup({
+                filters = REFLECTION_ON.filters,
+                reflection = REFLECTION_ON.reflection,
+                checkboxOffWithAmount = true,
+            })
+
+            local class, message = helper.outcomeOf(
+                function(context) return reflect(handler, { on = true, amount = -20, quality = "best" }, context) end
+            )
+
+            assert.are.equal("unknown", class)
+            assert.truthy(message:find("changeReflectionRemovalAmount within 40 s", 1, true), message)
+            assert.are.same({ { "changeReflectionRemovalAmount", -20 } }, calls.reflections)
+        end
+    )
+
+    it("a_pending_quality_change_is_unknown: on that leaves no filter names a possible missing model", function()
+        local handler = setup({ onLeavesNoFilter = true })
+
+        local class, message = helper.outcomeOf(function(context) return reflect(handler, { on = true }, context) end)
+
+        assert.are.equal("unknown", class)
+        assert.truthy(message:find("written before this stopped: toggleReflectionRemoval", 1, true), message)
+        assert.truthy(message:find("model", 1, true), message)
+    end)
+
+    it("an_already_satisfied_request_sends_nothing: done with the panel's state, for on and for off", function()
+        local handler, _, calls, assertRestored = setup(REFLECTION_ON)
+        local context = helper.requestContext(nil, { title = "test" })
+
+        local result = reflect(handler, { on = true, amount = 80, quality = "standard" }, context)
+        local omitted = reflect(handler, { on = true })
+
+        local reads = { on = true, amount = 80, quality = "standard" }
+        assert.are.same({ photo_id = "1", before = reads, after = reads }, result)
+        assert.are.same(reads, omitted.after)
+        assert.are.same({}, context.ledger:live())
+        assertRestored()
+
+        local offHandler, _, offCalls = setup()
+        local off = reflect(offHandler, { on = false })
+        assert.are.same({ on = false, amount = 100, quality = "preview" }, off.after)
+        assert.are.same({}, calls.reflections)
+        assert.are.same({}, offCalls.reflections)
+    end)
+
+    it(
+        "a_panel_that_settles_after_the_switch_is_admitted: enabled false for the first 1.5 s, then sent and confirmed",
+        function()
+            local handler, _, calls, assertRestored = setup({ readyAfter = 1.5 })
+
+            local result = reflect(handler, { on = true, amount = 80, quality = "standard" })
+
+            assert.are.same({ { "toggleReflectionRemoval", 80, "standard" } }, calls.reflections)
+            assert.are.same({ on = true, amount = 80, quality = "standard" }, result.after)
+            assertRestored()
+        end
+    )
+
+    it("a_mixed_panel_after_the_switch_decides_nothing: a panel held 3.1 s that is neither photo's", function()
+        local handler, _, calls = setup({
+            filters = REFLECTION_ON.filters,
+            reflection = { checkboxState = true, amount = 50, quality = "standard" },
+            mixed = { seconds = 3.1, panel = { amount = 80 } },
+        })
+
+        local result = reflect(handler, { on = true, amount = 80 })
+
+        assert.are.same({ { "changeReflectionRemovalAmount", 80 } }, calls.reflections)
+        assert.are.same({ on = true, amount = 50, quality = "standard" }, result.before)
+        assert.are.same({ on = true, amount = 80, quality = "standard" }, result.after)
+    end)
+
+    it("a_queued_call_without_room_is_refused_before_admission: failed within its budget, nothing sent", function()
+        local handler, state, calls = setup({ readyAfter = 6 })
+        local context = helper.requestContext(5, { title = "test" })
+
+        local class, message = helper.outcomeOf(function() return reflect(handler, { on = true }, context) end, context)
+
+        assert.are.equal("failed", class)
+        assert.truthy(message:find("too little time", 1, true), message)
+        assert.are.same({}, calls.reflections)
+        assert.is_true(state.clock < 5, "answered after " .. state.clock .. " s")
+
+        local satisfied = setup(REFLECTION_ON)
+        local answer = reflect(satisfied, { on = true, amount = 80 }, helper.requestContext(25, { title = "test" }))
+        assert.are.same({ on = true, amount = 80, quality = "standard" }, answer.after)
+    end)
+
+    it("a_short_budget_bounds_the_admission_wait: the refusal leaves the restore its time", function()
+        local handler, state, calls = setup({ readyAfter = 100 })
+        local context = helper.requestContext(23, { title = "test" })
+
+        local class = helper.outcomeOf(function() return reflect(handler, { on = true }, context) end, context)
+
+        assert.are.equal("failed", class)
+        assert.are.same({}, calls.reflections)
+        assert.is_true(state.clock < 7, "answered after " .. state.clock .. " s")
+    end)
+
+    it(
+        "a_stop_after_the_amount_change_is_unknown: a cancel before the quality change names the amount write",
+        function()
+            local handler, state, calls = setup(REFLECTION_ON)
+            local context = helper.requestContext(nil, { title = "test" })
+            state.cancelOnAmount = context
+
+            local class, message = helper.outcomeOf(
+                function() return reflect(handler, { on = true, amount = -20, quality = "best" }, context) end,
+                context
+            )
+
+            assert.are.equal("unknown", class)
+            assert.truthy(message:find("written before this stopped: changeReflectionRemovalAmount", 1, true), message)
+            assert.are.same({ { "changeReflectionRemovalAmount", -20 } }, calls.reflections)
+        end
+    )
+
+    it("a_photo_the_panel_does_not_enable_is_refused: not enabled or not supported sends nothing", function()
+        for _, reflection in ipairs({ { enabled = false }, { isSupported = false } }) do
+            local handler, _, calls, assertRestored = setup({ reflection = reflection })
+
+            helper.failedOf(function() reflect(handler, { on = true }) end)
+
+            assert.are.same({}, calls.reflections)
+            assertRestored()
+        end
+    end)
+
+    it("a_panel_that_disagrees_with_the_saved_filter_is_refused: nothing is toggled", function()
+        for _, disagreeing in ipairs({
+            { filters = REFLECTION_ON.filters },
+            { reflection = REFLECTION_ON.reflection },
+        }) do
+            local handler, _, calls = setup(disagreeing)
+
+            local message = helper.failedOf(
+                function() reflect(handler, { on = true, amount = 80, quality = "standard" }) end
+            )
+
+            assert.truthy(message:find("did not settle", 1, true), message)
+            assert.are.same({}, calls.reflections)
+        end
+    end)
+
+    it("a_short_budget_sends_no_reflection_change: too little time to wait for the change sends nothing", function()
+        local handler, _, calls, assertRestored = setup()
+        local context = helper.requestContext(45, { title = "test" })
+
+        local class, message = helper.outcomeOf(function() return reflect(handler, { on = true }, context) end, context)
+
+        assert.are.equal("failed", class)
+        assert.truthy(message:find("too little time", 1, true), message)
+        assert.are.same({}, calls.reflections)
+        assertRestored()
     end)
 end)

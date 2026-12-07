@@ -92,7 +92,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(38);
+    expect(single.length).toBe(39);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -304,6 +304,21 @@ describe('remove_distracting_people', () => {
     expect(problemOf({ photo_ids: [914], undo: 'yes' })).toContain('undo');
     expect(problemOf({ photo_ids: [914], amount: 50 })).toContain('amount');
     expect(problemOf({ undo: true })).toContain('photo_ids');
+  });
+});
+
+describe('set_reflection_removal', () => {
+  const problemOf = (args: Record<string, unknown>) => validateToolArgs('set_reflection_removal', args);
+
+  it('set_reflection_removal_takes_on_amount_and_quality: amount and quality only with on, within their domains', () => {
+    expect(problemOf({ photo_ids: [914], on: true, amount: -100, quality: 'best' })).toBeNull();
+    expect(problemOf({ photo_ids: [914], on: false })).toBeNull();
+    expect(problemOf({ photo_ids: [914] })).toContain('on');
+    expect(problemOf({ photo_ids: [914], on: true, amount: 101 })).toContain('amount');
+    expect(problemOf({ photo_ids: [914], on: true, amount: 40.5 })).toContain('amount');
+    expect(problemOf({ photo_ids: [914], on: true, quality: 'high' })).toContain('quality');
+    expect(problemOf({ photo_ids: [914], on: false, amount: 40 })).toContain('amount and quality need on: true');
+    expect(problemOf({ photo_ids: [914], on: false, quality: 'best' })).toContain('amount and quality need on: true');
   });
 });
 

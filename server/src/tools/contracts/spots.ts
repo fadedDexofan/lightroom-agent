@@ -13,6 +13,13 @@ const removeTakesNoSourceOrFeather: ArgumentRule = {
 
 export const DISTRACTING_PEOPLE_SECONDS = { detection: 30, steady: 3, removal: 30, undo: 10 } as const;
 
+export const REFLECTION_REMOVAL_WAIT_SECONDS = 40;
+
+const amountAndQualityNeedOn: ArgumentRule = {
+  text: "amount and quality need on: true: turning Reflection Removal off takes neither",
+  holds: (args) => args.on === true || (args.amount === undefined && args.quality === undefined),
+};
+
 export const SPOT_TOOLS: readonly ToolContract[] = [
   {
     name: "list_spots",
@@ -132,5 +139,36 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
       },
       required: ["photo_ids"],
     },
+  },
+  {
+    name: "set_reflection_removal",
+    toolset: "develop",
+    title: "Set Reflection Removal",
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    develop: "drives",
+    duration: "long",
+    run: { plugin: "spots/HandlerRemovePanel.setReflectionRemoval" },
+    description: `Turn Lightroom's Reflection Removal on or off for one photo, or change its amount or quality, through Develop's Remove panel: the call opens the photo in Develop and Remove's Reflection Removal panel. on: true turns it on with the amount and quality asked, or changes them on a photo where it is on; an omitted amount or quality keeps what the panel shows. Lightroom removes the reflections in the background (turning on took about 18 s and a quality change about 6 s on one photo) and changes pixels: check the photo with render_photo. Before deciding, the call waits until the panel settles on the photo: unchanged for 4 s, its checkbox agreeing with the saved settings' reflection filter. A request the settled panel and the saved settings already show is done with nothing sent. Each change is sent alone: the last is confirmed once the panel shows the whole request (on, with the amount and quality asked or kept) and the saved settings hold the reflection filter, or no longer hold it for off; an amount change sent before a quality change, once the panel shows it on with that amount and the filter. A change not confirmed within ${REFLECTION_REMOVAL_WAIT_SECONDS} s is unknown, naming what was read, and nothing more is sent: it may still land, so check the photo before calling again. When turning on leaves no filter, Lightroom may lack its Reflection Removal model, which Remove's panel offers to download. Refused before the first change, so failed with nothing sent: a photo the settled panel does not enable or support; a panel that does not settle, as while an earlier change is still landing; a photo Lightroom does not open Remove for; a Lightroom without the panel's functions; a call cancelled, or whose time left no longer covers the wait for the panel or for the change, and restoring the view. The same cancel or shortage after an amount change and before the quality change is unknown, naming the amount change already sent. Returns photo_id, and before and after: on, amount and quality as the panel reads them. The call restores the module, view source, selection and the Develop tool it found.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: singlePhotoIds("One photo ID or file path"),
+        on: { type: "boolean", description: "true: Reflection Removal on; false: off" },
+        amount: {
+          type: "integer",
+          minimum: -100,
+          maximum: 100,
+          description: "Removal amount, -100 to 100 (on only; default: what the panel shows)",
+        },
+        quality: {
+          type: "string",
+          enum: ["preview", "standard", "best"],
+          description: "Removal quality (on only; default: what the panel shows)",
+        },
+      },
+      required: ["photo_ids", "on"],
+    },
+    rules: [amountAndQualityNeedOn],
   },
 ];
