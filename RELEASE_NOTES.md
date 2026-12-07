@@ -1,3 +1,9 @@
+# lightroom-agent 0.4.1
+
+## Fixes
+
+- **`assess_focus` ranks a virtual copy with its master.** The requested photos of one original are assessed once, in the master's orientation, and take one place in the burst, under the master when it was requested, otherwise under the first requested copy; that entry lists the others in `same_original`.
+
 # lightroom-agent 0.4.0
 
 This release adds five tools: `remove_distracting_people` and `set_reflection_removal` take people and reflections out of a photo through Lightroom's Remove panel, `enhance_photo` runs Raw Details and Super Resolution, `list_profiles` lists the profiles a photo can take, and `assess_focus` ranks the frames of a bird burst by how blurred the eye is, with a focus component installed separately. `create_spot` now adds spots beside existing ones and can turn a Remove into Generative Remove, `set_profile` sets any profile `list_profiles` lists as settable, and a preset can carry a photo's masks. It ships 98 tools.
