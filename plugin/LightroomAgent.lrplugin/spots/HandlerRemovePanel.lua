@@ -37,9 +37,9 @@ local function savedSettings(catalog, photo)
     return settings
 end
 
-local function savesPeopleFilter(settings)
+local function savesFilter(settings, filterId)
     for _, filter in ipairs(DevelopReadBack.filtersOf(settings)) do
-        if type(filter) == "table" and filter.FilterID == PEOPLE_FILTER_ID then return true end
+        if type(filter) == "table" and filter.FilterID == filterId then return true end
     end
     return false
 end
@@ -47,7 +47,7 @@ end
 local function readPeopleFilter(catalog, photo)
     local settings = savedSettings(catalog, photo)
     return {
-        saved = savesPeopleFilter(settings),
+        saved = savesFilter(settings, PEOPLE_FILTER_ID),
         shown = DevelopSession.readBack(catalog, photo, LrDevelopController.hasFilterWithName, PEOPLE_FILTER),
         enabled = settings.EnableDistractionRemoval,
     }
@@ -79,13 +79,21 @@ local function requireRoomFor(context, command, waitSeconds)
     end
 end
 
-local function waitForPeopleFilter(catalog, photo, present, seconds)
-    local read
+local function waitForRead(read, holds, seconds)
+    local last
     local reached = DevelopSession.waitFor(function()
-        read = readPeopleFilter(catalog, photo)
-        return read.saved == present and read.shown == present
+        last = read()
+        return holds(last)
     end, seconds)
-    return reached, read
+    return reached, last
+end
+
+local function waitForPeopleFilter(catalog, photo, present, seconds)
+    return waitForRead(
+        function() return readPeopleFilter(catalog, photo) end,
+        function(read) return read.saved == present and read.shown == present end,
+        seconds
+    )
 end
 
 local function settledDetections(context, catalog, photo)
@@ -155,6 +163,16 @@ local function undoRemoval(context, catalog, photo, photoId)
     return { photo_id = photoId, people_filter = "removed" }
 end
 
+local function inRemovePanel(context, catalog, photo, panel, body)
+    return DevelopSession.withPhoto(context, catalog, photo, function()
+        local previousTool = RemoveTool.current()
+        return RemoveTool.restoring(context, function()
+            RemoveTool.open(panel)
+            return body()
+        end, function() RemoveTool.restore(previousTool) end)
+    end)
+end
+
 function HandlerRemovePanel.removeDistractingPeople(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
@@ -166,16 +184,12 @@ function HandlerRemovePanel.removeDistractingPeople(args, context)
         LrDevelopController,
         undo and PEOPLE_FUNCTIONS.undo or PEOPLE_FUNCTIONS.removal
     )
-    local holdsFilter = savesPeopleFilter(savedSettings(catalog, photo))
+    local holdsFilter = savesFilter(savedSettings(catalog, photo), PEOPLE_FILTER_ID)
     if undo and not holdsFilter then Reply.refuse("Photo " .. photoId .. " holds no people filter to undo") end
     if not undo and holdsFilter then refuseHeldFilter(photoId) end
-    return DevelopSession.withPhoto(context, catalog, photo, function()
-        local previousTool = RemoveTool.current()
-        return RemoveTool.restoring(context, function()
-            RemoveTool.open(PEOPLE_PANEL)
-            if undo then return undoRemoval(context, catalog, photo, photoId) end
-            return removePeople(context, catalog, photo, photoId)
-        end, function() RemoveTool.restore(previousTool) end)
+    return inRemovePanel(context, catalog, photo, PEOPLE_PANEL, function()
+        if undo then return undoRemoval(context, catalog, photo, photoId) end
+        return removePeople(context, catalog, photo, photoId)
     end)
 end
 
