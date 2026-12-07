@@ -716,6 +716,26 @@ describe("PluginInfoProvider server task", function()
         )
     end)
 
+    it("rotate_photos_commits_no_pending_edit_at_dispatch: its crop step reads before any commit", function()
+        local events = {}
+        local binds, _, state = serving({ develop = events })
+        package.loaded["develop/HandlerRotate"] = {
+            rotate = function()
+                events[#events + 1] = "rotate"
+                return {}
+            end,
+        }
+
+        binds[1].onMessage(
+            nil,
+            '{"budget_ms":30000,"hello":"'
+                .. state.token
+                .. '","id":"rotate","action":"rotate_photos","params":{"photo_ids":["1"],"direction":"left"}}'
+        )
+
+        assert.are.same({ "rotate" }, events)
+    end)
+
     describe("allowed catalogs", function()
         local MAIN = { root = "/", names = { { "Users" }, { "me" }, { "Catalogs" }, { "Main.lrcat" } } }
         local WORK = { root = "/", names = { { "Users" }, { "me" }, { "Catalogs" }, { "Work.lrcat" } } }

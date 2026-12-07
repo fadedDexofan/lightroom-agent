@@ -7,10 +7,13 @@ local PROBED_TURNS = {
 
 describe("HandlerRotate", function()
     local Handler, catalog, photos, orientations, view, sent, selections, clock, sentAt, readAt, sentInsideGate
+    local crops, events, liveAt, currentContext
+    local JSON = require "shared/JSON"
 
     local function setup(opts)
         opts = opts or {}
         photos, orientations, sent, selections = {}, {}, {}, {}
+        crops, events, liveAt = {}, {}, {}
         local landing = {}
         clock = 0
         sentInsideGate = false
@@ -71,6 +74,17 @@ describe("HandlerRotate", function()
                 readAt = clock
                 return orientations[self]
             end
+            photo.getDevelopSettings = function(self)
+                if opts.cropReadRaises and view.tool == "loupe" then error("the crop read raised", 0) end
+                events[#events + 1] = "read crop " .. self.localIdentifier
+                local copy = {}
+                for key, value in pairs(crops[self]) do
+                    copy[key] = value
+                end
+                copy.Exposure2012 = 0
+                return copy
+            end
+            crops[photo] = { CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0 }
             if not opts.withoutCommands then
                 photo.rotateLeft, photo.rotateRight = send("rotateLeft"), send("rotateRight")
             end
@@ -94,7 +108,10 @@ describe("HandlerRotate", function()
             end
         end
         catalog.getTargetPhoto = query(function() return view.active end)
-        catalog.getTargetPhotos = query(function() return view.selected end)
+        catalog.getTargetPhotos = query(function()
+            if opts.selectionReadRaises and view.tool == "loupe" then error("the selection read raised", 0) end
+            return view.selected
+        end)
         catalog.getActiveSources = query(function() return view.sources end)
         catalog.setActiveSources = query(function(_, sources) view.sources = sources end)
         catalog.setSelectedPhotos = query(function(_, active, selected)
@@ -112,10 +129,30 @@ describe("HandlerRotate", function()
             LrDate = { currentTime = function() return clock end },
             LrDevelopController = {
                 getSelectedTool = function()
+                    events[#events + 1] = "read tool"
                     if opts.toolRaises then error("the tool read raised", 0) end
                     return view.tool
                 end,
+                selectTool = function(tool)
+                    events[#events + 1] = "select " .. tool
+                    liveAt["select " .. tool] = currentContext.ledger:live()
+                    if opts.toolSticks then return end
+                    view.tool = tool
+                    local photo = view.active
+                    for _, change in ipairs(opts.pendingCrop or {}) do
+                        landing[#landing + 1] = {
+                            at = clock + change.after,
+                            land = function()
+                                for key, value in pairs(change.set) do
+                                    crops[photo][key] = value
+                                end
+                            end,
+                        }
+                    end
+                end,
                 stopTracking = function()
+                    events[#events + 1] = "commit"
+                    liveAt.commit = liveAt.commit or currentContext.ledger:live()
                     if opts.onCommit then opts.onCommit() end
                 end,
             },
@@ -126,15 +163,14 @@ describe("HandlerRotate", function()
         package.loaded["develop/DevelopSession"] = nil
         package.loaded["catalog/PhotoBatch"] = nil
         package.loaded["develop/DevelopBatch"] = nil
+        package.loaded["develop/CropTool"] = nil
         package.loaded["develop/HandlerRotate"] = nil
         Handler = require "develop/HandlerRotate"
     end
 
     local function rotate(ids, direction, context)
-        return Handler.rotate(
-            { photo_ids = ids, direction = direction },
-            context or helper.requestContext(nil, { title = "rotate_photos" })
-        )
+        currentContext = context or helper.requestContext(nil, { title = "rotate_photos" })
+        return Handler.rotate({ photo_ids = ids, direction = direction }, currentContext)
     end
 
     local function orientationsOf() return { orientations[photos[1]], orientations[photos[2]], orientations[photos[3]] } end
@@ -230,23 +266,327 @@ describe("HandlerRotate", function()
         end)
     end
 
+    local function count(name)
+        local seen = 0
+        for _, event in ipairs(events) do
+            if event == name then seen = seen + 1 end
+        end
+        return seen
+    end
+
     for _, case in ipairs({ { on = "the named photo", active = 1 }, { on = "another photo", active = 3 } }) do
-        it("refuses_while_the_crop_tool_is_open: on " .. case.on .. ", selecting nothing", function()
+        it("closes_the_crop_tool_once: on " .. case.on .. ", an unchanged crop voids the possible write", function()
             setup({ module = "develop", tool = "crop" })
             view.active, view.selected = photos[case.active], { photos[case.active] }
+            local open = tostring(case.active)
 
-            local reply = rotate({ "2", "1" }, "left")
+            local class, reply = helper.outcomeOf(function(context) return rotate({ "2", "1" }, "left", context) end)
 
-            local reason = "Develop's crop tool is open: close it, then call again"
-            assert.are.same({
-                { photo_id = "2", reason = reason },
-                { photo_id = "1", reason = reason },
-            }, reply.failed)
-            assert.is_nil(reply.unknown)
+            assert.are.equal("answered", class)
+            assert.are.same({ { photo_id = open, crop_changed = false } }, reply.data.crop_tool_closed)
+            assert.are.same(
+                { "DA", "DA", "AB" },
+                { orientations[photos[1]], orientations[photos[2]], orientations[photos[3]] }
+            )
+            assert.are.equal(2, #reply.data.results)
+            assert.is_nil(reply.failed)
+            assert.is_nil(reply.warnings)
+            assert.are.same({ "rotateLeft" }, currentContext.ledger:live())
+            assert.are.equal("loupe", view.tool)
+            assert.are.equal(1, count("select loupe"))
+            assert.are.same(
+                { "read tool", "read crop " .. open, "read tool", "commit", "read tool", "select loupe", "read tool" },
+                { unpack(events, 1, 7) }
+            )
+            assert.are.same({ "the crop of photo " .. open }, liveAt.commit)
+            assert.are.same({ "the crop of photo " .. open }, liveAt["select loupe"])
+            assert.is_true(sentAt >= 5, "turned at " .. sentAt .. " s")
+        end)
+    end
+
+    it(
+        "closes_the_crop_tool_once: a crop that lands after the close is kept and reported beside a failed photo",
+        function()
+            setup({
+                module = "develop",
+                tool = "crop",
+                unselectable = "1",
+                pendingCrop = { { after = 2.5, set = { CropRight = 0.9, CropConstrainAspectRatio = false } } },
+            })
+
+            local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+            assert.are.equal("answered", class)
             assert.is_nil(reply.data)
+            assert.are.same({ "the crop of photo 3" }, reply.written)
+            assert.are.same({ { photo_id = "1", reason = "Could not select photo 1 alone" } }, reply.failed)
+            assert.are.same({
+                "Closing Develop's crop tool changed the crop of photo 3: before CropAngle 0, CropBottom 1,"
+                    .. " CropLeft 0, CropRight 1, CropTop 0; after CropAngle 0, CropBottom 1, CropConstrainAspectRatio false,"
+                    .. " CropLeft 0, CropRight 0.9, CropTop 0",
+            }, reply.warnings)
+            assert.are.same({ "the crop of photo 3" }, currentContext.ledger:live())
             assert.are.same({}, sent)
-            assert.are.same({}, selections)
-            assert.are.equal("crop", view.tool)
+        end
+    )
+
+    it("closes_the_crop_tool_once: a crop still moving at 7 s is reported as not settled and kept", function()
+        local moving = {}
+        for step = 1, 16 do
+            moving[step] = { after = step * 0.5, set = { CropRight = 1 - step / 100 } }
+        end
+        setup({ module = "develop", tool = "crop", pendingCrop = moving })
+
+        local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+        assert.are.equal("answered", class)
+        assert.are.same({ { photo_id = "3", crop_changed = JSON.null } }, reply.data.crop_tool_closed)
+        assert.are.equal(1, #reply.data.results)
+        assert.are.same({ "the crop of photo 3", "rotateLeft" }, currentContext.ledger:live())
+        assert.are.equal(1, #reply.warnings)
+        assert.matches(
+            "The crop of photo 3 did not settle within 7 s after closing Develop's crop tool: before CropAngle 0,",
+            reply.warnings[1],
+            1,
+            true
+        )
+    end)
+
+    it("closes_the_crop_tool_once: a crop read that fails after the close reports null and keeps the write", function()
+        setup({ module = "develop", tool = "crop", cropReadRaises = true })
+
+        local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+        assert.are.equal("answered", class)
+        assert.are.same({ { photo_id = "3", crop_changed = JSON.null } }, reply.data.crop_tool_closed)
+        assert.are.equal(1, #reply.data.results)
+        assert.are.same({
+            "The crop of photo 3 could not be read after closing Develop's crop tool: the crop read raised;"
+                .. " read its crop before relying on it",
+        }, reply.warnings)
+        assert.are.same({ "the crop of photo 3" }, liveAt.commit)
+        assert.are.same({ "the crop of photo 3", "rotateLeft" }, currentContext.ledger:live())
+    end)
+
+    it(
+        "closes_the_crop_tool_once: an unchanged crop beside photos that all fail is a failed call with a warning",
+        function()
+            setup({ module = "develop", tool = "crop", unselectable = "1" })
+
+            local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+            assert.are.equal("answered", class)
+            assert.is_nil(reply.data)
+            assert.is_nil(reply.written)
+            assert.are.same({ { photo_id = "1", reason = "Could not select photo 1 alone" } }, reply.failed)
+            assert.are.same({ "Develop's crop tool was closed on photo 3; its crop did not change" }, reply.warnings)
+        end
+    )
+
+    it("closes_the_crop_tool_once: a batch that raises after the close still names the closed crop", function()
+        setup({ module = "develop", tool = "crop", selectionReadRaises = true })
+
+        local class, message = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+        assert.are.equal("failed", class)
+        assert.matches("the selection read raised", message, 1, true)
+        assert.matches("Warnings: Develop's crop tool was closed on photo 3; its crop did not change", message, 1, true)
+    end)
+
+    it("closes_the_crop_tool_once: a close Lightroom does not confirm reports null and keeps the write", function()
+        setup({ module = "develop", tool = "crop", toolSticks = true })
+
+        local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+        assert.are.equal("answered", class)
+        assert.is_nil(reply.data)
+        assert.are.same({ "the crop of photo 3" }, reply.written)
+        assert.are.same(
+            { { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" } },
+            reply.failed
+        )
+        assert.are.same({
+            "Lightroom did not confirm that Develop's crop tool closed on photo 3; its crop may have been saved:"
+                .. " read its crop before relying on it",
+        }, reply.warnings)
+        assert.are.same({}, sent)
+    end)
+
+    for _, case in ipairs({ { across = "the commit", onCommit = true }, { across = "the baseline read" } }) do
+        it(
+            "leaves_the_crop_tool_open_after_a_switch: across " .. case.across .. ", both photos stay written",
+            function()
+                local function switch()
+                    if view.active == photos[3] and #selections == 0 then
+                        view.active, view.selected = photos[2], { photos[2] }
+                    end
+                end
+                setup({
+                    module = "develop",
+                    tool = "crop",
+                    onCommit = function()
+                        if case.onCommit then switch() end
+                        crops[view.active].CropRight = 0.8
+                    end,
+                })
+                if not case.onCommit then
+                    local getDevelopSettings = photos[3].getDevelopSettings
+                    photos[3].getDevelopSettings = function(self)
+                        local settings = getDevelopSettings(self)
+                        switch()
+                        return settings
+                    end
+                end
+
+                local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+                assert.are.equal("answered", class)
+                assert.is_nil(reply.data)
+                assert.are.same({ "the crop of photo 3", "the crop of photo 2" }, reply.written)
+                assert.are.equal(0.8, crops[photos[2]].CropRight)
+                assert.are.equal(0, count("select loupe"))
+                assert.are.same(
+                    { { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" } },
+                    reply.failed
+                )
+                assert.are.same({
+                    "Develop's crop tool was not closed: photo 3 was active with the crop tool when its crop was read,"
+                        .. " and photo 2 with the crop tool is now; the crops of photos 3 and 2 may have been saved",
+                }, reply.warnings)
+            end
+        )
+    end
+
+    it("leaves_the_crop_tool_open_after_a_switch: a second switch during the commit names all three photos", function()
+        setup({
+            module = "develop",
+            tool = "crop",
+            onCommit = function()
+                if view.active == photos[2] and #selections == 0 then
+                    view.active, view.selected = photos[1], { photos[1] }
+                    crops[photos[1]].CropRight = 0.8
+                end
+            end,
+        })
+        local getDevelopSettings = photos[3].getDevelopSettings
+        photos[3].getDevelopSettings = function(self)
+            local settings = getDevelopSettings(self)
+            view.active, view.selected = photos[2], { photos[2] }
+            return settings
+        end
+
+        local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+        assert.are.equal("answered", class)
+        assert.are.same({ "the crop of photo 3", "the crop of photo 2", "the crop of photo 1" }, reply.written)
+        assert.are.equal(0, count("select loupe"))
+        assert.are.same({
+            "Develop's crop tool was not closed: photo 3 was active with the crop tool when its crop was read,"
+                .. " and photo 1 with the crop tool is now; the crops of photos 3, 2 and 1 may have been saved",
+        }, reply.warnings)
+    end)
+
+    it("skips_the_close_without_room: a switch during the commit names both photos", function()
+        setup({
+            module = "develop",
+            tool = "crop",
+            onCommit = function()
+                if view.active == photos[3] and #selections == 0 then
+                    view.active, view.selected = photos[2], { photos[2] }
+                    crops[photos[2]].CropRight = 0.7
+                end
+            end,
+        })
+        local context = helper.requestContext(50, { title = "rotate_photos" })
+
+        local class, reply = helper.outcomeOf(function() return rotate({ "1" }, "left", context) end, context)
+
+        assert.are.equal("answered", class)
+        assert.are.equal(0, count("select loupe"))
+        assert.are.same({ "the crop of photo 3", "the crop of photo 2" }, reply.written)
+        assert.are.same({
+            "Develop's crop tool was left open on photo 3: the call was cancelled or too little time was left"
+                .. " to close it, and the commit of pending edits may have saved the crops of photos 3 and 2",
+        }, reply.warnings)
+    end)
+
+    it("leaves_the_crop_tool_open_after_a_switch: another tool before the commit keeps the write", function()
+        setup({ module = "develop", tool = "crop" })
+        local reads = 0
+        local getDevelopSettings = photos[3].getDevelopSettings
+        photos[3].getDevelopSettings = function(self)
+            reads = reads + 1
+            if reads == 1 then view.tool = "masking" end
+            return getDevelopSettings(self)
+        end
+
+        local class, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+        assert.are.equal("answered", class)
+        assert.are.equal(0, count("select loupe"))
+        assert.is_nil(reply.data.crop_tool_closed)
+        assert.are.same({ "the crop of photo 3", "rotateLeft" }, currentContext.ledger:live())
+        assert.are.same({
+            "Develop's crop tool was not closed: photo 3 was active with the crop tool when its crop was read,"
+                .. " and photo 3 with the masking tool is now; the crop of photo 3 may have been saved",
+        }, reply.warnings)
+    end)
+
+    for _, case in ipairs({
+        { name = "too little time for the close", budget = 50 },
+        { name = "a cancelled call", cancelled = true },
+    }) do
+        it("skips_the_close_without_room: " .. case.name .. " commits over a live crop entry", function()
+            setup({
+                module = "develop",
+                tool = "crop",
+                onCommit = function() crops[photos[3]].CropRight = 0.7 end,
+            })
+            local context = helper.requestContext(case.budget, { title = "rotate_photos" })
+            if case.cancelled then context.isCanceled = function() return true end end
+
+            local class, reply = helper.outcomeOf(function() return rotate({ "1" }, "left", context) end, context)
+
+            assert.are.equal("answered", class)
+            assert.are.equal(0, count("select loupe"))
+            assert.are.equal(1, count("commit"))
+            assert.are.equal(0, count("read crop 3"))
+            assert.are.same({ "the crop of photo 3" }, liveAt.commit)
+            assert.are.same({ "the crop of photo 3" }, reply.written)
+            assert.are.same({
+                "Develop's crop tool was left open on photo 3: the call was cancelled or too little time was left"
+                    .. " to close it, and the commit of pending edits may have saved the crop of photo 3",
+            }, reply.warnings)
+            assert.are.same({}, sent)
+            assert.is_nil(reply.data)
+            if case.cancelled then
+                assert.are.same({ "1" }, reply.remaining)
+            else
+                assert.are.same(
+                    { { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" } },
+                    reply.failed
+                )
+            end
+        end)
+    end
+
+    for _, case in ipairs({
+        { name = "outside Develop", opts = {} },
+        { name = "with another Develop tool open", opts = { module = "develop", tool = "loupe" } },
+    }) do
+        it("commits_pending_edits_without_the_crop_tool: " .. case.name, function()
+            setup(case.opts)
+
+            local reply = rotate({ "1" }, "left")
+
+            assert.are.equal(1, #reply.data.results)
+            assert.is_nil(reply.data.crop_tool_closed)
+            assert.are.same({ "rotateLeft" }, currentContext.ledger:live())
+            assert.are.equal(0, count("select loupe"))
+            assert.are.equal(0, count("read crop 3"))
+            if case.opts.module == "develop" then
+                assert.are.same({ "read tool", "commit" }, { unpack(events, 1, 2) })
+            end
         end)
     end
 
@@ -377,7 +717,9 @@ describe("HandlerRotate", function()
                 module = "develop",
                 tool = "loupe",
                 onCommit = function()
-                    view.active, view.selected = photos[3], { photos[3] }
+                    if #selections > 0 then
+                        view.active, view.selected = photos[3], { photos[3] }
+                    end
                 end,
             },
             reason = "photo 1 was no longer the only one selected before rotateLeft",

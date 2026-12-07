@@ -228,7 +228,9 @@ local function restoreView(catalog, view, state, restore)
     return problems
 end
 
-local function developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
+function DevelopSession.developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
+
+local developModuleShowing = DevelopSession.developModuleShowing
 
 function DevelopSession.requireCropToolClosed()
     if not developModuleShowing() then return end

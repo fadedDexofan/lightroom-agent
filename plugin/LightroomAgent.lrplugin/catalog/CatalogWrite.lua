@@ -91,6 +91,8 @@ function CatalogWrite.invoke(context, what, fn, ...)
     return recordAndCall(context, what, fn, ...)
 end
 
+function CatalogWrite.recordPending(context, what) context.ledger:record(what) end
+
 function CatalogWrite.invokeAlone(context, catalog, photo, what, fn, ...)
     DevelopSession.commitPendingEdits()
     DevelopSession.requireSelectedAlone(catalog, photo, what)

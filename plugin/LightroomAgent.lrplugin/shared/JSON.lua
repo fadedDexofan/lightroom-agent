@@ -4,6 +4,8 @@ local DecimalText = PluginLoader.load "shared/DecimalText"
 
 local JSON = {}
 
+JSON.null = setmetatable({}, { __tostring = function() return "null" end })
+
 local SHORT_ESCAPES = {
     ['\n'] = '\\n',
     ['\r'] = '\\r',
@@ -76,7 +78,9 @@ end
 function JSON:encode(obj)
     local function encode_value(v)
         local t = type(v)
-        if t == "string" then
+        if v == JSON.null then
+            return "null"
+        elseif t == "string" then
             return '"' .. escapeString(v) .. '"'
         elseif t == "number" then
             if v ~= v or v == math.huge or v == -math.huge then

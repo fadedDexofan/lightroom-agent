@@ -94,6 +94,11 @@ describe("JSON", function()
         assert.is_not_nil(encoded:find('"changes":[]', 1, true))
     end)
 
+    it(
+        "encodes JSON.null as null, where a nil field would be left out",
+        function() assert.are.equal('{"crop_changed":null}', JSON:encode({ crop_changed = JSON.null })) end
+    )
+
     it("still encodes populated arrays and objects distinctly", function()
         local encoded = JSON:encode({ list = { 1, 2 }, obj = { a = 1 } })
 
