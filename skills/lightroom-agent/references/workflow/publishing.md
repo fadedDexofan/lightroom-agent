@@ -33,7 +33,7 @@ A format fits when a box of its ratio inside the final crop (full height for a n
 
 ## 4. Gates before export
 
-- The crop is at least the delivery size in both dimensions, without enlargement (the `size` from `get_crop` or `set_crop`).
+- The crop is at least the delivery size in both dimensions, without enlargement (the `size` from `get_crop` or `set_crop`). A crop below it can get twice the pixels from Super Resolution (`enhance_photo`, [development](development.md#order-of-ai-and-enhance-work)), whose `after.cropped_dimensions` gives the new size.
 - The technical gate holds at that destination's delivery size; a tighter variant enlarges the subject on screen, so check its critical detail again ([cull](cull.md#the-procedure)).
 
 ## 5. Export and verify

@@ -10,6 +10,8 @@ Write the look as goals before numbers: how skin, greens, sky and neutrals shoul
 
 Choose a representative frame with ordinary light for the set, then test the look on it and on at least one meaningfully different frame before calling it transferable. Use a light-faithful baseline to show what the look changes. An alternative earns its place by a distinct visual purpose, not a different name. Compare at the same framing and similar apparent brightness; name each one's benefit and cost. Values without a rendered comparison are proposals.
 
+Audition profiles first: `list_profiles` lists the creative profiles (Artistic, Modern, Vintage and the like) and the camera's own renderings that `set_profile` can set on the photo. One of them can carry most of a look by itself, a creative profile at the strength its `amount` sets; build sliders on top only for what the profile lacks.
+
 Directions to audition, not recipes; invent another when it serves the picture better:
 
 | Direction | Useful relationship | Main risk |

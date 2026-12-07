@@ -66,7 +66,7 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 - Developing a RAW, the closed loop of passes, copying settings across a set: [development](references/workflow/development.md).
 - Composition, crop, colour and light decisions on a new set: [foundations](references/workflow/foundations.md).
 - Birds and animals: [wildlife](references/genres/wildlife.md). Buildings, cities, landscapes, Upright: [architecture and landscape](references/genres/architecture-landscape.md). People, products, food: [portrait and product](references/genres/portrait-product.md).
-- Looks, Color Grading, Glow, black and white, building and saving a preset: [looks and presets](references/workflow/looks.md).
+- Looks, profiles, Color Grading, Glow, black and white, building and saving a preset: [looks and presets](references/workflow/looks.md).
 - Preparing photos for a named destination, formats, export settings: [publishing](references/workflow/publishing.md).
 - A task no tool does (Photo Merge, print, book, slideshow, web gallery, faces, an open dialog, the HDR display toggles, an enhanced DNG): [Lightroom's window](references/tools/tools.md#tasks-that-stay-in-lightrooms-window).
 

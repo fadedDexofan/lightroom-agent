@@ -95,6 +95,12 @@ codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/
 
 任何更新之後，先重新啟動所有用戶端，再重新啟動 Lightroom，讓它載入已安裝的增效模組。在那之前，工具呼叫會失敗並顯示 "Lightroom has loaded a different plug-in build"。如果用戶端拒絕使用磁碟上已安裝的增效模組，請在[疑難排解](../README.zh-TW.md#troubleshooting)中查詢它的訊息。
 
+<a id="the-focus-component"></a>
+
+## 對焦元件
+
+`assess_focus` 以對焦執行檔（focus worker）與它的兩個模型，依眼睛的模糊程度為鳥類相片排序；這是 MIT 套件之外的選用元件。沒有它時，這個呼叫會失敗並指出下列指令；其他工具都不需要它。`npx -y lightroom-agent@<version> install-focus`（在原始碼目錄中則是 `node server/dist/index.js install-focus`）會從與伺服器同版本的 GitHub 發行版下載適用於這台電腦的執行檔（Apple 晶片的 macOS、Linux x64 或 Windows x64）、兩個模型、它們的授權文字與原始碼說明檔，逐一以發行版的 `focus-SHA256SUMS` 核對，全部通過後才以它們取代 `~/.config/lightroom-agent/focus`。新元件就位之前，舊元件會保留；中斷的安裝會由下一次安裝修復。輸出的最後一行會列出授權：執行檔本身的程式碼採 MIT 授權，並連結採 LGPL-2.1 授權的 rawler；模型採 AGPL-3.0 授權。執行檔的版本必須與伺服器相同，因此更新 lightroom-agent 後請再執行一次這個指令。兩個發行版之間的原始碼目錄沒有同版本的發行版可供下載。
+
 <a id="install-plugin"></a>
 
 ## install-plugin 與解除安裝

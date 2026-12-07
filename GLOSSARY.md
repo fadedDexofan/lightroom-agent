@@ -48,7 +48,7 @@ A write of the photo's mask array through Lightroom's undocumented mask setting,
 
 ### Spot
 
-One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. The entries `create_spot` writes each hold one ellipse. Lightroom derives `RetouchInfo` from `RetouchAreas`. `create_spot` adds a Remove after the photo's spots through a guarded write of `RetouchAreas` and one Update AI Settings, which makes Lightroom process it, and a Heal after the photo's spots through Lightroom's native settings write, which processes it at once, refused while an earlier Heal or Clone has an automatic source; `list_spots` gives its 1-based index, the order of `RetouchAreas`. With `generative`, `create_spot` then converts that confirmed Remove to Generative Remove (`fill_method` "firefly") through Develop's Remove tool, addressing it by its `MaskID`.
+One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. The entries `create_spot` writes each hold one ellipse. Lightroom derives `RetouchInfo` from `RetouchAreas`. `create_spot` adds a Remove after the photo's spots through an ordinary settings write of `RetouchAreas` and one Update AI Settings, which makes Lightroom process it, and a Heal after the photo's spots through Lightroom's native settings write, which processes it at once, refused while an earlier Heal or Clone has an automatic source; `list_spots` gives its 1-based index, the order of `RetouchAreas`. With `generative`, `create_spot` then converts that confirmed Remove to Generative Remove (`fill_method` "firefly") through Develop's Remove tool, addressing it by its `MaskID`.
 
 - Avoid: spot removal (Lightroom's old panel name), retouch
 
@@ -63,6 +63,12 @@ The photo's Distracting People result: the entry with `FilterID` 4 in its saved 
 The photo's Reflection Removal result: the entry with `FilterID` 3 in its saved `FilterList`, holding the amount and quality Lightroom computed it with. `set_reflection_removal` adds it, changes it and removes it; its amount and quality are read from Develop's Remove panel, which reads them from the filter while it is present.
 
 - Avoid: reflection mask
+
+### Enhance filter
+
+The photo's Raw Details, Super Resolution and Denoise result: the entry named "Enhance" in its saved `FilterList`, one for all three, present while any of them is on. `enhance_photo` turns Raw Details or Super Resolution on or off and confirms the change by the filter beside Develop's Enhance panel; `apply_denoise` writes Denoise.
+
+- Avoid: enhanced DNG (Lightroom applies Enhance to the original in place)
 
 ### Pinned format
 
