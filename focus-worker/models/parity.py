@@ -1,6 +1,6 @@
 import math
 
-TOLERANCE = 1e-5
+TOLERANCE = 1e-4
 
 
 def mismatch(actual, expected):

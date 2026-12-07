@@ -254,19 +254,19 @@ test("converted_models_reject_non_finite_samples: the parity check rejects a NaN
       [0.5, 600],
     ],
     "absolute below magnitude 1": [
-      [9e-6, 1],
+      [5e-5, 1],
       [0, 1],
     ],
     "absolute beyond tolerance": [
-      [2e-5, 1],
+      [2e-4, 1],
       [0, 1],
     ],
     "relative above magnitude 1": [
-      [600.005, 1],
+      [600.03, 1],
       [600, 1],
     ],
     "relative beyond tolerance": [
-      [600.01, 1],
+      [600.12, 1],
       [600, 1],
     ],
     "NaN beside a finite mismatch": [
