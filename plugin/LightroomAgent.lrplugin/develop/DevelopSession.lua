@@ -33,13 +33,13 @@ local runningTool = nil
 
 local function pastDeadline(deadline) return LrDate.currentTime() > deadline end
 
-function DevelopSession.waitFor(predicate, timeoutSeconds)
+function DevelopSession.waitFor(predicate, timeoutSeconds, intervalSeconds)
     local deadline = LrDate.currentTime() + timeoutSeconds
     while true do
         local met = predicate(deadline)
         if pastDeadline(deadline) then return false end
         if met then return true end
-        LrTasks.sleep(POLL_SECONDS)
+        LrTasks.sleep(intervalSeconds or POLL_SECONDS)
         if pastDeadline(deadline) then return false end
     end
 end

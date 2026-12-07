@@ -1,3 +1,4 @@
+local LrDate = import "LrDate"
 local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 
@@ -13,6 +14,7 @@ local JsonValue = PluginLoader.load "shared/JsonValue"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
+local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
 local GuardedSpotWrite = {}
 
@@ -27,6 +29,9 @@ local RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS
     + RESTORE_SECONDS
     + DevelopReadBack.REPLY_SECONDS
 local GENERATIVE_SECONDS = Contract.GENERATIVE_REMOVE_SECONDS
+local SELECTION_SECONDS = 5
+local SELECTION_STEADY_SECONDS = 1
+local CONVERSION_POLL_SECONDS = 0.25
 
 local deepClone = GuardedSettingsWrite.deepClone
 local closeEnough = GuardedSettingsWrite.closeEnough
@@ -88,7 +93,11 @@ end
 
 local function derivedMatches(entry, derived)
     local ellipse = ellipseOf(entry)
-    return type(derived) == "table"
+    return ellipse ~= nil
+        and type(ellipse.X) == "number"
+        and type(ellipse.Y) == "number"
+        and type(ellipse.SizeX) == "number"
+        and type(derived) == "table"
         and derived.spotType == entry.SpotType
         and type(derived.centerX) == "number"
         and type(derived.centerY) == "number"
@@ -96,6 +105,22 @@ local function derivedMatches(entry, derived)
         and closeEnough(ellipse.X, derived.centerX)
         and closeEnough(ellipse.Y, derived.centerY)
         and closeEnough(ellipse.SizeX, derived.radius)
+end
+
+local function ownsDerivedRow(entry)
+    local ellipse = ellipseOf(entry)
+    return ellipse ~= nil
+        and ellipse.What == "Mask/Ellipse"
+        and type(ellipse.SizeX) == "number"
+        and ellipse.SizeX == ellipse.SizeY
+end
+
+local function derivedRowOwners(areas)
+    local owners = {}
+    for _, entry in ipairs(areas or {}) do
+        if ownsDerivedRow(entry) then owners[#owners + 1] = entry end
+    end
+    return owners
 end
 
 local function compareWritten(expected, actual, path, problems)
@@ -131,13 +156,35 @@ local function listed(list, item)
     return false
 end
 
-local function earlierProblems(state, actual)
+local function sameEarlier(key)
+    return function(previous, index, entry) return JsonValue.equal(previous[key][index], entry) end
+end
+
+local EXACT = { RetouchAreas = sameEarlier("RetouchAreas"), RetouchInfo = sameEarlier("RetouchInfo") }
+
+local CONVERTED = {
+    RetouchAreas = EXACT.RetouchAreas,
+    RetouchInfo = function(previous, index, row)
+        if row == nil or EXACT.RetouchInfo(previous, index, row) then return true end
+        local owner = derivedRowOwners(previous.RetouchAreas)[index]
+        return owner ~= nil and derivedMatches(owner, row)
+    end,
+}
+
+local function earlierChange(key, index, before, after)
+    local text = string.format("Lightroom changed the earlier %s[%d]", key, index)
+    local changes = SettingsChanges.differences(before, type(after) == "table" and after or {})
+    if #changes == 0 then return text end
+    return text .. ": " .. SettingsChanges.listed(changes)
+end
+
+local function earlierProblems(state, actual, keeps)
     local problems = {}
     for _, key in ipairs({ "RetouchAreas", "RetouchInfo" }) do
         local now = actual[key] or {}
         for index, entry in ipairs(state.previous[key] or {}) do
-            if not JsonValue.equal(entry, now[index]) then
-                local problem = string.format("Lightroom changed the earlier %s[%d]", key, index)
+            if not keeps[key](state.previous, index, now[index]) then
+                local problem = earlierChange(key, index, entry, now[index])
                 problems[#problems + 1] = problem
                 if not listed(state.earlier, problem) then state.earlier[#state.earlier + 1] = problem end
             end
@@ -147,7 +194,7 @@ local function earlierProblems(state, actual)
 end
 
 local function kept(state, actual)
-    local problems = earlierProblems(state, actual)
+    local problems = earlierProblems(state, actual, EXACT)
     local new = newSpotOf(state.previous, actual)
     if new then
         compareWritten(state.entry, new, "new spot", problems)
@@ -173,7 +220,7 @@ local function processedSpotOf(previous, actual)
 end
 
 local function judged(state, actual)
-    local problems = earlierProblems(state, actual)
+    local problems = earlierProblems(state, actual, EXACT)
     local new = processedSpotOf(state.previous, actual)
     if not new then
         problems[#problems + 1] = NOT_LANDED
@@ -283,7 +330,8 @@ local function requireCurrent(photo)
 end
 
 local function requireTime(context, route, request)
-    local conversion = request.generative and GENERATIVE_SECONDS + RemoveTool.AFTER_COMMAND_SECONDS or 0
+    local conversion = request.generative and SELECTION_SECONDS + GENERATIVE_SECONDS + RemoveTool.AFTER_COMMAND_SECONDS
+        or 0
     if context:timeLeft() < route.reserveSeconds + conversion then
         Reply.refuse("too little time is left to create the spot and restore the photo's spots if it fails")
     end
@@ -354,7 +402,7 @@ local function readSample(catalog, photo, state)
     local read, sample = LrTasks.pcall(AIMaskCompute.sample, catalog, photo)
     if not read then sample = { detail = Reply.messageOf(sample) } end
     if sample.detail then state.unreadable = sample.detail end
-    if sample.settings then earlierProblems(state, SPOTS.read(sample.settings)) end
+    if sample.settings then earlierProblems(state, SPOTS.read(sample.settings), EXACT) end
     return sample
 end
 
@@ -365,7 +413,7 @@ local function requireNothingComputing(catalog, photo, state, reason)
             state.unreadable = Reply.messageOf(spots)
             return false
         end
-        earlierProblems(state, spots)
+        earlierProblems(state, spots, EXACT)
         return not AIMaskCompute.pending(settings)
     end)
     if not ready then
@@ -565,15 +613,35 @@ local function requireListedOnce(list, maskId)
     return indices[1]
 end
 
-local function requireSelected(catalog, photo, maskId)
-    local selected = maskIdOf(DevelopSession.readBack(catalog, photo, LrDevelopController.getSelectedSpotParams))
-    if selected ~= maskId then
-        Reply.refuse(string.format("Develop's selected spot shows MaskID %s, not %s", tostring(selected), maskId))
+local function awaitSelected(catalog, photo, maskId)
+    local selected, since, shown
+    local held = DevelopSession.waitFor(function()
+        selected = maskIdOf(DevelopSession.readBack(catalog, photo, LrDevelopController.getSelectedSpotParams))
+        shown = shown or selected == maskId
+        if selected ~= maskId then
+            since = nil
+            return false
+        end
+        local now = LrDate.currentTime()
+        since = since or now
+        return now - since >= SELECTION_STEADY_SECONDS
+    end, SELECTION_SECONDS)
+    if held then return end
+    if shown then
+        Reply.refuse(
+            string.format(
+                "Develop did not keep the spot with MaskID %s selected for %d s within %d s",
+                maskId,
+                SELECTION_STEADY_SECONDS,
+                SELECTION_SECONDS
+            )
+        )
     end
+    Reply.refuse(string.format("Develop's selected spot shows MaskID %s, not %s", tostring(selected), maskId))
 end
 
 local function conversionProblems(state, maskId, patch, spots)
-    local problems = earlierProblems(state, spots)
+    local problems = earlierProblems(state, spots, CONVERTED)
     local converted = newSpotOf(state.previous, spots)
     if maskIdOf(converted) ~= maskId then
         problems[#problems + 1] = "Lightroom does not show the spot after the earlier spots"
@@ -614,7 +682,7 @@ local function awaitConversion(catalog, photo, state, maskId, patch, sendError)
         spots = now
         problems = conversionProblems(state, maskId, patch, spots)
         return #problems == 0
-    end, GENERATIVE_SECONDS)
+    end, GENERATIVE_SECONDS, CONVERSION_POLL_SECONDS)
     if converted and #state.earlier == 0 then return spots end
     error(
         stopText(
@@ -647,7 +715,7 @@ local function convert(context, catalog, photo, state, spots)
         return RemoveTool.withSpots(context, catalog, photo, function(list)
             local index = requireListedOnce(list, maskId)
             RemoveTool.selectSpot(index, #list, "manualRemove")
-            requireSelected(catalog, photo, maskId)
+            awaitSelected(catalog, photo, maskId)
             DevelopSession.requireRoomFor(
                 context,
                 "the generative conversion",

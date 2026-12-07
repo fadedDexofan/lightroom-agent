@@ -1699,7 +1699,7 @@ describe("create_spot", function()
 
     local function generativeSetup(opts)
         opts = opts or {}
-        opts.spots, opts.retouchInfo = CLICKED_SPOTS, CLICKED_INFO
+        opts.spots, opts.retouchInfo = opts.spots or CLICKED_SPOTS, opts.retouchInfo or CLICKED_INFO
         return spotSetup(opts)
     end
 
@@ -1812,6 +1812,96 @@ describe("create_spot", function()
         assertDevelopRestored(calls, reply)
     end)
 
+    for _, case in ipairs({
+        { what = "a selection Develop shows at once", shown = {} },
+        { what = "a selection Develop shows after another spot", shown = { 2, 2, 2 } },
+        { what = "a selection that leaves the spot once", shown = { 3, 3, 2 } },
+    }) do
+        it("generative_waits_for_a_steady_selection_before_converting: " .. case.what, function()
+            local handler, store, calls = generativeSetup()
+            local controller = import "LrDevelopController"
+            local reads, sentAt = {}, nil
+            controller.getSelectedSpotParams = function()
+                local shown = case.shown[#reads + 1] or calls.develop.selected
+                local spot = Store.clone(store.settings.RetouchAreas[shown])
+                if sentAt == nil then reads[#reads + 1] = { at = helper.clock, maskId = spot.Masks[1].MaskID } end
+                return spot
+            end
+            local convert = controller.setSelectedSpotType
+            controller.setSelectedSpotType = function(...)
+                sentAt = helper.clock
+                return convert(...)
+            end
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({ converted = true }, reply.data.generative)
+            local maskId = store.settings.RetouchAreas[3].Masks[1].MaskID
+            local since
+            for _, read in ipairs(reads) do
+                since = read.maskId == maskId and (since or read.at) or nil
+            end
+            assert.is_not_nil(since)
+            assert.is_true(sentAt - since >= 1, string.format("held %.2f s before the send", sentAt - since))
+        end)
+    end
+
+    it(
+        "generative_waits_for_a_steady_selection_before_converting: a selection that never holds sends nothing",
+        function()
+            local handler, store, calls = generativeSetup()
+            local controller = import "LrDevelopController"
+            local reads = 0
+            controller.getSelectedSpotParams = function()
+                reads = reads + 1
+                return Store.clone(store.settings.RetouchAreas[reads % 2 == 1 and 3 or 2])
+            end
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assertNotConverted(
+                store,
+                calls,
+                class,
+                reply,
+                "Develop did not keep the spot with MaskID " .. store.settings.RetouchAreas[3].Masks[1].MaskID
+            )
+        end
+    )
+
+    it("generative_polls_the_conversion_at_the_probe_cadence: one saved read every 0.25 s", function()
+        local handler, store, calls, photo = generativeSetup()
+        local controller = import "LrDevelopController"
+        local convert, sentAt, landed = controller.setSelectedSpotType, nil, false
+        local reads = {}
+        controller.setSelectedSpotType = function(spotType, generative)
+            sentAt = helper.clock
+            calls.land = function() return convert(spotType, generative) end
+        end
+        local read = photo.getDevelopSettings
+        photo.getDevelopSettings = function(...)
+            if sentAt and not landed then
+                reads[#reads + 1] = helper.clock
+                if helper.clock - sentAt >= 1 then
+                    landed = true
+                    calls.land()
+                end
+            end
+            return read(...)
+        end
+
+        local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.same({ converted = true }, reply.data.generative)
+        assert.are.equal("firefly", store.settings.RetouchAreas[3].fill_method)
+        assert.is_true(#reads > 2, tostring(#reads))
+        for index = 2, #reads do
+            near(0.25, reads[index] - reads[index - 1])
+        end
+    end)
+
     it("generative_stops_before_the_conversion_are_done_for_the_remove: Remove does not open", function()
         local handler, store, calls = generativeSetup({ removeDoesNotOpen = true })
 
@@ -1853,6 +1943,42 @@ describe("create_spot", function()
             assert.are.equal("answered", class, tostring(reply))
             assert.are.same({ converted = true }, reply.data.generative)
             assert.are.equal("firefly", store.settings.RetouchAreas[3].fill_method)
+            assert.are.equal(1, #calls.develop.conversions)
+        end
+    )
+
+    it("generative_remove_converts_the_confirmed_spot: derived rows Lightroom drops on the conversion", function()
+        local handler, store, calls = generativeSetup({
+            conversionChanges = function(converted) converted.settings.RetouchInfo = nil end,
+        })
+
+        local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.same({ converted = true }, reply.data.generative)
+        assert.are.same(CLICKED_SPOTS[1], store.settings.RetouchAreas[1])
+        assert.are.same(CLICKED_SPOTS[2], store.settings.RetouchAreas[2])
+        assert.is_nil(store.settings.RetouchInfo)
+        assert.are.equal(1, #calls.develop.conversions)
+    end)
+
+    it(
+        "generative_remove_converts_the_confirmed_spot: earlier derived rows Lightroom rewrites with the same geometry",
+        function()
+            local handler, store, calls = generativeSetup({
+                conversionChanges = function(converted)
+                    local rows = converted.settings.RetouchInfo
+                    rows[1].Method, rows[1].sourceX, rows[1].sourceY = "poisson", 0, 0
+                    rows[2].sourceState = "sourceSetExplicitly"
+                end,
+            })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({ converted = true }, reply.data.generative)
+            assert.are.same(CLICKED_SPOTS[1], store.settings.RetouchAreas[1])
+            assert.are.same(CLICKED_SPOTS[2], store.settings.RetouchAreas[2])
             assert.are.equal(1, #calls.develop.conversions)
         end
     )
@@ -1964,6 +2090,26 @@ describe("create_spot", function()
             shows = "at index 3 with fill_method firefly",
         },
         {
+            what = "a conversion that moves an earlier derived row",
+            opts = {
+                conversionChanges = function(store) store.settings.RetouchInfo[2].radius = 0.05 end,
+            },
+            names = "Lightroom changed the earlier RetouchInfo[2]: radius (was 0.045931, now 0.05)",
+            shows = "at index 3 with fill_method firefly",
+        },
+        {
+            what = "a conversion that gives an earlier derived row another type",
+            opts = {
+                conversionChanges = function(store)
+                    store.settings.RetouchInfo[1].spotType = "clone"
+                    store.settings.RetouchInfo[1].sourceX = 0.6
+                end,
+            },
+            names = "Lightroom changed the earlier RetouchInfo[1]: sourceX (was 0.498, now 0.6), spotType (was heal,"
+                .. " now clone)",
+            shows = "at index 3 with fill_method firefly",
+        },
+        {
             what = "another spot changed at one read and back",
             blip = true,
             names = "RetouchAreas[1]",
@@ -2000,6 +2146,87 @@ describe("create_spot", function()
             assert.are.equal(1, #store.spotWrites)
             assert.are.same({ "develop", "library" }, calls.modules)
             assert.are.equal("loupe", calls.develop.tool)
+        end)
+    end
+
+    local function withFirstMask(mask)
+        local spots = Store.clone(CLICKED_SPOTS)
+        mask.MaskID = CLICKED_SPOTS[1].Masks[1].MaskID
+        spots[1].Masks = { mask }
+        return spots
+    end
+    local rowlessInfo = { Store.clone(CLICKED_INFO[2]) }
+
+    for _, earlier in ipairs({
+        {
+            what = "a brushed earlier spot",
+            spots = withFirstMask({
+                What = "Mask/Paint",
+                MaskValue = 1,
+                Radius = 0.05,
+                Flow = 1,
+                CenterWeight = 0,
+                Dabs = { "d 0.350000 0.450000", "d 0.360000 0.450000" },
+            }),
+        },
+        {
+            what = "an oval earlier spot",
+            spots = withFirstMask({ What = "Mask/Ellipse", X = 0.35, Y = 0.45, SizeX = 0.04, SizeY = 0.06 }),
+        },
+    }) do
+        for _, case in ipairs({
+            { what = "an untouched row" },
+            {
+                what = "a row Lightroom rewrites at the same geometry",
+                changes = function(row)
+                    row.sourceState, row.seed = "sourceSetExplicitly", 1
+                end,
+            },
+        }) do
+            it(
+                "generative_remove_converts_the_confirmed_spot: "
+                    .. earlier.what
+                    .. " before a clicked one, "
+                    .. case.what,
+                function()
+                    local handler, store, calls = generativeSetup({
+                        spots = earlier.spots,
+                        retouchInfo = rowlessInfo,
+                        conversionChanges = case.changes
+                            and function(converted) case.changes(converted.settings.RetouchInfo[1]) end,
+                    })
+
+                    local class, reply = helper.outcomeOf(
+                        function(context) return handler.create(GENERATIVE, context) end
+                    )
+
+                    assert.are.equal("answered", class, tostring(reply))
+                    assert.are.same({ converted = true }, reply.data.generative)
+                    assert.are.same(earlier.spots[1], store.settings.RetouchAreas[1])
+                    assert.are.same(earlier.spots[2], store.settings.RetouchAreas[2])
+                    assert.are.equal(2, #store.settings.RetouchInfo)
+                    assert.are.equal(1, #calls.develop.conversions)
+                end
+            )
+        end
+
+        it("an_unsettled_conversion_is_unknown: " .. earlier.what .. " before a clicked one whose row moves", function()
+            local handler, _, calls = generativeSetup({
+                spots = earlier.spots,
+                retouchInfo = rowlessInfo,
+                conversionChanges = function(converted) converted.settings.RetouchInfo[1].radius = 0.05 end,
+            })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("unknown", class, tostring(reply))
+            assert.is_truthy(reply:find(calls.develop.confirmedId, 1, true), reply)
+            assert.is_truthy(
+                reply:find("Lightroom changed the earlier RetouchInfo[1]: radius (was 0.045931, now 0.05)", 1, true),
+                reply
+            )
+            assert.is_truthy(reply:find("at index 3 with fill_method firefly", 1, true), reply)
+            assert.are.equal(1, #calls.develop.conversions)
         end)
     end
 
@@ -2452,12 +2679,13 @@ describe("create_spot", function()
         },
         { what = "a Heal's 137 s path takes 138 s", args = HEAL, budget = 138 },
         {
-            what = "a generative Remove's 154 s path, with the conversion's wait and restores, refuses 153 s",
+            what = "a generative Remove's 159 s path, with the selection's and the conversion's waits and restores,"
+                .. " refuses 158 s",
             args = GENERATIVE,
-            budget = 153,
+            budget = 158,
             refused = true,
         },
-        { what = "a generative Remove's 154 s path takes 155 s", args = GENERATIVE, budget = 155 },
+        { what = "a generative Remove's 159 s path takes 160 s", args = GENERATIVE, budget = 160 },
     }) do
         it("reserve_covers_the_longest_path_of_each_route: " .. case.what, function()
             local handler, store = spotSetup()
