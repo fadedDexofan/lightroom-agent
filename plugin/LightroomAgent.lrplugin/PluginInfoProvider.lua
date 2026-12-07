@@ -145,6 +145,7 @@ local WITHOUT_COMMIT = {
     read_focus_sources = true,
     render_duplicate_preview = true,
     render_preview = true,
+    rotate_photos = true,
 }
 
 local function handlerFor(action)

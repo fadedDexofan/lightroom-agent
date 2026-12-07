@@ -143,7 +143,7 @@ describe("Committing Develop's pending edits", function()
     end
 
     it(
-        "happens at its named homes only: dispatch, CatalogWrite's three writes, Auto, reset and Guided Upright, and a session's end",
+        "happens at its named homes only: dispatch, CatalogWrite's three writes, the crop tool's close, Auto, reset and Guided Upright, and a session's end",
         function()
             local directory = "plugin/LightroomAgent.lrplugin/"
             local found = { commit = {}, stopTracking = {}, releaseTracking = {} }
@@ -165,6 +165,7 @@ describe("Committing Develop's pending edits", function()
                 commit = {
                     PluginInfoProvider = 1,
                     ["catalog/CatalogWrite"] = 3,
+                    ["develop/CropTool"] = 1,
                     ["develop/HandlerDevelop"] = 2,
                     ["develop/HandlerGuidedUpright"] = 1,
                     ["develop/DevelopSession"] = 1,

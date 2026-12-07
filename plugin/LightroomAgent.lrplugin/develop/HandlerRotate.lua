@@ -1,7 +1,9 @@
 local LrApplication = import "LrApplication"
+local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
+local CropTool = PluginLoader.load "develop/CropTool"
 local DevelopBatch = PluginLoader.load "develop/DevelopBatch"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
@@ -48,13 +50,28 @@ end
 
 function Handler.rotate(args, context)
     local catalog = LrApplication.activeCatalog()
-    return DevelopBatch.run(context, catalog, {
-        inputs = args.photo_ids,
-        progress = "Rotating photos",
-        restoreView = true,
-        reserveSeconds = RESERVE_SECONDS,
-        each = function(photo, state) return rotate(context, catalog, photo, state, args.direction) end,
-    })
+    local closed = DevelopSession.run(
+        context,
+        catalog,
+        nil,
+        function() return CropTool.close(context, catalog, RESERVE_SECONDS) end
+    )
+    local ok, reply = LrTasks.pcall(function()
+        return DevelopBatch.run(context, catalog, {
+            inputs = args.photo_ids,
+            progress = "Rotating photos",
+            restoreView = true,
+            reserveSeconds = RESERVE_SECONDS,
+            each = function(photo, state) return rotate(context, catalog, photo, state, args.direction) end,
+        })
+    end)
+    if closed and ok and reply.data then
+        reply.data.crop_tool_closed = { closed }
+    elseif closed then
+        CropTool.warnWithoutData(context, closed)
+    end
+    if not ok then error(reply, 0) end
+    return reply
 end
 
 return Handler
