@@ -102,10 +102,12 @@ describe('list_profiles', () => {
     const reply = await handler('list_profiles', { photo_ids: [7] });
 
     expect(call).not.toHaveBeenCalled();
-    expect(envelopeOf(reply)).toMatchObject({ outcome: 'failed' });
-    expect(JSON.stringify(envelopeOf(reply))).toContain(
-      path.join(FIXTURES, 'Nowhere', 'Adobe', 'Adobe Lightroom Classic', 'Resources'),
-    );
+    expect(envelopeOf(reply)).toMatchObject({
+      outcome: 'failed',
+      error: expect.stringContaining(
+        path.join(FIXTURES, 'Nowhere', 'Adobe', 'Adobe Lightroom Classic', 'Resources'),
+      ) as unknown,
+    });
   });
 });
 
