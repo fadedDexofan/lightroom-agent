@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { measureChange } from "./preview.mjs";
 
 const entriesOf = (rawAnswer) => {
   const entries = rawAnswer?.settings?.MaskGroupBasedCorrections;
@@ -11,7 +12,11 @@ export function maskCount(rawAnswer) {
   return entriesOf(rawAnswer).length;
 }
 
-const SPOT_STEPS = { "spot heal": "heal", "spot remove": "heal_patchmatch" };
+const SPOT_STEPS = {
+  "spot heal": { spotType: "heal", history: ["Create Heal Spot"] },
+  "spot remove": { spotType: "heal_patchmatch", history: ["Create Remove Spot", "Update AI Settings"] },
+};
+const SPOT_TOLERANCE = 1e-5;
 
 const errorOf = (answer) => answer.envelope?.error ?? answer.text;
 
@@ -270,35 +275,105 @@ function problemOf(
 
 const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
-function spotListOf(read, when) {
-  const spots = read.settings.RetouchAreas;
-  if (spots === undefined || spots === null) return { spots: [] };
-  if (!Array.isArray(spots)) return { problem: `RetouchAreas ${when} the call is not a list` };
-  if (spots.some((spot) => spot === null || typeof spot !== "object" || Array.isArray(spot)))
-    return { problem: `the read ${when} the call holds a spot that is not an entry` };
-  return { spots };
+function listOf(read, key, noun, when) {
+  const entries = read.settings[key];
+  if (entries === undefined || entries === null) return { entries: [] };
+  if (!Array.isArray(entries)) return { problem: `${key} ${when} is not a list` };
+  if (entries.some((entry) => !isPlainObject(entry)))
+    return { problem: `the read ${when} holds a ${noun} that is not an entry` };
+  return { entries };
 }
 
-function spotProblemOf({ name, failure, answer, before, after, rendered }, thresholds) {
+const closeTo = (expected, actual) =>
+  typeof expected === "number" &&
+  typeof actual === "number" &&
+  Math.abs(expected - actual) <= SPOT_TOLERANCE * Math.max(1, Math.abs(expected));
+
+const BEFORE = "before the call";
+const ANSWERED = "when the call answered";
+const AFTER = "after the call";
+
+function processedProblemOf(added, before, read, when) {
+  const ellipse = Array.isArray(added.Masks) && isPlainObject(added.Masks[0]) ? added.Masks[0] : null;
+  if (ellipse?.MaskID === undefined || ellipse.MaskID === null)
+    return `the new spot has no MaskID ${when}, so Lightroom did not process it`;
+  const { entries: held, problem: heldProblem } = listOf(before, "RetouchInfo", "derived spot row", BEFORE);
+  if (heldProblem) return heldProblem;
+  const { entries: now, problem: nowProblem } = listOf(read, "RetouchInfo", "derived spot row", when);
+  if (nowProblem) return nowProblem;
+  if (now.length !== held.length + 1)
+    return `expected 1 derived spot row added to RetouchInfo ${when}, found ${now.length - held.length}, so Lightroom did not process the new spot`;
+  if (held.some((row, index) => !isDeepStrictEqual(row, now[index])))
+    return `a derived spot row (RetouchInfo) that was already there changed ${when}`;
+  const row = now[now.length - 1];
+  if (
+    row.spotType !== added.SpotType ||
+    !closeTo(ellipse.X, row.centerX) ||
+    !closeTo(ellipse.Y, row.centerY) ||
+    !closeTo(ellipse.SizeX, row.radius)
+  )
+    return `the new derived spot row (RetouchInfo) ${when} does not match the new spot: ${JSON.stringify(row)}`;
+  return null;
+}
+
+const isTrace = (trace) =>
+  isPlainObject(trace) &&
+  Array.isArray(trace.history) &&
+  trace.history.every(isPlainObject) &&
+  (trace.last_export_timestamp === null || Number.isFinite(trace.last_export_timestamp));
+
+function pathProblemOf(name, catalog) {
+  if (!isTrace(catalog?.before) || !isTrace(catalog?.after))
+    return "the step recorded no history steps and exported mark of the photo from the catalog";
+  const held = catalog.before.history;
+  const added = catalog.after.history
+    .filter((step) => !held.some((known) => known.id === step.id))
+    .map((step) => step.name);
+  const { history } = SPOT_STEPS[name];
+  if (!isDeepStrictEqual(added, history))
+    return `expected the history steps ${JSON.stringify(history)}, found ${JSON.stringify(added)}`;
+  if (catalog.before.last_export_timestamp !== catalog.after.last_export_timestamp)
+    return "the call moved the photo's exported mark";
+  return null;
+}
+
+function spotReadProblemOf(name, before, held, read, when) {
+  const { entries: now, problem: nowProblem } = listOf(read, "RetouchAreas", "spot", when);
+  if (nowProblem) return nowProblem;
+  if (now.length !== held.length + 1) return `expected 1 spot added, found ${now.length - held.length} ${when}`;
+  if (held.some((spot, index) => !isDeepStrictEqual(spot, now[index])))
+    return `a spot that was already there changed ${when}`;
+  const added = now[now.length - 1];
+  const { spotType } = SPOT_STEPS[name];
+  if (added.SpotType !== spotType) return `expected a ${spotType} spot, found ${added.SpotType} ${when}`;
+  if (added.SpotType === "heal_patchmatch" && !(typeof added.pm_patch === "string" && added.pm_patch !== ""))
+    return `the Remove spot holds no computed patch ${when}`;
+  return processedProblemOf(added, before, read, when);
+}
+
+function spotProblemOf({ name, failure, answer, before, answered, after, catalog, rendered }, thresholds) {
   if (failure) return failure;
   if (!answer) return "the step recorded no answer";
   if (typeof answer.isError !== "boolean") return "the step recorded no successful answer";
   if (answer.isError) return `tool failed: ${errorOf(answer)}`;
   if (answer.outcome !== "done") return `the answer's outcome was ${answer.outcome ?? "missing"}, not done`;
   if (!before) return "the step recorded no read before the call";
+  if (!answered) return "the step recorded no read when the call answered";
   if (!after) return "the step recorded no read after the call";
   if (!isPlainObject(before.settings)) return "the read before the call holds no settings";
+  if (!isPlainObject(answered.settings)) return "the read when the call answered holds no settings";
   if (!isPlainObject(after.settings)) return "the read after the call holds no settings";
-  const { spots: held, problem: heldProblem } = spotListOf(before, "before");
+  const { entries: held, problem: heldProblem } = listOf(before, "RetouchAreas", "spot", BEFORE);
   if (heldProblem) return heldProblem;
-  const { spots: now, problem: nowProblem } = spotListOf(after, "after");
-  if (nowProblem) return nowProblem;
-  if (now.length !== held.length + 1) return `expected 1 spot added, found ${now.length - held.length}`;
-  if (held.some((spot, index) => !isDeepStrictEqual(spot, now[index]))) return "a spot that was already there changed";
-  const added = now[now.length - 1];
-  if (added.SpotType !== SPOT_STEPS[name]) return `expected a ${SPOT_STEPS[name]} spot, found ${added.SpotType}`;
-  if (added.SpotType === "heal_patchmatch" && !(typeof added.pm_patch === "string" && added.pm_patch !== ""))
-    return "the Remove spot holds no computed patch";
+  for (const [read, when] of [
+    [answered, ANSWERED],
+    [after, AFTER],
+  ]) {
+    const problem = spotReadProblemOf(name, before, held, read, when);
+    if (problem) return problem;
+  }
+  const offPath = pathProblemOf(name, catalog);
+  if (offPath) return offPath;
   if (rendered?.check !== "changes_within")
     return `the step recorded no changes_within render check${rendered ? ` (it recorded ${rendered.check})` : ""}`;
   if (typeof rendered.measured?.changed !== "number" || typeof rendered.measured?.share_in_region !== "number")
@@ -331,6 +406,21 @@ export function evaluateStep(step, thresholds = THRESHOLDS) {
     ...(spot ? { spot } : {}),
   };
   return step.expectRefusal ? { ...passed, refusal: refusalClass(step.answer) } : passed;
+}
+
+export async function observeCall(session, photoId, call, { readOnAnswer, measure } = {}) {
+  let answer;
+  let answered;
+  const respond = async () => {
+    answer = await call();
+    if (readOnAnswer) answered = await readOnAnswer(photoId);
+  };
+  if (!measure) {
+    await respond();
+    return { answer, answered };
+  }
+  const pixels = await measureChange(session, photoId, respond, measure);
+  return { answer, answered, pixels };
 }
 
 export function judgeRun(evidence, thresholds = THRESHOLDS) {

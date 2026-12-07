@@ -10,6 +10,7 @@ import {
   FIXTURE_STATE_KEYS,
   fixturesNotProvenReset,
   judgeRun,
+  observeCall,
   REGION_RENDERS,
   regionRender,
   renderPasses,
@@ -18,6 +19,7 @@ import {
   uncertifiedFixtures,
   writeCertification,
 } from "./lib/certification.mjs";
+import { developHistory, lastExportTimestamp, pollCatalog } from "./lib/catalog-db.mjs";
 import { compareRanges } from "./lib/develop-ranges.mjs";
 import { fixtureIdOrNull, openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 import { REPO_ROOT } from "./lib/paths.mjs";
@@ -168,6 +170,14 @@ const readRaw = async (photoId) =>
     })
   ).photos[0];
 const evidence = [];
+const flushedTrace = (photoId) =>
+  pollCatalog(
+    () => ({
+      history: developHistory(catalogPath, photoId),
+      last_export_timestamp: lastExportTimestamp(catalogPath, photoId),
+    }),
+    () => false,
+  );
 
 function savePreview(index, side, pixels) {
   const bytes = Buffer.from(pixels.jpeg, "base64");
@@ -199,6 +209,7 @@ async function check({
   expectsChange = true,
   unchangedEntry,
   nothingFoundAllowed,
+  spot = false,
 }) {
   const entry = { name, photo_id: photoId, added, expectRefusal, nothingFoundAllowed };
   try {
@@ -207,18 +218,15 @@ async function check({
     if (unchangedEntry) entry.unchangedEntry = unchangedEntry(prepared);
     if (prepared?.landed_ms !== undefined) entry.prepared_landed_ms = prepared.landed_ms;
     entry.before = await readRaw(photoId);
-    let answer;
+    if (spot) entry.catalog = { before: await flushedTrace(photoId) };
+    const waited = Date.now();
+    const shows = expectsChange ? (before, current) => renderPasses(render(before, current)) : () => true;
+    const { answer, answered, pixels } = await observeCall(session, photoId, call, {
+      readOnAnswer: spot ? readRaw : undefined,
+      measure: render ? { settleMs: RENDER_WAIT_CAP_MS, shows, ...SETTLED } : undefined,
+    });
+    if (spot) entry.answered = answered;
     if (render) {
-      const waited = Date.now();
-      const shows = expectsChange ? (before, current) => renderPasses(render(before, current)) : () => true;
-      const pixels = await measureChange(
-        session,
-        photoId,
-        async () => {
-          answer = await call();
-        },
-        { settleMs: RENDER_WAIT_CAP_MS, shows, ...SETTLED },
-      );
       entry.render_wait_ms = Date.now() - waited;
       entry.detail_ratio = detailLevel(pixels.after) / detailLevel(pixels.before);
       if (expectsChange) Object.assign(entry, { landed_ms: pixels.landedMs, render_cap_ms: RENDER_WAIT_CAP_MS });
@@ -228,12 +236,11 @@ async function check({
         ...(prepared?.reference ? { reference: savePreview(evidence.length, "reference", prepared.reference) } : {}),
       };
       entry.rendered = render(pixels.before, pixels.after, prepared);
-    } else {
-      answer = await call();
     }
     entry.answer = { isError: answer.isError, outcome: answer.outcome, text: answer.text, envelope: answer.envelope };
     entry.data = answer.data;
     entry.after = await readRaw(photoId);
+    if (spot) entry.catalog.after = await flushedTrace(photoId);
     entry.admission = await toolData("get_mask_write_admission", { photo_ids: [photoId] });
   } catch (error) {
     entry.failure = `the step threw: ${error.message}`;
@@ -594,6 +601,7 @@ for (const { name, spot } of [
   await check({
     name,
     setup: async () => (copy = await cleanCopy(ids.arw14, name)),
+    spot: true,
     call: () =>
       session.tool(
         "create_spot",

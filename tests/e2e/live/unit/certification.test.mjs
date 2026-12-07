@@ -9,6 +9,7 @@ import {
   certificationResult,
   clearMasks,
   evaluateStep,
+  observeCall,
   fixtureBaselineProblems,
   fixtureStateProblems,
   isRawFixture,
@@ -530,34 +531,222 @@ test("the record names the running build, the exercised process versions, the ti
   );
 });
 
-const spotsRead = (spots, processVersion = "15.4") => ({
-  settings: { ProcessVersion: processVersion, ...(spots ? { RetouchAreas: spots } : {}) },
+const derivedOf = (spot) => ({
+  spotType: spot.SpotType,
+  centerX: spot.Masks[0].X,
+  centerY: spot.Masks[0].Y,
+  radius: spot.Masks[0].SizeX,
+});
+const spotsRead = (spots, processVersion = "15.4", derived = spots?.map(derivedOf)) => ({
+  settings: { ProcessVersion: processVersion, ...(spots ? { RetouchAreas: spots, RetouchInfo: derived } : {}) },
 });
 const spotRendered = (changed = 0.02, share = 0.9) => ({
   check: "changes_within",
   measured: { changed, share_in_region: share },
 });
-const clicked = { SpotType: "heal", Seed: 2, Masks: [{ MaskID: "A" }] };
-const healed = { SpotType: "heal", Seed: 0, Masks: [{ MaskID: "B" }] };
-const removed = { SpotType: "heal_patchmatch", pm_patch: "P", Masks: [{ MaskID: "C" }] };
+const ellipse = (MaskID, X) => [{ MaskID, X, Y: 0.76, SizeX: 0.054 }];
+const clicked = { SpotType: "heal", Seed: 2, Masks: ellipse("A", 0.2) };
+const healed = { SpotType: "heal", Seed: 0, Masks: ellipse("B", 0.42) };
+const removed = { SpotType: "heal_patchmatch", pm_patch: "P", Masks: ellipse("C", 0.42) };
+const historyOf = (names, exported = 0) => ({
+  history: names.map((name, index) => ({ id: index + 1, name })),
+  last_export_timestamp: exported,
+});
+const PATH_STEPS = { "spot heal": ["Create Heal Spot"], "spot remove": ["Create Remove Spot", "Update AI Settings"] };
+const catalogAfter = (steps, exported = 0) => ({
+  before: historyOf(["Import"]),
+  after: historyOf(["Import", ...steps], exported),
+});
+const unprocessedHeal = { ...healed, Masks: [{ ...healed.Masks[0], MaskID: undefined }] };
 const spotStep = (name, after, overrides = {}) => ({
   name,
   answer: ok,
   before: spotsRead([clicked]),
+  answered: spotsRead([clicked, after]),
   after: spotsRead([clicked, after]),
+  catalog: catalogAfter(PATH_STEPS[name]),
   rendered: spotRendered(),
   ...overrides,
+});
+
+test("spot_steps_use_the_new_paths: a Heal is one native history step, a Remove its write and one Update AI Settings, nothing exported and the spot processed, and only then does the record admit spots", () => {
+  assert.equal(evaluateStep(spotStep("spot heal", healed)).passed, true);
+  assert.equal(evaluateStep(spotStep("spot remove", removed)).passed, true);
+  const exportedHeal = { catalog: catalogAfter(["Create Heal Spot", "Export"], 1796558702) };
+  for (const [step, problem] of [
+    [spotStep("spot heal", healed, exportedHeal), /Export/],
+    [spotStep("spot heal", healed, { catalog: catalogAfter(["Create Heal Spot"], 1796558702) }), /exported/],
+    [spotStep("spot heal", healed, { catalog: catalogAfter(PATH_STEPS["spot remove"]) }), /history/],
+    [spotStep("spot remove", removed, { catalog: catalogAfter(["Create Remove Spot"]) }), /Update AI Settings/],
+    [
+      spotStep("spot remove", removed, {
+        catalog: catalogAfter(["Create Remove Spot", "Export", "Update AI Settings"]),
+      }),
+      /Export/,
+    ],
+    [
+      spotStep("spot remove", removed, { catalog: catalogAfter(["Create Remove Spot", "Export"], 1796558702) }),
+      /Export/,
+    ],
+    [spotStep("spot heal", healed, { catalog: catalogAfter([]) }), /history/],
+    [spotStep("spot heal", healed, { catalog: catalogAfter(["Create Remove Spot"]) }), /history/],
+    [
+      spotStep("spot remove", removed, { catalog: catalogAfter(["Create Heal Spot", "Update AI Settings"]) }),
+      /history/,
+    ],
+    [spotStep("spot heal", healed, { catalog: catalogAfter(["Export"]) }), /Export/],
+    [spotStep("spot remove", removed, { catalog: catalogAfter(["Export", "Update AI Settings"]) }), /Export/],
+    [spotStep("spot heal", healed, { catalog: undefined }), /history/],
+    [spotStep("spot heal", unprocessedHeal), /MaskID/],
+    [
+      spotStep("spot heal", healed, { answered: spotsRead([clicked, healed], "15.4", [derivedOf(clicked)]) }),
+      /RetouchInfo/,
+    ],
+    [
+      spotStep("spot heal", healed, {
+        answered: spotsRead([clicked, healed], "15.4", [derivedOf(clicked), derivedOf(healed), derivedOf(healed)]),
+      }),
+      /RetouchInfo/,
+    ],
+    [
+      spotStep("spot heal", healed, {
+        answered: spotsRead([clicked, healed], "15.4", [derivedOf(clicked), { ...derivedOf(healed), radius: 0.06 }]),
+      }),
+      /RetouchInfo/,
+    ],
+    [
+      spotStep("spot heal", healed, {
+        answered: spotsRead([clicked, healed], "15.4", [{ ...derivedOf(clicked), centerX: 0.3 }, derivedOf(healed)]),
+      }),
+      /RetouchInfo/,
+    ],
+  ]) {
+    const judged = evaluateStep(step);
+    assert.equal(judged.passed, false);
+    assert.match(judged.problem, problem);
+  }
+
+  const withoutMark = (trace) => ({ history: trace.history });
+  const catalog = catalogAfter(PATH_STEPS["spot heal"]);
+  for (const traces of [
+    { before: withoutMark(catalog.before), after: catalog.after },
+    { before: catalog.before, after: withoutMark(catalog.after) },
+    { before: withoutMark(catalog.before), after: withoutMark(catalog.after) },
+    {
+      before: { ...catalog.before, last_export_timestamp: "1796558702" },
+      after: { ...catalog.after, last_export_timestamp: "1796558702" },
+    },
+  ]) {
+    const judged = evaluateStep(spotStep("spot heal", healed, { catalog: traces }));
+    assert.equal(judged.passed, false);
+    assert.match(judged.problem, /exported mark/);
+  }
+  const neverExported = {
+    before: { ...catalog.before, last_export_timestamp: null },
+    after: { ...catalog.after, last_export_timestamp: null },
+  };
+  assert.equal(evaluateStep(spotStep("spot heal", healed, { catalog: neverExported })).passed, true);
+
+  const mask = {
+    name: "linear create",
+    added: 1,
+    answer: ok,
+    before: raw([]),
+    after: raw([{}]),
+    admission: admitted(),
+  };
+  const recordOf = (heal) =>
+    certificationResult(status, judgeRun([mask, heal, spotStep("spot remove", removed)]).steps, new Date()).record;
+  assert.deepEqual(recordOf(spotStep("spot heal", healed)).spots, {
+    process_versions: ["15.4"],
+    checks: ["spot heal", "spot remove"],
+  });
+  const onTheRenderPath = recordOf(
+    spotStep("spot heal", unprocessedHeal, {
+      answered: spotsRead([clicked, unprocessedHeal], "15.4", [derivedOf(clicked)]),
+      ...exportedHeal,
+    }),
+  );
+  assert.equal(onTheRenderPath.spots, undefined);
+  assert.match(onTheRenderPath.spot_failures.join("; "), /spot heal: /);
+});
+
+test("spot_steps_use_the_new_paths: a spot is judged on the read taken when create_spot answered, before any preview, so one that lands during the render wait fails", async () => {
+  const flat = (level) => ({ w: 4, h: 4, L: new Float32Array(16).fill(level) });
+  const observe = async (landsOnAnswer) => {
+    let answered = false;
+    let fetchedAfterAnswer = false;
+    const processed = () => landsOnAnswer || fetchedAfterAnswer;
+    const read = async () =>
+      spotsRead(
+        [clicked, processed() ? healed : unprocessedHeal],
+        "15.4",
+        processed() ? undefined : [derivedOf(clicked)],
+      );
+    const fetch = async () => {
+      if (answered) fetchedAfterAnswer = true;
+      return flat(answered ? 0.8 : 0.2);
+    };
+    const observed = await observeCall(
+      {},
+      "7",
+      async () => {
+        answered = true;
+        return ok;
+      },
+      { readOnAnswer: read, measure: { settleMs: 200, pauseMs: 5, fetch } },
+    );
+    return evaluateStep(
+      spotStep("spot heal", healed, { answer: observed.answer, answered: observed.answered, after: await read() }),
+    );
+  };
+
+  assert.equal((await observe(true)).passed, true);
+  const late = await observe(false);
+  assert.equal(late.passed, false);
+  assert.match(late.problem, /MaskID/);
+});
+
+test("spot_steps_use_the_new_paths: a spot processed when create_spot answered must still read so after the previews settled, or the record admits no spots", () => {
+  const lost = [
+    spotsRead([clicked], "15.4", [derivedOf(clicked)]),
+    spotsRead([clicked, unprocessedHeal], "15.4", [derivedOf(clicked), derivedOf(healed)]),
+    spotsRead([{ ...clicked, Seed: 0 }, healed]),
+    spotsRead([clicked, healed], "15.4", [derivedOf(clicked)]),
+  ];
+  const remove = spotStep("spot remove", removed);
+  const mask = {
+    name: "linear create",
+    added: 1,
+    answer: ok,
+    before: raw([]),
+    after: raw([{}]),
+    admission: admitted(),
+  };
+  assert.notEqual(
+    certificationResult(status, judgeRun([mask, spotStep("spot heal", healed), remove]).steps, new Date()).record.spots,
+    undefined,
+  );
+  for (const after of lost) {
+    const heal = spotStep("spot heal", healed, { after });
+    assert.equal(evaluateStep(heal).passed, false);
+    const { record } = certificationResult(status, judgeRun([mask, heal, remove]).steps, new Date());
+    assert.equal(record.spots, undefined);
+  }
 });
 
 test("a spot step passes only with one new spot of its kind, a Remove's patch, the old spots kept and its render", () => {
   assert.equal(evaluateStep(spotStep("spot heal", healed)).passed, true);
   assert.equal(evaluateStep(spotStep("spot remove", removed)).passed, true);
   for (const [step, problem] of [
-    [spotStep("spot heal", healed, { after: spotsRead([clicked]) }), /expected 1 spot added, found 0/],
+    [spotStep("spot heal", healed, { answered: spotsRead([clicked]) }), /expected 1 spot added, found 0/],
     [spotStep("spot remove", { ...removed, pm_patch: undefined }), /holds no computed patch/],
     [spotStep("spot remove", { ...removed, pm_patch: "" }), /holds no computed patch/],
     [spotStep("spot heal", removed), /expected a heal spot/],
-    [spotStep("spot heal", healed, { after: spotsRead([{ ...clicked, Seed: 0 }, healed]) }), /already there changed/],
+    [
+      spotStep("spot heal", healed, { answered: spotsRead([{ ...clicked, Seed: 0 }, healed]) }),
+      /already there changed/,
+    ],
     [spotStep("spot heal", healed, { rendered: spotRendered(0.001) }), /changes_within failed/],
     [spotStep("spot heal", healed, { rendered: undefined }), /no changes_within render check/],
   ]) {
@@ -572,8 +761,12 @@ test("a spot step with incomplete evidence is a failed step that says what is mi
   for (const [overrides, problem] of [
     [{ before: undefined }, /recorded no read before the call/],
     [{ after: undefined }, /recorded no read after the call/],
+    [{ answered: undefined }, /recorded no read when the call answered/],
     [{ answer: undefined }, /recorded no answer/],
-    [{ after: { settings: { RetouchAreas: [clicked, healed] } } }, /holds no ProcessVersion/],
+    [
+      { after: { settings: { ...spotsRead([clicked, healed]).settings, ProcessVersion: undefined } } },
+      /holds no ProcessVersion/,
+    ],
     [
       { rendered: { check: "region_means_kept", measured: { region_mean_change: 0, rest_mean_change: 0 } } },
       /recorded no changes_within render check \(it recorded region_means_kept\)/,
@@ -589,7 +782,10 @@ test("a spot step whose evidence cannot be judged is a failed step with a reason
   const read = (overrides, after = healed) => evaluateStep(spotStep("spot heal", after, overrides));
   for (const [judged, problem] of [
     [read({ rendered: { check: "changes_within" } }), /changes_within render check holds no numeric measurements/],
-    [read({ after: spotsRead([clicked, null]) }), /the read after the call holds a spot that is not an entry/],
+    [
+      read({ answered: { settings: { ProcessVersion: "15.4", RetouchAreas: [clicked, null] } } }),
+      /the read when the call answered holds a spot that is not an entry/,
+    ],
     [read({ answer: {} }), /recorded no successful answer/],
     [
       read({ before: { settings: { ProcessVersion: "15.4", RetouchAreas: { a: 1 } } } }),
@@ -613,11 +809,15 @@ test("a spot step passes only on a done answer and readable settings rows", () =
     [read({ answer: { isError: false } }), /the answer's outcome was missing, not done/],
     [read({ before: { settings: "unavailable" } }), /the read before the call holds no settings/],
     [read({ after: { settings: ["15.4"] } }), /the read after the call holds no settings/],
+    [read({ answered: { settings: ["15.4"] } }), /the read when the call answered holds no settings/],
   ]) {
     assert.equal(judged.passed, false);
     assert.match(judged.problem, problem);
   }
-  assert.equal(read({ before: spotsRead(undefined), after: spotsRead([healed]) }).passed, true);
+  assert.equal(
+    read({ before: spotsRead(undefined), answered: spotsRead([healed]), after: spotsRead([healed]) }).passed,
+    true,
+  );
 });
 
 test("an error the spot judge did not foresee is its failed step, naming the error", () => {
@@ -630,7 +830,7 @@ test("an error the spot judge did not foresee is its failed step, naming the err
     },
   };
 
-  const judged = evaluateStep(spotStep("spot heal", healed, { after: unreadable }));
+  const judged = evaluateStep(spotStep("spot heal", healed, { answered: unreadable }));
 
   assert.equal(judged.passed, false);
   assert.match(judged.problem, /the spot step could not be judged: the row cannot be read/);
