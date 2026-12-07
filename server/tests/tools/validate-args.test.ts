@@ -403,6 +403,32 @@ describe('old photo names', () => {
     expect(validateToolArgs(name, args)).toContain(hint);
   });
 
+  it('hdr_keys_are_range_checked: refuses HDRMaxValue 100 and an SDR key at 150 before any write', () => {
+    const sdrKeys = ['Brightness', 'Contrast', 'Clarity', 'Highlights', 'Shadows', 'Whites', 'Blend'].map(
+      (name) => `SDR${name}`,
+    );
+    const inRange = { HDREditMode: 1, HDRMaxValue: 8, ...Object.fromEntries(sdrKeys.map((key) => [key, -100])) };
+    expect(validateToolArgs('set_develop_settings', { photo_ids: [1], settings: inRange })).toBeNull();
+    expect(validateToolArgs('set_develop_settings_batch', { photos: [{ photo_id: 1, settings: inRange }] })).toBeNull();
+    expect(validateToolArgs('set_develop_settings', { photo_ids: [1], settings: { HDRMaxValue: 100 } })).toContain(
+      'settings.HDRMaxValue must be <= 8',
+    );
+    expect(validateToolArgs('set_develop_settings', { photo_ids: [1], settings: { HDRMaxValue: 0 } })).toContain(
+      'settings.HDRMaxValue must be >= 1',
+    );
+    expect(validateToolArgs('set_develop_settings', { photo_ids: [1], settings: { HDREditMode: 2 } })).toContain(
+      'settings.HDREditMode',
+    );
+    for (const key of sdrKeys) {
+      expect(validateToolArgs('set_develop_settings', { photo_ids: [1], settings: { [key]: 150 } })).toContain(
+        `settings.${key} must be <= 100`,
+      );
+      expect(
+        validateToolArgs('set_develop_settings_batch', { photos: [{ photo_id: 1, settings: { [key]: 150 } }] }),
+      ).toContain(`photos.0.settings.${key} must be <= 100`);
+    }
+  });
+
   it('keeps a photo_id under settings a settings error', () => {
     const message = validateToolArgs('set_develop_settings', { photo_ids: [1], settings: { photo_id: 3 } });
     expect(message).not.toBeNull();

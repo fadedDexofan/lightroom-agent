@@ -5692,6 +5692,41 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
         end
     )
 
+    it("batch_hdr_off_names_removed_curves: names the curves removed from the photo turned off only", function()
+        local off = helper.fakePhoto({
+            id = "1",
+            path = "/1.arw",
+            fileFormat = "RAW",
+            applyClears = { "ExtendedToneCurvePV2012" },
+            developSettings = { HDREditMode = 1, ExtendedToneCurvePV2012 = { 0, 0, 255, 255 } },
+        })
+        local exposed = helper.fakePhoto({
+            id = "2",
+            path = "/2.arw",
+            fileFormat = "RAW",
+            applyClears = { "ExtendedToneCurvePV2012" },
+            developSettings = { HDREditMode = 1, ExtendedToneCurvePV2012 = { 0, 0, 255, 255 } },
+        })
+        local _, Handler = setup({ photos = { off, exposed } })
+
+        local reply = Handler.setDevelopSettingsBatch({
+            photos = {
+                { photo_id = "1", settings = { HDREditMode = 0 } },
+                { photo_id = "2", settings = { SDRBrightness = 10 } },
+            },
+        }, helper.requestContext())
+
+        assert.are.same({
+            { photo_id = "1", settings = { HDREditMode = 0 } },
+            { photo_id = "2", settings = { SDRBrightness = 10 } },
+        }, reply.data.results)
+        assert.are.same({ { photo_id = "1", keys = { "ExtendedToneCurvePV2012" } } }, reply.data.removed)
+        assert.are.same(
+            { "Lightroom removed ExtendedToneCurvePV2012 from photo 1 on the write of HDREditMode 0" },
+            reply.warnings
+        )
+    end)
+
     it("batch_tint_write_stores_custom_label: labels only the photo whose write names Tint", function()
         local function rawPhoto(id)
             return helper.fakePhoto({
@@ -5925,6 +5960,123 @@ describe("HandlerDevelop.setDevelopSettings", function()
         assert.are.same(labelled, p:getRawMetadata("__appliedSettings"))
         assert.are.same(labelled, p:getDevelopSettings())
         assert.are.same({ Temperature = 5200, Tint = 9 }, requested)
+    end)
+
+    it("hdr_keys_are_written_and_read_back: stores HDREditMode, HDRMaxValue and every SDR key alone", function()
+        local untouched = {
+            Exposure2012 = 0.3,
+            WhiteBalance = "As Shot",
+            ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
+        }
+        local requested = {
+            HDREditMode = 1,
+            HDRMaxValue = 4.5,
+            SDRBrightness = 40,
+            SDRContrast = 30,
+            SDRClarity = 20,
+            SDRHighlights = -50,
+            SDRShadows = 30,
+            SDRWhites = -20,
+            SDRBlend = 50,
+        }
+        local before = {
+            HDREditMode = 0,
+            HDRMaxValue = 2.3,
+            SDRBrightness = 0,
+            SDRContrast = 0,
+            SDRClarity = 0,
+            SDRHighlights = 0,
+            SDRShadows = 0,
+            SDRWhites = 0,
+            SDRBlend = 0,
+        }
+        for key, value in pairs(untouched) do
+            before[key] = value
+        end
+        local p = helper.fakePhoto({ id = "1", path = "/a.arw", fileFormat = "RAW", developSettings = before })
+        local _, Handler = setup({ photos = { p } })
+
+        local r = Handler.setDevelopSettings({ photo_id = "1", settings = requested }, helper.requestContext())
+
+        assert.are.same({ photo_id = "1", settings = requested }, r.data)
+        assert.is_nil(r.problem)
+        assert.is_nil(r.warnings)
+        assert.is_nil(r.unknown)
+        assert.are.same(requested, p:getRawMetadata("__appliedSettings"))
+        local expected = {}
+        for key, value in pairs(untouched) do
+            expected[key] = value
+        end
+        for key, value in pairs(requested) do
+            expected[key] = value
+        end
+        assert.are.same(expected, p:getDevelopSettings())
+    end)
+
+    it("hdr_values_are_compared_exactly: a stored HDRMaxValue other than the request is adjusted", function()
+        local p = helper.fakePhoto({
+            id = "1",
+            path = "/a.arw",
+            fileFormat = "RAW",
+            applyAlso = { HDRMaxValue = 2.35 },
+            developSettings = { HDRMaxValue = 2.3 },
+        })
+        local _, Handler = setup({ photos = { p } })
+
+        local r =
+            Handler.setDevelopSettings({ photo_id = "1", settings = { HDRMaxValue = 2.345 } }, helper.requestContext())
+
+        assert.are.same({ { photo_id = "1", key = "HDRMaxValue", requested = 2.345, stored = 2.35 } }, r.data.adjusted)
+        assert.truthy(r.problem)
+    end)
+
+    it("hdr_off_names_removed_curves: names the extended curve keys Lightroom removed", function()
+        local identity = { 0, 0, 255, 255 }
+        local curves = {
+            "ExtendedToneCurvePV2012",
+            "ExtendedToneCurvePV2012Blue",
+            "ExtendedToneCurvePV2012Green",
+            "ExtendedToneCurvePV2012Red",
+        }
+        local before = { HDREditMode = 1, HDRMaxValue = 2.3 }
+        for _, key in ipairs(curves) do
+            before[key] = identity
+        end
+        local p = helper.fakePhoto({
+            id = "1",
+            path = "/a.arw",
+            fileFormat = "RAW",
+            applyClears = curves,
+            developSettings = before,
+        })
+        local _, Handler = setup({ photos = { p } })
+
+        local r =
+            Handler.setDevelopSettings({ photo_id = "1", settings = { HDREditMode = 0 } }, helper.requestContext())
+
+        assert.are.same({ HDREditMode = 0 }, r.data.settings)
+        assert.are.same({ { photo_id = "1", keys = curves } }, r.data.removed)
+        assert.are.same({
+            "Lightroom removed " .. table.concat(curves, ", ") .. " from photo 1 on the write of HDREditMode 0",
+        }, r.warnings)
+        assert.is_nil(r.problem)
+        assert.is_nil(r.unknown)
+    end)
+
+    it("hdr_off_names_nothing_without_curves: a photo without extended curves gets no removed list", function()
+        local p = helper.fakePhoto({
+            id = "1",
+            path = "/a.arw",
+            fileFormat = "RAW",
+            developSettings = { HDREditMode = 1, HDRMaxValue = 2.3 },
+        })
+        local _, Handler = setup({ photos = { p } })
+
+        local r =
+            Handler.setDevelopSettings({ photo_id = "1", settings = { HDREditMode = 0 } }, helper.requestContext())
+
+        assert.are.same({ photo_id = "1", settings = { HDREditMode = 0 } }, r.data)
+        assert.is_nil(r.warnings)
     end)
 
     it("applies HSL settings to the photo", function()

@@ -2373,6 +2373,15 @@
                 "Dehaze",
                 "Vibrance",
                 "Saturation",
+                "HDREditMode",
+                "HDRMaxValue",
+                "SDRBrightness",
+                "SDRContrast",
+                "SDRClarity",
+                "SDRHighlights",
+                "SDRShadows",
+                "SDRWhites",
+                "SDRBlend",
                 "SaturationAdjustmentRed",
                 "SaturationAdjustmentOrange",
                 "SaturationAdjustmentYellow",
@@ -2495,7 +2504,7 @@
               ]
             },
             "minItems": 1,
-            "maxItems": 133,
+            "maxItems": 142,
             "uniqueItems": true,
             "description": "Explicit SDK setting keys from set_develop_settings to capture from the source photo"
           },
@@ -2581,6 +2590,61 @@
                 "type": "number",
                 "minimum": -100,
                 "maximum": 100
+              },
+              "HDREditMode": {
+                "enum": [
+                  0,
+                  1
+                ],
+                "description": "0 off, 1 on. HDR editing of this photo. Turning it off can remove the four extended tone curves (ExtendedToneCurvePV2012, ExtendedToneCurvePV2012Red, ExtendedToneCurvePV2012Green, ExtendedToneCurvePV2012Blue)"
+              },
+              "HDRMaxValue": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 8,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)"
+              },
+              "SDRBrightness": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRContrast": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRClarity": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRHighlights": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRShadows": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRWhites": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRBlend": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
               },
               "SaturationAdjustmentRed": {
                 "type": "number",
@@ -3685,6 +3749,15 @@
                 "Dehaze",
                 "Vibrance",
                 "Saturation",
+                "HDREditMode",
+                "HDRMaxValue",
+                "SDRBrightness",
+                "SDRContrast",
+                "SDRClarity",
+                "SDRHighlights",
+                "SDRShadows",
+                "SDRWhites",
+                "SDRBlend",
                 "SaturationAdjustmentRed",
                 "SaturationAdjustmentOrange",
                 "SaturationAdjustmentYellow",
@@ -3808,7 +3881,7 @@
               ]
             },
             "minItems": 1,
-            "maxItems": 134,
+            "maxItems": 143,
             "description": "Optional SDK setting keys to copy, from set_develop_settings, and \"profile\" for the profile unit. Omit to copy all."
           }
         },
@@ -3880,7 +3953,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Set Develop settings directly on a photo by Lightroom SDK name; each key's kind and range are in the settings schema. The Crop* keys are in the frame Lightroom stores, not as the photo is displayed: read the frame with get_crop and set it with set_crop. A value outside its range in the settings schema is refused before anything is written (Lightroom would otherwise clamp it or reset the setting to its default). Temperature and Tint have no fixed range there: read the photo's live range with describe_develop_keys and keep the value inside it. A number finer than Lightroom keeps is rounded to that precision before the write and a warning names it. Returns photo_id and the stored settings. After the write the tool waits for Lightroom to normalise it (about a second) and reads the written table keys back: a value stored differently is listed in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial; a key the photo held before and Lightroom no longer shows makes the photo unknown; a key the photo stores neither before nor after the write is listed in not_stored ({photo_id, keys}) with a warning and does not change the outcome. When settings give Temperature or Tint without the label the rules below name, the tool adds that label in the same write, reads it back and returns it like a key you named. White balance has these limits: on a raw photo, Temperature, Tint or WhiteBalance \"Custom\" is written only when the write has both values or the photo already stores both; on any other or unknown kind of photo, Temperature and Tint are refused, because the result is not predictable. A DNG counts as raw, and on a kind that is not raw or is unknown a label alone is written. On one DNG that Lightroom exported from a JPEG (its main image is linear data), a written Temperature and Tint were stored, but once the photo was opened in Develop it read IncrementalTemperature 3 and IncrementalTint -1 with neither value (Lightroom Classic 16.0.1): check such a DNG on a render. This is checked in the write gate, on the kind and stored settings read there, and a photo it refuses gets nothing written, its other keys included. A label other than Custom or As Shot, written without values, changed only the label on the one raw it was tried on, and \"Auto\" on one JPEG changed the label and AutoWhiteVersion while its increments and its render stayed, so for Lightroom's automatic white balance use apply_auto_adjustments. \"As Shot\" alone on a JPEG reset its increments to 0/0 (Lightroom Classic 16.0.1). Point curves via ToneCurvePV2012, ToneCurvePV2012Red, ToneCurvePV2012Green and ToneCurvePV2012Blue, at most 16 points; a written curve replaces any extended (HDR) curve of that channel, and the read-back compares the curve Lightroom renders, its extended one first. Color Grading: the shadow and highlight wheels' hue and saturation are stored under the SplitToning names, balance as SplitToningBalance. Checked against the values being written and those already stored, refused before writing: CropLeft must be less than CropRight; CropTop must be less than CropBottom; DefringePurpleHueHi must be at least 10 above DefringePurpleHueLo (Lightroom resets the pair otherwise); DefringeGreenHueHi must be at least 10 above DefringeGreenHueLo (Lightroom resets the pair otherwise); GlowStyle needs Glow above 0 (Lightroom resets the style otherwise); GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo): set_treatment black_and_white first; GlowDirection needs GlowStyle 3 (motion) or 4 (streak) (it renders nothing with the other styles). Rules: settings must leave out the keys another tool writes: ConvertToGrayscale is written by set_treatment; Temperature and Tint are written with WhiteBalance \"Custom\": leave the label out or give that one; a ToneCurvePV2012 curve must start at input 0, end at input 255 and have strictly increasing inputs.",
+      "description": "Set Develop settings directly on a photo by Lightroom SDK name; each key's kind and range are in the settings schema. The Crop* keys are in the frame Lightroom stores, not as the photo is displayed: read the frame with get_crop and set it with set_crop. A value outside its range in the settings schema is refused before anything is written (Lightroom would otherwise clamp it or reset the setting to its default). Temperature and Tint have no fixed range there: read the photo's live range with describe_develop_keys and keep the value inside it. A number finer than Lightroom keeps is rounded to that precision before the write and a warning names it. Returns photo_id and the stored settings. After the write the tool waits for Lightroom to normalise it (about a second) and reads the written table keys back: a value stored differently is listed in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial; a key the photo held before and Lightroom no longer shows makes the photo unknown; a key the photo stores neither before nor after the write is listed in not_stored ({photo_id, keys}) with a warning and does not change the outcome. HDR editing is per photo: HDREditMode 1 turns it on, and HDRMaxValue and the SDR sliders (SDRBrightness, SDRContrast, SDRClarity, SDRHighlights, SDRShadows, SDRWhites, SDRBlend) act only on an HDR-edited photo, the SDR sliders on its SDR rendition. These nine keys are sent as given, without rounding, because their storage increments are not established: a value Lightroom stores differently comes back in adjusted. Turning HDR editing off can remove the extended tone curves: a write of HDREditMode 0 also reads them back and lists those Lightroom removed in removed ({photo_id, keys}) with a warning, without changing the outcome. When settings give Temperature or Tint without the label the rules below name, the tool adds that label in the same write, reads it back and returns it like a key you named. White balance has these limits: on a raw photo, Temperature, Tint or WhiteBalance \"Custom\" is written only when the write has both values or the photo already stores both; on any other or unknown kind of photo, Temperature and Tint are refused, because the result is not predictable. A DNG counts as raw, and on a kind that is not raw or is unknown a label alone is written. On one DNG that Lightroom exported from a JPEG (its main image is linear data), a written Temperature and Tint were stored, but once the photo was opened in Develop it read IncrementalTemperature 3 and IncrementalTint -1 with neither value (Lightroom Classic 16.0.1): check such a DNG on a render. This is checked in the write gate, on the kind and stored settings read there, and a photo it refuses gets nothing written, its other keys included. A label other than Custom or As Shot, written without values, changed only the label on the one raw it was tried on, and \"Auto\" on one JPEG changed the label and AutoWhiteVersion while its increments and its render stayed, so for Lightroom's automatic white balance use apply_auto_adjustments. \"As Shot\" alone on a JPEG reset its increments to 0/0 (Lightroom Classic 16.0.1). Point curves via ToneCurvePV2012, ToneCurvePV2012Red, ToneCurvePV2012Green and ToneCurvePV2012Blue, at most 16 points; a written curve replaces any extended (HDR) curve of that channel, and the read-back compares the curve Lightroom renders, its extended one first. Color Grading: the shadow and highlight wheels' hue and saturation are stored under the SplitToning names, balance as SplitToningBalance. Checked against the values being written and those already stored, refused before writing: CropLeft must be less than CropRight; CropTop must be less than CropBottom; DefringePurpleHueHi must be at least 10 above DefringePurpleHueLo (Lightroom resets the pair otherwise); DefringeGreenHueHi must be at least 10 above DefringeGreenHueLo (Lightroom resets the pair otherwise); GlowStyle needs Glow above 0 (Lightroom resets the style otherwise); GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo): set_treatment black_and_white first; GlowDirection needs GlowStyle 3 (motion) or 4 (streak) (it renders nothing with the other styles). Rules: settings must leave out the keys another tool writes: ConvertToGrayscale is written by set_treatment; Temperature and Tint are written with WhiteBalance \"Custom\": leave the label out or give that one; a ToneCurvePV2012 curve must start at input 0, end at input 255 and have strictly increasing inputs.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -3977,6 +4050,61 @@
                 "type": "number",
                 "minimum": -100,
                 "maximum": 100
+              },
+              "HDREditMode": {
+                "enum": [
+                  0,
+                  1
+                ],
+                "description": "0 off, 1 on. HDR editing of this photo. Turning it off can remove the four extended tone curves (ExtendedToneCurvePV2012, ExtendedToneCurvePV2012Red, ExtendedToneCurvePV2012Green, ExtendedToneCurvePV2012Blue)"
+              },
+              "HDRMaxValue": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 8,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)"
+              },
+              "SDRBrightness": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRContrast": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRClarity": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRHighlights": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRShadows": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRWhites": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+              },
+              "SDRBlend": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100,
+                "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
               },
               "SaturationAdjustmentRed": {
                 "type": "number",
@@ -4892,7 +5020,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Set each of 1-50 photos its own Develop settings in one call, by the keys, ranges, rounding and rules of set_develop_settings, which apply to each photo against its own file kind and stored values. Each entry gets its own outcome: one whose settings break a rule against its photo's kind or stored values is failed with the reason, a photo listed twice (also by id and by path) is failed for both entries, and nothing is written to either; an entry whose stored settings could not be read is failed, one not in the catalog is not_found, and one whose stored settings were not read within the time budget is remaining; the others are written. Returns results [{photo_id, settings as stored}] in request order. After the write the tool waits for Lightroom to normalise it (about a second) and reads the written table keys back: a value stored differently is listed in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial; a key the photo held before and Lightroom no longer shows makes the photo unknown; a key the photo stores neither before nor after the write is listed in not_stored ({photo_id, keys}) with a warning and does not change the outcome. One read-back wait serves the whole batch; a written photo the read-back could not reach within the time budget is unknown. A photo starts only while the budget left covers its catalog wait, the read-back and the reply, about 20 s, so a batch that gets its turn with less left, for instance after waiting for other Develop calls, writes nothing and lists every photo in remaining. Photos not started before the time budget ends are remaining; resend exactly those. Rules: each photo_id appears once; in each photo, settings must leave out the keys another tool writes: ConvertToGrayscale is written by set_treatment; in each photo, Temperature and Tint are written with WhiteBalance \"Custom\": leave the label out or give that one; in each photo, a ToneCurvePV2012 curve must start at input 0, end at input 255 and have strictly increasing inputs.",
+      "description": "Set each of 1-50 photos its own Develop settings in one call, by the keys, ranges, rounding and rules of set_develop_settings, which apply to each photo against its own file kind and stored values. Each entry gets its own outcome: one whose settings break a rule against its photo's kind or stored values is failed with the reason, a photo listed twice (also by id and by path) is failed for both entries, and nothing is written to either; an entry whose stored settings could not be read is failed, one not in the catalog is not_found, and one whose stored settings were not read within the time budget is remaining; the others are written. Returns results [{photo_id, settings as stored}] in request order. After the write the tool waits for Lightroom to normalise it (about a second) and reads the written table keys back: a value stored differently is listed in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial; a key the photo held before and Lightroom no longer shows makes the photo unknown; a key the photo stores neither before nor after the write is listed in not_stored ({photo_id, keys}) with a warning and does not change the outcome. HDR editing is per photo: HDREditMode 1 turns it on, and HDRMaxValue and the SDR sliders (SDRBrightness, SDRContrast, SDRClarity, SDRHighlights, SDRShadows, SDRWhites, SDRBlend) act only on an HDR-edited photo, the SDR sliders on its SDR rendition. These nine keys are sent as given, without rounding, because their storage increments are not established: a value Lightroom stores differently comes back in adjusted. Turning HDR editing off can remove the extended tone curves: a write of HDREditMode 0 also reads them back and lists those Lightroom removed in removed ({photo_id, keys}) with a warning, without changing the outcome. One read-back wait serves the whole batch; a written photo the read-back could not reach within the time budget is unknown. A photo starts only while the budget left covers its catalog wait, the read-back and the reply, about 20 s, so a batch that gets its turn with less left, for instance after waiting for other Develop calls, writes nothing and lists every photo in remaining. Photos not started before the time budget ends are remaining; resend exactly those. Rules: each photo_id appears once; in each photo, settings must leave out the keys another tool writes: ConvertToGrayscale is written by set_treatment; in each photo, Temperature and Tint are written with WhiteBalance \"Custom\": leave the label out or give that one; in each photo, a ToneCurvePV2012 curve must start at input 0, end at input 255 and have strictly increasing inputs.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -4993,6 +5121,61 @@
                       "type": "number",
                       "minimum": -100,
                       "maximum": 100
+                    },
+                    "HDREditMode": {
+                      "enum": [
+                        0,
+                        1
+                      ],
+                      "description": "0 off, 1 on. HDR editing of this photo. Turning it off can remove the four extended tone curves (ExtendedToneCurvePV2012, ExtendedToneCurvePV2012Red, ExtendedToneCurvePV2012Green, ExtendedToneCurvePV2012Blue)"
+                    },
+                    "HDRMaxValue": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 8,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)"
+                    },
+                    "SDRBrightness": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRContrast": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRClarity": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRHighlights": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRShadows": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRWhites": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRBlend": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
                     },
                     "SaturationAdjustmentRed": {
                       "type": "number",

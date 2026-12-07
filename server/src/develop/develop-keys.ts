@@ -5,14 +5,17 @@ type Bounds = readonly [number, number];
 
 type WrittenWith = { key: string; value: string };
 
+type Removes = { value: string | number; keys: readonly string[] };
+
 export type DevelopKey = {
   name: string;
   note?: string;
   writtenBy?: string;
   writtenWith?: WrittenWith;
   derives?: readonly string[];
+  removes?: Removes;
 } & (
-  | { kind: "number"; range: Bounds | "photo"; precision: number; photo?: true }
+  | { kind: "number"; range: Bounds | "photo"; precision?: number; photo?: true }
   | { kind: "enum"; values: readonly (string | number)[]; labels?: readonly string[]; photo?: true }
   | { kind: "boolean"; photo?: true }
   | { kind: "text" }
@@ -43,6 +46,15 @@ const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "M
 const INCREMENTAL_WHITE_BALANCE = ["IncrementalTemperature", "IncrementalTint"];
 const CUSTOM_WHITE_BALANCE: WrittenWith = { key: "WhiteBalance", value: "Custom" };
 const CURVE_NAME = ["ToneCurveName2012"];
+const hdrSlider = (name: string, range: Bounds, effect: string): DevelopKey => ({
+  name,
+  kind: "number",
+  range,
+  photo: true,
+  note: `Acts only on an HDR-edited photo (HDREditMode 1): ${effect}`,
+});
+const EXTENDED_CURVES = TONE_CURVE_CHANNELS.map(({ extended }) => extended);
+const SDR_SLIDERS = ["Brightness", "Contrast", "Clarity", "Highlights", "Shadows", "Whites", "Blend"];
 
 export const WHITE_BALANCE_KEYS = ["WhiteBalance", "Temperature", "Tint"] as const;
 
@@ -87,6 +99,21 @@ export const DEVELOP_KEYS: readonly DevelopKey[] = [
     "Vibrance",
     "Saturation",
   ].map((name) => slider(name)),
+  {
+    name: "HDREditMode",
+    kind: "enum",
+    photo: true,
+    values: [0, 1],
+    labels: ["off", "on"],
+    note: `HDR editing of this photo. Turning it off can remove the four extended tone curves (${EXTENDED_CURVES.join(", ")})`,
+    removes: { value: 0, keys: EXTENDED_CURVES },
+  },
+  hdrSlider(
+    "HDRMaxValue",
+    [1, 8],
+    "its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)",
+  ),
+  ...SDR_SLIDERS.map((name) => hdrSlider(`SDR${name}`, SLIDER, "adjusts its SDR rendition, not the HDR one")),
   ...["Saturation", "Hue", "Luminance"].flatMap((part) => COLORS.map((color) => slider(`${part}Adjustment${color}`))),
   ...["ParametricShadows", "ParametricDarks", "ParametricLights", "ParametricHighlights"].map((name) => slider(name)),
   slider("ParametricShadowSplit", [10, 70]),
@@ -315,7 +342,11 @@ export interface Rounded {
   written: number;
 }
 
-const PRECISION = new Map(DEVELOP_KEYS.flatMap((key) => (key.kind === "number" ? [[key.name, key.precision]] : [])));
+const PRECISION = new Map(
+  DEVELOP_KEYS.flatMap((key) =>
+    key.kind === "number" && key.precision !== undefined ? [[key.name, key.precision]] : [],
+  ),
+);
 
 function atPrecision(value: number, precision: number): number {
   const decimals = Math.max(0, -Math.floor(Math.log10(precision)));
