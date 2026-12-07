@@ -45,17 +45,17 @@ local function savedSettings(catalog, photo)
     return settings
 end
 
-local function savesFilter(settings, filterId)
+local function savedFilter(settings, filterId)
     for _, filter in ipairs(DevelopReadBack.filtersOf(settings)) do
-        if type(filter) == "table" and filter.FilterID == filterId then return true end
+        if type(filter) == "table" and filter.FilterID == filterId then return filter end
     end
-    return false
+    return nil
 end
 
 local function readPeopleFilter(catalog, photo)
     local settings = savedSettings(catalog, photo)
     return {
-        saved = savesFilter(settings, PEOPLE_FILTER_ID),
+        saved = savedFilter(settings, PEOPLE_FILTER_ID) ~= nil,
         shown = DevelopSession.readBack(catalog, photo, LrDevelopController.hasFilterWithName, PEOPLE_FILTER),
         enabled = settings.EnableDistractionRemoval,
     }
@@ -179,7 +179,7 @@ function HandlerRemovePanel.removeDistractingPeople(args, context)
         LrDevelopController,
         undo and PEOPLE_FUNCTIONS.undo or PEOPLE_FUNCTIONS.removal
     )
-    local holdsFilter = savesFilter(savedSettings(catalog, photo), PEOPLE_FILTER_ID)
+    local holdsFilter = savedFilter(savedSettings(catalog, photo), PEOPLE_FILTER_ID) ~= nil
     if undo and not holdsFilter then Reply.refuse("Photo " .. photoId .. " holds no people filter to undo") end
     if not undo and holdsFilter then refuseHeldFilter(photoId) end
     return inRemovePanel(context, catalog, photo, PEOPLE_PANEL, function()
@@ -192,8 +192,23 @@ local function readReflection(catalog, photo)
     local panel = DevelopSession.readBack(catalog, photo, LrDevelopController.getReflectionRemovalPanelState)
     return {
         panel = type(panel) == "table" and panel or nil,
-        filter = savesFilter(savedSettings(catalog, photo), REFLECTION_FILTER_ID),
+        filter = savedFilter(savedSettings(catalog, photo), REFLECTION_FILTER_ID),
     }
+end
+
+local function savedAmount(filter)
+    local image = type(filter.Images) == "table" and filter.Images[1]
+    local ratios = type(image) == "table" and image.BlendParams
+    local ratio = type(ratios) == "table" and ratios[1]
+    local numerator, denominator = tostring(ratio):match("^(%-?%d+)/(%d+)$")
+    return numerator and math.floor(100 * tonumber(numerator) / tonumber(denominator) + 0.5)
+end
+
+local function savedFilterText(filter)
+    if filter == nil then return "do not hold the reflection filter" end
+    local amount = savedAmount(filter)
+    if amount == nil then return "hold the reflection filter with no readable amount" end
+    return "hold the reflection filter at amount " .. amount
 end
 
 local function admittedReflection(context, catalog, photo)
@@ -201,30 +216,29 @@ local function admittedReflection(context, catalog, photo)
         name = "Reflection Removal",
         afterSeconds = AFTER_COMMAND_SECONDS,
         sample = function() return readReflection(catalog, photo) end,
-        agrees = function(read) return (read.panel.checkboxState == true) == read.filter end,
+        agrees = function(read) return (read.panel.checkboxState == true) == (read.filter ~= nil) end,
         enabled = function(read) return read.panel.enabled == true and read.panel.isSupported == true end,
     })
 end
 
 local function shows(read, wanted)
-    if read.filter ~= wanted.filter or read.panel == nil then return false end
+    if (read.filter ~= nil) ~= wanted.filter or read.panel == nil then return false end
     for key, value in pairs(wanted.panel) do
         if read.panel[key] ~= value then return false end
     end
-    return true
+    return not wanted.filter or savedAmount(read.filter) == wanted.panel.amount
 end
 
 local function reflectionText(read)
     local panel = read.panel or {}
     return string.format(
-        "the panel reads checkbox %s, amount %s, quality %s, enabled %s and isSupported %s,"
-            .. " and the saved settings %s the reflection filter",
+        "the panel reads checkbox %s, amount %s, quality %s, enabled %s and isSupported %s, and the saved settings %s",
         tostring(panel.checkboxState),
         tostring(panel.amount),
         tostring(panel.quality),
         tostring(panel.enabled),
         tostring(panel.isSupported),
-        read.filter and "hold" or "do not hold"
+        savedFilterText(read.filter)
     )
 end
 
@@ -240,14 +254,15 @@ local function wantedOf(args, panel)
     }
 end
 
-local function reflectionSteps(wanted, panel)
+local function reflectionSteps(wanted, read)
     if not wanted.filter then return { { command = { "toggleReflectionRemoval" }, wanted = wanted } } end
+    local panel = read.panel
     local amount, quality = wanted.panel.amount, wanted.panel.quality
     if not panel.checkboxState then
         return { { command = { "toggleReflectionRemoval", amount, quality }, wanted = wanted, turnsOn = true } }
     end
     local steps = {}
-    if amount ~= panel.amount then
+    if amount ~= panel.amount or amount ~= savedAmount(read.filter) then
         steps[#steps + 1] = {
             command = { "changeReflectionRemovalAmount", amount },
             wanted = { filter = true, panel = { checkboxState = true, amount = amount } },
@@ -293,7 +308,7 @@ local function setReflection(args, context, catalog, photo, photoId)
     end
     requireReflectionSendable(photoId, before)
     local read = before
-    for _, step in ipairs(reflectionSteps(wanted, before.panel)) do
+    for _, step in ipairs(reflectionSteps(wanted, before)) do
         DevelopSession.requireRoomFor(context, step.command[1], REFLECTION_WAIT_SECONDS, AFTER_COMMAND_SECONDS)
         CatalogWrite.develop(context, catalog, photo, unpack(step.command))
         local shown

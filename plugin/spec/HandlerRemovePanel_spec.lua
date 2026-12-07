@@ -2,6 +2,11 @@ local helper = require "spec_helper"
 
 local PEOPLE_PANEL = "distractingPeopleRemoval"
 
+local function reflectionFilter(amount)
+    local ratio = string.format("%d/1073741824", math.floor(amount / 100 * 1073741824 + 0.5))
+    return { FilterID = 3, Name = "Reflections", Images = { { BlendParams = { ratio, ratio, ratio, ratio } } } }
+end
+
 local function setup(opts)
     opts = opts or {}
     local photos = { helper.fakePhoto({ id = "1", path = "/1.arw" }), helper.fakePhoto({ id = "2", path = "/2.arw" }) }
@@ -13,7 +18,7 @@ local function setup(opts)
         sources = { "collection" },
         module = "library",
         tool = "loupe",
-        filters = opts.filters or {},
+        filters = { unpack(opts.filters or {}) },
         enabled = false,
         reflection = { checkboxState = false, amount = 100, quality = "preview", enabled = true, isSupported = true },
     }
@@ -32,6 +37,12 @@ local function setup(opts)
     end
 
     local function hasPeopleFilter() return hasFilter(4) end
+
+    local function saveReflectionFilter(entry)
+        for index, filter in ipairs(state.filters) do
+            if filter.FilterID == 3 then state.filters[index] = entry end
+        end
+    end
 
     local function since(event) return event and state.clock - event end
 
@@ -134,7 +145,7 @@ local function setup(opts)
                 later(0.3, function() state.reflection.checkboxState = false end)
             elseif not opts.onLeavesNoFilter then
                 later(17.6, function()
-                    state.filters[#state.filters + 1] = { FilterID = 3, Name = "Reflections" }
+                    state.filters[#state.filters + 1] = reflectionFilter(amount)
                     state.reflection.checkboxState = true
                     state.reflection.amount, state.reflection.quality = amount, quality
                 end)
@@ -142,11 +153,20 @@ local function setup(opts)
         end,
         changeReflectionRemovalAmount = function(amount)
             calls.reflections[#calls.reflections + 1] = { "changeReflectionRemovalAmount", amount }
+            local previous = state.reflection.amount
             later(0.01, function()
                 state.reflection.amount = amount
                 if opts.checkboxOffWithAmount then state.reflection.checkboxState = false end
                 if state.cancelOnAmount then state.cancelOnAmount.cancelled = true end
             end)
+            if opts.amountUnreadableUntil then
+                later(0.5, function() saveReflectionFilter({ FilterID = 3, Name = "Reflections", Images = {} }) end)
+            end
+            if opts.amountRevertsAfter then
+                later(opts.amountRevertsAfter, function() state.reflection.amount = previous end)
+            else
+                later(opts.amountUnreadableUntil or 1.07, function() saveReflectionFilter(reflectionFilter(amount)) end)
+            end
         end,
         changeReflectionRemovalQuality = function(quality)
             calls.reflections[#calls.reflections + 1] = { "changeReflectionRemovalQuality", quality }
@@ -431,7 +451,7 @@ describe("HandlerRemovePanel remove_distracting_people", function()
 end)
 
 local REFLECTION_ON = {
-    filters = { { FilterID = 3, Name = "Reflections" } },
+    filters = { reflectionFilter(80) },
     reflection = { checkboxState = true, amount = 80, quality = "standard" },
 }
 
@@ -463,13 +483,14 @@ describe("HandlerRemovePanel set_reflection_removal", function()
             )
             assert.are.equal("1", on.photo_id)
             assert.are.same({ on = false, amount = 100, quality = "preview" }, on.before)
-            assert.are.same({ { FilterID = 3, Name = "Reflections" } }, state.filters)
+            assert.are.same({ reflectionFilter(80) }, state.filters)
             step(
                 { on = true, amount = 40 },
                 { "changeReflectionRemovalAmount", 40 },
                 { on = true, amount = 40, quality = "standard" },
-                0
+                1.07
             )
+            assert.are.same({ reflectionFilter(40) }, state.filters)
             step(
                 { on = true, quality = "preview" },
                 { "changeReflectionRemovalQuality", "preview" },
@@ -517,6 +538,70 @@ describe("HandlerRemovePanel set_reflection_removal", function()
         assert.are.same({ { "changeReflectionRemovalQuality", "preview" } }, calls.reflections)
         assert.is_true(state.clock >= 40)
         assertRestored()
+    end)
+
+    it(
+        "an_amount_the_saved_filter_lacks_is_unknown: the panel shows the new amount, the saved filter keeps the old",
+        function()
+            local handler, state, calls, assertRestored = setup({
+                filters = REFLECTION_ON.filters,
+                reflection = REFLECTION_ON.reflection,
+                amountRevertsAfter = 5,
+            })
+
+            local class, message = helper.outcomeOf(
+                function(context) return reflect(handler, { on = true, amount = 40 }, context) end
+            )
+
+            assert.are.equal("unknown", class)
+            assert.truthy(message:find("written before this stopped: changeReflectionRemovalAmount", 1, true), message)
+            assert.truthy(message:find("filter at amount 80", 1, true), message)
+            assert.are.same({ { "changeReflectionRemovalAmount", 40 } }, calls.reflections)
+            assert.are.same({ reflectionFilter(80) }, state.filters)
+            assert.is_true(state.clock >= 40)
+            assertRestored()
+        end
+    )
+
+    it("a_mismatched_amount_is_sent: panel 40 over a saved 80, a request for either amount is sent", function()
+        for _, amount in ipairs({ 40, 80 }) do
+            local handler, state, calls = setup({
+                filters = REFLECTION_ON.filters,
+                reflection = { checkboxState = true, amount = 40, quality = "standard" },
+            })
+
+            local result = reflect(handler, { on = true, amount = amount })
+
+            assert.are.same({ { "changeReflectionRemovalAmount", amount } }, calls.reflections)
+            assert.are.same({ on = true, amount = amount, quality = "standard" }, result.after)
+            assert.are.same({ reflectionFilter(amount) }, state.filters)
+        end
+    end)
+
+    it("an_unreadable_saved_amount_is_polled_again: a filter without BlendParams is no amount yet", function()
+        local handler, state, calls = setup({
+            filters = REFLECTION_ON.filters,
+            reflection = REFLECTION_ON.reflection,
+            amountUnreadableUntil = 3,
+        })
+
+        local result = reflect(handler, { on = true, amount = 40 })
+
+        assert.are.same({ { "changeReflectionRemovalAmount", 40 } }, calls.reflections)
+        assert.are.same({ on = true, amount = 40, quality = "standard" }, result.after)
+        assert.are.same({ reflectionFilter(40) }, state.filters)
+
+        local stuck = setup({
+            filters = REFLECTION_ON.filters,
+            reflection = REFLECTION_ON.reflection,
+            amountUnreadableUntil = 100,
+        })
+        local class, message = helper.outcomeOf(
+            function(context) return reflect(stuck, { on = true, amount = 40 }, context) end
+        )
+        assert.are.equal("unknown", class)
+        assert.truthy(message:find("changeReflectionRemovalAmount within 40 s", 1, true), message)
+        assert.truthy(message:find("hold the reflection filter with no readable amount", 1, true), message)
     end)
 
     it("a_pending_quality_change_is_unknown: an amount that moves during the quality wait is not confirmed", function()
@@ -601,7 +686,7 @@ describe("HandlerRemovePanel set_reflection_removal", function()
 
     it("a_mixed_panel_after_the_switch_decides_nothing: a panel held 3.1 s that is neither photo's", function()
         local handler, _, calls = setup({
-            filters = REFLECTION_ON.filters,
+            filters = { reflectionFilter(50) },
             reflection = { checkboxState = true, amount = 50, quality = "standard" },
             mixed = { seconds = 3.1, panel = { amount = 80 } },
         })
