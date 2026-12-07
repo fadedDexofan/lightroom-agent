@@ -5,7 +5,7 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local PointColor = {}
 
-local SCALARS = {
+PointColor.SCALARS = {
     "SrcHue",
     "SrcSat",
     "SrcLum",
@@ -15,12 +15,12 @@ local SCALARS = {
     "RangeAmount",
     "Variance",
 }
-local SOURCES = { "SrcHue", "SrcSat", "SrcLum" }
+PointColor.SOURCES = { "SrcHue", "SrcSat", "SrcLum" }
+local SCALARS = PointColor.SCALARS
+local SOURCES = PointColor.SOURCES
 
 local RANGES = Contract.POINT_COLOR.ranges
 local RANGE_EDGES = Contract.POINT_COLOR.range_edges
-
-local SOURCE_PLACES = Contract.STORED_MASK_DECIMAL_PLACES
 
 PointColor.DEFAULT_VARIANCE = 0
 local DEFAULT_RANGE_AMOUNT = 0.5
@@ -84,18 +84,16 @@ function PointColor.requireOrderedRanges(swatch, index, consequence)
     end
 end
 
-local function sameSource(left, right)
+local function sameSource(left, right, places)
     for _, name in ipairs(SOURCES) do
-        if DecimalText.fixed(left[name], SOURCE_PLACES) ~= DecimalText.fixed(right[name], SOURCE_PLACES) then
-            return false
-        end
+        if DecimalText.fixed(left[name], places) ~= DecimalText.fixed(right[name], places) then return false end
     end
     return true
 end
 
-function PointColor.requireNewSource(swatches, added, holder)
+function PointColor.requireNewSource(swatches, added, holder, places)
     for index, held in ipairs(swatches) do
-        if sameSource(held, added) then
+        if sameSource(held, added, places) then
             Reply.refuse(
                 string.format(
                     "%s already has a swatch with that source color at index %d; nothing was added",
@@ -107,7 +105,7 @@ function PointColor.requireNewSource(swatches, added, holder)
     end
 end
 
-local function srgbEncoded(linear)
+function PointColor.srgbEncoded(linear)
     if linear <= SRGB_LINEAR_LIMIT then return 12.92 * linear end
     return 1.055 * linear ^ (1 / 2.4) - 0.055
 end
@@ -137,7 +135,7 @@ function PointColor.newSwatch(fields)
         Variance = fields.Variance or PointColor.DEFAULT_VARIANCE,
         HueRange = copyRange(fields.HueRange or DEFAULT_HUE_RANGE),
         SatRange = copyRange(fields.SatRange or rangeAround(srcSat)),
-        LumRange = copyRange(fields.LumRange or rangeAround(srgbEncoded(srcLum))),
+        LumRange = copyRange(fields.LumRange or rangeAround(PointColor.srgbEncoded(srcLum))),
     }
 end
 

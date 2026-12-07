@@ -151,7 +151,6 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 
 - HDR: [экспорт файлов HDR](https://github.com/fadedDexofan/lightroom-agent/issues/82) и [HDR-обработка одной фотографии](https://github.com/fadedDexofan/lightroom-agent/issues/21)
 - [Публикация через службы публикации Lightroom](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [Глобальный Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)
 - [Переключение модуля и режима просмотра Lightroom](https://github.com/fadedDexofan/lightroom-agent/issues/84) и [выход из инструмента кадрирования в модуле «Обработка»](https://github.com/fadedDexofan/lightroom-agent/issues/85)
 - Правка масок и пятен без выбора в модуле «Обработка» ([#11](https://github.com/fadedDexofan/lightroom-agent/issues/11), [#12](https://github.com/fadedDexofan/lightroom-agent/issues/12))
 - [Проверка на живом Lightroom под Windows](https://github.com/fadedDexofan/lightroom-agent/issues/23)

@@ -92,7 +92,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(39);
+    expect(single.length).toBe(40);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -1602,45 +1602,114 @@ describe('validateToolArgs', () => {
     }
   });
 
-  it('takes a swatch Variance from -1 to 1', () => {
-    const update = (swatch: Record<string, number>) =>
-      validateToolArgs('edit_mask_point_colors', {
-        photo_ids: [914],
-        mask_id: 'm-1',
-        action: 'update',
-        index: 1,
-        swatch,
-      });
-    expect(update({ Variance: 0.3 })).toBeNull();
-    expect(update({ Variance: -1 })).toBeNull();
-    expect(update({ Variance: 1.5 })).toContain('swatch.Variance');
+  describe.each([
+    {
+      tool: 'edit_mask_point_colors',
+      target: { photo_ids: [914], mask_id: 'm-1' },
+    },
+    {
+      tool: 'edit_point_colors',
+      target: { photo_ids: [914] },
+    },
+  ])('$tool', ({ tool, target }) => {
+    it('takes a swatch Variance from -1 to 1', () => {
+      const update = (swatch: Record<string, number>) =>
+        validateToolArgs(tool, {
+          ...target,
+          action: 'update',
+          index: 1,
+          swatch,
+        });
+      expect(update({ Variance: 0.3 })).toBeNull();
+      expect(update({ Variance: -1 })).toBeNull();
+      expect(update({ Variance: 1.5 })).toContain('swatch.Variance');
+    });
+
+    it.each([
+      [
+        'add without a source field',
+        { action: 'add', swatch: { SrcHue: 1, SrcSat: 0.4 } },
+        'add needs a swatch with SrcHue, SrcSat and SrcLum and no index',
+      ],
+      [
+        'add with an index',
+        { action: 'add', index: 1, swatch: { SrcHue: 1, SrcSat: 0.4, SrcLum: 0.5 } },
+        'add needs a swatch with SrcHue, SrcSat and SrcLum and no index',
+      ],
+      ['update without an index', { action: 'update', swatch: { SatScale: 0.3 } }, 'update needs index and swatch'],
+      ['update without a swatch', { action: 'update', index: 1 }, 'update needs index and swatch'],
+      ['delete without an index', { action: 'delete' }, 'delete needs index and no swatch'],
+      [
+        'delete with a swatch',
+        { action: 'delete', index: 1, swatch: { SatScale: 0.3 } },
+        'delete needs index and no swatch',
+      ],
+      ['clear with an index', { action: 'clear', index: 1 }, 'clear takes no index or swatch'],
+      [
+        'a range missing an edge',
+        { action: 'update', index: 1, swatch: { HueRange: { LowerNone: 0, LowerFull: 0.2, UpperFull: 0.6 } } },
+        'UpperNone',
+      ],
+    ])('refuses %s before the plug-in sees it', (_case, args, problem) => {
+      expect(validateToolArgs(tool, { ...target, ...args })).toContain(problem);
+    });
+
+    it('validates actions, indexes and swatch fields', () => {
+      const base = target;
+      const swatch = { SrcHue: 1.5, SrcSat: 0.4, SrcLum: 0.6, HueShift: -0.2 };
+      expect(validateToolArgs(tool, { ...base, action: 'add', swatch })).toBeNull();
+      expect(
+        validateToolArgs(tool, {
+          ...base,
+          action: 'update',
+          index: 2,
+          swatch: { SatScale: 0.3, HueRange: { LowerNone: 0, LowerFull: 0.2, UpperFull: 0.6, UpperNone: 1 } },
+        }),
+      ).toBeNull();
+      expect(
+        validateToolArgs(tool, {
+          ...base,
+          action: 'update',
+          index: 1,
+          swatch: { SatRange: { LowerNone: 0.4, LowerFull: 0.4, UpperFull: 0.4, UpperNone: 0.4 } },
+        }),
+      ).toBeNull();
+      expect(validateToolArgs(tool, { ...base, action: 'delete', index: 1 })).toBeNull();
+      expect(validateToolArgs(tool, { ...base, action: 'clear' })).toBeNull();
+      expect(validateToolArgs(tool, base)).toContain('action');
+      expect(validateToolArgs(tool, { ...base, action: 'rename' })).toContain('action');
+      expect(validateToolArgs(tool, { ...base, action: 'delete', index: 0 })).toContain('index');
+      expect(validateToolArgs(tool, { ...base, action: 'delete', index: 9 })).toContain('index');
+      expect(validateToolArgs(tool, { ...base, action: 'delete', index: 1.5 })).toContain('index');
+      expect(
+        validateToolArgs(tool, {
+          ...base,
+          action: 'add',
+          swatch: { ...swatch, SrcHue: 7 },
+        }),
+      ).toContain('swatch.SrcHue');
+      expect(
+        validateToolArgs(tool, {
+          ...base,
+          action: 'add',
+          swatch: { ...swatch, Brightness: 1 },
+        }),
+      ).toContain('unknown property "swatch.Brightness"');
+      expect(
+        validateToolArgs(tool, {
+          ...base,
+          action: 'update',
+          index: 1,
+          swatch: { HueRange: { LowerNone: 0 } },
+        }),
+      ).toContain('swatch.HueRange');
+    });
   });
 
+  const unordered =
+    'each swatch range orders LowerNone <= LowerFull <= UpperFull <= UpperNone (Lightroom drops every swatch of the mask otherwise)';
+
   it.each([
-    [
-      'add without a source field',
-      { action: 'add', swatch: { SrcHue: 1, SrcSat: 0.4 } },
-      'add needs a swatch with SrcHue, SrcSat and SrcLum and no index',
-    ],
-    [
-      'add with an index',
-      { action: 'add', index: 1, swatch: { SrcHue: 1, SrcSat: 0.4, SrcLum: 0.5 } },
-      'add needs a swatch with SrcHue, SrcSat and SrcLum and no index',
-    ],
-    ['update without an index', { action: 'update', swatch: { SatScale: 0.3 } }, 'update needs index and swatch'],
-    ['update without a swatch', { action: 'update', index: 1 }, 'update needs index and swatch'],
-    ['delete without an index', { action: 'delete' }, 'delete needs index and no swatch'],
-    [
-      'delete with a swatch',
-      { action: 'delete', index: 1, swatch: { SatScale: 0.3 } },
-      'delete needs index and no swatch',
-    ],
-    ['clear with an index', { action: 'clear', index: 1 }, 'clear takes no index or swatch'],
-    [
-      'a range missing an edge',
-      { action: 'update', index: 1, swatch: { HueRange: { LowerNone: 0, LowerFull: 0.2, UpperFull: 0.6 } } },
-      'UpperNone',
-    ],
     [
       'update with unordered hue edges',
       {
@@ -1648,7 +1717,7 @@ describe('validateToolArgs', () => {
         index: 1,
         swatch: { HueRange: { LowerNone: 0.6, LowerFull: 0.2, UpperFull: 0.9, UpperNone: 0.4 } },
       },
-      'each swatch range orders LowerNone <= LowerFull <= UpperFull <= UpperNone (Lightroom drops every swatch of the mask otherwise)',
+      unordered,
     ],
     [
       'update with only the inner edges crossed',
@@ -1657,7 +1726,7 @@ describe('validateToolArgs', () => {
         index: 1,
         swatch: { LumRange: { LowerNone: 0, LowerFull: 0.7, UpperFull: 0.5, UpperNone: 1 } },
       },
-      'each swatch range orders LowerNone <= LowerFull <= UpperFull <= UpperNone (Lightroom drops every swatch of the mask otherwise)',
+      unordered,
     ],
     [
       'update with an inner edge past the outer one',
@@ -1666,7 +1735,7 @@ describe('validateToolArgs', () => {
         index: 1,
         swatch: { LumRange: { LowerNone: 0, LowerFull: 0.5, UpperFull: 0.9, UpperNone: 0.8 } },
       },
-      'each swatch range orders LowerNone <= LowerFull <= UpperFull <= UpperNone (Lightroom drops every swatch of the mask otherwise)',
+      unordered,
     ],
     [
       'add with unordered saturation edges',
@@ -1679,7 +1748,7 @@ describe('validateToolArgs', () => {
           SatRange: { LowerNone: 0.3, LowerFull: 0.2, UpperFull: 0.6, UpperNone: 1 },
         },
       },
-      'each swatch range orders LowerNone <= LowerFull <= UpperFull <= UpperNone (Lightroom drops every swatch of the mask otherwise)',
+      unordered,
     ],
   ])('refuses edit_mask_point_colors %s before the plug-in sees it', (_case, args, problem) => {
     expect(validateToolArgs('edit_mask_point_colors', { photo_ids: [914], mask_id: 'm-1', ...args })).toContain(
@@ -1687,55 +1756,19 @@ describe('validateToolArgs', () => {
     );
   });
 
-  it('validates edit_mask_point_colors actions, indexes and swatch fields', () => {
-    const base = { photo_ids: [914], mask_id: 'm-1' };
-    const swatch = { SrcHue: 1.5, SrcSat: 0.4, SrcLum: 0.6, HueShift: -0.2 };
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'add', swatch })).toBeNull();
+  it('leaves edit_point_colors edge order to the plug-in, which judges the edges rounded to hundredths', () => {
     expect(
-      validateToolArgs('edit_mask_point_colors', {
-        ...base,
-        action: 'update',
-        index: 2,
-        swatch: { SatScale: 0.3, HueRange: { LowerNone: 0, LowerFull: 0.2, UpperFull: 0.6, UpperNone: 1 } },
+      validateToolArgs('edit_point_colors', {
+        photo_ids: [914],
+        action: 'add',
+        swatch: {
+          SrcHue: 4,
+          SrcSat: 0.5,
+          SrcLum: 0.3,
+          HueRange: { LowerNone: 0.334, LowerFull: 0.331, UpperFull: 0.7, UpperNone: 1 },
+        },
       }),
     ).toBeNull();
-    expect(
-      validateToolArgs('edit_mask_point_colors', {
-        ...base,
-        action: 'update',
-        index: 1,
-        swatch: { SatRange: { LowerNone: 0.4, LowerFull: 0.4, UpperFull: 0.4, UpperNone: 0.4 } },
-      }),
-    ).toBeNull();
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'delete', index: 1 })).toBeNull();
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'clear' })).toBeNull();
-    expect(validateToolArgs('edit_mask_point_colors', base)).toContain('action');
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'rename' })).toContain('action');
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'delete', index: 0 })).toContain('index');
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'delete', index: 9 })).toContain('index');
-    expect(validateToolArgs('edit_mask_point_colors', { ...base, action: 'delete', index: 1.5 })).toContain('index');
-    expect(
-      validateToolArgs('edit_mask_point_colors', {
-        ...base,
-        action: 'add',
-        swatch: { ...swatch, SrcHue: 7 },
-      }),
-    ).toContain('swatch.SrcHue');
-    expect(
-      validateToolArgs('edit_mask_point_colors', {
-        ...base,
-        action: 'add',
-        swatch: { ...swatch, Brightness: 1 },
-      }),
-    ).toContain('unknown property "swatch.Brightness"');
-    expect(
-      validateToolArgs('edit_mask_point_colors', {
-        ...base,
-        action: 'update',
-        index: 1,
-        swatch: { HueRange: { LowerNone: 0 } },
-      }),
-    ).toContain('swatch.HueRange');
   });
 
   it('validates combine_mask operation and type', () => {

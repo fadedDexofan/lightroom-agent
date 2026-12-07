@@ -6092,6 +6092,232 @@
       ]
     },
     {
+      "name": "edit_point_colors",
+      "title": "Edit point colors",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "description": "Edit the photo's global Point Color swatches (PointColors in get_develop_settings) in its saved settings, without opening Develop. Up to 8 swatches, indexed from 1 in stored order. add needs swatch SrcHue (0..6), SrcSat and SrcLum (0..1) and appends a swatch; like Lightroom's own add it rounds the source to two decimals; the fields it omits take Lightroom's defaults (shifts, scales and Variance 0, RangeAmount 0.5, Hue range 0/0.33/0.67/1, Saturation and Luminance ranges centred on the rounded source as Lightroom's own add centres them); an add to a photo already holding 8 swatches (the tool's current limit; Lightroom's global maximum is not measured), or of a source color it already holds, is refused. update needs index and changed swatch fields and writes them to that swatch; delete needs index and removes that swatch, the later ones moving up by one; clear removes every swatch, and a photo without swatches is left unchanged. Every value written is rounded to hundredths, as Lightroom stores them, except a field an update supplies at its stored value (sources compared at six decimals, the rest at hundredths), which is kept as stored like the other swatches and the fields the update leaves out; an update that changes nothing writes nothing. Lightroom silently drops a swatch it finds invalid, so an added or updated swatch is refused before the write unless, after rounding, each range orders its edges (LowerNone <= LowerFull <= UpperFull <= UpperNone), has a full-strength band (LowerFull to UpperFull) at least 0.01 wide, SrcSat lies in the saturation range's band and the sRGB-encoded SrcLum in the luminance range's band. The stored list is read back 2.5 s after the write and compared with the written one, sources at six decimals and the rest at hundredths; a difference is unknown, naming the swatches. Masks' Point Color (edit_mask_point_colors) is unchanged. Returns action, affected index (for add, the new swatch's), changed flag and resulting swatches. Rules: add needs a swatch with SrcHue, SrcSat and SrcLum and no index; update needs index and swatch; delete needs index and no swatch; clear takes no index or swatch.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+            },
+            "minItems": 1,
+            "maxItems": 1,
+            "description": "One photo ID or file path"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "update",
+              "delete",
+              "clear"
+            ],
+            "description": "What to do with the photo's global Point Color swatches"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "Swatch number, from 1; required for update and delete"
+          },
+          "swatch": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "SrcHue": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 6,
+                "description": "Source color hue, 0 to 6"
+              },
+              "SrcSat": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Source color saturation, 0 to 1"
+              },
+              "SrcLum": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Source color luminance, 0 to 1"
+              },
+              "HueShift": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1,
+                "description": "Hue shift, -1 to 1 (default 0)"
+              },
+              "SatScale": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1,
+                "description": "Saturation shift, -1 to 1 (default 0)"
+              },
+              "LumScale": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1,
+                "description": "Luminance shift, -1 to 1 (default 0)"
+              },
+              "RangeAmount": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Range amount, 0 to 1 (default 0.5)"
+              },
+              "Variance": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1,
+                "description": "Variance, -1 to 1 (default 0)"
+              },
+              "HueRange": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "LowerNone": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Outer left limit"
+                  },
+                  "LowerFull": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Inner left limit"
+                  },
+                  "UpperFull": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Inner right limit"
+                  },
+                  "UpperNone": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Outer right limit"
+                  }
+                },
+                "required": [
+                  "LowerNone",
+                  "LowerFull",
+                  "UpperFull",
+                  "UpperNone"
+                ],
+                "description": "Hue range limits, each 0 to 1"
+              },
+              "SatRange": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "LowerNone": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Outer left limit"
+                  },
+                  "LowerFull": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Inner left limit"
+                  },
+                  "UpperFull": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Inner right limit"
+                  },
+                  "UpperNone": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Outer right limit"
+                  }
+                },
+                "required": [
+                  "LowerNone",
+                  "LowerFull",
+                  "UpperFull",
+                  "UpperNone"
+                ],
+                "description": "Saturation range limits, each 0 to 1"
+              },
+              "LumRange": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "LowerNone": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Outer left limit"
+                  },
+                  "LowerFull": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Inner left limit"
+                  },
+                  "UpperFull": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Inner right limit"
+                  },
+                  "UpperNone": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Outer right limit"
+                  }
+                },
+                "required": [
+                  "LowerNone",
+                  "LowerFull",
+                  "UpperFull",
+                  "UpperNone"
+                ],
+                "description": "Luminance range limits, each 0 to 1"
+              }
+            },
+            "description": "Swatch fields; add needs SrcHue, SrcSat and SrcLum, update takes any subset"
+          }
+        },
+        "required": [
+          "photo_ids",
+          "action"
+        ]
+      },
+      "toolset": "develop",
+      "run": "develop/HandlerPointColors.editPointColors",
+      "develop": "settings",
+      "rules": [
+        "add needs a swatch with SrcHue, SrcSat and SrcLum and no index",
+        "update needs index and swatch",
+        "delete needs index and no swatch",
+        "clear takes no index or swatch"
+      ]
+    },
+    {
       "name": "describe_develop_keys",
       "title": "Describe develop keys",
       "annotations": {

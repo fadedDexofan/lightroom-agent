@@ -250,7 +250,7 @@ local function swatchAdd(maskId, swatch)
                 )
             )
         end
-        PointColor.requireNewSource(swatches, added, "Mask " .. tostring(maskId))
+        PointColor.requireNewSource(swatches, added, "Mask " .. tostring(maskId), Contract.STORED_MASK_DECIMAL_PLACES)
         PointColor.requireOrderedRanges(added, #swatches + 1, UNORDERED_RANGE_CONSEQUENCE)
         return swatches
     end

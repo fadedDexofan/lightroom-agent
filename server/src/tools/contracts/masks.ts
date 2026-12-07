@@ -14,7 +14,12 @@ import {
   STORED_MASK_DECIMAL_PLACES,
 } from "../lightroom-tables.js";
 import type { ToolContract, ArgumentRule } from "./contract.js";
-import { POINT_COLOR_SWATCH_FIELDS, pointColorSwatchSchema, swatchRangesOrderedRule } from "./point-color.js";
+import {
+  POINT_COLOR_SWATCH_FIELDS,
+  pointColorEditProperties,
+  pointColorEditRules,
+  swatchRangesOrderedRule,
+} from "./point-color.js";
 import {
   anyGiven,
   atLeastOneOf,
@@ -833,49 +838,14 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     develop: "settings",
     run: { plugin: "masks/HandlerMaskPointColors.editMaskPointColors" },
     description: `Edit local Point Color swatches by mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask; shared mask slider rules apply. Up to ${POINT_COLOR.max_swatches} swatches, indexed from 1 as in get_mask swatches. add needs swatch SrcHue (0..6), SrcSat and SrcLum (0..1) and appends a swatch; like Lightroom's own add it stores the source rounded to two decimals; the fields it omits take Lightroom's defaults (shifts, scales and Variance 0, RangeAmount 0.5, Hue range 0/0.333333/0.666667/1, Saturation and Luminance ranges centred on the rounded source as Lightroom's own add centres them); an add to a mask already holding ${POINT_COLOR.max_swatches} swatches, or of a source color the mask already holds (after that rounding), is refused. update needs index and changed swatch fields and writes them to that swatch; delete needs index and removes that swatch, the later ones moving up by one; clear removes every swatch, and a mask without swatches is left unchanged. Values are stored with six decimals. Optional shift/scale/range/Variance fields and limits are in the schema. Preserves mask sliders and other/global settings. Returns action, affected index (for add, the new swatch's), changed flag and resulting swatches; when a swatch Lightroom stored cannot be read, delete and clear still write and return swatch_count with a warning instead of swatches.`,
-    rules: [
-      {
-        text: "add needs a swatch with SrcHue, SrcSat and SrcLum and no index",
-        holds: (args) => {
-          const swatch = args.swatch as Record<string, unknown> | undefined;
-          return (
-            args.action !== "add" ||
-            (args.index === undefined && ["SrcHue", "SrcSat", "SrcLum"].every((field) => swatch?.[field] !== undefined))
-          );
-        },
-      },
-      {
-        text: "update needs index and swatch",
-        holds: (args) => args.action !== "update" || (args.index !== undefined && args.swatch !== undefined),
-      },
-      {
-        text: "delete needs index and no swatch",
-        holds: (args) => args.action !== "delete" || (args.index !== undefined && args.swatch === undefined),
-      },
-      {
-        text: "clear takes no index or swatch",
-        holds: (args) => args.action !== "clear" || (args.index === undefined && args.swatch === undefined),
-      },
-      swatchRangesOrderedRule("Lightroom drops every swatch of the mask otherwise"),
-    ],
+    rules: [...pointColorEditRules, swatchRangesOrderedRule("Lightroom drops every swatch of the mask otherwise")],
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: singlePhotoIds("One photo ID or file path"),
         mask_id: maskIdSchema("Mask id from list_masks"),
-        action: {
-          type: "string",
-          enum: ["add", "update", "delete", "clear"],
-          description: "What to do with the mask's Point Color swatches",
-        },
-        index: {
-          type: "integer",
-          minimum: 1,
-          maximum: POINT_COLOR.max_swatches,
-          description: "Swatch number, from 1; required for update and delete",
-        },
-        swatch: pointColorSwatchSchema,
+        ...pointColorEditProperties("the mask's"),
       },
       required: ["photo_ids", "mask_id", "action"],
     },

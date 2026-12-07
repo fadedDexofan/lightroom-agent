@@ -27,6 +27,7 @@ return {
         delete_masks = { "masks/HandlerMaskDelete", "deleteMasks" },
         delete_spot = { "spots/HandlerSpots", "delete" },
         edit_mask_point_colors = { "masks/HandlerMaskPointColors", "editMaskPointColors" },
+        edit_point_colors = { "develop/HandlerPointColors", "editPointColors" },
         enhance_photo = { "develop/HandlerEnhance", "set" },
         export_develop_preset = { "develop/HandlerDevelop", "exportDevelopPreset" },
         export_photo_metadata = { "export/HandlerExport", "exportPhotoMetadata" },
@@ -435,5 +436,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.4.0",
-    BUILD = "6020658ee8e44d00",
+    BUILD = "c08220c70b3261c6",
 }
