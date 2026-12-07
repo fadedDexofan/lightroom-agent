@@ -188,22 +188,32 @@ local PATCH_FIELDS = {
     "pm_whole_image_top",
 }
 
+local function ownsDerivedRow(entry)
+    local first = type(entry.Masks) == "table" and entry.Masks[1]
+    return type(first) == "table"
+        and first.What == "Mask/Ellipse"
+        and type(first.SizeX) == "number"
+        and first.SizeX == first.SizeY
+end
+
 function FakeMaskStore.derivedSpotInfo(areas)
     local info = {}
-    for index, entry in ipairs(areas) do
-        info[index] = {
-            Method = entry.Method,
-            centerX = entry.centerX,
-            centerY = entry.centerY,
-            opacity = entry.opacity,
-            radius = entry.radius,
-            sourceState = entry.sourceState,
-            sourceX = entry.sourceX,
-            sourceY = entry.sourceY,
-            spotType = entry.spotType,
-        }
+    for _, entry in ipairs(areas) do
+        if ownsDerivedRow(entry) then
+            info[#info + 1] = {
+                Method = entry.Method,
+                centerX = entry.centerX,
+                centerY = entry.centerY,
+                opacity = entry.opacity,
+                radius = entry.radius,
+                sourceState = entry.sourceState,
+                sourceX = entry.sourceX,
+                sourceY = entry.sourceY,
+                spotType = entry.spotType,
+            }
+        end
     end
-    return info
+    return next(info) ~= nil and info or nil
 end
 
 local function lightroomProcessesSpots(written, counter)
