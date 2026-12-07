@@ -833,3 +833,48 @@ describe("HandlerMetadata writes when no photo_id is known", function()
         )
     end)
 end)
+
+describe("HandlerMetadata.getFocusSources", function()
+    it(
+        "reads each photo's path, orientation and capture seconds once, by its first input, with not_found as given",
+        function()
+            local inBatch = false
+            local photos = {
+                helper.fakePhoto({ id = 1, path = "/a.CR3", orientation = "DA", dateTimeOriginal = 700000000.5 }),
+                helper.fakePhoto({ id = 2, path = "/b.CR3", orientation = "AB" }),
+            }
+            for _, photo in ipairs(photos) do
+                local read = photo.getRawMetadata
+                photo.getRawMetadata = function(self, key)
+                    if (key == "orientation" or key == "dateTimeOriginal") and not inBatch then
+                        error("unbatched read of " .. key)
+                    end
+                    return read(self, key)
+                end
+            end
+            local catalog, Handler = setup(photos)
+            local batch = catalog.batchGetRawMetadata
+            catalog.batchGetRawMetadata = function(...)
+                inBatch = true
+                local values = batch(...)
+                inBatch = false
+                return values
+            end
+            local result = Handler.getFocusSources({ photo_ids = { 2, "missing", "/a.CR3", "2", 1 } })
+            assert.are.same({
+                { input = 2, photo_id = "2", path = "/b.CR3", orientation = "AB" },
+                {
+                    input = "/a.CR3",
+                    photo_id = "1",
+                    path = "/a.CR3",
+                    orientation = "DA",
+                    capture_seconds = 700000000.5,
+                },
+            }, result.data.photos)
+            assert.are.same({ "missing" }, result.not_found)
+            local none = Handler.getFocusSources({ photo_ids = { "missing" } })
+            assert.is_nil(none.data)
+            assert.are.same({ "missing" }, none.not_found)
+        end
+    )
+end)

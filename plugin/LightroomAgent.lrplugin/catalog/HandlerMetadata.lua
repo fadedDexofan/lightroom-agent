@@ -43,6 +43,36 @@ function MetadataHandler.getPhotoMetadata(args)
     })
 end
 
+local FOCUS_SOURCE_KEYS = { "path", "orientation", "dateTimeOriginal" }
+
+function MetadataHandler.getFocusSources(args)
+    local catalog = LrApplication.activeCatalog()
+    local entries, notFound = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
+    local rows
+    if #entries > 0 then
+        local photos = {}
+        for i, entry in ipairs(entries) do
+            photos[i] = entry.photo
+        end
+        local raw = catalog:batchGetRawMetadata(photos, FOCUS_SOURCE_KEYS)
+        rows = {}
+        for i, entry in ipairs(entries) do
+            local values = raw[entry.photo]
+            rows[i] = {
+                input = entry.id,
+                photo_id = tostring(entry.photo.localIdentifier),
+                path = values.path,
+                orientation = values.orientation,
+                capture_seconds = values.dateTimeOriginal,
+            }
+        end
+    end
+    return Reply.parts({
+        data = rows and { photos = rows },
+        not_found = #notFound > 0 and notFound or nil,
+    })
+end
+
 -- Writes a GPS position (decimal degrees) to photos, replacing any position
 -- they already have. Altitude is only touched when given or cleared.
 function MetadataHandler.setGps(args, context)

@@ -140,6 +140,7 @@ local function ping(_params) return { pong = true, version = Contract.VERSION, b
 local WITHOUT_COMMIT = {
     get_catalog_info = true,
     ping = true,
+    read_focus_sources = true,
     render_duplicate_preview = true,
     render_preview = true,
 }

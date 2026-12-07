@@ -7,6 +7,15 @@ import { batchStartLimitMs } from "../input-batch.js";
 import { MAX_IMAGE_BYTES, previewSizeSchema } from "../../export/preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
 import { getPhotoMetadata } from "../../catalog/photo-metadata.js";
+import {
+  assessFocus,
+  BURST_GAP_SECONDS,
+  FOCUS_PHOTO_SECONDS,
+  MAX_FOCUS_PHOTOS,
+  type AssessFocusArgs,
+} from "../../focus/assess-focus.js";
+import { installedFocusWorker } from "../../focus/focus-component.js";
+import { INSTALL_FOCUS_COMMAND } from "../../focus/focus-worker.js";
 import { type ToolContract, serverTool } from "./contract.js";
 import {
   MAX_BULK_PHOTO_IDS,
@@ -16,6 +25,7 @@ import {
   singlePhotoIds,
   OUTDATED_AI_SETTINGS,
   BATCH_START_LIMIT,
+  startLimitOf,
   BULK_FOLDER_PROPERTIES,
   bulkFolderIsAbsolute,
   BULK_PHOTOS_ONCE,
@@ -239,6 +249,30 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           minimum: 0,
           maximum: 64,
           description: "Maximum differing dHash bits (default 10)",
+        },
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "assess_focus",
+    toolset: "core",
+    title: "Assess focus",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    duration: "long",
+    run: {
+      server: serverTool<AssessFocusArgs>((args, dispatcher, budgetMs, options) =>
+        assessFocus(args, dispatcher, budgetMs, options, installedFocusWorker()),
+      ),
+    },
+    description: `Rank bird photos by how blurred the eye is, to choose which frames of a burst to inspect at 1:1 first. Takes up to ${MAX_FOCUS_PHOTOS} IDs/paths and reads each original file once in the focus worker, an optional component: without it, or with a worker of another version than this server, the call is failed and names the command that installs it (\`${INSTALL_FOCUS_COMMAND}\`). The worker decodes the raw itself, so develop settings do not change the result; it finds the bird and its eye and measures blur_on_edges around the eye (0 sharp, 1 blurred). Photos are grouped into bursts by capture time, as the validation grouped them: sorted by it, a new burst starts where two neighbours' capture times, cut to whole seconds, are more than ${BURST_GAP_SECONDS} s apart (so 0.0 and 3.4 s are one burst, 0.6 and 4.0 s two). data.bursts lists them in capture order, each with ranked (assessed photos, worst first: rank 1 has the highest blur_on_edges; ties keep capture order) and not_assessed (outside the ranking, reason no_bird, no_confident_eye or undecodable, with the decoder's detail). Validated on birds only: pooled AUC 0.80 for missed focus and motion against sharp frames over 181 labelled frames from five shoots, the shoot it was tuned on included; weaker at dusk, on smooth plumage, in splash and against the light. The order is a reading order, never a verdict: it rejects, rates and flags nothing, and the catalog is unchanged. A photo the worker cannot read, or one without a capture time, is failed with the reason. When the worker crashes, takes more than ${FOCUS_PHOTO_SECONDS} s on a photo or is still on one when ${startLimitOf("long")} have passed, that photo is failed with the cause, the worker is stopped and the photos not started are remaining: resend them. When Lightroom does not return the photos' paths and capture times in time, the call is failed with every input remaining.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: {
+          ...photoIdArray(`Between 1 and ${MAX_FOCUS_PHOTOS} IDs or paths`),
+          maxItems: MAX_FOCUS_PHOTOS,
         },
       },
       required: ["photo_ids"],

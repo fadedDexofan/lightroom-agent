@@ -1,6 +1,6 @@
 {
   "printWidth": 120,
-  "ignorePatterns": ["server/src/cli/skill-content.ts", "codex/**", "mcpb/**", "**/*.json", "**/*.md", "**/*.yml", "**/*.yaml", "**/*.toml"],
+  "ignorePatterns": ["server/src/cli/skill-content.ts", "server/src/focus/focus-release.ts", "codex/**", "mcpb/**", "**/*.json", "**/*.md", "**/*.yml", "**/*.yaml", "**/*.toml"],
   "overrides": [
     {
       "files": ["server/**"],

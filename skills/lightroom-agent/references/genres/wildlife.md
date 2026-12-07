@@ -8,7 +8,7 @@ Compare same-animal sequences, not detector pairs or single thumbnails. Run the 
 
 For action, check the eye first, then behaviour, then wing, leg and prey shape and overlaps, then background and crop. A sharp head with softer moving wings can succeed. Closed eyes can express rest; noise and shallow depth of field are not automatic failures. Image stabilisation addresses camera movement, not the animal's.
 
-Shutter-speed priors for which frames to check first: about 1/500–1/1000 s handles most perched birds; flight needs 1/2000 s or shorter, 1/3200 s or shorter for small birds. These are priors from published guidance, not measured rules ([sources](#sources): birdphotography.com, Thomas Stirr).
+For bird bursts, `assess_focus` orders which frames to check first by eye blur ([cull](../workflow/cull.md#the-procedure)); it reads nothing but the eye, so a soft wing or a missed moment still needs your look. Shutter-speed priors for which frames to check first: about 1/500–1/1000 s handles most perched birds; flight needs 1/2000 s or shorter, 1/3200 s or shorter for small birds. These are priors from published guidance, not measured rules ([sources](#sources): birdphotography.com, Thomas Stirr).
 
 ## Compose subject, habitat and water
 

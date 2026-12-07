@@ -658,7 +658,7 @@ describe("PluginInfoProvider server task", function()
         end)
     end)
 
-    it("catalog_info_commits_no_pending_edit: nor do ping and the thumbnail reads, while a search commits", function()
+    it("catalog_info_commits_no_pending_edit: nor do ping, thumbnail and focus-source reads; a search does", function()
         local events = {}
         local binds, _, state = serving({ develop = events })
         package.loaded["catalog/HandlerSearch"] = {
@@ -683,12 +683,19 @@ describe("PluginInfoProvider server task", function()
                 return {}
             end,
         }
+        package.loaded["catalog/HandlerMetadata"] = {
+            getFocusSources = function()
+                events[#events + 1] = "focus sources"
+                return {}
+            end,
+        }
 
         for _, action in ipairs({
             "get_catalog_info",
             "ping",
             "render_preview",
             "render_duplicate_preview",
+            "read_focus_sources",
             "search_photos",
         }) do
             binds[1].onMessage(
@@ -703,7 +710,10 @@ describe("PluginInfoProvider server task", function()
             )
         end
 
-        assert.are.same({ "catalog info", "preview", "duplicate preview", "commit true", "search" }, events)
+        assert.are.same(
+            { "catalog info", "preview", "duplicate preview", "focus sources", "commit true", "search" },
+            events
+        )
     end)
 
     describe("allowed catalogs", function()

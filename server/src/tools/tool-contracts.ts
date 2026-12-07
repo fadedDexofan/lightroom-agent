@@ -15,6 +15,7 @@ import { MASK_TOOLS } from "./contracts/masks.js";
 export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "read_photo_metadata", plugin: "catalog/HandlerMetadata.getPhotoMetadata" },
   { name: "read_photos_by_file_name", plugin: "catalog/HandlerSearch.photosByFileName" },
+  { name: "read_focus_sources", plugin: "catalog/HandlerMetadata.getFocusSources" },
   { name: "read_lens_profiles", plugin: "develop/HandlerLensProfile.read", develop: "reads" },
   { name: "render_preview", plugin: "export/HandlerPreview.renderPreview" },
   { name: "render_duplicate_preview", plugin: "export/HandlerPreview.renderDuplicatePreview" },

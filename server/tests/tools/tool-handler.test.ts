@@ -393,6 +393,7 @@ const LONG_TOOLS = [
   'apply_denoise',
   'apply_develop_preset',
   'apply_guided_upright',
+  'assess_focus',
   'combine_mask',
   'copy_develop_settings',
   'create_mask',

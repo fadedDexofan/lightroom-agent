@@ -5,6 +5,7 @@ import path from "node:path";
 import { compareVersions, treeDigest, type BuildIdentity } from "../bridge/build-identity.js";
 import { PairingLost, PLUGIN_FOLDER, validateBundle, type Paired } from "../bridge/plugin-pairing.js";
 import { cameraRawDir } from "../profiles/profile-files.js";
+import { recoverInterruptedSwap, stagingFolderOf, swapIntoPlace } from "./folder-swap.js";
 
 const CONFLICTING_PLUGIN_FOLDER = "LightroomMCP.lrplugin";
 
@@ -159,22 +160,9 @@ function describePlugin(result: InstallResult): string {
   }
 }
 
-function asideOf(destination: string): string {
-  return `${destination}.replaced`;
-}
-
 function recoverInterruptedSwaps(): void {
   for (const dir of [lightroomModulesDir(), lightroomPluginsDir()]) {
-    const destination = path.join(dir, PLUGIN_FOLDER);
-    if (!fs.existsSync(destination) && fs.existsSync(path.join(asideOf(destination), "Info.lua"))) {
-      fs.renameSync(asideOf(destination), destination);
-    }
-    if (!fs.existsSync(dir)) continue;
-    for (const name of fs.readdirSync(dir)) {
-      if (name.startsWith(`${PLUGIN_FOLDER}.installing-`) || name === `${PLUGIN_FOLDER}.replaced`) {
-        fs.rmSync(path.join(dir, name), { recursive: true, force: true });
-      }
-    }
+    recoverInterruptedSwap(path.join(dir, PLUGIN_FOLDER), (aside) => fs.existsSync(path.join(aside, "Info.lua")));
   }
 }
 
@@ -218,7 +206,7 @@ function performInstall(pairing: Paired, plan: InstallPlan): InstallResult {
   if (plan.kind === "conflict") return { status: "conflict", conflicting: plan.conflicting };
   if (plan.kind === "foreign") return { status: "foreign", destination: plan.destination, toolkitId: plan.toolkitId };
   const { destination } = plan;
-  const staging = `${destination}.installing-${process.pid}-${Date.now()}`;
+  const staging = stagingFolderOf(destination);
   try {
     copyDirRecursive(pairing.source, staging);
     if (!validateBundle(staging, pairing.plugin.build)) return { status: "invalid", source: pairing.source };
@@ -242,22 +230,6 @@ export function installPlugin(pairing: Paired): InstallResult {
 function sameFiles(installed: string, staged: string): boolean {
   const lua = (file: string) => file.endsWith(".lua");
   return treeDigest(installed, lua) === treeDigest(staged, lua);
-}
-
-function swapIntoPlace(staging: string, destination: string): void {
-  const aside = asideOf(destination);
-  fs.renameSync(destination, aside);
-  try {
-    fs.renameSync(staging, destination);
-  } catch (err) {
-    try {
-      fs.renameSync(aside, destination);
-    } catch {
-      throw new Error(`${(err as Error).message}; the previous bundle stays at ${aside}`);
-    }
-    throw err;
-  }
-  fs.rmSync(aside, { recursive: true, force: true });
 }
 
 export function admitLeader(pairing: Paired, install: boolean, log: (msg: string) => void): void {

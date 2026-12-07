@@ -52,7 +52,7 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 ## The workflow
 
 1. **Name the job and how it will be checked:** scope, selection or development, the destination and its delivery size, what must stay true (skin, product colour, a building's proportions), any stop after a pass.
-2. **Cull** whole frames first, then detail crops for the candidates whose verdict depends on sharpness; two separate gates, technical and editorial: [cull](references/workflow/cull.md).
+2. **Cull** whole frames first, then detail crops for the candidates whose verdict depends on sharpness, bird bursts in `assess_focus`'s order; two separate gates, technical and editorial: [cull](references/workflow/cull.md).
 3. **Develop one representative per lighting situation** in small, rendered passes before anything is copied across a set: [development](references/workflow/development.md).
 4. **Mask** only where a global change cannot do the job, and check each mask on the render: [masks](references/tools/masks.md).
 5. **Transfer** only what is truly shared (a look, not one photo's white balance, crop or masks), then read back and render every target.
