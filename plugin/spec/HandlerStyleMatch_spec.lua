@@ -125,6 +125,15 @@ describe("reference style matching", function()
         assert.is_nil(applied["2"].PerspectiveX)
     end)
 
+    it("lens_profile_scales_stay_with_their_photo: carries neither scale to the target", function()
+        reference:getDevelopSettings().LensProfileDistortionScale = 0
+        reference:getDevelopSettings().LensProfileVignettingScale = 200
+        handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
+        assert.is_not_nil(applied["2"])
+        assert.is_nil(applied["2"].LensProfileDistortionScale)
+        assert.is_nil(applied["2"].LensProfileVignettingScale)
+    end)
+
     it("matches a target named twice once, with one snapshot and one result", function()
         local reply = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "2", 2 } })
         assert.same({ "snapshot:2", "apply:2" }, events)

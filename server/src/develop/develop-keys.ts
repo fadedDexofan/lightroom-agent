@@ -37,6 +37,8 @@ const geometry = (name: string, range: Bounds, precision = 1): DevelopKey => ({
 });
 const HUE: Bounds = [0, 360];
 const B_AND_W_DEFRINGE = "While the photo is black and white, Defringe reads back but renders nothing";
+const LENS_PROFILE_SCALE =
+  "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)";
 const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
 const INCREMENTAL_WHITE_BALANCE = ["IncrementalTemperature", "IncrementalTint"];
 const CUSTOM_WHITE_BALANCE: WrittenWith = { key: "WhiteBalance", value: "Custom" };
@@ -113,6 +115,10 @@ export const DEVELOP_KEYS: readonly DevelopKey[] = [
     "ColorNoiseReductionSmoothness",
   ].map((name) => slider(name, AMOUNT)),
   { name: "LensProfileEnable", kind: "enum", values: [0, 1], labels: ["off", "on"], photo: true },
+  ...["LensProfileDistortionScale", "LensProfileVignettingScale"].map((name): DevelopKey => ({
+    ...geometry(name, [0, 200]),
+    note: LENS_PROFILE_SCALE,
+  })),
   { name: "AutoLateralCA", kind: "enum", values: [0, 1], labels: ["off", "on"], photo: true },
   { ...geometry("DefringePurpleAmount", [0, 20]), note: B_AND_W_DEFRINGE },
   geometry("DefringePurpleHueLo", [0, 60]),

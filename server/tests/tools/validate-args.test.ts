@@ -1527,6 +1527,23 @@ describe('validateToolArgs', () => {
     ).toContain('ToneCurvePV2012');
   });
 
+  it('lens_profile_scales_take_0_to_200: refuses a scale outside 0..200 in both setters', () => {
+    for (const key of ['LensProfileDistortionScale', 'LensProfileVignettingScale']) {
+      const single = (value: number) =>
+        validateToolArgs('set_develop_settings', { photo_ids: [914], settings: { [key]: value } });
+      const batch = (value: number) =>
+        validateToolArgs('set_develop_settings_batch', { photos: [{ photo_id: 914, settings: { [key]: value } }] });
+      for (const value of [0, 100, 200]) {
+        expect(single(value)).toBeNull();
+        expect(batch(value)).toBeNull();
+      }
+      for (const value of [-1, 201]) {
+        expect(single(value)).toContain(`settings.${key}`);
+        expect(batch(value)).toContain(key);
+      }
+    }
+  });
+
   it('temperature_with_other_white_balance_label_refused: takes only Custom beside Temperature or Tint', () => {
     const RULE = 'Temperature and Tint are written with WhiteBalance "Custom"';
     const single = (settings: Record<string, unknown>) =>

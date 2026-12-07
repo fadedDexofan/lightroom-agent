@@ -201,6 +201,8 @@ return {
         { name = "ColorNoiseReductionDetail", style = true, precision = 1 },
         { name = "ColorNoiseReductionSmoothness", style = true, precision = 1 },
         { name = "LensProfileEnable" },
+        { name = "LensProfileDistortionScale", precision = 1 },
+        { name = "LensProfileVignettingScale", precision = 1 },
         { name = "AutoLateralCA" },
         { name = "DefringePurpleAmount", precision = 1 },
         { name = "DefringePurpleHueLo", precision = 1 },
@@ -418,5 +420,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.4.0",
-    BUILD = "6429f99f696128a9",
+    BUILD = "17e9d60b19dd52e3",
 }

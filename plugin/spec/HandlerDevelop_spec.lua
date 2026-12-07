@@ -5792,6 +5792,47 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
         assert.are.equal("2", reply.unknown[1].photo_id)
         assert.matches("the read%-back failed: catalog read failed", reply.unknown[1].reason)
     end)
+    it(
+        "lens_profile_scales_warn_without_a_profile: keeps both writes and warns only for the photo with no profile",
+        function()
+            local resolved = helper.fakePhoto({
+                id = "1",
+                path = "/1.cr3",
+                fileFormat = "RAW",
+                developSettings = {
+                    LensProfileEnable = 1,
+                    LensProfileName = "Adobe (Canon RF 100-400mm F5.6-8 IS USM)",
+                },
+            })
+            local unresolved = helper.fakePhoto({
+                id = "2",
+                path = "/2.arw",
+                fileFormat = "RAW",
+                developSettings = { LensProfileEnable = 1, LensProfileSetup = "Auto" },
+            })
+            local _, Handler = setup({ photos = { resolved, unresolved } })
+
+            local reply = Handler.setDevelopSettingsBatch({
+                photos = {
+                    { photo_id = "1", settings = { LensProfileDistortionScale = 50 } },
+                    { photo_id = "2", settings = { LensProfileDistortionScale = 200 } },
+                },
+            }, helper.requestContext())
+
+            assert.are.same({ LensProfileDistortionScale = 50 }, resolved:getRawMetadata("__appliedSettings"))
+            assert.are.same({ LensProfileDistortionScale = 200 }, unresolved:getRawMetadata("__appliedSettings"))
+            assert.are.same({
+                { photo_id = "1", settings = { LensProfileDistortionScale = 50 } },
+                { photo_id = "2", settings = { LensProfileDistortionScale = 200 } },
+            }, reply.data.results)
+            assert.is_nil(reply.unknown)
+            assert.is_nil(reply.failed)
+            assert.are.equal(1, #reply.warnings)
+            assert.matches("photo 2", reply.warnings[1])
+            assert.matches("LensProfileDistortionScale", reply.warnings[1])
+            assert.matches("no effect until a lens profile resolves", reply.warnings[1])
+        end
+    )
 end)
 
 describe("HandlerDevelop.setDevelopSettings", function()
@@ -5975,6 +6016,33 @@ describe("HandlerDevelop.setDevelopSettings", function()
 
             assert.truthy(r.problem, "expected a read-back problem")
             assert.are.same(held, r.data.settings.ToneCurvePV2012)
+        end
+    )
+
+    it(
+        "lens_profile_scales_read_back: stores both scales on a photo with a resolved profile, with no warning",
+        function()
+            local p = helper.fakePhoto({
+                id = "1",
+                path = "/a.cr3",
+                fileFormat = "RAW",
+                developSettings = {
+                    LensProfileEnable = 1,
+                    LensProfileName = "Adobe (Canon RF 100-400mm F5.6-8 IS USM)",
+                    LensProfileDistortionScale = 100,
+                    LensProfileVignettingScale = 100,
+                },
+            })
+            local _, Handler = setup({ photos = { p } })
+            local scales = { LensProfileDistortionScale = 0, LensProfileVignettingScale = 200 }
+
+            local r = Handler.setDevelopSettings({ photo_id = "1", settings = scales })
+
+            assert.are.same(scales, p:getRawMetadata("__appliedSettings"))
+            assert.are.same({ photo_id = "1", settings = scales }, r.data)
+            assert.is_nil(r.problem)
+            assert.is_nil(r.warnings)
+            assert.is_nil(r.unknown)
         end
     )
 

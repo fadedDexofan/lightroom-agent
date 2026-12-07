@@ -24,6 +24,7 @@ local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local HandlerEnhance = PluginLoader.load "develop/HandlerEnhance"
 local HandlerSnapshots = PluginLoader.load "develop/HandlerSnapshots"
+local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local Paging = PluginLoader.load "catalog/Paging"
@@ -1199,7 +1200,11 @@ local function writeSettings(context, catalog, photo, requested)
         return written
     end)
     Log.info(string.format("Set develop settings on photo %s", tostring(photo.localIdentifier)))
-    return DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
+    local entry = DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
+    entry.warningOf = function(stored)
+        return LensProfile.scaleWarning(settings, stored, tostring(photo.localIdentifier))
+    end
+    return entry
 end
 
 function DevelopHandler.setDevelopSettings(args, context)

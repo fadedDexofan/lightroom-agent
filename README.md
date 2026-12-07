@@ -135,7 +135,7 @@ Next on the list, each tracked in its issue:
 
 - HDR: [export HDR files](https://github.com/fadedDexofan/lightroom-agent/issues/82) and [single-photo HDR editing](https://github.com/fadedDexofan/lightroom-agent/issues/21)
 - [Publishing through Lightroom's publish services](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [Global Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15) and [lens profile distortion and vignetting](https://github.com/fadedDexofan/lightroom-agent/issues/40)
+- [Global Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)
 - [Switching Lightroom's module and view](https://github.com/fadedDexofan/lightroom-agent/issues/84) and [leaving Develop's crop tool](https://github.com/fadedDexofan/lightroom-agent/issues/85)
 - Masks and spots edited without Develop's selection ([#11](https://github.com/fadedDexofan/lightroom-agent/issues/11), [#12](https://github.com/fadedDexofan/lightroom-agent/issues/12))
 - [Windows tested live](https://github.com/fadedDexofan/lightroom-agent/issues/23)

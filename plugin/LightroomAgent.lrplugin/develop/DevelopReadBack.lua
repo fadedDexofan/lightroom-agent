@@ -183,6 +183,7 @@ function DevelopReadBack.check(context, catalog, written)
                 result.error = mismatch
                 result.written = context.ledger:since(entry.from, entry.to)
             else
+                result.warning = entry.warningOf and entry.warningOf(stored)
                 for _, key in ipairs(sortedKeys(entry.settings)) do
                     local requested, value = entry.settings[key], DevelopCurves.read(stored, key)
                     if value == nil and entry.before ~= nil and DevelopCurves.read(entry.before, key) == nil then
@@ -239,6 +240,7 @@ function DevelopReadBack.report(checked, data)
         for _, item in ipairs(result.adjusted) do
             adjusted[#adjusted + 1] = item
         end
+        if result.warning then warnings[#warnings + 1] = result.warning end
         if #result.notStored > 0 then
             notStored[#notStored + 1] = { photo_id = result.photo_id, keys = result.notStored }
             warnings[#warnings + 1] = string.format(

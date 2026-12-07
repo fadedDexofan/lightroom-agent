@@ -149,7 +149,7 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 - HDR：[轉存 HDR 檔案](https://github.com/fadedDexofan/lightroom-agent/issues/82)與[單張相片的 HDR 編修](https://github.com/fadedDexofan/lightroom-agent/issues/21)
 - [透過 Lightroom 的發佈服務發佈相片](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [全域 Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)與[鏡頭描述檔的扭曲與暈影校正](https://github.com/fadedDexofan/lightroom-agent/issues/40)
+- [全域 Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)
 - [切換 Lightroom 的模組與檢視](https://github.com/fadedDexofan/lightroom-agent/issues/84)，以及[離開「編輯相片」的裁切工具](https://github.com/fadedDexofan/lightroom-agent/issues/85)
 - 不經「編輯相片」的選取來編修遮色片與污點（[#11](https://github.com/fadedDexofan/lightroom-agent/issues/11)、[#12](https://github.com/fadedDexofan/lightroom-agent/issues/12)）
 - [在 Windows 上以 Lightroom 實測](https://github.com/fadedDexofan/lightroom-agent/issues/23)

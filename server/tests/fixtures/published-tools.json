@@ -2430,6 +2430,8 @@
                 "ColorNoiseReductionDetail",
                 "ColorNoiseReductionSmoothness",
                 "LensProfileEnable",
+                "LensProfileDistortionScale",
+                "LensProfileVignettingScale",
                 "AutoLateralCA",
                 "DefringePurpleAmount",
                 "DefringePurpleHueLo",
@@ -2493,7 +2495,7 @@
               ]
             },
             "minItems": 1,
-            "maxItems": 131,
+            "maxItems": 133,
             "uniqueItems": true,
             "description": "Explicit SDK setting keys from set_develop_settings to capture from the source photo"
           },
@@ -3135,6 +3137,18 @@
                 ],
                 "description": "0 off, 1 on"
               },
+              "LensProfileDistortionScale": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 200,
+                "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+              },
+              "LensProfileVignettingScale": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 200,
+                "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+              },
               "AutoLateralCA": {
                 "enum": [
                   0,
@@ -3728,6 +3742,8 @@
                 "ColorNoiseReductionDetail",
                 "ColorNoiseReductionSmoothness",
                 "LensProfileEnable",
+                "LensProfileDistortionScale",
+                "LensProfileVignettingScale",
                 "AutoLateralCA",
                 "DefringePurpleAmount",
                 "DefringePurpleHueLo",
@@ -3792,7 +3808,7 @@
               ]
             },
             "minItems": 1,
-            "maxItems": 132,
+            "maxItems": 134,
             "description": "Optional SDK setting keys to copy, from set_develop_settings, and \"profile\" for the profile unit. Omit to copy all."
           }
         },
@@ -4517,6 +4533,18 @@
                   1
                 ],
                 "description": "0 off, 1 on"
+              },
+              "LensProfileDistortionScale": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 200,
+                "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+              },
+              "LensProfileVignettingScale": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 200,
+                "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
               },
               "AutoLateralCA": {
                 "enum": [
@@ -5521,6 +5549,18 @@
                         1
                       ],
                       "description": "0 off, 1 on"
+                    },
+                    "LensProfileDistortionScale": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 200,
+                      "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+                    },
+                    "LensProfileVignettingScale": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 200,
+                      "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
                     },
                     "AutoLateralCA": {
                       "enum": [
