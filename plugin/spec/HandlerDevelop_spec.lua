@@ -5929,7 +5929,7 @@ describe("HandlerDevelop.applyDenoise", function()
 
         local r = Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 })
 
-        assert.are.same({ "1:Lightroom's Enhance panel did not settle on photo 1 within 8 s" }, reasonsOf(r.failed))
+        assert.are.same({ "1:Lightroom's Enhance panel did not settle on photo 1 within 12 s" }, reasonsOf(r.failed))
         assert.are.same({}, calls.enhance)
     end)
 

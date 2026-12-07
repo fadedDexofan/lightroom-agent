@@ -413,6 +413,7 @@ const LONG_TOOLS = [
   'set_lens_blur',
   'set_process_version',
   'set_profile',
+  'set_reflection_removal',
   'set_treatment',
   'update_ai_settings',
 ];

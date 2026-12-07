@@ -1,5 +1,4 @@
 local LrApplication = import "LrApplication"
-local LrDate = import "LrDate"
 local LrDevelopController = import "LrDevelopController"
 
 local PluginLoader = require "PluginLoader"
@@ -7,14 +6,12 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
-local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local Reply = PluginLoader.load "shared/Reply"
 
 local HandlerEnhance = {}
 
-local PANEL_READY_SECONDS = 8
-local PANEL_STEADY_SECONDS = 1
+local AFTER_ADMISSION_SECONDS = DevelopReadBack.REPLY_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
 
 local MODES = {
     { name = "raw_details", panel = "rawDetails" },
@@ -65,35 +62,14 @@ local function anyModeOn(panel)
     return false
 end
 
-function HandlerEnhance.panelEnabling(catalog, photo, mode)
-    local latest, admitted, reference, since
-    local enabled = DevelopSession.waitFor(function(deadline)
-        local read = sample(catalog, photo)
-        local now = LrDate.currentTime()
-        if now > deadline then return false end
-        latest = read
-        if since == nil or not JsonValue.equal(reference, read.panel) then
-            reference, since = read.panel, now
-        end
-        local steady = read.panel ~= nil
-            and now - since >= PANEL_STEADY_SECONDS
-            and anyModeOn(read.panel) == (read.filter ~= nil)
-        admitted = steady and read or nil
-        return steady and read.panel[mode .. "Enabled"] == true
-    end, PANEL_READY_SECONDS)
-    if enabled then return admitted.panel, admitted end
-    if admitted == nil and latest ~= nil and latest.panel == nil then
-        Reply.refuse("Develop panel state unavailable")
-    end
-    if admitted == nil or admitted.panel[mode .. "Enabled"] then
-        Reply.refuse(
-            string.format(
-                "Lightroom's Enhance panel did not settle on photo %s within %d s",
-                tostring(photo.localIdentifier),
-                PANEL_READY_SECONDS
-            )
-        )
-    end
+function HandlerEnhance.panelEnabling(context, catalog, photo, mode)
+    local admitted = DevelopSession.admitPanel(context, photo, {
+        name = "Enhance",
+        afterSeconds = AFTER_ADMISSION_SECONDS,
+        sample = function() return sample(catalog, photo) end,
+        agrees = function(read) return anyModeOn(read.panel) == (read.filter ~= nil) end,
+        enabled = function(read) return read.panel[mode .. "Enabled"] == true end,
+    })
     return admitted.panel, admitted
 end
 
@@ -119,8 +95,9 @@ local function confirms(args, before, now)
     local stateKey = PANEL_NAMES[args.mode] .. "State"
     if now.panel == nil or now.panel[stateKey] ~= args.on then return false end
     if (now.filter ~= nil) ~= anyModeOn(now.panel) then return false end
-    if args.mode == "super_resolution" and args.on and not before.panel[stateKey] then
-        return doubled(before.cropped, now.cropped)
+    if args.mode == "super_resolution" and (before.panel[stateKey] == true) ~= args.on then
+        if args.on then return doubled(before.cropped, now.cropped) end
+        return doubled(now.cropped, before.cropped)
     end
     return true
 end
@@ -150,7 +127,7 @@ function HandlerEnhance.set(args, context)
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local panelName = PANEL_NAMES[args.mode]
     return DevelopSession.withPhoto(context, catalog, photo, function()
-        local panel, before = HandlerEnhance.panelEnabling(catalog, photo, panelName)
+        local panel, before = HandlerEnhance.panelEnabling(context, catalog, photo, panelName)
         local reply = {
             photo_id = tostring(photo.localIdentifier),
             mode = args.mode,
@@ -170,6 +147,12 @@ function HandlerEnhance.set(args, context)
             reply.after = reply.before
             return reply
         end
+        DevelopSession.requireRoomFor(
+            context,
+            "setEnhance",
+            Contract.ENHANCE_SETTLE_WAIT_SECONDS,
+            AFTER_ADMISSION_SECONDS
+        )
         CatalogWrite.develop(context, catalog, photo, "setEnhance", panelName, args.on)
         local now
         local settled = DevelopSession.waitFor(function()

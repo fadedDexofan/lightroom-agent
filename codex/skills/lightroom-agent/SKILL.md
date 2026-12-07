@@ -46,7 +46,7 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 
 ## The destination decides which edits are allowed
 
-- **A social feed** allows generative and radical edits: Generative Remove, Distracting People, Lens Blur, AI sharpening, sky and light tools. A visible artefact rules an edit out, judged at delivery size and at 1:1.
+- **A social feed** allows generative and radical edits: Generative Remove, Distracting People, Reflection Removal, Lens Blur, AI sharpening, sky and light tools. A visible artefact rules an edit out, judged at delivery size and at 1:1.
 - **A contest or documentary brief** has its own rules: ask the person which applies. For example, [Wildlife Photographer of the Year](https://www.nhm.ac.uk/visit/wpy/competition/adult-competition/rules.html) bans adding, moving or removing objects, animals, plants or people, and [Bird Photographer of the Year](https://www.birdpoty.com/rules) allows only Denoise and Sharpening among AI tools.
 
 ## The workflow

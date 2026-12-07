@@ -101,6 +101,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   delete_spot: 'destructive',
   create_spot: 'additive',
   remove_distracting_people: 'destructive',
+  set_reflection_removal: 'destructive',
   create_gradient_mask: 'destructive',
   update_gradient_mask: 'destructive',
   create_brush_mask: 'additive',

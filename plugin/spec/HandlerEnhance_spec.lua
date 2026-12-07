@@ -139,7 +139,7 @@ describe("HandlerEnhance.set", function()
                     if opts.joinsSelection and panelReads == 1 then view.selected = { view.active, photos[3] } end
                     if view.module ~= "develop" or not panels[view.active] then return nil end
                     if shownBefore and clock - switchedAt < (opts.panelLag or 0) then
-                        return copied(panels[shownBefore])
+                        return copied(opts.lagPanel or panels[shownBefore])
                     end
                     return copied(panels[view.active])
                 end,
@@ -301,7 +301,7 @@ describe("HandlerEnhance.set", function()
         setup({
             panel = rawPanel({ rawDetailsEnabled = false }),
             landsAfterFirstPanelRead = {
-                after = 7.5,
+                after = 11.5,
                 land = function(panel, saved, photo)
                     panel.superResState, panel.rawDetailsState = true, true
                     saved.FilterList = { Filters = { enhanceFilter("RDSR") } }
@@ -371,6 +371,55 @@ describe("HandlerEnhance.set", function()
         assert.is_true(clock >= 3 and clock < 10)
     end)
 
+    it("super_resolution_off_needs_halved_dimensions: State and filter off without halving is unknown", function()
+        setup({
+            cropped = { width = 7200, height = 4800 },
+            panel = rawPanel({ superResState = true, rawDetailsState = true }),
+            settings = { FilterList = { Filters = { enhanceFilter("RDSR") } } },
+            lands = {
+                {
+                    after = 0.16,
+                    land = function(panel, saved)
+                        panel.superResState, panel.rawDetailsState = false, false
+                        saved.FilterList = nil
+                    end,
+                },
+            },
+        })
+
+        local class, message = enhance({ photo_ids = { "1" }, mode = "super_resolution", on = false })
+
+        assert.are.equal("unknown", class)
+        assert.matches("40 s", message, 1, true)
+    end)
+
+    it("a_mixed_panel_after_the_switch_is_not_admitted: the probe's third state shows for 3.1 s", function()
+        setup({
+            startIn = "develop",
+            panelLag = 3.1,
+            lagPanel = rawPanel({
+                superResState = true,
+                superResEnabled = false,
+                rawDetailsEnabled = false,
+                rawDetailsInfoText = "Raw Details is not compatible with this photo format.",
+            }),
+            cropped = { width = 12000, height = 8000 },
+            panel = rawPanel({
+                superResState = true,
+                rawDetailsState = true,
+                rawDetailsEnabled = false,
+                rawDetailsInfoText = "Automatically applied when using Super Resolution or Denoise.",
+            }),
+            settings = { FilterList = { Filters = { enhanceFilter("RDSR") } } },
+        })
+
+        local class, message = enhance({ photo_ids = { "1" }, mode = "raw_details", on = false })
+
+        assert.are.equal("failed", class)
+        assert.matches("Automatically applied when using Super Resolution or Denoise.", message, 1, true)
+        assert.are.same({}, sent)
+    end)
+
     it("an_off_request_without_a_saved_filter_sends_nothing: the saved settings show every mode off", function()
         setup({})
 
@@ -426,11 +475,25 @@ describe("HandlerEnhance.set", function()
     end)
 
     it("a_late_admissible_sample_sends_nothing: the first steady panel read ends after the panel deadline", function()
-        setup({ readCost = 4.2 })
+        setup({ readCost = 6.2 })
 
         local class = enhance({ photo_ids = { "1" }, mode = "raw_details", on = true })
 
         assert.are.equal("failed", class)
+        assert.are.same({}, sent)
+    end)
+
+    it("a_queued_call_without_room_sends_nothing: 30 s left cannot cover the settle wait", function()
+        setup({})
+        local context = helper.requestContext(30, { title = "test" })
+
+        local class, message = helper.outcomeOf(
+            function() return Handler.set({ photo_ids = { "1" }, mode = "raw_details", on = true }, context) end,
+            context
+        )
+
+        assert.are.equal("failed", class)
+        assert.matches("too little time", message, 1, true)
         assert.are.same({}, sent)
     end)
 
@@ -468,12 +531,12 @@ describe("HandlerEnhance.set", function()
         assert.are.equal(1, #sent)
     end)
 
-    it("the_panel_wait_stops_at_eight_seconds_of_real_time: costly panel reads", function()
+    it("the_panel_wait_stops_at_twelve_seconds_of_real_time: costly panel reads", function()
         setup({ readCost = 0.5 })
 
         local class = enhance({ photo_ids = { "2" }, mode = "raw_details", on = true })
 
         assert.are.equal("failed", class)
-        assert.is_true(clock < 12, "waited " .. clock .. " s")
+        assert.is_true(clock < 16, "waited " .. clock .. " s")
     end)
 end)

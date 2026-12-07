@@ -52,6 +52,12 @@ The photo's Distracting People result: the entry with `FilterID` 4 in its saved 
 
 - Avoid: people removal, people mask (an AI mask of a person)
 
+### Reflection filter
+
+The photo's Reflection Removal result: the entry with `FilterID` 3 in its saved `FilterList`, holding the amount and quality Lightroom computed it with. `set_reflection_removal` adds it, changes it and removes it; its amount and quality are read from Develop's Remove panel, which reads them from the filter while it is present.
+
+- Avoid: reflection mask
+
 ### Pinned format
 
 The exact set of keys and value types a guarded write accepts for each kind of mask component it constructs or changes. Entries a write leaves alone are Lightroom's own data: they are not checked against it, only required to read back exactly.

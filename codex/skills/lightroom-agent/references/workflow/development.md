@@ -30,7 +30,7 @@ Make one or two render-and-inspect cycles per pass. Stop when changes oscillate,
 
 ## Order of AI and Enhance work
 
-Run Denoise early, before AI masks, Content-Aware Remove and Distracting People ([tools](../tools/tools.md#distracting-people)), then revisit sharpening and Texture (Adobe's guidance). Denoise computes in the background after the tool reports applied. Do not run heavy processing across an unculled shoot by habit: cull first, then spend compute on the frames that stay. More pixels from Super Resolution are not more optical detail: use it (`enhance_photo`) when a tight crop must hold up at its delivery size, and check the result with `render_photo`.
+Run Denoise early, before AI masks, Content-Aware Remove, Distracting People ([tools](../tools/tools.md#distracting-people)) and Reflection Removal ([tools](../tools/tools.md#reflection-removal)), then revisit sharpening and Texture (Adobe's guidance). Denoise computes in the background after the tool reports applied. Do not run heavy processing across an unculled shoot by habit: cull first, then spend compute on the frames that stay. More pixels from Super Resolution are not more optical detail: use it (`enhance_photo`) when a tight crop must hold up at its delivery size, and check the result with `render_photo`.
 
 ## Detail without damage
 
