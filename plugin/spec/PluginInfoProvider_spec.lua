@@ -2288,6 +2288,8 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         return '{"budget_ms":30000,"id":1,"action":"' .. action .. '","hello":"' .. state.token .. '"}'
     end
 
+    local function quit() return dofile("plugin/LightroomAgent.lrplugin/PluginShutdown.lua") end
+
     it("clears connection state without blocking on sockets or the log file", function()
         local ops = {}
         installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {}, socketOps = ops })
@@ -2295,7 +2297,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
 
         mod.startServer()
         logOpens = 0
-        _G.LightroomAgent_State.shutdown()
+        quit()
 
         local state = _G.LightroomAgent_State
         assert.is_true(state.shuttingDown)
@@ -2313,7 +2315,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local mod = loadInfoProvider()
 
         mod.startServer()
-        _G.LightroomAgent_State.shutdown()
+        quit()
 
         assert.is_not_nil(_G.LightroomAgent_State.requestSocket)
         assert.is_not_nil(_G.LightroomAgent_State.responseSocket)
@@ -2330,7 +2332,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         installStubs(nil, nil, { socketOps = ops })
         loadInfoProvider()
 
-        assert.has_no.errors(function() _G.LightroomAgent_State.shutdown() end)
+        assert.has_no.errors(quit)
         assert.are.same({}, ops)
         assert.is_true(_G.LightroomAgent_State.shuttingDown)
     end)
@@ -2376,6 +2378,45 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
             assert.is_true(done)
             assert.is_true(state.shuttingDown)
             assert.is_false(state.running)
+        end
+    )
+
+    it(
+        "shutdown_stops_an_older_server: PluginShutdown.lua stops a server whose state carries no shutdown function",
+        function()
+            _G.LightroomAgent_State = {
+                running = true,
+                shuttingDown = false,
+                instanceId = 1,
+                token = "older-token",
+                sendConnected = true,
+                receiveConnected = true,
+                requestNeedsReconnect = true,
+                requestNeedsRebind = true,
+                responseNeedsRebind = true,
+                responseNeedsReconnect = true,
+                needsFullRestart = true,
+                freshRestart = true,
+                log = {},
+            }
+
+            quit()
+
+            local state = _G.LightroomAgent_State
+            assert.are.same({
+                running = false,
+                shuttingDown = true,
+                instanceId = 1,
+                sendConnected = false,
+                receiveConnected = false,
+                requestNeedsReconnect = false,
+                requestNeedsRebind = false,
+                responseNeedsRebind = false,
+                responseNeedsReconnect = false,
+                needsFullRestart = false,
+                freshRestart = false,
+                log = {},
+            }, state)
         end
     )
 
@@ -2548,7 +2589,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         installStubs(nil, nil, { runTask = true, stopLoopOnSleep = true, cleanups = {} })
         local mod = loadInfoProvider()
 
-        _G.LightroomAgent_State.shutdown()
+        quit()
         mod.startServer()
 
         assert.is_false(_G.LightroomAgent_State.running)
@@ -2560,7 +2601,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local mod = loadInfoProvider()
 
         mod.startServer()
-        _G.LightroomAgent_State.shutdown()
+        quit()
         pressPanelButton(mod, "Start Server")
 
         assert.is_false(_G.LightroomAgent_State.shuttingDown)
@@ -2572,7 +2613,7 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
         local mod = loadInfoProvider()
 
         mod.startServer()
-        _G.LightroomAgent_State.shutdown()
+        quit()
         mod.resetForReload()
         mod.startServer()
 

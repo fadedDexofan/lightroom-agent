@@ -671,21 +671,6 @@ local function resetForReload()
     pluginState.inFlightRequests = 0
 end
 
-local function shutdown()
-    pluginState.shuttingDown = true
-    pluginState.running = false
-    pluginState.requestNeedsReconnect = false
-    pluginState.requestNeedsRebind = false
-    pluginState.responseNeedsRebind = false
-    pluginState.responseNeedsReconnect = false
-    pluginState.needsFullRestart = false
-    pluginState.freshRestart = false
-    pluginState.sendConnected = false
-    pluginState.receiveConnected = false
-    pluginState.token = nil
-end
-pluginState.shutdown = shutdown
-
 addLog("PluginInfoProvider loaded")
 
 local PluginInfoProvider = {
