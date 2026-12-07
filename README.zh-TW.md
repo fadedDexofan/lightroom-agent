@@ -123,16 +123,38 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 | "This server has no bundled Lightroom plug-in" | 安裝不完整。請重新安裝 lightroom-agent。 |
 | 呼叫逾時 | Lightroom 沒有及時回應。寫入可能已經套用，也可能仍在執行。若 Lightroom 出現對話方塊（例如轉存時的 AI 更新提示），就必須先關閉對話方塊，處理作業才會繼續。請查看 Show Status 中的 **Last event** 與增效模組的記錄檔；重試寫入前，請先重新讀取相關設定或檔案。 |
 
-## 與 lightroom-mcp 的差異
+## 與其他 Lightroom MCP 伺服器的差異
 
-| | lightroom-mcp | lightroom-agent |
-| --- | --- | --- |
-| 呼叫結果 | 發生錯誤時只回傳一般錯誤訊息，無法區分寫入失敗和寫入結果不明 | 統一的回應格式：`done`、`partial`、`failed`、`unknown`，依實際寫入的內容判定；`failed` 表示沒有任何變更 |
-| 遮色片編修 | 調整滑桿或曲線時會接收遮色片 ID，接著在「編輯相片」中選取該遮色片，再調整目前的選取；呼叫途中只要點選其他遮色片，就可能改變選取 | 依相片已儲存設定中的遮色片 ID 操作，寫入後再讀回結果（`invert_mask` 仍在「編輯相片」模組中執行） |
-| 在新的 Lightroom 組建上建立遮色片 | 原始碼中列出的版本才允許 | 要等實機測試套件在這台電腦上針對該組建與相片的處理版本通過後才允許 |
-| 代理程式使用指引 | 建立預設集的工作流程：挑圖、每次調整後檢視結果再繼續編修、依光線條件分組建立預設集，以及用 XMP 作為備用方案 | 指導代理程式運用這些工具挑圖、編修、使用遮色片與轉存的技能，挑圖時分別檢查技術品質與選片價值 |
+其他 Lightroom Classic 伺服器都無法新增 Remove、Heal 或 Generative Remove 污點、移除干擾人物或反射，也無法執行 Raw Details 與 Super Resolution。lightroom-agent 這些都能做到，並依 Lightroom 實際儲存的內容回報每次寫入的結果：`done`、`partial`、`failed` 或 `unknown`，其中 `failed` 表示沒有任何變更。
 
-前三列背後的決策記錄在 [docs/adr](docs/adr/)。[實機測試套件](tests/e2e/live/README.md) 會用一組固定的影像建立臨時測試用的編目，並對照 Lightroom 的算圖結果檢查各項工具。
+| | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
+| --- | --- | --- | --- | --- |
+| 污點 | 新增 Remove（包括 Generative Remove）與 Heal 污點、變更 Heal 的不透明度、刪除 | 列出、變更 Heal 的不透明度、刪除；無法新增 | 無 | 無 |
+| Distracting People、Reflection Removal | 兩者皆有 | 兩者皆無 | 兩者皆無 | 兩者皆無 |
+| Denoise、Raw Details、Super Resolution | 三者皆有 | Denoise | Denoise | 皆無 |
+| 建立遮色片 | AI、漸層、筆刷與範圍遮色片；要等實機測試套件在這台電腦上針對該 Lightroom 組建與相片的處理版本通過後才允許 | AI、漸層、筆刷與範圍遮色片，僅限 Lightroom 15.6 與 16.0 | AI、漸層、筆刷與範圍遮色片；由兩部分組成的遮色片，只限已在 Lightroom 中驗證過的組合 | Subject、Sky 與 Background 透過 Lightroom 本身的呼叫建立；其他遮色片透過 XMP 建立，僅限你授權的原始相片 |
+| 遮色片編修 | 依相片已儲存設定中的遮色片 ID 操作，並讀回結果 | 在「編輯相片」中選取遮色片，再調整目前的選取 | 在「編輯相片」中選取遮色片；若選取被其他遮色片取代，會重新選取 | 在已儲存設定中操作；若設定在代理程式上次讀取後有所變更，就會拒絕 |
+| 寫入結果 | 統一的回應格式：`done`、`partial`、`failed`、`unknown`，依實際寫入的內容判定；`failed` 表示沒有任何變更 | 錯誤訊息文字；無法區分寫入失敗和寫入結果不明 | 具名的錯誤代碼；設定值讀回後與寫入值不符時回傳 `WRITE_NOT_TAKEN` | 每張相片各有寫入前、寫入後與讀回的記錄 |
+| 編修滑桿 | 超出範圍的值在寫入前就會拒絕；回傳讀回的已儲存值 | `set_develop_settings` 回傳 `success` 與相片 ID，不會讀回 | 以多輪調整的工作階段進行：每一輪都會讀回，限制每次滑桿的調整幅度，並把亮部過曝與暗部死黑控制在依最新算圖結果測得的範圍內 | 預設寫入虛擬副本；寫入後讀回，並指出不符之處 |
+| 檢查結果 | 預覽、整張畫面的算圖、從全解析度算圖結果裁出的 1:1 局部，並可選用依眼睛模糊程度為鳥類連拍排序 | 最大 2048 px 的預覽並可裁出局部，以及預覽的統計資料 | 每一輪調整前的最新算圖結果及其測量值 | 全解析度算圖、數值測量與算圖結果比較 |
+| 寫入限制 | 唯讀模式；只寫入你列出的編目 | 唯讀模式 | 每個工作階段前建立快照，按下 Abort 時還原；可選擇逐輪核准 | 綁定單一已註冊編目的安全模式；「編輯相片」的作業在虛擬副本上進行 |
+| 在哪個平台上以 Lightroom 實測 | macOS | macOS（以其實機測試套件）；Windows 列為支援平台 | 僅 Windows 11 | macOS；Windows 部分驗證 |
+| 授權 | MIT | MIT | MIT | AGPL-3.0 |
+
+比較的版本為 lightroom-mcp `01b22d3`、LrC-AVG `9ce6a4f` 與 ToneRelay `9713a98`。寫入結果、遮色片編修與建立遮色片這三列背後的決策記錄在 [docs/adr](docs/adr/)。[實機測試套件](tests/e2e/live/README.md) 會用一組固定的影像建立臨時測試用的編目，並對照 Lightroom 的算圖結果檢查各項工具。
+
+## 接下來的計畫
+
+接下來要做的項目，各自有對應的 issue 追蹤：
+
+- HDR：[轉存 HDR 檔案](https://github.com/fadedDexofan/lightroom-agent/issues/82)與[單張相片的 HDR 編修](https://github.com/fadedDexofan/lightroom-agent/issues/21)
+- [透過 Lightroom 的發佈服務發佈相片](https://github.com/fadedDexofan/lightroom-agent/issues/83)
+- [全域 Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)與[鏡頭描述檔的扭曲與暈影校正](https://github.com/fadedDexofan/lightroom-agent/issues/40)
+- [切換 Lightroom 的模組與檢視](https://github.com/fadedDexofan/lightroom-agent/issues/84)，以及[離開「編輯相片」的裁切工具](https://github.com/fadedDexofan/lightroom-agent/issues/85)
+- 不經「編輯相片」的選取來編修遮色片與污點（[#11](https://github.com/fadedDexofan/lightroom-agent/issues/11)、[#12](https://github.com/fadedDexofan/lightroom-agent/issues/12)）
+- [在 Windows 上以 Lightroom 實測](https://github.com/fadedDexofan/lightroom-agent/issues/23)
+
+[涵蓋範圍追蹤](https://github.com/fadedDexofan/lightroom-agent/issues/81)列出每個版本涵蓋的內容與所有已知的缺口；[里程碑](https://github.com/fadedDexofan/lightroom-agent/milestones)則將規劃中的工作分組。
 
 ## 開發
 

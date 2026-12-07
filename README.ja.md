@@ -125,16 +125,38 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 | "This server has no bundled Lightroom plug-in" | インストールが不完全です。lightroom-agent をインストールし直してください。 |
 | 呼び出しがタイムアウトする | Lightroom が時間内に応答しませんでした。書き込みはすでに適用されたかもしれませんし、まだ実行中かもしれません。Lightroom のダイアログ（たとえば書き出し時の AI 更新の確認）は、閉じるまで処理を止めます。Show Status の **Last event** とプラグインログを確認し、書き込みを再試行する前に、設定値を取得し直すか、対象のファイルを確認してください。 |
 
-## lightroom-mcp との違い
+## ほかの Lightroom 用 MCP サーバーとの違い
 
-| | lightroom-mcp | lightroom-agent |
-| --- | --- | --- |
-| 呼び出しの結果 | 単純なエラーのみ。失敗した書き込みが、結果の分からない書き込みと同じように見える | 1 つの共通形式：`done`、`partial`、`failed`、`unknown`。実際に書き込まれた内容で決まり、`failed` は何も変わっていないことを意味する |
-| マスクの編集 | スライダーやカーブの編集はマスク ID を受け取り、「現像」モジュールでそのマスクを選択してから選択中のマスクを調整するため、呼び出しの途中で別のマスクをクリックすると対象が変わりうる | 写真の保存済み設定の中のマスク ID で指定し、書き込み後に読み戻して確認する（`invert_mask` は引き続き「現像」モジュールで動作する） |
-| 新しい Lightroom ビルドでのマスク作成 | ソースコードに列挙されたバージョンで許可 | その Lightroom ビルドと写真の処理バージョンの組み合わせで、このマシン上の実機テストに合格すると作成可能 |
-| エージェント向けのガイド | プリセット作成のワークフロー：セレクト、結果を確かめながら進める編集、光の状況ごとのプリセット、XMP によるフォールバック | これらのツールでセレクト、現像、マスク、書き出しを行うためのスキル。技術面と作品面の両方に選定基準があります |
+ほかの Lightroom Classic 用サーバーには、Remove、Heal、Generative Remove のスポットの追加、不要な人物や反射の除去、「Raw ディテール」と「スーパー解像度」の実行ができるものはありません。lightroom-agent はこれらをすべて行い、書き込みごとに Lightroom が保存した内容に基づいて結果を `done`、`partial`、`failed`、`unknown` のいずれかで報告します。`failed` は何も変わっていないことを意味します。
 
-最初の 3 行の背景にある決定は [docs/adr](docs/adr/)（英語）にあります。[ライブテストキット](tests/e2e/live/README.md)は、固定の画像から使い捨てのカタログを作り、Lightroom のレンダリングと照らし合わせてツールを検証します。
+| | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
+| --- | --- | --- | --- | --- |
+| スポット | Remove（Generative Remove を含む）と Heal のスポットの追加、Heal の不透明度の変更、削除 | 一覧、Heal の不透明度の変更、削除。追加はできない | なし | なし |
+| Distracting People、Reflection Removal | 両方 | どちらもなし | どちらもなし | どちらもなし |
+| ノイズ除去、Raw ディテール、スーパー解像度 | 3 つすべて | ノイズ除去 | ノイズ除去 | なし |
+| マスクの作成 | AI、グラデーション、ブラシ、範囲マスク。その Lightroom ビルドと写真の処理バージョンの組み合わせで、このマシン上の実機テストに合格すると作成可能 | AI、グラデーション、ブラシ、範囲マスク。Lightroom 15.6 と 16.0 のみ | AI、グラデーション、ブラシ、範囲マスク。2 つの要素からなるマスクは Lightroom で確認済みの組み合わせのみ | Subject、Sky、Background は Lightroom 自身の呼び出しで作成。ほかのマスクは XMP 経由で、許可したマスター写真に対してのみ |
+| マスクの編集 | 写真の保存済み設定の中のマスク ID で指定し、読み戻して確認する | 「現像」モジュールでマスクを選択し、選択中のマスクを調整する | 「現像」モジュールでマスクを選択し、別のマスクに選択が移ったら選択し直す | 保存済み設定の中で編集。エージェントが最後に読み取ってから設定が変わっていれば拒否 |
+| 書き込みの結果 | 1 つの共通形式：`done`、`partial`、`failed`、`unknown`。実際に書き込まれた内容で決まり、`failed` は何も変わっていないことを意味する | エラーの文字列。失敗した書き込みと結果の分からない書き込みが同じように見える | 名前付きのエラーコード。読み戻したキーの値が異なる場合は `WRITE_NOT_TAKEN` | 写真ごとに書き込み前・書き込み後・読み戻しの記録 |
+| 現像のスライダー | 範囲外の値は書き込み前に拒否。読み戻した保存済みの値を返す | `set_develop_settings` は `success` と写真 ID を返し、読み戻しはしない | 複数のパスからなるセッションで調整。パスごとに読み戻し、スライダーの変化量に上限を設け、白飛びと黒つぶれを新しいレンダリングで測った範囲内に保つ | 既定では仮想コピーに書き込み、読み戻して不一致を示す |
+| 結果の確認 | プレビュー、画面全体のレンダリング、フル解像度でレンダリングした画像の等倍（1:1）の切り出し。オプションで鳥の連写を瞳のぼけ具合で順位付け | 最大 2048 px のプレビューと領域の切り出し、プレビューの統計情報 | 各パスの前に新しいレンダリングとその測定値 | フル解像度のレンダリング、数値による測定とレンダリングの比較 |
+| 書き込みの制限 | 読み取り専用モード。指定したカタログにのみ書き込む | 読み取り専用モード | セッションごとにスナップショットを作成し、Abort で復元。オプションでパスごとの承認 | 登録した 1 つのカタログに限定するセーフモード。現像の作業は仮想コピー上で行う |
+| Lightroom で動作を確認した OS | macOS | macOS（独自の実機テストキット）。Windows も対応と記載 | Windows 11 のみ | macOS。Windows は一部のみ |
+| ライセンス | MIT | MIT | MIT | AGPL-3.0 |
+
+比較に用いたのは lightroom-mcp `01b22d3`、LrC-AVG `9ce6a4f`、ToneRelay `9713a98` です。書き込みの結果、マスクの編集、マスクの作成の各行の背景にある決定は [docs/adr](docs/adr/)（英語）にあります。[ライブテストキット](tests/e2e/live/README.md)は、固定の画像から使い捨てのカタログを作り、Lightroom のレンダリングと照らし合わせてツールを検証します。
+
+## 今後の予定
+
+次に取り組む項目です。それぞれ issue で追跡しています。
+
+- HDR：[HDR ファイルの書き出し](https://github.com/fadedDexofan/lightroom-agent/issues/82)と[1 枚の写真の HDR 編集](https://github.com/fadedDexofan/lightroom-agent/issues/21)
+- [Lightroom の公開サービスを使った公開](https://github.com/fadedDexofan/lightroom-agent/issues/83)
+- [写真全体に適用する Point Color](https://github.com/fadedDexofan/lightroom-agent/issues/15)と[レンズプロファイルによる歪曲収差と周辺光量の補正](https://github.com/fadedDexofan/lightroom-agent/issues/40)
+- [Lightroom のモジュールと表示の切り替え](https://github.com/fadedDexofan/lightroom-agent/issues/84)と[「現像」モジュールの切り抜きツールの終了](https://github.com/fadedDexofan/lightroom-agent/issues/85)
+- 「現像」モジュールでの選択を使わないマスクとスポットの編集（[#11](https://github.com/fadedDexofan/lightroom-agent/issues/11)、[#12](https://github.com/fadedDexofan/lightroom-agent/issues/12)）
+- [Windows での実機テスト](https://github.com/fadedDexofan/lightroom-agent/issues/23)
+
+[対応状況のトラッカー](https://github.com/fadedDexofan/lightroom-agent/issues/81)には、各リリースが対応する範囲と既知の不足点がすべて載っています。予定している作業は[マイルストーン](https://github.com/fadedDexofan/lightroom-agent/milestones)ごとにまとめられています。
 
 ## 開発
 
