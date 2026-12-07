@@ -93,6 +93,7 @@ local function setup(opts)
     local catalog = helper.fakeCatalog({ photos = opts.photos or {}, writeAccessAborts = opts.writeAccessAborts })
     local pluginPresets = opts.pluginPresets or {}
     local files = opts.files or {}
+    local contents = {}
     local copies = {}
     local function leafName(path) return path:match("([^/\\]+)$") or path end
     local function extension(path) return leafName(path):match("%.([^%.]+)$") or "" end
@@ -110,6 +111,7 @@ local function setup(opts)
                 })
                 table.insert(pluginPresets, preset)
                 files[preset:getFile()] = "file"
+                contents[preset:getFile()] = deepCopy(settings)
                 return preset
             end,
         },
@@ -122,6 +124,7 @@ local function setup(opts)
             copy = function(source, destination)
                 if opts.copyFails or files[source] ~= "file" or files[destination] then return false, "copy refused" end
                 files[destination] = "file"
+                contents[destination] = deepCopy(contents[source])
                 table.insert(copies, { source = source, destination = destination })
                 return true
             end,
@@ -154,6 +157,10 @@ local function setup(opts)
     package.loaded["masks/GuardedMaskWrite"] = not opts.realGuard
             and (opts.guardedMaskWrite or {
                 firstUnnamed = realGuard.firstUnnamed,
+                formatProblems = realGuard.formatProblems,
+                constructionProblems = realGuard.constructionProblems,
+                constructionMismatches = realGuard.constructionMismatches,
+                readBack = realGuard.readBack,
                 apply = function(context, _, photo, spec)
                     local settings = Store.clone(photo:getDevelopSettings() or {})
                     local previous = Store.clone(storedMasks(photo))
@@ -175,6 +182,7 @@ local function setup(opts)
     package.loaded["masks/AIMaskCompute"] = nil
     package.loaded["masks/MaskWriteAdmission"] = opts.maskWriteAdmission
         or { status = function() return {} end, requireAdmitted = function() end }
+    package.loaded["masks/PresetMasks"] = nil
     package.loaded["develop/HandlerDevelop"] = nil
     package.loaded["develop/HandlerEnhance"] = nil
     package.loaded["catalog/CatalogWrite"] = nil
@@ -188,6 +196,7 @@ local function setup(opts)
         {
             pluginPresets = pluginPresets,
             copies = copies,
+            contents = contents,
         }
 end
 
@@ -1403,12 +1412,20 @@ describe("HandlerDevelop.applyDevelopPreset", function()
             local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", aiUpdate = "ok" })
             local p3 = helper.fakePhoto({ id = "3", path = "/c.jpg", aiUpdate = "ok" })
             local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
-            local _, Handler = setup({ photos = { p1, p2, p3 }, folders = { fakeFolder("User", { preset }) } })
-            local guarded = package.loaded["masks/GuardedMaskWrite"]
-            local readEntries = guarded.readEntries
-            guarded.readEntries = function(catalog, photo)
-                if photo.localIdentifier == "2" then error("Lightroom returned mask data that is not a list", 0) end
-                return readEntries(catalog, photo)
+            local catalog, Handler = setup({ photos = { p1, p2, p3 }, folders = { fakeFolder("User", { preset }) } })
+            local gate, applying = catalog.withWriteAccessDo, false
+            catalog.withWriteAccessDo = function(self, title, fn, ...)
+                return gate(self, title, function()
+                    applying = title == "Apply Develop Preset"
+                    local ok, err = pcall(fn)
+                    applying = false
+                    if not ok then error(err, 0) end
+                end, ...)
+            end
+            local read = p2.getDevelopSettings
+            p2.getDevelopSettings = function(self)
+                if applying then error("Lightroom returned mask data that is not a list", 0) end
+                return read(self)
             end
 
             local r = Handler.applyDevelopPreset({ photo_ids = { "1", "2", "3" }, preset_name = "Subject" })
@@ -1562,6 +1579,777 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         assert.is_nil(r.data)
         assert.are.same({ "ghost" }, r.not_found)
         assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+end)
+
+describe("HandlerDevelop presets that carry masks", function()
+    local function subjectCorrection()
+        return {
+            What = "Correction",
+            CorrectionName = "Subject",
+            CorrectionID = "61BB3DC4-6ACF-40C2-84C0-6D32DEC50277",
+            CorrectionSyncID = "199981E456734B3CAC2055657E8DD25B",
+            CorrectionReferenceX = 0.154297,
+            CorrectionReferenceY = 0.328638,
+            CorrectionActive = true,
+            CorrectionAmount = 1,
+            LocalCurveRefineSaturation = 100,
+            LocalExposure2012 = -0.25,
+            CorrectionMasks = {
+                {
+                    What = "Mask/Image",
+                    MaskID = "1889C00F-FF81-4B62-9F55-EBFC3F3C6C8E",
+                    MaskSyncID = "0F9F74C0959B4245A14685BE0828F9E5",
+                    MaskName = "Subject 1",
+                    MaskSubType = 1,
+                    MaskVersion = 1,
+                    MaskActive = true,
+                    MaskBlendMode = 0,
+                    MaskInverted = false,
+                    MaskValue = 1,
+                    MaskDigest = "210129518E156B287E7024183BED1BB9",
+                    InputDigest = "81F7199CE3B14085B1B6FE30C429D816",
+                    InputDigestVersion = 2,
+                    LocalInputDigest = "C4C54FD7F640D1924F07F929CBB53F2E",
+                    LocalInputDigestVersion = 1,
+                    ModelVersion = 318769633,
+                    FullMaskSize = "4608,1920",
+                    Origin = "0,0",
+                    ReferencePoint = "0.154297 0.328638",
+                    WholeImageArea = "0/1,0/1,1920/1,4608/1",
+                    ErrorReason = 0,
+                },
+            },
+        }
+    end
+
+    local SUBJECT_SEED = {
+        What = "Correction",
+        CorrectionName = "Subject",
+        CorrectionSyncID = "199981E456734B3CAC2055657E8DD25B",
+        CorrectionReferenceX = 0.154297,
+        CorrectionReferenceY = 0.328638,
+        CorrectionActive = true,
+        CorrectionAmount = 1,
+        LocalCurveRefineSaturation = 100,
+        LocalExposure2012 = -0.25,
+        CorrectionMasks = {
+            {
+                What = "Mask/Image",
+                MaskSyncID = "0F9F74C0959B4245A14685BE0828F9E5",
+                MaskName = "Subject 1",
+                MaskSubType = 1,
+                MaskVersion = 1,
+                MaskActive = true,
+                MaskBlendMode = 0,
+                MaskInverted = false,
+                MaskValue = 1,
+            },
+        },
+    }
+
+    local function gradientCorrection(id, name)
+        return {
+            What = "Correction",
+            CorrectionID = id,
+            CorrectionName = name,
+            CorrectionActive = true,
+            CorrectionAmount = 1,
+            LocalExposure2012 = 0.125,
+            CorrectionMasks = {
+                {
+                    What = "Mask/Gradient",
+                    MaskID = id .. "-tool",
+                    ZeroX = 0.5,
+                    ZeroY = 0.7,
+                    FullX = 0.5,
+                    FullY = 0.9,
+                },
+            },
+        }
+    end
+
+    local function source(id, masks)
+        return helper.fakePhoto({
+            id = id,
+            path = "/raw/" .. id .. ".nef",
+            developSettings = { Exposure2012 = 0.3, ProcessVersion = "15.4", MaskGroupBasedCorrections = masks },
+        })
+    end
+
+    local function target(masks)
+        return helper.fakePhoto({
+            id = "9",
+            path = "/raw/target.nef",
+            aiUpdate = "ok",
+            developSettings = { Exposure2012 = 0, ProcessVersion = "15.4", MaskGroupBasedCorrections = masks },
+        })
+    end
+
+    local function capture(Handler, photoId, name, settings)
+        local context = helper.requestContext()
+        local class, answer = helper.outcomeOf(
+            function()
+                return Handler.createDevelopPreset(
+                    { photo_ids = { photoId }, preset_name = name, settings = settings, masks = true },
+                    context
+                )
+            end,
+            context
+        )
+        return class, answer, context.ledger:live()
+    end
+
+    local function maskPreset(name)
+        return fakePreset(name, {
+            uuid = "plugin-" .. name,
+            settings = { MaskGroupBasedCorrections = { deepCopy(SUBJECT_SEED) } },
+        })
+    end
+
+    local function onPresetGate(catalog, change)
+        local gate = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(self, title, fn, ...)
+            if title == "Apply Develop Preset" then change() end
+            return gate(self, title, fn, ...)
+        end
+    end
+
+    local function apply(Handler, args)
+        local context = helper.requestContext()
+        args.preset_scope = "plugin"
+        local class, answer = helper.outcomeOf(function() return Handler.applyDevelopPreset(args, context) end, context)
+        return class, answer, context.ledger:live()
+    end
+
+    local function idsIn(value, found)
+        found = found or {}
+        if type(value) ~= "table" then return found end
+        for key, item in pairs(value) do
+            if key == "CorrectionID" or key == "MaskID" then found[#found + 1] = item end
+            idsIn(item, found)
+        end
+        return found
+    end
+
+    it("mask_preset_recomputes_on_the_target: the Update computes the stripped seed for the target", function()
+        local donor = source("7", { subjectCorrection() })
+        local failedSky = gradientCorrection("S1", "Sky")
+        failedSky.CorrectionMasks[1] = { What = "Mask/Image", MaskID = "S1-tool", MaskSubType = 2, ErrorReason = 3 }
+        local photo = target({ gradientCorrection("G1", "Linear Gradient"), failedSky })
+        local _, Handler = setup({ photos = { donor, photo } })
+        assert.are.equal("answered", (capture(Handler, "7", "Subject v1", { "Exposure2012" })))
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1", replace_masks = true })
+
+        assert.are.equal("answered", class)
+        assert.is_nil(answer.warnings)
+        assert.are.equal(1, answer.data.applied)
+        assert.are.equal(1, answer.data.ai_updated)
+        assert.are.equal(1, photo:getRawMetadata("__aiUpdateCalls"))
+        local masks = photo:getDevelopSettings().MaskGroupBasedCorrections
+        assert.are.equal(1, #masks)
+        local subject = masks[1].CorrectionMasks[1]
+        assert.are.equal("digest-9", subject.MaskDigest)
+        assert.are.equal("0F9F74C0959B4245A14685BE0828F9E5", subject.MaskSyncID)
+        assert.is_nil(subject.InputDigest)
+        assert.is_nil(subject.ReferencePoint)
+        assert.are.equal(0.154297, masks[1].CorrectionReferenceX)
+    end)
+
+    it(
+        "mask_preset_admission_and_replacement_are_checked_at_the_write: refused inside the gate before applying",
+        function()
+            local preset = maskPreset("Subject v1")
+            local photo = target(nil)
+            local catalog, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+            onPresetGate(
+                catalog,
+                function() photo:getDevelopSettings().MaskGroupBasedCorrections = { gradientCorrection("G1", "Late") } end
+            )
+
+            local class, answer, written = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1" })
+
+            assert.are.same({ "answered", nil }, { class, answer.data })
+            assert.truthy(answer.failed[1].reason:find("G1", 1, true))
+            assert.is_nil(photo:getRawMetadata("__appliedPreset"))
+            assert.are.same({}, written)
+
+            local judged = {}
+            local certified = helper.fakePhoto({
+                id = "8",
+                path = "/raw/certified.nef",
+                developSettings = { ProcessVersion = "15.4" },
+            })
+            catalog, Handler = setup({
+                photos = { certified },
+                pluginPresets = { maskPreset("Subject v2") },
+                maskWriteAdmission = {
+                    status = function() return {} end,
+                    requireAdmitted = function(_, processVersion, family)
+                        judged[#judged + 1] = { processVersion, family }
+                        if processVersion ~= "15.4" then require("shared/Reply").refuse("not certified") end
+                    end,
+                },
+            })
+            onPresetGate(catalog, function() certified:getDevelopSettings().ProcessVersion = "6.7" end)
+
+            class, answer, written = apply(Handler, { photo_ids = { "8" }, preset_name = "Subject v2" })
+
+            assert.are.same({ "answered", nil }, { class, answer.data })
+            assert.are.same({ { photo_id = "8", reason = "not certified" } }, answer.failed)
+            assert.are.same({ { "6.7", "masks" } }, judged)
+            assert.is_nil(certified:getRawMetadata("__appliedPreset"))
+            assert.are.same({}, written)
+        end
+    )
+
+    for _, case in ipairs({
+        { "an unnamed AI selection", { MaskSubType = 4 }, "MaskSubType 4 and MaskSubCategoryID nil" },
+        {
+            "a People selection outside the parts",
+            { MaskSubType = 3, MaskSubCategoryID = 99 },
+            "MaskSubType 3 and MaskSubCategoryID 99",
+        },
+    }) do
+        local what, selector, named = case[1], case[2], case[3]
+        it("mask_preset_refuses_place_bound_components: refuses " .. what .. ", writing no preset", function()
+            local correction = subjectCorrection()
+            correction.CorrectionMasks[1].MaskSubType = selector.MaskSubType
+            correction.CorrectionMasks[1].MaskSubCategoryID = selector.MaskSubCategoryID
+            local donor = source("7", { gradientCorrection("G1", "Sky line"), correction })
+            local _, Handler, state = setup({ photos = { donor } })
+
+            local class, problem, written = capture(Handler, "7", "Objects v1", { "Exposure2012" })
+
+            assert.are.equal("failed", class)
+            assert.truthy(problem:find(named, 1, true))
+            assert.truthy(problem:find("object scribble or a person instance", 1, true))
+            assert.are.same({}, state.pluginPresets)
+            assert.are.same({}, written)
+        end)
+    end
+
+    it(
+        "mask_preset_checks_the_pinned_entry_format: captures the Subject ID-free and refuses a multi-sample range",
+        function()
+            local range = gradientCorrection("R1", "Color Range")
+            range.CorrectionMasks[1] = {
+                What = "Mask/RangeMask",
+                MaskID = "R1-tool",
+                CorrectionRangeMask = {
+                    Type = 1,
+                    ColorAmount = 0.5,
+                    PointModels = { "0.1 0.2 0.3 0.1 0.1 0", "0.4 0.5 0.6 0.1 0.1 0" },
+                },
+            }
+            local subjectSource, rangeSource = source("7", { subjectCorrection() }), source("6", { range })
+            local photo = target(nil)
+            local _, Handler, state = setup({ photos = { subjectSource, rangeSource, photo } })
+
+            local class, problem, written = capture(Handler, "6", "Range v1", { "Exposure2012" })
+
+            assert.are.equal("failed", class)
+            assert.truthy(problem:find("a color range needs exactly one PointModels entry", 1, true))
+            assert.are.same({}, state.pluginPresets)
+            assert.are.same({}, written)
+
+            assert.are.equal("answered", (capture(Handler, "7", "Subject v1")))
+            local captured = state.pluginPresets[1]
+            assert.are.same({}, idsIn(state.contents[captured:getFile()]))
+            assert.are.same({ deepCopy(SUBJECT_SEED) }, state.contents[captured:getFile()].MaskGroupBasedCorrections)
+            assert.is_nil(photo:getRawMetadata("__appliedPreset"))
+        end
+    )
+
+    it("mask_preset_with_brush_and_range_applies: reads a preset holding a brush stroke and a colour range", function()
+        local brush = {
+            What = "Correction",
+            CorrectionName = "Brush",
+            CorrectionMasks = {
+                {
+                    What = "Mask/Aggregate",
+                    Masks = {
+                        {
+                            What = "Mask/Paint",
+                            Dabs = { "d 0.100000 0.850000", "d 0.125000 0.850000" },
+                            Radius = 0.05,
+                            Flow = 1,
+                            CenterWeight = 0,
+                        },
+                    },
+                },
+            },
+        }
+        local range = {
+            What = "Correction",
+            CorrectionName = "Color Range",
+            CorrectionMasks = {
+                {
+                    What = "Mask/RangeMask",
+                    CorrectionRangeMask = { Type = 1, ColorAmount = 0.5, PointModels = { "0.1 0.2 0.3 0.1 0.1 0" } },
+                },
+            },
+        }
+        local stored = { MaskGroupBasedCorrections = { brush, range } }
+        local preset = fakePreset("Local v1", { uuid = "plugin-local", settings = stored })
+        preset.getSetting = function() return deepCopy(stored) end
+        local photo = target(nil)
+        local _, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Local v1" })
+
+        assert.are.same({ "answered", 1 }, { class, answer.data and answer.data.applied })
+        assert.are.equal(2, #photo:getDevelopSettings().MaskGroupBasedCorrections)
+    end)
+
+    it(
+        "mask_preset_format_is_checked_at_apply: refuses a preset whose masks are off the format, applying nothing",
+        function()
+            local range = {
+                What = "Correction",
+                CorrectionName = "Color Range",
+                CorrectionMasks = {
+                    {
+                        What = "Mask/RangeMask",
+                        CorrectionRangeMask = {
+                            Type = 1,
+                            ColorAmount = 0.5,
+                            PointModels = { "0.1 0.2 0.3 0.1 0.1 0", "0.4 0.5 0.6 0.1 0.1 0" },
+                        },
+                    },
+                },
+            }
+            local edited =
+                fakePreset("Range v1", { uuid = "plugin-range", settings = { MaskGroupBasedCorrections = { range } } })
+            local photo = target(nil)
+            local _, Handler = setup({ photos = { photo }, pluginPresets = { edited } })
+
+            local class, answer, written = apply(Handler, { photo_ids = { "9" }, preset_name = "Range v1" })
+
+            assert.are.same({ "answered", nil }, { class, answer.data })
+            assert.truthy(answer.failed[1].reason:find("a color range needs exactly one PointModels entry", 1, true))
+            assert.is_nil(photo:getRawMetadata("__appliedPreset"))
+            assert.are.same({}, written)
+        end
+    )
+
+    it("mask_preset_read_back_mismatch_is_unknown: names the masks and restores nothing", function()
+        local photo = target({ gradientCorrection("G1", "Linear Gradient") })
+        local applyPreset = photo.applyDevelopPreset
+        photo.applyDevelopPreset = function(...)
+            applyPreset(...)
+            photo:getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskSubType = 2
+        end
+        local _, Handler = setup({ photos = { photo }, pluginPresets = { maskPreset("Subject v1") } })
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1", replace_masks = true })
+
+        assert.are.same({ "answered", nil }, { class, answer.data })
+        local reason = answer.unknown[1].reason
+        assert.truthy(reason:find("MaskSubType", 1, true))
+        assert.truthy(reason:find('G1 ("Linear Gradient")', 1, true))
+        assert.is_nil(photo:getRawMetadata("__writes"))
+        assert.is_nil(photo:getRawMetadata("__aiUpdateCalls"))
+    end)
+
+    it("mask_preset_is_read_inside_the_gate: a preset that changed or cannot be read applies nothing", function()
+        local stored = { Exposure2012 = 0.5 }
+        local changing = fakePreset("Changing v1", { uuid = "plugin-changing" })
+        changing.getSetting = function() return deepCopy(stored) end
+        local photo = target({ gradientCorrection("G1", "Linear Gradient") })
+        local catalog, Handler = setup({
+            photos = { photo },
+            pluginPresets = { changing },
+            maskWriteAdmission = {
+                status = function() return {} end,
+                requireAdmitted = function() require("shared/Reply").refuse("not certified") end,
+            },
+        })
+        onPresetGate(catalog, function() stored.MaskGroupBasedCorrections = { deepCopy(SUBJECT_SEED) } end)
+
+        local class, answer, written = apply(Handler, { photo_ids = { "9" }, preset_name = "Changing v1" })
+
+        assert.are.same({ "answered", nil }, { class, answer.data })
+        assert.are.equal("9", answer.failed[1].photo_id)
+        assert.is_nil(photo:getRawMetadata("__appliedPreset"))
+        assert.are.same({}, written)
+
+        local reads = 0
+        local flaky = fakePreset("Flaky v1", { uuid = "plugin-flaky" })
+        flaky.getSetting = function()
+            reads = reads + 1
+            if reads > 1 then error("preset file unreadable") end
+            return { MaskGroupBasedCorrections = { deepCopy(SUBJECT_SEED) } }
+        end
+        local other = target(nil)
+        local _, flakyHandler = setup({ photos = { other }, pluginPresets = { flaky } })
+
+        class, answer, written = apply(flakyHandler, { photo_ids = { "9" }, preset_name = "Flaky v1" })
+
+        assert.are.same({ "answered", nil }, { class, answer.data })
+        assert.are.equal("9", answer.failed[1].photo_id)
+        assert.is_nil(other:getRawMetadata("__appliedPreset"))
+        assert.are.same({}, written)
+    end)
+
+    it(
+        "mask_preset_refusal_before_write_is_failed: another editor's change does not make a refused photo unknown",
+        function()
+            local photo = target(nil)
+            local preset = fakePreset("Subject v1", {
+                uuid = "plugin-subject",
+                settings = { Exposure2012 = 0.2, MaskGroupBasedCorrections = { deepCopy(SUBJECT_SEED) } },
+            })
+            local catalog, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+            onPresetGate(catalog, function()
+                local settings = photo:getDevelopSettings()
+                settings.Exposure2012 = 1.5
+                settings.MaskGroupBasedCorrections = { gradientCorrection("G9", "Their Gradient") }
+            end)
+
+            local class, answer, written = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1" })
+
+            assert.are.same({ "answered", nil, nil }, { class, answer.data, answer.unknown })
+            assert.truthy(answer.failed[1].reason:find("replace_masks", 1, true))
+            assert.are.same({}, written)
+        end
+    )
+
+    it(
+        "mask_preset_capture_refuses_what_apply_refuses: a long brush stroke travels, a too-deep entry is refused",
+        function()
+            local dabs = { "f 1.000000" }
+            for index = 1, 2000 do
+                dabs[#dabs + 1] = string.format("d %.6f 0.500000", index / 4000)
+            end
+            local brush = gradientCorrection("B1", "Brush")
+            brush.CorrectionMasks[1] = {
+                What = "Mask/Aggregate",
+                MaskID = "B1-tool",
+                Masks = { { What = "Mask/Paint", Dabs = dabs, Radius = 0.05, Flow = 1, CenterWeight = 0 } },
+            }
+            local photo = target(nil)
+            local _, Handler = setup({ photos = { source("7", { brush }), photo } })
+
+            assert.are.equal("answered", (capture(Handler, "7", "Brush v1")))
+            local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Brush v1" })
+
+            assert.are.same({ "answered", 1 }, { class, answer.data and answer.data.applied })
+
+            local deep = subjectCorrection()
+            deep.CorrectionMasks[1].Extra = { { { { 1 } } } }
+            local _, deepHandler, state = setup({ photos = { source("6", { deep }) } })
+
+            local refused, problem, written = capture(deepHandler, "6", "Deep v1")
+
+            assert.are.equal("failed", refused)
+            assert.truthy(problem:find("unsupported nested values", 1, true))
+            assert.are.same({}, state.pluginPresets)
+            assert.are.same({}, written)
+        end
+    )
+
+    it("mask_preset_capture_needs_named_source: an unnamed source mask writes nothing", function()
+        local unnamed = subjectCorrection()
+        unnamed.CorrectionID = nil
+        local _, Handler, state = setup({ photos = { source("7", { unnamed }) } })
+
+        local class, problem, written = capture(Handler, "7", "Unnamed v1")
+
+        assert.are.equal("failed", class)
+        assert.truthy(problem:find("CorrectionID", 1, true))
+        assert.are.same({}, state.pluginPresets)
+        assert.are.same({}, written)
+    end)
+
+    it("mask_preset_read_back_polls_and_compares_both_ways: extra local adjustments are a mismatch", function()
+        local function applied(change)
+            local photo = target(nil)
+            local applyPreset = photo.applyDevelopPreset
+            photo.applyDevelopPreset = function(...)
+                applyPreset(...)
+                change(photo:getDevelopSettings().MaskGroupBasedCorrections)
+            end
+            local _, Handler = setup({ photos = { photo }, pluginPresets = { maskPreset("Subject v1") } })
+            return photo, apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1" })
+        end
+
+        local photo, class, answer = applied(function(masks) masks[1].LocalClarity2012 = 0.8 end)
+
+        assert.are.same({ "answered", nil }, { class, answer.data })
+        assert.truthy(answer.unknown[1].reason:find("LocalClarity2012", 1, true))
+        assert.is_nil(photo:getRawMetadata("__aiUpdateCalls"))
+
+        local _, neutralClass, neutralAnswer = applied(function(masks)
+            masks[1].LocalClarity2012 = 0
+            masks[1].CorrectionID = "NEW1"
+            masks[1].CorrectionMasks[1].MaskInverted = false
+        end)
+
+        assert.are.same({ "answered", 1 }, { neutralClass, neutralAnswer.data and neutralAnswer.data.applied })
+
+        local late = target(nil)
+        local applyPreset, landed = late.applyDevelopPreset, nil
+        late.applyDevelopPreset = function(...)
+            applyPreset(...)
+            landed = late:getDevelopSettings().MaskGroupBasedCorrections
+            late:getDevelopSettings().MaskGroupBasedCorrections = {}
+        end
+        local read, reads = late.getDevelopSettings, 0
+        late.getDevelopSettings = function(self)
+            local settings = read(self)
+            if landed then
+                reads = reads + 1
+                if reads == 3 then settings.MaskGroupBasedCorrections = landed end
+            end
+            return settings
+        end
+        local _, Handler = setup({ photos = { late }, pluginPresets = { maskPreset("Subject v1") } })
+
+        class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1" })
+
+        assert.are.same({ "answered", 1 }, { class, answer.data and answer.data.applied })
+    end)
+
+    it("mask_preset_unknown_names_replaced_masks: a failed final read still names the replaced masks", function()
+        local photo = target({ gradientCorrection("G1", "Linear Gradient") })
+        local confirming = false
+        local read = photo.getDevelopSettings
+        photo.getDevelopSettings = function(self)
+            if confirming then error("catalog unreadable") end
+            return read(self)
+        end
+        local _, Handler = setup({
+            photos = { photo },
+            pluginPresets = { maskPreset("Subject v1") },
+            tasks = {
+                sleep = function(seconds)
+                    if seconds >= 1 then confirming = true end
+                end,
+                pcall = pcall,
+            },
+        })
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1", replace_masks = true })
+
+        assert.are.same({ "answered", nil }, { class, answer.data })
+        assert.truthy(
+            answer.unknown[1].reason:find('the preset replaced the photo\'s masks G1 ("Linear Gradient")', 1, true)
+        )
+    end)
+
+    it("mask_preset_unknown_outcomes_name_replaced_masks: a raising apply and a lost scalar still name them", function()
+        local raising = target({ gradientCorrection("G1", "Linear Gradient") })
+        local applyPreset = raising.applyDevelopPreset
+        raising.applyDevelopPreset = function(...)
+            applyPreset(...)
+            error("Lightroom raised after applying")
+        end
+        local _, Handler = setup({ photos = { raising }, pluginPresets = { maskPreset("Subject v1") } })
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1", replace_masks = true })
+
+        assert.are.same({ "answered", nil }, { class, answer.data })
+        assert.truthy(
+            answer.unknown[1].reason:find(
+                'the preset may have replaced the photo\'s masks G1 ("Linear Gradient")',
+                1,
+                true
+            )
+        )
+
+        local losing = target({ gradientCorrection("G1", "Linear Gradient") })
+        local confirming = false
+        local read = losing.getDevelopSettings
+        losing.getDevelopSettings = function(self)
+            local settings = read(self)
+            if confirming then settings.Exposure2012 = nil end
+            return settings
+        end
+        local mixed = fakePreset("Mixed v1", {
+            uuid = "plugin-mixed",
+            settings = { Exposure2012 = 0.4, MaskGroupBasedCorrections = { deepCopy(SUBJECT_SEED) } },
+        })
+        local _, mixedHandler = setup({
+            photos = { losing },
+            pluginPresets = { mixed },
+            tasks = {
+                sleep = function(seconds)
+                    if seconds >= 1 then confirming = true end
+                end,
+                pcall = pcall,
+            },
+        })
+
+        local mixedClass, mixedAnswer =
+            apply(mixedHandler, { photo_ids = { "9" }, preset_name = "Mixed v1", replace_masks = true })
+
+        assert.are.same({ "answered", nil }, { mixedClass, mixedAnswer.data })
+        local reason = mixedAnswer.unknown[1].reason
+        assert.truthy(reason:find("Exposure2012", 1, true))
+        assert.truthy(reason:find('the preset replaced the photo\'s masks G1 ("Linear Gradient")', 1, true))
+    end)
+
+    it("mask_preset_read_back_judges_visibility: a hidden mask shown, or a shown one hidden, is unknown", function()
+        local function applied(seedActive, storedActive)
+            local seed = deepCopy(SUBJECT_SEED)
+            seed.CorrectionActive = seedActive
+            local preset =
+                fakePreset("Seen v1", { uuid = "plugin-seen", settings = { MaskGroupBasedCorrections = { seed } } })
+            local photo = target(nil)
+            local applyPreset = photo.applyDevelopPreset
+            photo.applyDevelopPreset = function(...)
+                applyPreset(...)
+                photo:getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionActive = storedActive
+            end
+            local _, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+            local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Seen v1" })
+            return class, answer, photo
+        end
+
+        for _, case in ipairs({ { false, nil }, { nil, false } }) do
+            local class, answer, photo = applied(case[1], case[2])
+            assert.are.same({ "answered", nil }, { class, answer.data })
+            assert.truthy(answer.unknown[1].reason:find("CorrectionActive", 1, true))
+            assert.is_nil(photo:getRawMetadata("__aiUpdateCalls"))
+        end
+        local class, answer = applied(true, nil)
+        assert.are.same({ "answered", 1 }, { class, answer.data and answer.data.applied })
+    end)
+
+    it(
+        "mask_preset_read_back_judges_mask_activity: a tool switched off by an unwritten MaskActive is unknown",
+        function()
+            local function applied(seedActive, storedActive)
+                local seed = deepCopy(SUBJECT_SEED)
+                seed.CorrectionMasks[1].MaskActive = seedActive
+                local preset = fakePreset(
+                    "Active v1",
+                    { uuid = "plugin-active", settings = { MaskGroupBasedCorrections = { seed } } }
+                )
+                local photo = target(nil)
+                local applyPreset = photo.applyDevelopPreset
+                photo.applyDevelopPreset = function(...)
+                    applyPreset(...)
+                    photo:getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskActive = storedActive
+                end
+                local _, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+                local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Active v1" })
+                return class, answer, photo
+            end
+
+            for _, case in ipairs({ { nil, false }, { false, nil } }) do
+                local class, answer, photo = applied(case[1], case[2])
+                assert.are.same({ "answered", nil }, { class, answer.data })
+                assert.truthy(answer.unknown[1].reason:find("MaskActive", 1, true))
+                assert.is_nil(photo:getRawMetadata("__aiUpdateCalls"))
+            end
+            for _, case in ipairs({ { nil, true }, { true, nil } }) do
+                local class, answer = applied(case[1], case[2])
+                assert.are.same({ "answered", 1 }, { class, answer.data and answer.data.applied })
+            end
+        end
+    )
+
+    it("mask_preset_geometry_only_runs_one_update: a gradient-only preset is updated once", function()
+        local seed = gradientCorrection("G1", "Linear Gradient")
+        seed.CorrectionID, seed.CorrectionMasks[1].MaskID = nil, nil
+        local preset = fakePreset("Gradient v1", {
+            uuid = "plugin-gradient",
+            settings = { MaskGroupBasedCorrections = { seed } },
+        })
+        local photo = target(nil)
+        local _, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Gradient v1" })
+
+        assert.are.same({ "answered", 1 }, { class, answer.data and answer.data.applied })
+        assert.are.equal(1, photo:getRawMetadata("__aiUpdateCalls"))
+    end)
+
+    it("mask_preset_needs_source_masks: refuses a source without masks, writing no preset", function()
+        local _, Handler, state = setup({ photos = { source("7", nil) } })
+
+        local class, problem, written = capture(Handler, "7", "Empty v1", { "Exposure2012" })
+
+        assert.are.same({ "failed", "The source photo has no masks to save" }, { class, problem })
+        assert.are.same({}, state.pluginPresets)
+        assert.are.same({}, written)
+    end)
+
+    it(
+        "mask_preset_replacement_needs_consent_and_names_masks: refuses without replace_masks, names them with it",
+        function()
+            local held = { gradientCorrection("G1", "Linear Gradient") }
+            local photo = target(deepCopy(held))
+            local catalog, Handler = setup({ photos = { photo }, pluginPresets = { maskPreset("Subject v1") } })
+
+            local class, answer, written = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1" })
+
+            assert.are.same({ "answered", nil }, { class, answer.data })
+            assert.truthy(answer.failed[1].reason:find("replace_masks", 1, true))
+            assert.are.same({}, written)
+            assert.are.same(held, photo:getDevelopSettings().MaskGroupBasedCorrections)
+
+            onPresetGate(catalog, function()
+                local masks = photo:getDevelopSettings().MaskGroupBasedCorrections
+                masks[#masks + 1] = gradientCorrection("G2", "Late Gradient")
+            end)
+            class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1", replace_masks = true })
+
+            assert.are.equal("answered", class)
+            assert.are.same({
+                {
+                    photo_id = "9",
+                    masks = { { mask_id = "G1", name = "Linear Gradient" }, { mask_id = "G2", name = "Late Gradient" } },
+                },
+            }, answer.data.replaced_masks)
+        end
+    )
+
+    it("exported_mask_preset_is_stripped: the exported file holds the kept selectors and no donor data", function()
+        local donor = source("7", { subjectCorrection() })
+        local _, Handler, state = setup({ photos = { donor } })
+        capture(Handler, "7", "Subject v1", { "Exposure2012" })
+
+        local exported = Handler.exportDevelopPreset({
+            preset_name = "Subject v1",
+            preset_scope = "plugin",
+            destination_dir = "/exports",
+        })
+
+        local file = state.contents[exported.destination]
+        local correction = file.MaskGroupBasedCorrections[1]
+        local component = correction.CorrectionMasks[1]
+        assert.are.equal(0.3, file.Exposure2012)
+        assert.are.same(
+            { 1, "0F9F74C0959B4245A14685BE0828F9E5", "199981E456734B3CAC2055657E8DD25B", 0.154297, 0.328638 },
+            {
+                component.MaskSubType,
+                component.MaskSyncID,
+                correction.CorrectionSyncID,
+                correction.CorrectionReferenceX,
+                correction.CorrectionReferenceY,
+            }
+        )
+        for _, key in ipairs({
+            "MaskDigest",
+            "InputDigest",
+            "InputDigestVersion",
+            "LocalInputDigest",
+            "LocalInputDigestVersion",
+            "ModelVersion",
+            "FullMaskSize",
+            "Origin",
+            "ReferencePoint",
+            "WholeImageArea",
+            "ErrorReason",
+            "MaskID",
+        }) do
+            assert.is_nil(component[key], key)
+        end
+        assert.is_nil(correction.CorrectionID)
     end)
 end)
 

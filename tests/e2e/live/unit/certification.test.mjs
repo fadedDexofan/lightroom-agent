@@ -10,6 +10,7 @@ import {
   clearMasks,
   evaluateStep,
   observeCall,
+  removeStepPreset,
   fixtureBaselineProblems,
   fixtureStateProblems,
   isRawFixture,
@@ -228,6 +229,106 @@ test("a step that could not run, or changed an entry it had to keep, is a failed
   assert.equal(evaluateStep({ ...base, after: raw([kept, {}]) }).passed, true);
 });
 
+test("a preset with masks passes only when the photo holds the preset's computed Subject in place of the masks it held", () => {
+  const gradient = { CorrectionID: "G1", CorrectionMasks: [{ What: "Mask/Gradient", MaskID: "T1" }] };
+  const subject = (component = {}) => ({
+    CorrectionID: "S1",
+    CorrectionMasks: [{ What: "Mask/Image", MaskID: "T2", MaskSubType: 1, MaskDigest: "D", ...component }],
+  });
+  const replaced = { replaced_masks: [{ photo_id: "9", masks: [{ mask_id: "G1", name: "Linear Gradient" }] }] };
+  const base = {
+    name: "preset with masks",
+    added: 0,
+    answer: answerOf({ outcome: "done", data: replaced }),
+    data: replaced,
+    before: raw([gradient]),
+    after: raw([subject()]),
+    admission: admitted(),
+    rendered: { check: "darkens_within", measured: { darkened: 0.2, share_in_region: 0.9, brightened: 0 } },
+    preset_removed: true,
+  };
+
+  assert.equal(evaluateStep(base).passed, true);
+  assert.match(
+    evaluateStep({ ...base, preset_removed: "the preset file is a link; not removed" }).problem,
+    /is a link/,
+  );
+  assert.match(evaluateStep({ ...base, preset_removed: undefined }).problem, /no removal was recorded/);
+  assert.match(evaluateStep({ ...base, after: raw([gradient, subject()]), added: 1 }).problem, /still there/);
+  assert.match(evaluateStep({ ...base, after: raw([subject({ MaskDigest: undefined })]) }).problem, /not computed/);
+  assert.match(evaluateStep({ ...base, after: raw([subject({ ErrorReason: 1 })]) }).problem, /ErrorReason 1/);
+  assert.match(evaluateStep({ ...base, after: raw([subject({ MaskSubType: 2 })]) }).problem, /no Subject/);
+  assert.match(evaluateStep({ ...base, data: { replaced_masks: [] } }).problem, /replaced_masks/);
+  assert.match(evaluateStep({ ...base, rendered: undefined }).problem, /no render check/);
+});
+
+test("the step's preset file is removed only when it is the named regular file in the plug-in presets folder", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-preset-removal-"));
+  try {
+    const folder = path.join(root, "io.github.fadeddexofan.lightroomagent");
+    const elsewhere = path.join(root, "elsewhere");
+    fs.mkdirSync(folder);
+    fs.mkdirSync(elsewhere);
+    const name = "LRAGENT certification masks 1";
+    const own = path.join(folder, `${name}.lrtemplate`);
+    const other = path.join(folder, "Someone's look.lrtemplate");
+    const outside = path.join(elsewhere, `${name}.lrtemplate`);
+    const link = path.join(folder, "link.lrtemplate");
+    const directory = path.join(folder, "dir.lrtemplate");
+    for (const file of [own, other, outside]) fs.writeFileSync(file, "s = {}");
+    fs.symlinkSync(outside, link);
+    fs.mkdirSync(directory);
+
+    assert.match(removeStepPreset(outside, name, folder), /is not in/);
+    assert.match(removeStepPreset(other, name, folder), /is not named/);
+    assert.match(removeStepPreset(link, "link", folder), /is a link/);
+    assert.match(removeStepPreset(directory, "dir", folder), /not a regular file/);
+    assert.match(removeStepPreset(undefined, name, folder), /returned no preset file/);
+    assert.deepEqual(
+      [outside, other, link].map((file) => fs.existsSync(file)),
+      [true, true, true],
+    );
+    assert.equal(fs.statSync(directory).isDirectory(), true);
+
+    assert.equal(removeStepPreset(own, name, folder), true);
+    assert.equal(fs.existsSync(own), false);
+  } finally {
+    fs.rmSync(root, { recursive: true });
+  }
+});
+
+test("a run without the preset with masks step records the preset route as not exercised, and a failed one still blocks", () => {
+  const linear = {
+    name: "linear create",
+    added: 1,
+    answer: ok,
+    before: raw([]),
+    after: raw([{}]),
+    admission: admitted(),
+  };
+  const preset = {
+    name: "preset with masks",
+    added: 1,
+    answer: answerOf({ outcome: "done", data: { replaced_masks: [] } }),
+    data: { replaced_masks: [] },
+    before: raw([]),
+    after: raw([{ CorrectionID: "S1", CorrectionMasks: [{ What: "Mask/Image", MaskSubType: 1, MaskDigest: "D" }] }]),
+    admission: admitted(),
+    rendered: { check: "darkens_within", measured: { darkened: 0.2, share_in_region: 0.9, brightened: 0 } },
+    preset_removed: true,
+  };
+  const status = { running: { version: "16.0.1", build: "202611171809" } };
+  const recordOf = (evidence) => {
+    const { steps, notExercised } = judgeRun(evidence);
+    return buildCertificationRecord(status, steps, new Date(0), { notExercised });
+  };
+  const presetRoute = (record) => record.not_exercised.filter((entry) => /plug-in preset/.test(entry));
+
+  assert.equal(presetRoute(recordOf([linear])).length, 1);
+  assert.deepEqual(presetRoute(recordOf([linear, preset])), []);
+  assert.throws(() => recordOf([linear, { ...preset, preset_removed: "not removed" }]), /preset with masks/);
+});
+
 test("a run is judged again from its evidence alone, depth coverage included", () => {
   const darkening = {
     name: "Background created",
@@ -258,7 +359,10 @@ test("a run is judged again from its evidence alone, depth coverage included", (
     relaxed.steps.map((step) => [step.name, step.passed]),
     [["Background created", true]],
   );
-  assert.deepEqual(relaxed.notExercised, ["depth range (Lightroom found no depth map in the supplied depth photo)"]);
+  assert.deepEqual(
+    relaxed.notExercised.filter((entry) => entry.startsWith("depth range")),
+    ["depth range (Lightroom found no depth map in the supplied depth photo)"],
+  );
 });
 
 test("the command refuses a catalog without the kit marker", () => {
@@ -487,7 +591,10 @@ test("depth range counts as exercised only when a depth photo was supplied and L
   });
   const judged = (evidence) => {
     const { steps, notExercised } = judgeRun(evidence);
-    return { steps: steps.map((step) => [step.name, step.passed]), notExercised };
+    return {
+      steps: steps.map((step) => [step.name, step.passed]),
+      notExercised: notExercised.filter((entry) => entry.startsWith("depth range")),
+    };
   };
 
   assert.deepEqual(judged([]), { steps: [], notExercised: NOT_EXERCISED });

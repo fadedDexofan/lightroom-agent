@@ -133,6 +133,7 @@ export const NOT_EXERCISED = ["depth range (needs a photo with device depth)"];
 const LOCAL_SCALES_NOT_EXERCISED =
   "local slider stored scales (written and checked through the plug-in's own LOCAL_KEYS formula, so not observed independently)";
 const NO_DEPTH_MAP_READ = ["depth range (Lightroom found no depth map in the supplied depth photo)"];
+const NO_PRESET_STEP = "applying a plug-in preset that carries masks (the run has no preset with masks step)";
 
 function depthCoverage(step, answer) {
   if (answer?.outcome === "failed" && /found no depth map/.test(errorOf(answer)))
@@ -275,6 +276,60 @@ function problemOf(
 
 const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
+export const PRESET_STEP = "preset with masks";
+const SUBJECT_SUBTYPE = 1;
+
+export function removeStepPreset(file, presetName, folder) {
+  if (typeof file !== "string" || file === "") return "create_develop_preset returned no preset file";
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch (error) {
+    return `the preset file ${file} could not be read: ${error.message}`;
+  }
+  if (stat.isSymbolicLink()) return `the preset file ${file} is a link; not removed`;
+  if (!stat.isFile()) return `the preset path ${file} is not a regular file; not removed`;
+  let real;
+  let home;
+  try {
+    real = fs.realpathSync(file);
+    home = fs.realpathSync(folder);
+  } catch (error) {
+    return `the preset file ${file} or its folder could not be resolved: ${error.message}`;
+  }
+  if (path.dirname(real) !== home) return `the preset file ${file} is not in ${folder}; not removed`;
+  if (path.basename(real) !== `${presetName}.lrtemplate`)
+    return `the preset file ${file} is not named ${presetName}.lrtemplate; not removed`;
+  try {
+    fs.unlinkSync(real);
+  } catch (error) {
+    return `the preset file ${file} could not be removed: ${error.message}`;
+  }
+  return true;
+}
+
+function presetProblemOf({ before, after, data, rendered, preset_removed: removed }) {
+  if (removed !== true) return `the step's preset file was not removed: ${removed ?? "no removal was recorded"}`;
+  if (!rendered) return "the step recorded no render check";
+  const held = entriesOf(before).map((entry) => String(entry.CorrectionID));
+  const now = entriesOf(after);
+  if (now.some((entry) => held.includes(String(entry.CorrectionID))))
+    return "a mask that was on the photo before the preset is still there";
+  if (now.length !== 1) return `expected the preset's one mask after the apply, found ${now.length}`;
+  const subject = (now[0].CorrectionMasks ?? []).find(
+    (component) => component?.What === "Mask/Image" && component.MaskSubType === SUBJECT_SUBTYPE,
+  );
+  if (!subject) return "the mask after the apply holds no Subject component";
+  if ((subject.ErrorReason ?? 0) !== 0)
+    return `Lightroom could not compute the Subject (ErrorReason ${subject.ErrorReason})`;
+  if (!(typeof subject.MaskDigest === "string" && subject.MaskDigest !== ""))
+    return "the Subject was not computed for the photo: it holds no MaskDigest";
+  const named = (data?.replaced_masks ?? []).flatMap((photo) => photo.masks ?? []).map((mask) => String(mask.mask_id));
+  if (!isDeepStrictEqual(named, held))
+    return `replaced_masks named ${JSON.stringify(named)}, not the masks the photo held ${JSON.stringify(held)}`;
+  return null;
+}
+
 function listOf(read, key, noun, when) {
   const entries = read.settings[key];
   if (entries === undefined || entries === null) return { entries: [] };
@@ -393,7 +448,7 @@ export function evaluateStep(step, thresholds = THRESHOLDS) {
       problem = `the spot step could not be judged: ${error.message}`;
     }
   } else {
-    problem = problemOf(step, thresholds);
+    problem = problemOf(step, thresholds) ?? (step.name === PRESET_STEP ? presetProblemOf(step) : null);
   }
   if (!problem && typeof step.after?.settings?.ProcessVersion !== "string")
     problem = "the read after the call holds no ProcessVersion";
@@ -436,6 +491,7 @@ export function judgeRun(evidence, thresholds = THRESHOLDS) {
     notExercised = depth.notExercised;
     if (depth.step) steps.push(depth.step);
   }
+  if (!evidence.some((entry) => entry.name === PRESET_STEP)) notExercised = [...notExercised, NO_PRESET_STEP];
   return { steps, notExercised };
 }
 

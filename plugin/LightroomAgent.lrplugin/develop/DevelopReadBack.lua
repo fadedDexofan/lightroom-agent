@@ -163,6 +163,7 @@ function DevelopReadBack.check(context, catalog, written)
                 absent = {},
                 notStored = {},
                 kept = entry.kept,
+                replaced = entry.replaced,
             }
             if not read then
                 result.error = entry.error
@@ -213,12 +214,16 @@ function DevelopReadBack.classify(checked)
     local failed, unknown = {}, {}
     for _, result in ipairs(checked) do
         if not DevelopReadBack.confirmed(result) then
+            local replaced = result.replaced and "; " .. result.replaced or ""
             local class, reason =
-                "unknown", "Lightroom shows no " .. table.concat(result.absent, ", ") .. " after the write"
+                "unknown", "Lightroom shows no " .. table.concat(result.absent, ", ") .. " after the write" .. replaced
             if result.error ~= nil then
                 class, reason = Reply.stopped(result.error, result.written)
-                if class == "unknown" and result.kept then
-                    class, reason = Reply.stopped(result.error .. "; " .. result.kept, result.written)
+                if class == "unknown" then
+                    class, reason = Reply.stopped(
+                        result.error .. replaced .. (result.kept and "; " .. result.kept or ""),
+                        result.written
+                    )
                 end
             end
             local list = class == "failed" and failed or unknown

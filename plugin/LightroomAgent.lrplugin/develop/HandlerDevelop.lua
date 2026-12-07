@@ -27,6 +27,7 @@ local HandlerSnapshots = PluginLoader.load "develop/HandlerSnapshots"
 local Log = PluginLoader.load "shared/Log"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local Paging = PluginLoader.load "catalog/Paging"
+local PresetMasks = PluginLoader.load "masks/PresetMasks"
 local JSON = PluginLoader.load "shared/JSON"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local Reply = PluginLoader.load "shared/Reply"
@@ -127,10 +128,12 @@ local function findPreset(args)
     return matches[1]
 end
 
-local function cloneSerializable(value, depth, seen)
+local REPLY_MAX_ENTRIES = 2000
+
+local function cloneSerializable(value, depth, seen, maxEntries)
     local valueType = type(value)
     if valueType == "number" or valueType == "string" or valueType == "boolean" then return value, true end
-    if valueType ~= "table" or depth >= 6 or seen[value] then return nil, false end
+    if valueType ~= "table" or depth >= 8 or seen[value] then return nil, false end
 
     seen[value] = true
     local out = {}
@@ -141,11 +144,11 @@ local function cloneSerializable(value, depth, seen)
             return nil, false
         end
         count = count + 1
-        if count > 2000 then
+        if maxEntries and count > maxEntries then
             seen[value] = nil
             return nil, false
         end
-        local cloned, supported = cloneSerializable(item, depth + 1, seen)
+        local cloned, supported = cloneSerializable(item, depth + 1, seen, maxEntries)
         if not supported then
             seen[value] = nil
             return nil, false
@@ -156,12 +159,16 @@ local function cloneSerializable(value, depth, seen)
     return out, true
 end
 
-local function normalizedPresetSettings(preset)
-    local settings = callPresetMethod(preset, "getSetting")
-    if type(settings) ~= "table" then Reply.refuse("Preset settings are unavailable") end
-    local normalized, supported = cloneSerializable(settings, 0, {})
+local function serializableSettings(settings, maxEntries)
+    local normalized, supported = cloneSerializable(settings, 0, {}, maxEntries)
     if not supported then Reply.refuse("Preset settings contain unsupported nested values") end
     return normalized
+end
+
+local function normalizedPresetSettings(preset, maxEntries)
+    local settings = callPresetMethod(preset, "getSetting")
+    if type(settings) ~= "table" then Reply.refuse("Preset settings are unavailable") end
+    return serializableSettings(settings, maxEntries)
 end
 
 -- Lightroom mints a fresh CorrectionID/MaskID on every getSetting() call, so
@@ -245,7 +252,7 @@ end
 
 function DevelopHandler.getDevelopPreset(args)
     local entry = findPreset(args)
-    local settings = normalizedPresetSettings(entry.preset)
+    local settings = normalizedPresetSettings(entry.preset, REPLY_MAX_ENTRIES)
     local result = presetSummary(entry)
     result.settings = settings
     result.setting_count = #JsonValue.sortedKeys(settings)
@@ -255,8 +262,8 @@ end
 function DevelopHandler.compareDevelopPresets(args)
     local base = findPreset(args.base)
     local candidate = findPreset(args.candidate)
-    local baseSettings = normalizedPresetSettings(base.preset)
-    local candidateSettings = normalizedPresetSettings(candidate.preset)
+    local baseSettings = normalizedPresetSettings(base.preset, REPLY_MAX_ENTRIES)
+    local candidateSettings = normalizedPresetSettings(candidate.preset, REPLY_MAX_ENTRIES)
     local keys = {}
     for key, _ in pairs(baseSettings) do
         keys[key] = true
@@ -300,14 +307,16 @@ local function settingsOfSource(args)
     -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local sourceSettings = savedOf(catalog, photo)
-    UprightMode.refuseWithoutGuides(sourceSettings, args.settings, ": leave " .. UprightMode.KEY .. " out")
+    local keys = args.settings or {}
+    UprightMode.refuseWithoutGuides(sourceSettings, keys, ": leave " .. UprightMode.KEY .. " out")
 
     local captured = {}
-    for _, key in ipairs(args.settings) do
+    for _, key in ipairs(keys) do
         local value = DevelopCurves.read(sourceSettings, key)
         if value == nil then Reply.refuse("Source photo has no develop setting: " .. key) end
         captured[key] = value
     end
+    if args.masks then captured.MaskGroupBasedCorrections = PresetMasks.capture(sourceSettings) end
     return captured
 end
 
@@ -321,6 +330,7 @@ function DevelopHandler.createDevelopPreset(args, context)
     local presetSettings = DevelopCurves.forWrite(
         args.values and DevelopReadBack.withLabel(args.values, args.values) or settingsOfSource(args)
     )
+    serializableSettings(presetSettings)
 
     local preset = CatalogWrite.invoke(
         context,
@@ -383,18 +393,36 @@ end
 local containsAIMasks = AIMaskData.containsAIMasks
 local withoutComputedAIMaskData = AIMaskData.withoutComputedData
 
-local function presetContainsAIMasks(preset) return containsAIMasks(callPresetMethod(preset, "getSetting")) end
-
 local PRESET_AI_MASKS = "the preset's AI masks"
 
-local function applyPreset(context, catalog, selectedPreset, photo)
+local function applyPreset(context, catalog, selectedPreset, photo, reserved, admit, stage)
+    local held, admitted
     CatalogWrite.run(context, catalog, "Apply Develop Preset", function()
+        stage.entered = true
+        local settings = DevelopReadBack.saved(photo)
+        local current = normalizedPresetSettings(selectedPreset.preset)
+        if not JsonValue.equal(withoutVolatileIds(current), withoutVolatileIds(reserved)) then
+            Reply.refuse(
+                string.format(
+                    "Preset %s changed while photo %s waited for the catalog, so nothing was applied to it; call again",
+                    tostring(selectedPreset.name),
+                    tostring(photo.localIdentifier)
+                )
+            )
+        end
+        held = settings.MaskGroupBasedCorrections or {}
+        if admit then
+            admitted = admit(photo, settings, current.MaskGroupBasedCorrections)
+            stage.admitted(admitted)
+        end
+        stage.sent = true
         if selectedPreset.scope == "plugin" then
             CatalogWrite.call(context, photo, "applyDevelopPreset", selectedPreset.preset, _PLUGIN)
         else
             CatalogWrite.call(context, photo, "applyDevelopPreset", selectedPreset.preset)
         end
     end)
+    return held, admitted
 end
 
 local DRY_RUN_DETAIL_LIMIT = 5
@@ -558,31 +586,50 @@ function DevelopHandler.applyDevelopPreset(args, context)
         local target = { plan = previewPlan(presetSettings) }
         return (previewDevelopSettings(catalog, entries, resolved, function() return target end, {}, true))
     end
-    local aiPreset = presetContainsAIMasks(selectedPreset.preset)
+    local aiPreset = containsAIMasks(presetSettings)
+    local replacesMasks = selectedPreset.scope == "plugin" and PresetMasks.carried(presetSettings)
+    local computes = aiPreset or replacesMasks
+    local admit = replacesMasks
+        and function(photo, settings, presetMasks)
+            return PresetMasks.admit(catalog, photo, settings, presetMasks, args.replace_masks)
+        end
+
+    local function settle(photo, held, admitted, entry)
+        if admitted then
+            PresetMasks.requireApplied(catalog, photo, admitted.masks)
+            entry.replaced = PresetMasks.replacedText(admitted.replaced, true)
+        end
+        if not computes then return end
+        local computed, notComputed = LrTasks.pcall(
+            AIMaskCompute.run,
+            context,
+            catalog,
+            photo,
+            { subject = PRESET_AI_MASKS, before = held, replaces = replacesMasks }
+        )
+        if not computed then
+            error(Reply.messageOf(notComputed) .. "; check the photo's AI masks in Develop before writing to it", 0)
+        end
+    end
 
     local function applyOne(photo)
         local before = DevelopReadBack.before(savedOf(catalog, photo))
-        local written = DevelopReadBack.attempt(context, photo, presetSettings, before, function()
-            local entriesBefore = aiPreset and GuardedMaskWrite.readEntries(catalog, photo)
-            applyPreset(context, catalog, selectedPreset, photo)
-            if not aiPreset then return end
-            local computed, notComputed = LrTasks.pcall(
-                AIMaskCompute.run,
-                context,
-                catalog,
-                photo,
-                { subject = PRESET_AI_MASKS, before = entriesBefore }
-            )
-            if not computed then
-                error(Reply.messageOf(notComputed) .. "; check the photo's AI masks in Develop before writing to it", 0)
+        local stage, replaced = {}, nil
+        local written = DevelopReadBack.attempt(context, photo, presetSettings, before, function(entry)
+            stage.admitted = function(admitted)
+                replaced = admitted.replaced
+                entry.replaced = PresetMasks.replacedText(admitted.replaced, false)
             end
+            local held, admitted = applyPreset(context, catalog, selectedPreset, photo, presetSettings, admit, stage)
+            settle(photo, held, admitted, entry)
         end)
-        return { written = written }
+        if written.error and stage.entered and not stage.sent then error(written.error, 0) end
+        return { written = written, replaced = replaced }
     end
 
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
-        reserveSeconds = batchReserve(aiPreset and 2 or 1, aiPreset),
+        reserveSeconds = batchReserve(computes and 2 or 1, computes),
         progress = "Applying develop preset",
         each = applyOne,
         confirm = DevelopReadBack.confirm(context, catalog),
@@ -597,19 +644,24 @@ function DevelopHandler.applyDevelopPreset(args, context)
             aiUpdated
         )
     )
-    return PhotoBatch.reply(
-        batch,
-        function()
-            return {
-                applied = applied,
-                preset = selectedPreset.name,
-                folder = selectedPreset.folder,
-                scope = selectedPreset.scope,
-                uuid = selectedPreset.uuid,
-                ai_updated = aiUpdated,
-            }
+    return PhotoBatch.reply(batch, function(results)
+        local replacedMasks = {}
+        for _, result in ipairs(results) do
+            if result.replaced and #result.replaced > 0 then
+                replacedMasks[#replacedMasks + 1] =
+                    { photo_id = tostring(result.written.photo.localIdentifier), masks = result.replaced }
+            end
         end
-    )
+        return {
+            applied = applied,
+            preset = selectedPreset.name,
+            folder = selectedPreset.folder,
+            scope = selectedPreset.scope,
+            uuid = selectedPreset.uuid,
+            ai_updated = aiUpdated,
+            replaced_masks = #replacedMasks > 0 and replacedMasks or nil,
+        }
+    end)
 end
 
 function DevelopHandler.profileChoices(args)

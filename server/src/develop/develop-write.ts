@@ -209,7 +209,7 @@ export async function setDevelopSettingsBatch(
 }
 
 export type DevelopPresetArgs = { preset_name: string } & (
-  | { photo_ids: OnePhoto; settings: string[] }
+  | { photo_ids: OnePhoto; settings?: string[]; masks?: boolean }
   | { values: Record<string, unknown> }
 );
 

@@ -11,7 +11,9 @@ import {
   fixturesNotProvenReset,
   judgeRun,
   observeCall,
+  PRESET_STEP,
   REGION_RENDERS,
+  removeStepPreset,
   regionRender,
   renderPasses,
   requireThrowaway,
@@ -22,7 +24,7 @@ import {
 import { developHistory, lastExportTimestamp, pollCatalog } from "./lib/catalog-db.mjs";
 import { compareRanges } from "./lib/develop-ranges.mjs";
 import { fixtureIdOrNull, openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
-import { REPO_ROOT } from "./lib/paths.mjs";
+import { PLUGIN_PRESETS_DIR, REPO_ROOT } from "./lib/paths.mjs";
 import {
   changedShare,
   changedWhere,
@@ -40,6 +42,8 @@ const AI_TIMEOUT_MS = 240_000;
 const RENDER_WAIT_CAP_MS = 60_000;
 const AI_AMOUNT = { local_Exposure: -1 };
 const SETTLED = { minDetailRatio: 0.5, tries: 20 };
+const NAMED_WAIT_MS = 15_000;
+const NAMED_POLL_MS = 500;
 const WHOLE_FRAME = { shape: "radial", center: { x: 0.5, y: 0.5 }, width: 2, height: 2, rotation: 0, feather: 0 };
 
 function writeResult(status, steps, { notExercised, ranges, kitCommit, thresholds, judgedFrom, runFile }) {
@@ -210,6 +214,7 @@ async function check({
   unchangedEntry,
   nothingFoundAllowed,
   spot = false,
+  cleanup,
 }) {
   const entry = { name, photo_id: photoId, added, expectRefusal, nothingFoundAllowed };
   try {
@@ -245,6 +250,7 @@ async function check({
   } catch (error) {
     entry.failure = `the step threw: ${error.message}`;
   }
+  if (cleanup) Object.assign(entry, cleanup());
   evidence.push(entry);
   fs.writeFileSync(partialFile, `${JSON.stringify(evidence)}\n`);
   const step = evaluateStep(entry);
@@ -569,6 +575,51 @@ for (const { operation, target, darkens } of combineSteps) {
     render: darkensWithin(darkens),
   });
 }
+async function untilNamed(photoId) {
+  const deadline = Date.now() + NAMED_WAIT_MS;
+  while (Date.now() < deadline) {
+    const entries = (await readRaw(photoId)).settings?.MaskGroupBasedCorrections ?? [];
+    if (entries.every((entry) => entry.CorrectionID !== undefined && entry.CorrectionID !== null)) return;
+    await new Promise((resolve) => setTimeout(resolve, NAMED_POLL_MS));
+  }
+}
+
+let maskPreset = null;
+const maskPresetName = `LRAGENT certification masks ${startedAt.getTime()}`;
+const presetTarget = await cleanCopy(ids.people, "preset target");
+await check({
+  name: PRESET_STEP,
+  photoId: presetTarget,
+  added: 0,
+  prepare: async () => {
+    await toolData("create_gradient_mask", {
+      photo_ids: [presetTarget],
+      shape: "linear",
+      start: { x: 0.5, y: 0.9 },
+      end: { x: 0.5, y: 0.7 },
+    });
+    maskPreset = await toolData("create_develop_preset", {
+      photo_ids: [subjectCopy],
+      preset_name: maskPresetName,
+      masks: true,
+    });
+  },
+  call: async () => {
+    const answer = await session.tool(
+      "apply_develop_preset",
+      { photo_ids: [presetTarget], preset_uuid: maskPreset.uuid, preset_scope: "plugin", replace_masks: true },
+      { timeoutMs: AI_TIMEOUT_MS },
+    );
+    await untilNamed(presetTarget);
+    return answer;
+  },
+  render: darkensWithin(inSubject),
+  cleanup: () => ({
+    preset_removed: maskPreset
+      ? removeStepPreset(maskPreset.file, maskPresetName, PLUGIN_PRESETS_DIR)
+      : "no preset was created",
+  }),
+});
 const background = await cleanCopy(ids.people, "background");
 await check({
   name: "Background created in the saved settings",
