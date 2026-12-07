@@ -342,9 +342,7 @@ describe('assess_focus', () => {
     await expect(
       assessFocus({ photo_ids: [1] }, dispatcher, BUDGET_MS, undefined, fakeWorker('0.0.1')),
     ).rejects.toThrow(
-      new RegExp(
-        `version 0\\.0\\.1 and this server is ${VERSION.replace(/\./g, '\\.')}.*Reinstall it with \`lightroom-agent install-focus\``,
-      ),
+      `version 0.0.1 and this server is ${VERSION}. Reinstall it with \`lightroom-agent install-focus\``,
     );
     await expect(
       assessFocus({ photo_ids: [1] }, dispatcher, BUDGET_MS, undefined, fakeWorker('startup_failed')),
