@@ -951,6 +951,39 @@ describe("plug-in actions that touch a photo's develop state", () => {
   });
 });
 
+describe('get_subject_box', () => {
+  it.each([
+    [
+      'a box',
+      {
+        photo_id: '156874',
+        box: { x: 0.5861, y: 0.2699, width: 0.3385, height: 0.2458 },
+        left_on_photo: ['one Export history step', 'the exported mark'],
+      },
+    ],
+    ['an absence decided before the export', { photo_id: '156874', absent: 'no_subject', detail: 'no Subject mask' }],
+    [
+      'an absence after the export',
+      {
+        photo_id: '156874',
+        absent: 'digest_not_in_sidecar',
+        detail: 'no block',
+        left_on_photo: ['one Export history step', 'the exported mark'],
+      },
+    ],
+  ])('passes %s through unchanged', async (_what, data) => {
+    const calls: [string, unknown][] = [];
+    const result = await makeHandler({
+      call: async (action, params) => {
+        calls.push([action, params]);
+        return { id: '1', result: { data } };
+      },
+    })('get_subject_box', { photo_ids: ['156874'] });
+    expect(calls).toEqual([['get_subject_box', { photo_ids: ['156874'] }]]);
+    expect(envelopeOf(result)).toEqual({ outcome: 'done', data });
+  });
+});
+
 describe('set_develop_settings precision', () => {
   it('writes a value finer than Lightroom keeps rounded to its precision and says so', async () => {
     const calls: [string, unknown][] = [];
