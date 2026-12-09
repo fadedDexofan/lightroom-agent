@@ -6,7 +6,7 @@ import { createMcpServer } from '../../src/cli/create-server.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { parseToolsets } from '../../src/tools/toolsets.js';
-import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
+import { TOOL_CONTRACTS, toolsetsOf } from '../../src/tools/tool-contracts.js';
 import { publishedDescription } from '../../src/tools/list-tools-handler.js';
 import type { CallOptions, PluginResponse } from '../../src/bridge/dispatcher.js';
 import type { ToolCaller } from '../../src/bridge/broker.js';
@@ -150,9 +150,9 @@ describe('read-only mode', () => {
       const listed = await pair.client.listTools();
       const enabled = new Set(parseToolsets(toolsets));
       expect(listed.tools.map((tool) => tool.name)).toEqual(
-        TOOL_CONTRACTS.filter((tool) => enabled.has(tool.toolset) && TOOL_CLASSES[tool.name] === 'read-only').map(
-          (tool) => tool.name,
-        ),
+        TOOL_CONTRACTS.filter(
+          (tool) => toolsetsOf(tool).some((toolset) => enabled.has(toolset)) && TOOL_CLASSES[tool.name] === 'read-only',
+        ).map((tool) => tool.name),
       );
     },
   );
@@ -517,7 +517,9 @@ describe('createMcpServer', () => {
       const privateContracts = JSON.stringify(TOOL_CONTRACTS);
       pair = await connect({ toolsets });
       const first = await pair.client.listTools();
-      const contracts = TOOL_CONTRACTS.filter((tool) => groups.some((group) => group === tool.toolset));
+      const contracts = TOOL_CONTRACTS.filter((tool) =>
+        toolsetsOf(tool).some((toolset) => groups.some((group) => group === toolset)),
+      );
       expect(first.tools.map((tool) => tool.name)).toEqual(contracts.map((tool) => tool.name));
       first.tools.forEach((tool, index) => {
         expect(tool.description).toBe(publishedDescription(contracts[index]));
@@ -546,6 +548,15 @@ describe('createMcpServer', () => {
       expect(result.content[0].text).toContain('LIGHTROOM_AGENT_TOOLSETS');
       expect(result.content[0].text).toContain(group);
       expect(called).toBe(false);
+    });
+
+    it('toolset default names every toolset that lists a hidden preflight', async () => {
+      pair = await connect();
+      const result = asToolResult(await pair.client.callTool({ name: 'get_mask_write_admission', arguments: {} }));
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(result.content[0].text).error).toContain(
+        'Enable "masks" or "develop" in LIGHTROOM_AGENT_TOOLSETS',
+      );
     });
 
     it('toolset selection copies options at startup and ignores later env changes', async () => {

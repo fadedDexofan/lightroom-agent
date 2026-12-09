@@ -292,6 +292,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "create_gradient_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Create gradient mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
@@ -336,6 +337,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "update_gradient_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Update gradient mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
@@ -357,6 +359,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "create_brush_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Create brush mask",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "settings",
@@ -391,6 +394,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "add_brush_strokes",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Add brush strokes",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
@@ -412,6 +416,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "create_range_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Create range mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
@@ -687,6 +692,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "invert_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Invert mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
@@ -715,6 +721,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "create_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Create mask",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
@@ -777,6 +784,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "create_mask_batch",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Create mask batch",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
@@ -855,6 +863,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "combine_mask",
     toolset: "masks",
+    preflight: "get_mask_write_admission",
     title: "Combine mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
