@@ -9,13 +9,11 @@ import {
   lightroomModulesDir,
   lightroomPluginsDir,
 } from '../../src/install/install-plugin.js';
-import { cameraRawDir } from '../../src/profiles/profile-files.js';
 import { expectedIdentity, renderContractLua } from '../../src/bridge/contract-lua.js';
 import { PairingLost, type Paired } from '../../src/bridge/plugin-pairing.js';
 import { VERSION } from '../../src/version.js';
 
 const realPlatform = process.platform;
-const RETIRED_PRESETS = path.join(import.meta.dirname, '..', 'fixtures', 'retired-profile-presets');
 const realAppData = process.env.APPDATA;
 
 function setPlatform(p: NodeJS.Platform): void {
@@ -155,61 +153,6 @@ describe('installPlugin', () => {
     expect(fs.existsSync(path.join(installed, 'Handler.lua'))).toBe(true);
   });
 
-  it('removes_profile_presets_only_when_unchanged: removes the presets it placed and leaves an edited one', () => {
-    const settings = path.join(cameraRawDir(), 'Settings');
-    fs.mkdirSync(settings, { recursive: true });
-    const [color, landscape] = ['lightroom-agent Adobe Color.xmp', 'lightroom-agent Adobe Landscape.xmp'].map(
-      (name) => {
-        fs.copyFileSync(path.join(RETIRED_PRESETS, name), path.join(settings, name));
-        return path.join(settings, name);
-      },
-    );
-    const edited = fs.readFileSync(landscape, 'utf8').replace('lightroom-agent profiles', 'my profiles');
-    fs.writeFileSync(landscape, edited);
-    fs.writeFileSync(path.join(settings, 'My Look.xmp'), 'a preset of the user');
-
-    const result = installPlugin(bundled(tmp));
-
-    expect(result).toEqual({ status: 'installed', destination: installed, removedPresets: [color] });
-    expect(fs.existsSync(color)).toBe(false);
-    expect(fs.readFileSync(landscape, 'utf8')).toBe(edited);
-    expect(fs.readFileSync(path.join(settings, 'My Look.xmp'), 'utf8')).toBe('a preset of the user');
-    expect(describeInstall(result)).toBe(
-      `installed ${installed}; restart Lightroom to load it; removed the profile presets lightroom-agent Adobe Color, which set_profile no longer uses; Lightroom stops listing them when it restarts`,
-    );
-    expect(installPlugin(bundled(tmp))).toEqual({ status: 'current', destination: installed });
-  });
-
-  it('keeps_completed_removals_beside_a_later_error: reports the preset it removed beside the one it could not', () => {
-    const settings = path.join(cameraRawDir(), 'Settings');
-    fs.mkdirSync(settings, { recursive: true });
-    const [color, landscape] = ['lightroom-agent Adobe Color.xmp', 'lightroom-agent Adobe Landscape.xmp'].map(
-      (name) => {
-        fs.copyFileSync(path.join(RETIRED_PRESETS, name), path.join(settings, name));
-        return path.join(settings, name);
-      },
-    );
-    const rm = fs.rmSync;
-    vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
-      if (target === landscape) throw new Error('permission denied');
-      rm(target, options);
-    });
-
-    const result = installPlugin(bundled(tmp));
-
-    expect(result).toEqual({
-      status: 'installed',
-      destination: installed,
-      removedPresets: [color],
-      presetsError: 'lightroom-agent Adobe Landscape.xmp: permission denied',
-    });
-    expect(fs.existsSync(color)).toBe(false);
-    expect(fs.existsSync(landscape)).toBe(true);
-    expect(describeInstall(result)).toBe(
-      `installed ${installed}; restart Lightroom to load it; removed the profile presets lightroom-agent Adobe Color, which set_profile no longer uses; Lightroom stops listing them when it restarts; could not remove the retired profile presets: lightroom-agent Adobe Landscape.xmp: permission denied`,
-    );
-  });
-
   it('copies nested directories recursively', () => {
     installPlugin(bundled(tmp, 'src', { 'sub/Nested.lua': '-- nested' }));
 
@@ -312,18 +255,6 @@ describe('installPlugin', () => {
 
     expect(fs.existsSync(path.join(installed, 'Info.lua'))).toBe(true);
     expect(installPlugin(pairing).status).toBe('current');
-    expect(fs.readdirSync(lightroomModulesDir())).toEqual(['LightroomAgent.lrplugin']);
-  });
-
-  it('restores a bundle that a killed 0.3.1 swap set aside under the bare .replaced name, then replaces it', () => {
-    placeBundle(`${installed}.replaced`);
-    const pairing = bundled(tmp);
-    expect(installPlugin(pairing)).toEqual({
-      status: 'replaced',
-      destination: installed,
-      from: { version: '0.9.0', build: 'b1' },
-      to: pairing.plugin,
-    });
     expect(fs.readdirSync(lightroomModulesDir())).toEqual(['LightroomAgent.lrplugin']);
   });
 

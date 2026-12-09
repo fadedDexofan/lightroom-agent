@@ -222,7 +222,7 @@ describe('render_photo', () => {
       'timed out after it was sent',
       'unknown',
       () => {
-        throw new PluginTimeoutError(30_000);
+        throw new PluginTimeoutError(30_000, Promise.resolve());
       },
       'Lightroom did not answer within 30s, so the result of render_photo is unknown: it may have been applied or may still be running. Read the current state before retrying.',
     ],

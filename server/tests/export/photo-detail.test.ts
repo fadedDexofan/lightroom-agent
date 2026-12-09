@@ -345,7 +345,7 @@ describe('get_photo_detail', () => {
     [
       'a timeout',
       async () => {
-        throw new PluginTimeoutError(30_000);
+        throw new PluginTimeoutError(30_000, Promise.resolve());
       },
       'Plugin response timeout (30s); nothing was written',
     ],

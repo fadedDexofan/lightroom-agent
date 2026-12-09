@@ -1,11 +1,5 @@
 import type { JSONObject } from "@modelcontextprotocol/server";
-import {
-  DEVELOP_KEYS,
-  DEVELOP_RULES,
-  developSettingsSchema,
-  keysRefusedFor,
-  ruleOnPhotoText,
-} from "../../develop/develop-keys.js";
+import { DEVELOP_RULES, developSettingsSchema, keysRefusedFor, ruleOnPhotoText } from "../../develop/develop-keys.js";
 import { setCrop } from "../../develop/crop.js";
 import { describeDevelopKeys } from "../../develop/describe-develop-keys.js";
 import { setDevelopSettings, setDevelopSettingsBatch } from "../../develop/develop-write.js";
@@ -91,7 +85,7 @@ const cropRules: readonly ArgumentRule[] = [
   },
 ];
 
-const developSettingsProperty = developSettingsSchema(DEVELOP_KEYS, "set_develop_settings");
+const developSettingsProperty = developSettingsSchema("set_develop_settings");
 
 const DEVELOP_SETTING_NAMES = {
   type: "array",

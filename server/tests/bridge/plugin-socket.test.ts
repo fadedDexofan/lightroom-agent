@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import net from 'node:net';
 import { PluginSocket } from '../../src/bridge/plugin-socket.js';
 
@@ -40,7 +40,12 @@ describe('PluginSocket', () => {
   let serverConn: net.Socket | null = null;
   let socket: PluginSocket | null = null;
 
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
   afterEach(async () => {
+    vi.restoreAllMocks();
     socket?.stop();
     socket = null;
     serverConn?.destroy();
@@ -53,7 +58,7 @@ describe('PluginSocket', () => {
 
   it('reports not connected before plugin listens', async () => {
     port = await freePort();
-    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50, log: () => {} });
+    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50 });
     socket.connect();
     expect(socket.isConnected()).toBe(false);
     expect(socket.send('hello')).toBe(false);
@@ -61,7 +66,7 @@ describe('PluginSocket', () => {
 
   it('connects once plugin starts listening, sends newline-framed messages', async () => {
     port = await freePort();
-    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50, log: () => {} });
+    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50 });
     socket.connect();
 
     const received: string[] = [];
@@ -102,7 +107,6 @@ describe('PluginSocket', () => {
       label: 'test',
       reconnectDelayMs: 50,
       onLine: (line) => lines.push(line),
-      log: () => {},
     });
     socket.connect();
 
@@ -122,7 +126,7 @@ describe('PluginSocket', () => {
     });
     port = await listenOnFreePort(server);
 
-    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50, log: () => {} });
+    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50 });
     socket.connect();
 
     await waitFor(() => connectionCount >= 2, 3000);
@@ -150,7 +154,6 @@ describe('PluginSocket', () => {
       port,
       label: 'test',
       reconnectDelayMs: 50,
-      log: () => {},
       onConnect: () => {
         socket!.send('{"hello":"tok"}');
       },
@@ -173,7 +176,7 @@ describe('PluginSocket', () => {
     });
     port = await listenOnFreePort(server);
 
-    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50, log: () => {} });
+    socket = new PluginSocket({ port, label: 'test', reconnectDelayMs: 50 });
     socket.connect();
     await waitFor(() => connectionCount >= 1);
     socket.stop();

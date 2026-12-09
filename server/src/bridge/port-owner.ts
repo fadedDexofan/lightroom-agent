@@ -5,15 +5,13 @@ export interface PortListener {
   command?: string;
 }
 
-export type RunCommand = (file: string, args: string[]) => Promise<string>;
-
 const COMMAND_TIMEOUT_MS = 3_000;
 
 /**
  * Resolves with stdout even on a non-zero exit that still printed output;
  * lsof exits 1 when nothing matches, which is an answer, not a failure.
  */
-export const runCommand: RunCommand = (file, args) =>
+export const runCommand = (file: string, args: string[]): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(file, args, { timeout: COMMAND_TIMEOUT_MS, windowsHide: true }, (err, stdout) => {
       if (err && !stdout) {
@@ -102,9 +100,9 @@ export function parseTasklist(output: string): Map<number, string> {
   return names;
 }
 
-async function windowsProcessNames(run: RunCommand): Promise<Map<number, string>> {
+async function windowsProcessNames(): Promise<Map<number, string>> {
   try {
-    return parseTasklist(await run("tasklist", ["/FO", "CSV", "/NH"]));
+    return parseTasklist(await runCommand("tasklist", ["/FO", "CSV", "/NH"]));
   } catch {
     return new Map();
   }
@@ -116,19 +114,15 @@ async function windowsProcessNames(run: RunCommand): Promise<Map<number, string>
  * failure degrades to "unknown" rather than throwing. `+c 0` keeps lsof from
  * truncating "Adobe Lightroom Classic" to "Adobe\x20".
  */
-export async function findPortListener(
-  port: number,
-  platform: NodeJS.Platform = process.platform,
-  run: RunCommand = runCommand,
-): Promise<PortListener | null> {
+export async function findPortListener(port: number): Promise<PortListener | null> {
   try {
-    if (platform === "win32") {
-      const [pid] = parseNetstatListeners(await run("netstat", ["-ano", "-p", "TCP"]), port);
+    if (process.platform === "win32") {
+      const [pid] = parseNetstatListeners(await runCommand("netstat", ["-ano", "-p", "TCP"]), port);
       if (pid === undefined) return null;
-      return { pid, command: (await windowsProcessNames(run)).get(pid) };
+      return { pid, command: (await windowsProcessNames()).get(pid) };
     }
     const [listener] = parseLsofListeners(
-      await run("lsof", ["+c", "0", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"]),
+      await runCommand("lsof", ["+c", "0", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"]),
     );
     return listener ?? null;
   } catch {
@@ -137,29 +131,24 @@ export async function findPortListener(
 }
 
 /**
- * Lists processes other than `selfPid` connected to a local TCP port. Returns
+ * Lists processes other than this one connected to a local TCP port. Returns
  * null when the platform tool is unavailable, so callers can tell "nobody"
  * apart from "could not check".
  */
-export async function findPortClients(
-  port: number,
-  selfPid: number = process.pid,
-  platform: NodeJS.Platform = process.platform,
-  run: RunCommand = runCommand,
-): Promise<PortListener[] | null> {
+export async function findPortClients(port: number): Promise<PortListener[] | null> {
   try {
     let clients: PortListener[];
-    if (platform === "win32") {
-      const pids = parseNetstatClients(await run("netstat", ["-ano", "-p", "TCP"]), port);
-      const names = pids.length > 0 ? await windowsProcessNames(run) : new Map<number, string>();
+    if (process.platform === "win32") {
+      const pids = parseNetstatClients(await runCommand("netstat", ["-ano", "-p", "TCP"]), port);
+      const names = pids.length > 0 ? await windowsProcessNames() : new Map<number, string>();
       clients = pids.map((pid) => ({ pid, command: names.get(pid) }));
     } else {
       clients = parseLsofClients(
-        await run("lsof", ["+c", "0", "-nP", `-iTCP:${port}`, "-sTCP:ESTABLISHED", "-Fpcn"]),
+        await runCommand("lsof", ["+c", "0", "-nP", `-iTCP:${port}`, "-sTCP:ESTABLISHED", "-Fpcn"]),
         port,
       );
     }
-    return clients.filter((c) => c.pid !== selfPid);
+    return clients.filter((c) => c.pid !== process.pid);
   } catch {
     return null;
   }
@@ -264,25 +253,12 @@ export function classifyUnresponsive(ports: PortOwnership[]): UnresponsiveDiagno
   };
 }
 
-export interface PortInspector {
-  listener: (port: number) => Promise<PortListener | null>;
-  otherClients: (port: number) => Promise<PortListener[] | null>;
-}
-
-const systemInspector: PortInspector = {
-  listener: (port) => findPortListener(port),
-  otherClients: (port) => findPortClients(port),
-};
-
-export async function diagnoseUnresponsive(
-  ports: number[],
-  inspect: PortInspector = systemInspector,
-): Promise<UnresponsiveDiagnosis> {
+export async function diagnoseUnresponsive(ports: number[]): Promise<UnresponsiveDiagnosis> {
   const ownership = await Promise.all(
     ports.map(async (port) => ({
       port,
-      listener: await inspect.listener(port),
-      otherClients: await inspect.otherClients(port),
+      listener: await findPortListener(port),
+      otherClients: await findPortClients(port),
     })),
   );
   return classifyUnresponsive(ownership);
@@ -303,19 +279,10 @@ export class UnresponsiveReporter {
 
   private readonly diagnose: () => Promise<UnresponsiveDiagnosis>;
   private readonly log: (msg: string) => void;
-  private readonly refreshMs: number;
-  private readonly now: () => number;
 
-  constructor(opts: {
-    diagnose: () => Promise<UnresponsiveDiagnosis>;
-    log: (msg: string) => void;
-    refreshMs?: number;
-    now?: () => number;
-  }) {
+  constructor(opts: { diagnose: () => Promise<UnresponsiveDiagnosis>; log: (msg: string) => void }) {
     this.diagnose = opts.diagnose;
     this.log = opts.log;
-    this.refreshMs = opts.refreshMs ?? DIAGNOSIS_REFRESH_MS;
-    this.now = opts.now ?? Date.now;
   }
 
   current(): string {
@@ -324,14 +291,14 @@ export class UnresponsiveReporter {
 
   report(): void {
     if (this.inFlight) return;
-    if (this.diagnosedAt !== null && this.now() - this.diagnosedAt < this.refreshMs) {
+    if (this.diagnosedAt !== null && Date.now() - this.diagnosedAt < DIAGNOSIS_REFRESH_MS) {
       this.log(this.verdict.details);
       return;
     }
     this.inFlight = this.diagnose()
       .then((diagnosis) => {
         this.verdict = diagnosis;
-        this.diagnosedAt = this.now();
+        this.diagnosedAt = Date.now();
         this.log(diagnosis.details);
       })
       .finally(() => {

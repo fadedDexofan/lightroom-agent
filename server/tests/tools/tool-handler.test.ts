@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { midGreyJpeg } from '../helpers/jpeg.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import fs from 'node:fs';
@@ -254,14 +254,14 @@ describe('result envelope at the call boundary', () => {
   });
 
   it('reports a write timeout as unknown and a read timeout as failed', async () => {
-    expect(await outcomeOf(...write, new PluginTimeoutError(30_000))).toEqual({
+    expect(await outcomeOf(...write, new PluginTimeoutError(30_000, Promise.resolve()))).toEqual({
       isError: true,
       outcome: 'unknown',
       error:
         'Lightroom did not answer within 30s, so the result of set_rating_and_flag is unknown: it may have been applied' +
         ' or may still be running. Read the current state before retrying.',
     });
-    expect(await outcomeOf(...read, new PluginTimeoutError(30_000))).toEqual({
+    expect(await outcomeOf(...read, new PluginTimeoutError(30_000, Promise.resolve()))).toEqual({
       isError: true,
       outcome: 'failed',
       error: 'Plugin response timeout (30s)',
@@ -651,7 +651,6 @@ describe('Develop call queue', () => {
           return true;
         },
         getToken: () => 'token',
-        log: () => {},
         connectionGeneration: () => 0,
       });
       const handler = createCallToolHandler({ admitted: () => 0, dispatcher });
@@ -1203,7 +1202,7 @@ describe('a read before the write that does not come back', () => {
     [
       'times out',
       () => {
-        throw new PluginTimeoutError(30_000);
+        throw new PluginTimeoutError(30_000, Promise.resolve());
       },
     ],
     ['answers an error', () => ({ id: '1', error: 'Lightroom is busy', effect: 'unknown' as const })],
@@ -2047,7 +2046,6 @@ describe('get_develop_settings_file', () => {
         getToken: () => {
           throw new Error("ENOENT: no such file or directory, open '/missing/token'");
         },
-        log: () => {},
         connectionGeneration: () => 0,
       });
       const envelope = envelopeOf(
@@ -2274,6 +2272,9 @@ describe('describe_develop_keys', () => {
 });
 
 describe('a call bound to the connection admitted on its arrival', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   const CONNECTION_CHANGED_MESSAGE =
     'The Lightroom connection this call arrived on was lost or replaced, so nothing more of it was sent. ' +
     'Read the state before calling again.';
@@ -2288,6 +2289,9 @@ describe('a call bound to the connection admitted on its arrival', () => {
   function connection() {
     const frames: Frame[] = [];
     const logs: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((message: unknown) => {
+      logs.push(String(message));
+    });
     let liveness!: PluginLiveness;
     const dispatcher = new Dispatcher({
       send: (line) => {
@@ -2296,7 +2300,6 @@ describe('a call bound to the connection admitted on its arrival', () => {
         return true;
       },
       getToken: () => 't',
-      log: (message) => logs.push(message),
       connectionGeneration: () => liveness.connectionGeneration(),
     });
     liveness = new PluginLiveness({

@@ -29,7 +29,7 @@ export const LATE_REPLY_GRACE_MS = 60_000;
 export class PluginTimeoutError extends Error {
   constructor(
     readonly timeoutMs: number,
-    readonly settled: Promise<void> = Promise.resolve(),
+    readonly settled: Promise<void>,
   ) {
     super(`Plugin response timeout (${timeoutMs / 1000}s)`);
     this.name = "PluginTimeoutError";
@@ -48,8 +48,6 @@ export interface DispatcherOptions {
   send: (line: string) => boolean;
   getToken: () => string;
   connectionGeneration: () => number;
-  log?: (msg: string) => void;
-  lateReplyGraceMs?: number;
 }
 
 export class Dispatcher {
@@ -58,16 +56,12 @@ export class Dispatcher {
   private readonly send: (line: string) => boolean;
   private readonly getToken: () => string;
   private readonly connectionGeneration: () => number;
-  private readonly log: (msg: string) => void;
-  private readonly lateReplyGraceMs: number;
   private readonly lingering = new Map<string, () => void>();
 
   constructor(opts: DispatcherOptions) {
     this.send = opts.send;
     this.getToken = opts.getToken;
     this.connectionGeneration = opts.connectionGeneration;
-    this.log = opts.log ?? ((msg: string) => console.error(msg));
-    this.lateReplyGraceMs = opts.lateReplyGraceMs ?? LATE_REPLY_GRACE_MS;
   }
 
   handleResponseLine(line: string): void {
@@ -76,11 +70,11 @@ export class Dispatcher {
       resp = JSON.parse(line) as PluginResponse;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.log(`Bad JSON from plugin (${msg}): ${line}`);
+      console.error(`Bad JSON from plugin (${msg}): ${line}`);
       return;
     }
     if (typeof resp !== "object" || resp === null || Array.isArray(resp)) {
-      this.log(`Non-object JSON from plugin: ${line}`);
+      console.error(`Non-object JSON from plugin: ${line}`);
       return;
     }
     const event = resp as unknown as { progressFor?: string; progress?: ToolProgress };
@@ -92,11 +86,11 @@ export class Dispatcher {
     if (!p) {
       const finish = this.lingering.get(resp.id);
       if (finish) {
-        this.log(`Late response for timed-out id: ${resp.id}`);
+        console.error(`Late response for timed-out id: ${resp.id}`);
         finish();
         return;
       }
-      this.log(`Response for unknown id: ${resp.id}`);
+      console.error(`Response for unknown id: ${resp.id}`);
       return;
     }
     clearTimeout(p.timer);
@@ -180,7 +174,7 @@ export class Dispatcher {
         this.lingering.delete(id);
         resolve();
       };
-      const grace = setTimeout(finish, this.lateReplyGraceMs);
+      const grace = setTimeout(finish, LATE_REPLY_GRACE_MS);
       grace.unref?.();
       this.lingering.set(id, finish);
     });

@@ -1,19 +1,15 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { compareVersions, treeDigest, type BuildIdentity } from "../bridge/build-identity.js";
 import { PairingLost, PLUGIN_FOLDER, validateBundle, type Paired } from "../bridge/plugin-pairing.js";
-import { cameraRawDir } from "../profiles/profile-files.js";
 import { recoverInterruptedSwap, stagingFolderOf, swapIntoPlace } from "./folder-swap.js";
 
 const CONFLICTING_PLUGIN_FOLDER = "LightroomMCP.lrplugin";
 
-type Presets = { removedPresets?: readonly string[]; presetsError?: string };
-
 export type InstallResult =
-  | ({ status: "installed" | "current" | "repaired"; destination: string } & Presets)
-  | ({ status: "replaced"; destination: string; from: BuildIdentity; to: BuildIdentity } & Presets)
+  | { status: "installed" | "current" | "repaired"; destination: string }
+  | { status: "replaced"; destination: string; from: BuildIdentity; to: BuildIdentity }
   | { status: "foreign"; destination: string; toolkitId: string | null }
   | { status: "conflict"; conflicting: string }
   | { status: "invalid"; source: string };
@@ -42,39 +38,6 @@ export function lightroomPluginsDir(): string {
     return path.join(appData, "Adobe", "Lightroom", "Plugins");
   }
   return path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Plugins");
-}
-
-const RETIRED_PROFILE_PRESETS = [
-  { name: "lightroom-agent Adobe Color", sha256: "f170c10a868afd18ef74191ddf4b65546b959db418715a21f2e3f0bc766f9ece" },
-  {
-    name: "lightroom-agent Adobe Landscape",
-    sha256: "175cc48dc8f981848cfca54d0641dd6852210fa512421b358920ab07d3559147",
-  },
-] as const;
-
-function removeRetiredPresets(): Presets {
-  const removed: string[] = [];
-  const errors: string[] = [];
-  for (const preset of RETIRED_PROFILE_PRESETS) {
-    const file = path.join(cameraRawDir(), "Settings", `${preset.name}.xmp`);
-    try {
-      if (!fs.existsSync(file) || !fs.lstatSync(file).isFile()) continue;
-      if (createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== preset.sha256) continue;
-      fs.rmSync(file);
-      removed.push(file);
-    } catch (err) {
-      errors.push(`${path.basename(file)}: ${(err as Error).message}`);
-    }
-  }
-  return {
-    ...(removed.length > 0 ? { removedPresets: removed } : {}),
-    ...(errors.length > 0 ? { presetsError: errors.join("; ") } : {}),
-  };
-}
-
-function withPresets<T extends InstallResult>(result: T): T {
-  if (!["installed", "current", "repaired", "replaced"].includes(result.status)) return result;
-  return { ...result, ...removeRetiredPresets() };
 }
 
 function installedBundle(folder: string): string | null {
@@ -114,25 +77,7 @@ function describeChange(from: BuildIdentity, to: BuildIdentity): string {
   return `version ${to.version ?? "unknown"}, build ${from.build ?? "unknown"} → ${to.build ?? "unknown"}`;
 }
 
-function describePresets(result: InstallResult): string {
-  if (!("status" in result) || !["installed", "current", "repaired", "replaced"].includes(result.status)) return "";
-  const { removedPresets, presetsError } = result as Presets;
-  const parts = [
-    ...(removedPresets?.length
-      ? [
-          `removed the profile presets ${removedPresets.map((file) => path.basename(file, ".xmp")).join(", ")}, which set_profile no longer uses; Lightroom stops listing them when it restarts`,
-        ]
-      : []),
-    ...(presetsError ? [`could not remove the retired profile presets: ${presetsError}`] : []),
-  ];
-  return parts.map((part) => `; ${part}`).join("");
-}
-
 export function describeInstall(result: InstallResult): string {
-  return describePlugin(result) + describePresets(result);
-}
-
-function describePlugin(result: InstallResult): string {
   switch (result.status) {
     case "installed":
       return `installed ${result.destination}; restart Lightroom to load it`;
@@ -218,7 +163,7 @@ function performInstall(pairing: Paired, plan: InstallPlan): InstallResult {
 }
 
 export function installPlugin(pairing: Paired): InstallResult {
-  return withPresets(performInstall(pairing, planInstall(pairing, true)));
+  return performInstall(pairing, planInstall(pairing, true));
 }
 
 function sameFiles(installed: string, staged: string): boolean {
@@ -239,9 +184,8 @@ export function admitLeader(pairing: Paired, install: boolean, log: (msg: string
   }
   if (!install) return;
   try {
-    const result = withPresets(performInstall(pairing, plan));
-    if (result.status !== "current" || describePresets(result) !== "")
-      log(`[install-plugin] ${describeInstall(result)}`);
+    const result = performInstall(pairing, plan);
+    if (result.status !== "current") log(`[install-plugin] ${describeInstall(result)}`);
   } catch (err) {
     log(`[install-plugin] failed: ${(err as Error).message}`);
   }

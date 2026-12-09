@@ -257,11 +257,11 @@ export const LOCAL_KEYS: readonly LocalKey[] = [
   local("local_glow", "LocalGlow"),
 ];
 
-export function localAdjustmentsSchema(keys: readonly LocalKey[] = LOCAL_KEYS): JSONObject {
+export function localAdjustmentsSchema(): JSONObject {
   return {
     type: "object",
     properties: Object.fromEntries(
-      keys.map((key) => [key.name, { type: "number", minimum: key.range[0], maximum: key.range[1] }]),
+      LOCAL_KEYS.map((key) => [key.name, { type: "number", minimum: key.range[0], maximum: key.range[1] }]),
     ),
     additionalProperties: false,
     minProperties: 1,
@@ -323,17 +323,17 @@ function valueSchema(key: DevelopKey, writer?: string): JSONObject {
   }
 }
 
-export function developSettingsSchema(keys: readonly DevelopKey[] = DEVELOP_KEYS, writer?: string): JSONObject {
+export function developSettingsSchema(writer?: string): JSONObject {
   return {
     type: "object",
-    properties: Object.fromEntries(keys.map((key) => [key.name, valueSchema(key, writer)])),
+    properties: Object.fromEntries(DEVELOP_KEYS.map((key) => [key.name, valueSchema(key, writer)])),
     additionalProperties: false,
     minProperties: 1,
   };
 }
 
-export function developKeyNamesSchema(keys: readonly DevelopKey[] = DEVELOP_KEYS): JSONObject {
-  return { type: "string", enum: keys.map((key) => key.name) };
+export function developKeyNamesSchema(): JSONObject {
+  return { type: "string", enum: DEVELOP_KEYS.map((key) => key.name) };
 }
 
 export interface Rounded {

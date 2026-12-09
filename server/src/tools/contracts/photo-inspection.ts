@@ -9,7 +9,13 @@ import {
 } from "../../catalog/image-measures.js";
 import { MAX_FILE_MIB, MAX_MEGAPIXELS, measureImage } from "../../catalog/measure-image.js";
 import { getPhotoStats } from "../../catalog/photo-stats.js";
-import { DEFAULT_DETAIL_EDGE, DETAIL_RENDER, getPhotoDetail, MAX_DETAIL_EDGE } from "../../export/photo-detail.js";
+import {
+  DEFAULT_DETAIL_EDGE,
+  DETAIL_RENDER,
+  getPhotoDetail,
+  MAX_DETAIL_EDGE,
+  MAX_DETAIL_REGIONS,
+} from "../../export/photo-detail.js";
 import { JPEG_QUALITY } from "../../catalog/image-codec.js";
 import {
   BATCH_BUDGET_BYTES,
@@ -159,7 +165,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     run: { server: serverTool(getPhotoDetail) },
-    description: `Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality ${DETAIL_RENDER.jpeg_quality}, ${DETAIL_RENDER.color_space}, output sharpening ${DETAIL_RENDER.output_sharpening}, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, per region its pixel box in the render, its jpeg_quality and the image (full-chroma 4:4:4 JPEG), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). Each region image starts at JPEG quality ${JPEG_QUALITY} and is lowered step by step only as far as that image needs to fit ${IMAGE_LIMIT}, so a small region keeps ${JPEG_QUALITY} beside a large one that is lowered; a region that does not fit at the lowest quality fails the call, naming the region and that quality. A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    description: `Cut 1-${MAX_DETAIL_REGIONS} regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality ${DETAIL_RENDER.jpeg_quality}, ${DETAIL_RENDER.color_space}, output sharpening ${DETAIL_RENDER.output_sharpening}, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, per region its pixel box in the render, its jpeg_quality and the image (full-chroma 4:4:4 JPEG), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). Each region image starts at JPEG quality ${JPEG_QUALITY} and is lowered step by step only as far as that image needs to fit ${IMAGE_LIMIT}, so a small region keeps ${JPEG_QUALITY} beside a large one that is lowered; a region that does not fit at the lowest quality fails the call, naming the region and that quality. A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
     rules: [
       {
         text: "every region must fit within the rendered frame (x + width and y + height at most 1)",
@@ -174,7 +180,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
         regions: {
           type: "array",
           minItems: 1,
-          maxItems: 4,
+          maxItems: MAX_DETAIL_REGIONS,
           description:
             "Rectangles in the displayed frame after develop crop and rotation, normalized like get_photo_preview's region; pixel bounds round outward",
           items: {

@@ -21,6 +21,7 @@ import { LineBuffer } from "./line-buffer.js";
 import { REQUEST_CANCELLED, type CallOptions, type ToolProgress } from "./dispatcher.js";
 import { isReadOnlyTool } from "../tools/tool-contracts.js";
 import { finishLost, refusedResponse, toolResponse, type ToolResponse } from "../tools/tool-result.js";
+import { MAX_REPLY_BYTES } from "../tools/reply-limit.js";
 
 export type ToolCaller = (name: string, args: unknown, options?: CallOptions) => Promise<ToolResponse>;
 
@@ -42,16 +43,11 @@ const MAX_UNIX_SOCKET_PATH = 100;
 
 /** Unterminated input past these sizes is a hostile or broken peer. */
 const MAX_HANDSHAKE_BYTES = 1024;
-export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MAX_FRAME_BYTES = MAX_REPLY_BYTES + MAX_HANDSHAKE_BYTES;
 
-export function brokerPath(
-  requestPort: number,
-  responsePort: number,
-  baseDir = configDir(),
-  platform: NodeJS.Platform = process.platform,
-): string {
+export function brokerPath(requestPort: number, responsePort: number, baseDir = configDir()): string {
   const name = `bridge-${requestPort}-${responsePort}`;
-  if (platform === "win32") {
+  if (process.platform === "win32") {
     return `\\\\.\\pipe\\lightroom-agent-${os.userInfo().username}-${name}`;
   }
   const preferred = path.join(baseDir, `${name}.sock`);
@@ -120,15 +116,6 @@ export function serverMismatch(follower: ServerIdentity, owner: ServerIdentity):
   );
 }
 
-function replyFrame(reply: BrokerReply, name: string): string {
-  const frame = JSON.stringify(reply);
-  if (Buffer.byteLength(frame) < MAX_FRAME_BYTES) return frame;
-  return JSON.stringify({
-    id: reply.id,
-    result: lostResponse(name, "The result is too large to return; request fewer items with limit and offset."),
-  } satisfies BrokerReply);
-}
-
 function onLines(sock: net.Socket, handle: (line: string) => void, maxBytes: () => number): void {
   const lines = new LineBuffer();
   sock.setEncoding("utf8");
@@ -146,19 +133,15 @@ export interface BrokerServerOptions {
   server: ServerIdentity;
   callTool: ToolCaller;
   readToken: () => string | null;
-  log?: (msg: string) => void;
 }
 
 export class BrokerServer {
   private server: net.Server | null = null;
   private readonly clients = new Set<net.Socket>();
-  private readonly log: (msg: string) => void;
   private inFlight = 0;
   private idleWaiters: Array<() => void> = [];
 
-  constructor(private readonly opts: BrokerServerOptions) {
-    this.log = opts.log ?? ((msg: string) => console.error(msg));
-  }
+  constructor(private readonly opts: BrokerServerOptions) {}
 
   /**
    * Only the instance-lock holder listens, so a leftover Unix socket file
@@ -176,7 +159,7 @@ export class BrokerServer {
         resolve();
       });
     });
-    server.on("error", (err) => this.log(`[broker] server error: ${err.message}`));
+    server.on("error", (err) => console.error(`[broker] server error: ${err.message}`));
     this.server = server;
   }
 
@@ -201,7 +184,7 @@ export class BrokerServer {
           return;
         }
         this.handle(sock, nonce, line, calls, refusal).catch((err: unknown) => {
-          this.log(`[broker] failed to serve a follower call: ${String(err)}`);
+          console.error(`[broker] failed to serve a follower call: ${String(err)}`);
         });
       },
       () => (greeted ? MAX_FRAME_BYTES : MAX_HANDSHAKE_BYTES),
@@ -212,7 +195,7 @@ export class BrokerServer {
     const hello = parseObject(line);
     const challenge = hello?.challenge;
     if (typeof challenge !== "string") {
-      this.log("[broker] follower opened without a challenge, dropping it");
+      console.error("[broker] follower opened without a challenge, dropping it");
       sock.destroy();
       return undefined;
     }
@@ -237,15 +220,15 @@ export class BrokerServer {
     }
     const req = parseRequest(line);
     if (!req) {
-      this.log(`[broker] malformed request from follower: ${line.slice(0, 200)}`);
+      console.error(`[broker] malformed request from follower: ${line.slice(0, 200)}`);
       return;
     }
     if (!authMatches(signNonce(this.opts.readToken(), `follower:${nonce}`), req.auth)) {
-      this.reply(sock, req.id, req.name, refusedResponse("Rejected by the Lightroom Agent bridge: token mismatch."));
+      this.reply(sock, req.id, refusedResponse("Rejected by the Lightroom Agent bridge: token mismatch."));
       return;
     }
     if (refusal !== null) {
-      this.reply(sock, req.id, req.name, refusedResponse(refusal));
+      this.reply(sock, req.id, refusedResponse(refusal));
       return;
     }
     if (calls.has(req.id)) return;
@@ -268,16 +251,16 @@ export class BrokerServer {
       throw err;
     }
     calls.delete(req.id);
-    this.reply(sock, req.id, req.name, result, () => this.callDone());
+    this.reply(sock, req.id, result, () => this.callDone());
   }
 
-  private reply(sock: net.Socket, id: number, name: string, result: ToolResponse, sent: () => void = () => {}): void {
+  private reply(sock: net.Socket, id: number, result: ToolResponse, sent: () => void = () => {}): void {
     if (sock.destroyed) {
       sent();
       return;
     }
     const reply: BrokerReply = { id, result };
-    sock.write(replyFrame(reply, name) + "\n", () => sent());
+    sock.write(JSON.stringify(reply) + "\n", () => sent());
   }
 
   private callDone(): void {
@@ -351,8 +334,9 @@ export interface BrokerClientOptions {
   server: ServerIdentity;
   readToken: () => string | null;
   onClose?: () => void;
-  helloTimeoutMs?: number;
 }
+
+const HELLO_TIMEOUT_MS = 2_000;
 
 export class BrokerClient {
   private sock: net.Socket | null = null;
@@ -382,10 +366,7 @@ export class BrokerClient {
     );
     try {
       const greeting = await new Promise<Record<string, unknown>>((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error("owning bridge did not greet")),
-          this.opts.helloTimeoutMs ?? 2_000,
-        );
+        const timer = setTimeout(() => reject(new Error("owning bridge did not greet")), HELLO_TIMEOUT_MS);
         sock.once("error", reject);
         sock.once("close", () => reject(new Error("owning bridge closed the connection")));
         sock.once("connect", () => sock.write(JSON.stringify({ challenge, server: this.opts.server }) + "\n"));

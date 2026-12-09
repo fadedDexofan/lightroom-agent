@@ -1,85 +1,47 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { waitUntil } from '../../src/bridge/wait-until.js';
 
 describe('waitUntil', () => {
-  it('returns immediately when the predicate already holds', async () => {
-    let sleeps = 0;
-    const held = await waitUntil(
-      () => true,
-      3_000,
-      50,
-      () => 0,
-      async () => {
-        sleeps += 1;
-      },
-    );
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-    expect(held).toBe(true);
-    expect(sleeps).toBe(0);
+  it('returns immediately when the predicate already holds', async () => {
+    vi.useFakeTimers();
+
+    expect(await waitUntil(() => true, 3_000, 50)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('returns true once the predicate flips before the deadline', async () => {
-    let ticks = 0;
-    const held = await waitUntil(
-      () => ticks >= 3,
-      3_000,
-      50,
-      () => ticks * 50,
-      async () => {
-        ticks += 1;
-      },
-    );
+    vi.useFakeTimers();
+    const start = Date.now();
+    const held = waitUntil(() => Date.now() - start >= 150, 3_000, 50);
 
-    expect(held).toBe(true);
-    expect(ticks).toBe(3);
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(await held).toBe(true);
   });
 
   it('accepts a predicate its final poll sees after the deadline, at most one poll late', async () => {
-    let now = 2_999;
-    const held = await waitUntil(
-      () => now >= 3_001,
-      1,
-      50,
-      () => now,
-      async (ms) => {
-        now += ms;
-      },
-    );
+    vi.useFakeTimers();
+    const start = Date.now();
+    const held = waitUntil(() => Date.now() - start >= 2, 1, 50);
 
-    expect(held).toBe(true);
-    expect(now).toBe(3_049);
-  });
+    await vi.advanceTimersByTimeAsync(50);
 
-  it('polls with real timers when no clock is injected', async () => {
-    let ready = false;
-    setTimeout(() => {
-      ready = true;
-    }, 30);
-
-    const held = await waitUntil(() => ready, 2_000, 10);
-
-    expect(held).toBe(true);
-  });
-
-  it('gives up at the deadline with real timers too', async () => {
-    const held = await waitUntil(() => false, 40, 10);
-
-    expect(held).toBe(false);
+    expect(await held).toBe(true);
+    expect(Date.now() - start).toBe(50);
   });
 
   it('gives up at the deadline instead of waiting forever', async () => {
-    let clock = 0;
-    const held = await waitUntil(
-      () => false,
-      200,
-      50,
-      () => clock,
-      async () => {
-        clock += 50;
-      },
-    );
+    vi.useFakeTimers();
+    const start = Date.now();
+    const held = waitUntil(() => false, 200, 50);
 
-    expect(held).toBe(false);
-    expect(clock).toBe(200);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(await held).toBe(false);
+    expect(Date.now() - start).toBe(200);
   });
 });

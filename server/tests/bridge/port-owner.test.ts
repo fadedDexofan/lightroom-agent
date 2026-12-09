@@ -1,5 +1,6 @@
 import net from 'node:net';
-import { describe, it, expect, vi } from 'vitest';
+import type * as ChildProcess from 'node:child_process';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   classifyUnresponsive,
   diagnoseUnresponsive,
@@ -13,11 +14,45 @@ import {
   runCommand,
   type PortListener,
   type PortOwnership,
-  type RunCommand,
   SHADOW_BRIDGE,
   STALE_LISTENER,
   UnresponsiveReporter,
 } from '../../src/bridge/port-owner.js';
+
+const commands = vi.hoisted(() => ({ outputs: null as Record<string, string> | null }));
+
+vi.mock('node:child_process', async (importActual) => {
+  const actual = await importActual<typeof ChildProcess>();
+  const fake = (
+    file: string,
+    args: string[],
+    options: object,
+    done: (error: Error | null, stdout: string, stderr: string) => void,
+  ) => {
+    const outputs = commands.outputs;
+    if (outputs === null) return actual.execFile(file, args, options, done);
+    if (file in outputs) done(null, outputs[file], '');
+    else done(new Error(`${file}: not found`), '', '');
+  };
+  return { ...actual, execFile: fake as unknown as typeof ChildProcess.execFile };
+});
+
+const realPlatform = process.platform;
+const realPid = process.pid;
+const RUNNER_PID = 31337;
+
+function onSystem(platform: NodeJS.Platform, outputs: Record<string, string>): void {
+  Object.defineProperty(process, 'pid', { value: RUNNER_PID, configurable: true });
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  commands.outputs = outputs;
+}
+
+afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
+  Object.defineProperty(process, 'pid', { value: realPid, configurable: true });
+  commands.outputs = null;
+  vi.useRealTimers();
+});
 
 const LIGHTROOM: PortListener = { pid: 27120, command: 'Adobe Lightroom Classic' };
 const FOREIGN: PortListener = { pid: 4242, command: 'python3.13' };
@@ -58,20 +93,13 @@ const LSOF_ESTABLISHED = [
   'cMIDI2LR',
   'f23',
   'n127.0.0.1:61146->127.0.0.1:58764',
-  'p777',
+  `p${RUNNER_PID}`,
   'cnode',
   'f24',
   'n127.0.0.1:61200->127.0.0.1:58764',
   'f25',
   'n127.0.0.1:61201->127.0.0.1:58763',
 ].join('\n');
-
-function fakeRun(outputs: Record<string, string>): RunCommand {
-  return (file) => {
-    if (!(file in outputs)) return Promise.reject(new Error(`${file}: not found`));
-    return Promise.resolve(outputs[file]);
-  };
-}
 
 describe('parseLsofListeners', () => {
   it.each([
@@ -105,11 +133,11 @@ describe('parseNetstatListeners', () => {
 
 describe('parseLsofClients', () => {
   it('keeps only the connecting end, never the listener side', () => {
-    expect(parseLsofClients(LSOF_ESTABLISHED, 58764).map((c) => c.pid)).toEqual([555, 777]);
+    expect(parseLsofClients(LSOF_ESTABLISHED, 58764).map((c) => c.pid)).toEqual([555, RUNNER_PID]);
   });
 
   it('matches the requested port only', () => {
-    expect(parseLsofClients(LSOF_ESTABLISHED, 58763).map((c) => c.pid)).toEqual([777]);
+    expect(parseLsofClients(LSOF_ESTABLISHED, 58763).map((c) => c.pid)).toEqual([RUNNER_PID]);
   });
 
   it('ignores connections of a garbage pid record', () => {
@@ -142,21 +170,21 @@ describe('parseTasklist', () => {
 
 describe('findPortListener', () => {
   it('resolves the listener via lsof on macOS', async () => {
-    const run = fakeRun({ lsof: 'p27120\ncAdobe Lightroom Classic\nf65\n' });
+    onSystem('darwin', { lsof: 'p27120\ncAdobe Lightroom Classic\nf65\n' });
 
-    await expect(findPortListener(58764, 'darwin', run)).resolves.toEqual(LIGHTROOM);
+    await expect(findPortListener(58764)).resolves.toEqual(LIGHTROOM);
   });
 
   it('resolves pid and image name via netstat and tasklist on Windows', async () => {
-    const run = fakeRun({ netstat: NETSTAT, tasklist: TASKLIST });
+    onSystem('win32', { netstat: NETSTAT, tasklist: TASKLIST });
 
-    await expect(findPortListener(58763, 'win32', run)).resolves.toEqual({ pid: 5000, command: 'Lightroom.exe' });
+    await expect(findPortListener(58763)).resolves.toEqual({ pid: 5000, command: 'Lightroom.exe' });
   });
 
   it('still reports the pid when tasklist is unavailable', async () => {
-    const run = fakeRun({ netstat: NETSTAT });
+    onSystem('win32', { netstat: NETSTAT });
 
-    await expect(findPortListener(58764, 'win32', run)).resolves.toEqual({ pid: 4242, command: undefined });
+    await expect(findPortListener(58764)).resolves.toEqual({ pid: 4242, command: undefined });
   });
 
   it.each([
@@ -164,31 +192,35 @@ describe('findPortListener', () => {
     ['lsof is missing', 'darwin' as const, {}],
     ['netstat has no match', 'win32' as const, { netstat: '' }],
   ])('returns null when %s', async (_name, platform, outputs) => {
-    await expect(findPortListener(58764, platform, fakeRun(outputs))).resolves.toBeNull();
+    onSystem(platform, outputs);
+
+    await expect(findPortListener(58764)).resolves.toBeNull();
   });
 });
 
 describe('findPortClients', () => {
   it('excludes this bridge itself', async () => {
-    const run = fakeRun({ lsof: LSOF_ESTABLISHED });
+    onSystem('darwin', { lsof: LSOF_ESTABLISHED });
 
-    await expect(findPortClients(58764, 777, 'darwin', run)).resolves.toEqual([MIDI2LR_APP]);
+    await expect(findPortClients(58764)).resolves.toEqual([MIDI2LR_APP]);
   });
 
   it('names clients via tasklist on Windows', async () => {
-    const run = fakeRun({ netstat: NETSTAT, tasklist: TASKLIST });
+    onSystem('win32', { netstat: NETSTAT, tasklist: TASKLIST });
 
-    await expect(findPortClients(58764, 1, 'win32', run)).resolves.toEqual([{ pid: 7777, command: 'MIDI2LR.exe' }]);
+    await expect(findPortClients(58764)).resolves.toEqual([{ pid: 7777, command: 'MIDI2LR.exe' }]);
   });
 
   it('skips tasklist when nobody is connected', async () => {
-    const run = fakeRun({ netstat: NETSTAT });
+    onSystem('win32', { netstat: NETSTAT });
 
-    await expect(findPortClients(58763, 1, 'win32', run)).resolves.toEqual([]);
+    await expect(findPortClients(58763)).resolves.toEqual([]);
   });
 
   it('returns null when it cannot check', async () => {
-    await expect(findPortClients(58764, 555, 'darwin', fakeRun({}))).resolves.toBeNull();
+    onSystem('darwin', {});
+
+    await expect(findPortClients(58764)).resolves.toBeNull();
   });
 });
 
@@ -256,23 +288,19 @@ describe('classifyUnresponsive', () => {
 
 describe('diagnoseUnresponsive', () => {
   it('checks every port', async () => {
-    const owners: Record<number, PortListener | null> = { 58763: LIGHTROOM, 58764: FOREIGN };
+    onSystem('win32', { netstat: NETSTAT, tasklist: TASKLIST });
 
-    const message = await diagnoseUnresponsive([58763, 58764], {
-      listener: (port) => Promise.resolve(owners[port]),
-      otherClients: () => Promise.resolve([]),
-    });
+    const message = await diagnoseUnresponsive([58763, 58764]);
 
-    expect(message.details).toContain('port 58764 is held by python3.13');
+    expect(message.details).toContain('port 58764 is held by an unknown process (pid 4242)');
+    expect(message.details).not.toContain('58763 is held');
   });
 });
 
 describe('UnresponsiveReporter', () => {
   it('logs full details on fresh and cached reports while exposing the short message', async () => {
-    const diagnosis = await diagnoseUnresponsive([58763], {
-      listener: () => Promise.resolve(FOREIGN),
-      otherClients: () => Promise.resolve([]),
-    });
+    onSystem('darwin', { lsof: 'p4242\ncpython3.13\n' });
+    const diagnosis = await diagnoseUnresponsive([58763]);
     const log = vi.fn<(msg: string) => void>();
     const reporter = new UnresponsiveReporter({ diagnose: () => Promise.resolve(diagnosis), log });
     reporter.report();
@@ -287,7 +315,7 @@ describe('UnresponsiveReporter', () => {
   });
 
   function setup() {
-    let clock = 0;
+    vi.useFakeTimers();
     const diagnose = vi.fn(() =>
       Promise.resolve({
         message: `verdict ${diagnose.mock.calls.length}`,
@@ -295,15 +323,8 @@ describe('UnresponsiveReporter', () => {
       }),
     );
     const log = vi.fn<(msg: string) => void>();
-    const reporter = new UnresponsiveReporter({ diagnose, log, refreshMs: 1000, now: () => clock });
-    return {
-      reporter,
-      diagnose,
-      log,
-      advance: (ms: number) => {
-        clock += ms;
-      },
-    };
+    const reporter = new UnresponsiveReporter({ diagnose, log });
+    return { reporter, diagnose, log, advance: (ms: number) => vi.advanceTimersByTime(ms) };
   }
 
   it('starts with the generic message', () => {
@@ -334,7 +355,7 @@ describe('UnresponsiveReporter', () => {
     reporter.report();
     await reporter.settled();
 
-    advance(999);
+    advance(59_999);
     reporter.report();
 
     expect(diagnose).toHaveBeenCalledTimes(1);
@@ -346,7 +367,7 @@ describe('UnresponsiveReporter', () => {
     reporter.report();
     await reporter.settled();
 
-    advance(1000);
+    advance(60_000);
     reporter.report();
     await reporter.settled();
 

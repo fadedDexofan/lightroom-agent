@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
 import { envelopeOf } from '../helpers/envelope.js';
@@ -10,7 +10,6 @@ import { Bridge, NO_OWNER_MESSAGE, unreachableOwnerMessage, type Leader } from '
 import {
   BrokerClient,
   BrokerServer,
-  MAX_FRAME_BYTES,
   NOT_CONNECTED_TO_OWNER_MESSAGE,
   OWNER_LOST_MESSAGE,
   brokerPath,
@@ -18,7 +17,10 @@ import {
   type ToolCaller,
 } from '../../src/bridge/broker.js';
 import { acquireInstanceLock, LockHeldError, type InstanceLock } from '../../src/bridge/instance-lock.js';
-import type { ToolResponse } from '../../src/tools/tool-result.js';
+import { toolResponse, type ToolResponse } from '../../src/tools/tool-result.js';
+import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
+import { MAX_IMAGE_BYTES } from '../../src/export/preview-sizes.js';
+import { MAX_REPLY_BYTES } from '../../src/tools/reply-limit.js';
 import type { ServerIdentity } from '../../src/bridge/server-identity.js';
 import { PairingLost } from '../../src/bridge/plugin-pairing.js';
 
@@ -34,6 +36,55 @@ function text(resp: ToolResponse): string {
 
 function ok(body: string): ToolResponse {
   return { content: [{ type: 'text', text: body }] };
+}
+
+function largestDetailReply(): ToolResponse {
+  const detail = TOOL_CONTRACTS.find((contract) => contract.name === 'get_photo_detail')!;
+  const regions = (detail.inputSchema.properties as { regions: { maxItems: number } }).regions.maxItems;
+  const image = { mime_type: 'image/jpeg', data: 'A'.repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4) };
+  return toolResponse({
+    outcome: 'done',
+    data: {
+      photo_id: '1',
+      render: { width: 8192, height: 5464, jpeg_quality: 100, color_space: 'sRGB', output_sharpening: 'off' },
+      regions: Array.from({ length: regions }, () => ({
+        box: { x: 0, y: 0, width: 2048, height: 2048 },
+        jpeg_quality: 30,
+        image,
+      })),
+    },
+  });
+}
+
+function capturedErrors(): string[] {
+  const logs: string[] = [];
+  vi.spyOn(console, 'error').mockImplementation((message: unknown) => {
+    logs.push(String(message));
+  });
+  return logs;
+}
+
+function fakeTimers() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+  async function until(check: () => boolean, stepMs = 50): Promise<void> {
+    const limit = performance.now() + 5_000;
+    while (!check()) {
+      if (performance.now() > limit) throw new Error('until timeout');
+      vi.advanceTimersByTime(stepMs);
+      await turn();
+    }
+  }
+  async function settled<T>(promise: Promise<T>): Promise<T> {
+    let done = false;
+    promise.then(
+      () => (done = true),
+      () => (done = true),
+    );
+    await until(() => done);
+    return promise;
+  }
+  return { until, settled };
 }
 
 function waitFor(check: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -64,28 +115,39 @@ function ipcPath(dir: string): string {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   while (tmpDirs.length > 0) {
     fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
   }
 });
 
 describe('brokerPath', () => {
+  const realPlatform = process.platform;
+  const onPlatform = (platform: NodeJS.Platform) =>
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  afterEach(() => onPlatform(realPlatform));
+
   it('uses a named pipe on Windows', () => {
-    expect(brokerPath(1, 2, '/x', 'win32')).toMatch(/^\\\\\.\\pipe\\lightroom-agent-.+-bridge-1-2$/);
+    onPlatform('win32');
+    expect(brokerPath(1, 2, '/x')).toMatch(/^\\\\\.\\pipe\\lightroom-agent-.+-bridge-1-2$/);
   });
 
   it('uses a socket in the config dir when the path fits', () => {
-    expect(brokerPath(1, 2, '/cfg', 'darwin')).toBe(path.join('/cfg', 'bridge-1-2.sock'));
+    onPlatform('darwin');
+    expect(brokerPath(1, 2, '/cfg')).toBe(path.join('/cfg', 'bridge-1-2.sock'));
   });
 
   it('measures the socket path in bytes, not characters', () => {
-    const p = brokerPath(1, 2, '/' + 'ż'.repeat(45), 'darwin');
+    onPlatform('darwin');
+    const p = brokerPath(1, 2, '/' + 'ż'.repeat(45));
     expect(p.startsWith(os.tmpdir())).toBe(true);
   });
 
   it('falls back to the temp dir when the config path is too long for a Unix socket', () => {
     const long = '/' + 'a'.repeat(120);
-    const p = brokerPath(1, 2, long, 'darwin');
+    onPlatform('darwin');
+    const p = brokerPath(1, 2, long);
     expect(p.startsWith(os.tmpdir())).toBe(true);
     expect(p).toMatch(/bridge-1-2\.sock$/);
   });
@@ -100,11 +162,10 @@ describe('broker', () => {
   async function serve(
     callTool: (name: string, args: unknown) => Promise<ToolResponse>,
     token: string | null = 't',
-    log: (msg: string) => void = () => {},
     identity: ServerIdentity = SERVER,
   ) {
     const p = ipcPath(tmpDir());
-    const server = new BrokerServer({ server: identity, path: p, callTool, readToken: () => token, log });
+    const server = new BrokerServer({ server: identity, path: p, callTool, readToken: () => token });
     await server.listen();
     closers.push(() => server.close());
     return { p, server };
@@ -173,7 +234,6 @@ describe('broker', () => {
           return ok('x');
         },
         't',
-        () => {},
         owner,
       );
       const client = await connect(p);
@@ -313,36 +373,6 @@ describe('broker', () => {
     expect(text(b)).toBe('search_photos:{"query":"x"}');
   });
 
-  it('returns an error instead of dropping the connection for an oversized reply', async () => {
-    const dir = tmpDir();
-    const huge = 'x'.repeat(MAX_FRAME_BYTES + 1);
-    const server = new BrokerServer({
-      server: SERVER,
-      path: ipcPath(dir),
-      callTool: async () => ok(huge),
-      readToken: () => 't',
-    });
-    await server.listen();
-    let closed = false;
-    const client = new BrokerClient({
-      server: SERVER,
-      path: ipcPath(dir),
-      readToken: () => 't',
-      onClose: () => {
-        closed = true;
-      },
-    });
-    await client.connect();
-
-    const reply = await client.callTool('search_photos', {});
-
-    expect(reply.isError).toBe(true);
-    expect(errorText(reply)).toContain('too large');
-    expect(closed).toBe(false);
-    client.close();
-    server.close();
-  });
-
   it('refuses to connect a follower whose token does not match', async () => {
     const { p } = await serve(async () => ok('done'));
 
@@ -433,12 +463,8 @@ describe('broker', () => {
   it.each(['not json', 'null', '[]', '1', '"x"', '{"id":"1","name":"ping"}', '{"id":1,"name":"ping","auth":5}'])(
     'survives a malformed request line %s',
     async (line) => {
-      const logs: string[] = [];
-      const { p } = await serve(
-        async () => ok('x'),
-        't',
-        (m) => logs.push(m),
-      );
+      const logs = capturedErrors();
+      const { p } = await serve(async () => ok('x'));
       const { sock } = await rawHandshake(p, 't');
 
       sock.write(line + '\n');
@@ -451,12 +477,8 @@ describe('broker', () => {
   );
 
   it('drops a follower that opens without a challenge', async () => {
-    const logs: string[] = [];
-    const { p } = await serve(
-      async () => ok('x'),
-      't',
-      (m) => logs.push(m),
-    );
+    const logs = capturedErrors();
+    const { p } = await serve(async () => ok('x'));
     const sock = net.createConnection(p);
     closers.push(() => sock.destroy());
     const closed = new Promise<void>((resolve) => sock.once('close', () => resolve()));
@@ -505,9 +527,12 @@ describe('broker', () => {
     const silent = net.createServer(() => {});
     await new Promise<void>((resolve) => silent.listen(p, () => resolve()));
     closers.push(() => silent.close());
-    const client = new BrokerClient({ server: SERVER, path: p, readToken: () => null, helloTimeoutMs: 50 });
+    const client = new BrokerClient({ server: SERVER, path: p, readToken: () => null });
 
-    await expect(client.connect()).rejects.toThrow(/did not greet/);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const connecting = client.connect();
+    vi.advanceTimersByTime(60_000);
+    await expect(connecting).rejects.toThrow(/did not greet/);
     expect(errorText(await client.callTool('ping', {}))).toBe(NOT_CONNECTED_TO_OWNER_MESSAGE);
   });
 
@@ -541,9 +566,6 @@ describe('Bridge', () => {
         };
       },
       readToken: () => 'tok',
-      retryMs: 20,
-      readyWaitMs: 2000,
-      log: () => {},
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -603,6 +625,36 @@ describe('Bridge', () => {
     expect(started).toEqual(['a']);
     expect(text(await b.callTool('get_selection', {}))).toBe('a:get_selection');
     expect(text(await a.callTool('get_selection', {}))).toBe('a:get_selection');
+  });
+
+  it('delivers a get_photo_detail reply at the largest size the tools allow to the owner and a forwarded client', async () => {
+    const dir = tmpDir();
+    const largest = largestDetailReply();
+    const a = makeBridge(dir, 'a', [], [], async () => largest);
+    const b = makeBridge(dir, 'b', []);
+    await a.start();
+    await b.start();
+
+    expect(await a.callTool('get_photo_detail', {})).toEqual(largest);
+    expect(await b.callTool('get_photo_detail', {})).toEqual(largest);
+  });
+
+  it('answers a reply over the limit as too large to the owner and a forwarded client alike', async () => {
+    const dir = tmpDir();
+    const a = makeBridge(dir, 'a', [], [], async (name) =>
+      ok(name === 'search_photos' ? 'x'.repeat(MAX_REPLY_BYTES) : `a:${name}`),
+    );
+    const b = makeBridge(dir, 'b', []);
+    await a.start();
+    await b.start();
+
+    for (const reply of [await a.callTool('search_photos', {}), await b.callTool('search_photos', {})]) {
+      expect(envelopeOf(reply)).toEqual({
+        outcome: 'failed',
+        error: 'The result is too large to return; request fewer items with limit and offset.',
+      });
+    }
+    expect(text(await b.callTool('get_selection', {}))).toBe('a:get_selection');
   });
 
   it('promotes a follower when the owner exits', async () => {
@@ -691,7 +743,7 @@ describe('Bridge', () => {
   it('releases the lock and retries when the owner fails to start', async () => {
     const dir = tmpDir();
     let attempts = 0;
-    const logs: string[] = [];
+    const logs = capturedErrors();
     const bridge = new Bridge({
       server: SERVER,
       ipcPath: ipcPath(dir),
@@ -702,8 +754,6 @@ describe('Bridge', () => {
         return { callTool: async () => ok('second'), stop: () => {} };
       },
       readToken: () => null,
-      retryMs: 20,
-      log: (m) => logs.push(m),
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -728,9 +778,6 @@ describe('Bridge', () => {
         throw new PairingLost('rebuild it');
       },
       readToken: () => 'tok',
-      retryMs: 20,
-      readyWaitMs: 60_000,
-      log: () => {},
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -750,7 +797,7 @@ describe('Bridge', () => {
     fs.mkdirSync(blocked, { mode: 0o700 });
     fs.writeFileSync(path.join(blocked, 'keep'), '', { mode: 0o600, flag: 'wx' });
     const started: string[] = [];
-    const logs: string[] = [];
+    const logs = capturedErrors();
     const bridge = new Bridge({
       server: SERVER,
       ipcPath: blocked,
@@ -760,8 +807,6 @@ describe('Bridge', () => {
         return { callTool: async () => ok('x'), stop: () => {} };
       },
       readToken: () => null,
-      retryMs: 1000,
-      log: (m) => logs.push(m),
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -797,8 +842,6 @@ describe('Bridge', () => {
         return { callTool: async (name) => ok(`a:${name}`), stop: () => stopped.push('a') };
       },
       readToken: () => 'tok',
-      retryMs: 20,
-      log: () => {},
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -830,7 +873,6 @@ describe('Bridge', () => {
       acquireLock: () => hung.lock,
       startLeader: () => ({ callTool: () => new Promise<ToolResponse>(() => {}), stop: () => {} }),
       readToken: () => 'tok',
-      log: () => {},
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -838,7 +880,7 @@ describe('Bridge', () => {
     await a.start();
     let elections = 0;
     let leading = false;
-    const logs: string[] = [];
+    const logs = capturedErrors();
     const b = new Bridge({
       server: SERVER,
       ipcPath: ipcPath(dir),
@@ -853,9 +895,6 @@ describe('Bridge', () => {
       readToken: () => 'tok',
       holderUnresponsive: watch.holderUnresponsive ?? (() => false),
       lockHolder: watch.lockHolder ?? (() => null),
-      holderCheckMs: 10,
-      retryMs: 20,
-      log: (m) => logs.push(m),
     });
     bridges.push(b);
     await b.start();
@@ -864,18 +903,20 @@ describe('Bridge', () => {
   }
 
   it('drops a hung owner once its heartbeat goes stale', async () => {
+    const clock = fakeTimers();
     let unresponsive = false;
     const { b, logs, elections } = await followHungOwner(tmpDir(), { holderUnresponsive: () => unresponsive });
     const stuck = b.callTool('export_photos', {});
 
     unresponsive = true;
 
-    expect(errorText(await stuck)).toBe(OWNER_LOST_MESSAGE);
-    await waitFor(() => elections() > 1);
+    expect(errorText(await clock.settled(stuck))).toBe(OWNER_LOST_MESSAGE);
+    await clock.until(() => elections() > 1);
     expect(logs).toContain('[bridge] owning bridge stopped responding, re-electing');
   });
 
   it('drops a hung owner once another follower has taken its lock', async () => {
+    const clock = fakeTimers();
     const hungPid = 111111;
     let holder = hungPid;
     const { b, logs, elections } = await followHungOwner(tmpDir(), {
@@ -887,23 +928,25 @@ describe('Bridge', () => {
 
     holder = 222222;
 
-    expect(errorText(await stuck)).toBe(OWNER_LOST_MESSAGE);
-    await waitFor(() => elections() > 1);
+    expect(errorText(await clock.settled(stuck))).toBe(OWNER_LOST_MESSAGE);
+    await clock.until(() => elections() > 1);
     expect(logs).toContain('[bridge] another bridge took over from the owning bridge, re-electing');
   });
 
   // A hung owner on Windows keeps its named pipe, so only Unix can take over its listener.
   unixOnly('takes over from a hung owner that still holds its listener', async () => {
+    const clock = fakeTimers();
     let unresponsive = false;
     const { b, leading } = await followHungOwner(tmpDir(), { holderUnresponsive: () => unresponsive });
 
     unresponsive = true;
 
-    await waitFor(leading);
-    expect(text(await b.callTool('ping', {}))).toBe('b:ping');
+    await clock.until(leading);
+    expect(text(await clock.settled(b.callTool('ping', {})))).toBe('b:ping');
   });
 
   it('keeps forwarding through a single missed owner beat', async () => {
+    const clock = fakeTimers();
     const dir = tmpDir();
     const started: string[] = [];
     const a = makeBridge(dir, 'a', started);
@@ -916,16 +959,14 @@ describe('Bridge', () => {
       startLeader: () => ({ callTool: async () => ok('b'), stop: () => {} }),
       readToken: () => 'tok',
       holderUnresponsive: () => checks++ % 2 === 0,
-      holderCheckMs: 10,
-      log: () => {},
       lockHolder: () => null,
     });
     bridges.push(b);
     await b.start();
 
-    await waitFor(() => checks >= 10);
+    await clock.until(() => checks >= 10, 1_000);
 
-    expect(text(await b.callTool('ping', {}))).toBe('a:ping');
+    expect(text(await clock.settled(b.callTool('ping', {})))).toBe('a:ping');
   });
 
   it('elects on the first tool call when start was never called', async () => {
@@ -938,6 +979,7 @@ describe('Bridge', () => {
   });
 
   it('names the lock holder when it does not serve other bridges', async () => {
+    const clock = fakeTimers();
     const dir = tmpDir();
     const lock = acquireInstanceLock(58763, 58764, dir);
     const bridge = new Bridge({
@@ -946,15 +988,12 @@ describe('Bridge', () => {
       acquireLock: () => acquireInstanceLock(58763, 58764, dir),
       startLeader: () => ({ callTool: async () => ok('x'), stop: () => {} }),
       readToken: () => null,
-      retryMs: 20,
-      readyWaitMs: 50,
-      log: () => {},
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
     bridges.push(bridge);
     try {
-      const resp = await bridge.callTool('ping', {});
+      const resp = await clock.settled(bridge.callTool('ping', {}));
       expect(resp.isError).toBe(true);
       expect(errorText(resp)).toBe(unreachableOwnerMessage(process.pid));
     } finally {
@@ -963,7 +1002,8 @@ describe('Bridge', () => {
   });
 
   it('surfaces a lock error instead of a bare retry hint', async () => {
-    const logs: string[] = [];
+    const clock = fakeTimers();
+    const logs = capturedErrors();
     const bridge = new Bridge({
       server: SERVER,
       ipcPath: ipcPath(tmpDir()),
@@ -972,15 +1012,12 @@ describe('Bridge', () => {
       },
       startLeader: () => ({ callTool: async () => ok('x'), stop: () => {} }),
       readToken: () => null,
-      retryMs: 10,
-      readyWaitMs: 100,
-      log: (m) => logs.push(m),
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
     bridges.push(bridge);
 
-    const resp = await bridge.callTool('ping', {});
+    const resp = await clock.settled(bridge.callTool('ping', {}));
 
     expect(errorText(resp)).toBe(`${NO_OWNER_MESSAGE} Last error: EACCES: permission denied`);
     expect(logs.filter((m) => m.includes('cannot take the bridge lock'))).toHaveLength(1);

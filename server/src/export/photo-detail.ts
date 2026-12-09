@@ -24,6 +24,7 @@ interface RenderSource {
 
 export const DEFAULT_DETAIL_EDGE = 1024;
 export const MAX_DETAIL_EDGE = 2048;
+export const MAX_DETAIL_REGIONS = 4;
 export const DETAIL_RENDER_FOLDER = "lightroom-agent-detail";
 export const DETAIL_RENDER = { jpeg_quality: 100, color_space: "sRGB", output_sharpening: "off" } as const;
 

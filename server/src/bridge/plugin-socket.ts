@@ -8,7 +8,6 @@ export interface PluginSocketOptions {
   onLine?: (line: string) => void;
   onConnect?: () => void;
   onDisconnect?: () => void;
-  log?: (msg: string) => void;
 }
 
 export class PluginSocket {
@@ -24,7 +23,6 @@ export class PluginSocket {
   private readonly onLine?: (line: string) => void;
   private readonly onConnect?: () => void;
   private readonly onDisconnect?: () => void;
-  private readonly log: (msg: string) => void;
 
   constructor(opts: PluginSocketOptions) {
     this.port = opts.port;
@@ -33,7 +31,6 @@ export class PluginSocket {
     this.onLine = opts.onLine;
     this.onConnect = opts.onConnect;
     this.onDisconnect = opts.onDisconnect;
-    this.log = opts.log ?? ((msg: string) => console.error(msg));
   }
 
   connect(): void {
@@ -44,7 +41,7 @@ export class PluginSocket {
 
     sock.on("connect", () => {
       this.connected = true;
-      this.log(`[${this.label}] connected to 127.0.0.1:${this.port}`);
+      console.error(`[${this.label}] connected to 127.0.0.1:${this.port}`);
       this.onConnect?.();
     });
 
@@ -54,7 +51,7 @@ export class PluginSocket {
 
     sock.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code !== "ECONNREFUSED") {
-        this.log(`[${this.label}] error: ${err.message}`);
+        console.error(`[${this.label}] error: ${err.message}`);
       }
     });
 
@@ -63,7 +60,7 @@ export class PluginSocket {
       this.connected = false;
       this.socket = null;
       this.lines.clear();
-      if (wasConnected) this.log(`[${this.label}] disconnected, reconnecting`);
+      if (wasConnected) console.error(`[${this.label}] disconnected, reconnecting`);
       if (wasConnected) this.onDisconnect?.();
       this.scheduleReconnect();
     });

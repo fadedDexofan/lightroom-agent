@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { constants as zlib, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createCallToolHandler } from '../../src/tools/tool-handler.js';
+import { withLocalTools } from '../../src/tools/local-tools.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
 import { MEASURE_EDGE, measures, regionMeasures } from '../../src/catalog/image-measures.js';
 import { resampledToEdge } from '../helpers/area-resample.js';
@@ -87,13 +87,8 @@ async function file(name: string, bytes: Buffer): Promise<string> {
   return target;
 }
 
-const noLightroom = createCallToolHandler({
-  admitted: () => null,
-  dispatcher: {
-    call: async () => {
-      throw new Error('measure_image called Lightroom');
-    },
-  },
+const noLightroom = withLocalTools(async (name) => {
+  throw new Error(`${name} reached the bridge`);
 });
 
 async function measured(args: Record<string, unknown>): Promise<MeasuredImage> {

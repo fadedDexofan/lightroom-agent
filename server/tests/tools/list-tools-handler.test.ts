@@ -15,9 +15,7 @@ import {
   DEVELOP_KEYS,
   DEVELOP_RULES,
   LOCAL_KEYS,
-  developKeyNamesSchema,
   developSettingsSchema,
-  localAdjustmentsSchema,
   type DevelopKey,
 } from '../../src/develop/develop-keys.js';
 
@@ -266,18 +264,6 @@ describe('develop setting schema', () => {
     expect(settable({ Temperature: 50000, Tint: -150 })).toBe(true);
   });
 
-  it('makes a key added to the table settable, copyable and capturable with no other edit', () => {
-    const keys: DevelopKey[] = [
-      ...DEVELOP_KEYS,
-      { name: 'FixtureAmount', kind: 'number', range: [0, 10], precision: 1 },
-    ];
-    const ajv = new Ajv({ strict: false });
-    expect(ajv.compile(developSettingsSchema(keys))({ FixtureAmount: 4 })).toBe(true);
-    expect(ajv.compile(developSettingsSchema(keys))({ FixtureAmount: 11 })).toBe(false);
-    expect(ajv.compile({ type: 'array', items: developKeyNamesSchema(keys) })(['FixtureAmount'])).toBe(true);
-    expect(ajv.compile({ type: 'array', items: developKeyNamesSchema() })(['FixtureAmount'])).toBe(false);
-  });
-
   it('rejects malformed develop settings and point curve payloads before dispatch', () => {
     const check = (curve: unknown[]) =>
       validateToolArgs('set_develop_settings', { photo_ids: ['1'], settings: { ToneCurvePV2012: curve } }) === null;
@@ -364,14 +350,6 @@ describe('local adjustment schema', () => {
     expect(validateToolArgs(tool, { ...args, adjustments: { local_Exposure: 1, local_glow: 25 } })).toBeNull();
     expect(validateToolArgs(tool, { ...args, adjustments: { exposure: 1 } })).not.toBeNull();
     expect(validateToolArgs(tool, { ...args, adjustments: { local_colorgradeMidtoneHue: 361 } })).not.toBeNull();
-  });
-
-  it('publishes a new local slider from its one table entry', () => {
-    const fixture = { name: 'local_Fixture', range: [-10, 10], stored: 'LocalFixture', scale: 100 } as const;
-
-    const schema = localAdjustmentsSchema([...LOCAL_KEYS, fixture]) as { properties: Record<string, unknown> };
-
-    expect(schema.properties.local_Fixture).toEqual({ type: 'number', minimum: -10, maximum: 10 });
   });
 });
 
