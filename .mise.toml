@@ -77,7 +77,7 @@ dir = "focus-worker"
 run = "cargo test --locked"
 
 [tasks."measure:lint"]
-description = "Check the measure_image decoder's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
+description = "Check the image codec's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
 dir = "measure-image"
 run = [
   "cargo fmt --check",
@@ -87,7 +87,7 @@ run = [
 ]
 
 [tasks."measure:test"]
-description = "Run the measure_image decoder's tests on its fixtures"
+description = "Run the image codec's tests on its fixtures"
 dir = "measure-image"
 run = "cargo test --locked"
 

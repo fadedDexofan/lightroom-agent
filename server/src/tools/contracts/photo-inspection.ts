@@ -1,13 +1,28 @@
 import path from "node:path";
 import { findDuplicateGroups } from "../../catalog/duplicate-groups.js";
-import { CAST_CHROMA_BOUND, CAST_LIGHTNESS, CAST_MIN_FRACTION, MAX_REGIONS } from "../../catalog/image-measures.js";
+import {
+  CAST_CHROMA_BOUND,
+  CAST_LIGHTNESS,
+  CAST_MIN_FRACTION,
+  MAX_REGIONS,
+  MEASURE_EDGE,
+} from "../../catalog/image-measures.js";
 import { MAX_FILE_MIB, MAX_MEGAPIXELS, measureImage } from "../../catalog/measure-image.js";
 import { getPhotoStats } from "../../catalog/photo-stats.js";
-import { DEFAULT_DETAIL_EDGE, getPhotoDetail, MAX_DETAIL_EDGE } from "../../export/photo-detail.js";
-import { getPhotoPreviewFiles, getPhotoPreviews, renderPreview } from "../../export/photo-preview.js";
+import { DEFAULT_DETAIL_EDGE, DETAIL_RENDER, getPhotoDetail, MAX_DETAIL_EDGE } from "../../export/photo-detail.js";
+import { JPEG_QUALITY } from "../../catalog/image-codec.js";
+import {
+  BATCH_BUDGET_BYTES,
+  DEFAULT_BATCH_SIZE,
+  getPhotoPreviewFiles,
+  getPhotoPreviews,
+  MAX_REGION_SOURCE,
+  MAX_SERVER_EDGE,
+  renderPreview,
+} from "../../export/photo-preview.js";
 import { RENDITION_JPEG_QUALITY, renderPhoto } from "../../export/photo-render.js";
 import { batchStartLimitMs } from "../input-batch.js";
-import { MAX_IMAGE_BYTES, previewSizeSchema } from "../../export/preview-sizes.js";
+import { IMAGE_LIMIT, PREVIEW_EDGES, PREVIEW_SIZES, previewSizeSchema } from "../../export/preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
 import { getPhotoMetadata } from "../../catalog/photo-metadata.js";
 import {
@@ -124,13 +139,12 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
       properties: {
         photo_ids: singlePhotoIds("One photo ID or file path"),
         size: previewSizeSchema(
-          "Longest edge returned: cull is 864, review 1728, sizes Lightroom 16.0 renders itself for 3:2 raws, so they usually arrive without resampling; numeric 64-2048 means exactly that edge; default cull, the frequent call. The server scales a larger Lightroom image down to this edge, at most 2000px, within 3.5 MiB; a smaller image is returned as Lightroom made it. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
+          `Longest edge returned: cull is ${PREVIEW_SIZES.cull}, review ${PREVIEW_SIZES.review}, sizes Lightroom 16.0 renders itself for 3:2 raws, so they usually arrive without resampling; numeric ${PREVIEW_EDGES} means exactly that edge; default cull, the frequent call. The server scales a larger Lightroom image down to this edge, at most ${MAX_SERVER_EDGE}px, within ${IMAGE_LIMIT}; a smaller image is returned as Lightroom made it. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
         ),
         region: {
           type: "object",
           additionalProperties: false,
-          description:
-            "Rectangle within the rendered preview, including its develop crop and displayed orientation. Pixel bounds round outward. Region calls request a larger source by dividing size by the longest normalized side, capped at 2048; requested_size reports that source request. A source over 2000px is scaled to 2000px before the crop; otherwise its pixels are cut as Lightroom rendered them.",
+          description: `Rectangle within the rendered preview, including its develop crop and displayed orientation. Region calls request a larger source by dividing size by the longest normalized side, capped at ${MAX_REGION_SOURCE}; requested_size reports that source request. The region's pixel bounds round outward on that source, and the box is cut from it; when the source is over ${MAX_SERVER_EDGE}px, the box is then scaled by the factor that brings the source's long edge to ${MAX_SERVER_EDGE}px, otherwise its pixels are returned as Lightroom rendered them.`,
           properties: NORMALIZED_REGION_PROPERTIES,
           required: ["x", "y", "width", "height"],
         },
@@ -145,7 +159,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     run: { server: serverTool(getPhotoDetail) },
-    description: `Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality 100, sRGB, output sharpening off, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, crop_jpeg_quality (95), per region its pixel box in the render and the image (JPEG 95), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    description: `Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality ${DETAIL_RENDER.jpeg_quality}, ${DETAIL_RENDER.color_space}, output sharpening ${DETAIL_RENDER.output_sharpening}, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, per region its pixel box in the render, its jpeg_quality and the image (full-chroma 4:4:4 JPEG), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). Each region image starts at JPEG quality ${JPEG_QUALITY} and is lowered step by step only as far as that image needs to fit ${IMAGE_LIMIT}, so a small region keeps ${JPEG_QUALITY} beside a large one that is lowered; a region that does not fit at the lowest quality fails the call, naming the region and that quality. A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
     rules: [
       {
         text: "every region must fit within the rendered frame (x + width and y + height at most 1)",
@@ -192,14 +206,14 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Render photo",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     run: { server: serverTool(renderPhoto) },
-    description: `Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality ${RENDITION_JPEG_QUALITY}, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over ${MAX_IMAGE_BYTES / 1024 / 1024} MiB is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: "one Export history step", "the exported mark"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, apply_guided_upright (from before it opens the photo until it ends) or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    description: `Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality ${RENDITION_JPEG_QUALITY}, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over ${IMAGE_LIMIT} is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: "one Export history step", "the exported mark"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, apply_guided_upright (from before it opens the photo until it ends) or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: singlePhotoIds("One photo ID or file path"),
         size: previewSizeSchema(
-          "Long edge of the rendition: cull is 864, review 1728, the default; numeric 64-2048 means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
+          `Long edge of the rendition: cull is ${PREVIEW_SIZES.cull}, review ${PREVIEW_SIZES.review}, the default; numeric ${PREVIEW_EDGES} means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
         ),
       },
       required: ["photo_ids"],
@@ -211,7 +225,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get batch photo previews",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoPreviews) },
-    description: `Get JPEG thumbnails for 1–20 photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget 8 MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    description: `Get JPEG thumbnails for 1–20 photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget ${BATCH_BUDGET_BYTES / 1024 / 1024} MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -224,7 +238,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           description: "Between 1 and 20 IDs or paths, in image order",
         },
         size: previewSizeSchema(
-          "Longest edge returned: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+          `Longest edge returned: cull (${PREVIEW_SIZES.cull}) or review (${PREVIEW_SIZES.review}) as in get_photo_preview, or a number ${PREVIEW_EDGES}; default ${DEFAULT_BATCH_SIZE}. A larger Lightroom image is scaled down to it, at most ${MAX_SERVER_EDGE}px`,
         ),
       },
       required: ["photo_ids"],
@@ -244,7 +258,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
       properties: {
         photo_ids: photoIdArray("Photo IDs or file paths, in file order"),
         size: previewSizeSchema(
-          "Longest edge written: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+          `Longest edge written: cull (${PREVIEW_SIZES.cull}) or review (${PREVIEW_SIZES.review}) as in get_photo_preview, or a number ${PREVIEW_EDGES}; default ${DEFAULT_BATCH_SIZE}. A larger Lightroom image is scaled down to it, at most ${MAX_SERVER_EDGE}px`,
         ),
         ...BULK_FOLDER_PROPERTIES,
       },
@@ -315,7 +329,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get photo statistics",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoStats) },
-    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to a 512px long edge (small previews are enlarged), not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same luma, channel and cast measures. sharpness: four-neighbor Laplacian variance of the resampled luma; higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
+    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to a ${MEASURE_EDGE}px long edge (small previews are enlarged), not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same luma, channel and cast measures. sharpness: four-neighbor Laplacian variance of the resampled luma; higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
     rules: [
       {
         text: "regions name places in one picture, so they need a single photo in photo_ids",
@@ -339,8 +353,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           type: "array",
           minItems: 1,
           maxItems: MAX_REGIONS,
-          description:
-            "Rectangles to measure, with a single photo only: normalized like get_photo_preview's region in the displayed frame after develop crop and rotation, pixel bounds round outward on the 512px image; each named, such as subject or background, and answered by that name in input order",
+          description: `Rectangles to measure, with a single photo only: normalized like get_photo_preview's region in the displayed frame after develop crop and rotation, pixel bounds round outward on the ${MEASURE_EDGE}px image; each named, such as subject or background, and answered by that name in input order`,
           items: NAMED_REGION,
         },
       },
@@ -353,7 +366,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Measure an image file",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { local: localTool(measureImage) },
-    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation, converted to sRGB and area-resampled to a 512px long edge before every measure; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. A CMYK JPEG fails: export the reference as an sRGB JPEG or PNG. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. ${MEASURES_TEXT} bands: top_third and bottom_third, measured the same way, standing for sky and ground. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures. These measure an sRGB image at 512px, as get_photo_stats measures Lightroom's preview; compare them, then edit the photo and measure again.`,
+    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation, converted to sRGB and area-resampled to a ${MEASURE_EDGE}px long edge before every measure; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. A CMYK JPEG fails: export the reference as an sRGB JPEG or PNG. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. ${MEASURES_TEXT} bands: top_third and bottom_third, measured the same way, standing for sky and ground. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures. These measure an sRGB image at ${MEASURE_EDGE}px, as get_photo_stats measures Lightroom's preview; compare them, then edit the photo and measure again.`,
     rules: [
       { text: "path must be an absolute path", holds: (args) => path.isAbsolute(args.path as string) },
       REGIONS_FIT_FRAME,
@@ -368,8 +381,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           type: "array",
           minItems: 1,
           maxItems: MAX_REGIONS,
-          description:
-            "Rectangles to measure, normalized 0..1 in the upright frame, pixel bounds round outward on the 512px image; each named, such as subject or background, and answered by that name in input order",
+          description: `Rectangles to measure, normalized 0..1 in the upright frame, pixel bounds round outward on the ${MEASURE_EDGE}px image; each named, such as subject or background, and answered by that name in input order`,
           items: NAMED_REGION,
         },
       },

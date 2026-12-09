@@ -1,24 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
-import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
 import { measures } from '../../src/catalog/image-measures.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
 import { midGreyJpeg } from '../helpers/jpeg.js';
+import { png } from '../helpers/reference-files.js';
 
 type Rgb = readonly [number, number, number];
 
 function rgbImage(width: number, height: number, colour: (x: number, y: number) => Rgb) {
-  const data = Buffer.alloc(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const offset = (y * width + x) * 4;
-      data.set(colour(x, y), offset);
-      data[offset + 3] = 255;
-    }
-  }
-  return jpeg.encode({ width, height, data }, 100).data.toString('base64');
+  return png(width, height, colour).toString('base64');
 }
 
 function image(width: number, height: number, value: (x: number, y: number) => number) {
@@ -89,7 +81,7 @@ describe('photo stats', () => {
   it('reports the size of a preview larger than the 512 pixels it asks for and measures it resampled', async () => {
     const full = midGreyJpeg(2400, 1600).toString('base64');
     const response = await handler(async () => preview(full))('get_photo_stats', { photo_ids: [1] });
-    const [result] = (dataOf(response) as { results: ReturnType<typeof photoStats>[] }).results;
+    const [result] = (dataOf(response) as { results: Awaited<ReturnType<typeof photoStats>>[] }).results;
     expect([result.width, result.height]).toEqual([2400, 1600]);
     expect(result.mean_luminance).toBeCloseTo(128, 0);
   });
@@ -106,7 +98,7 @@ describe('photo stats', () => {
     });
 
     const response = await call('get_photo_stats', { photo_ids: [1] });
-    const data = dataOf(response) as { results: ReturnType<typeof photoStats>[] };
+    const data = dataOf(response) as { results: Awaited<ReturnType<typeof photoStats>>[] };
 
     expect(response.content).toHaveLength(1);
     expect(data.results[0].shadow_fraction).toBe(shadow);
@@ -116,7 +108,7 @@ describe('photo stats', () => {
     expect(data.results[0].sharpness).toBe(0);
   });
 
-  it('sharpness ranks a checkerboard at least twice its box blur', () => {
+  it('sharpness ranks a checkerboard at least twice its box blur', async () => {
     const checker = (x: number, y: number) => ((Math.floor(x / 16) + Math.floor(y / 16)) % 2) * 255;
     const rowSums = Array.from({ length: 516 }, (_, y) =>
       Array.from({ length: 512 }, (_, x) => {
@@ -131,18 +123,19 @@ describe('photo stats', () => {
       return total / 81;
     };
 
-    const sharp = photoStats(Buffer.from(image(512, 512, checker), 'base64'));
-    const soft = photoStats(Buffer.from(image(512, 512, blurred), 'base64'));
+    const sharp = await photoStats(Buffer.from(image(512, 512, checker), 'base64'));
+    const soft = await photoStats(Buffer.from(image(512, 512, blurred), 'base64'));
 
     expect(sharp.sharpness).toBeGreaterThanOrEqual(soft.sharpness * 2);
   });
 
-  it('scale keeps scores within 25 percent at 512 and 1024 pixels', () => {
+  it('scale keeps scores within 25 percent at 512 and 1024 pixels', async () => {
     const smaller = image(512, 256, (x, y) => ((Math.floor(x / 16) + Math.floor(y / 16)) % 2) * 255);
     const larger = image(1024, 512, (x, y) => ((Math.floor(x / 32) + Math.floor(y / 32)) % 2) * 255);
 
     const ratio =
-      photoStats(Buffer.from(larger, 'base64')).sharpness / photoStats(Buffer.from(smaller, 'base64')).sharpness;
+      (await photoStats(Buffer.from(larger, 'base64'))).sharpness /
+      (await photoStats(Buffer.from(smaller, 'base64'))).sharpness;
 
     expect(ratio).toBeGreaterThanOrEqual(0.75);
     expect(ratio).toBeLessThanOrEqual(1.25);
@@ -276,7 +269,7 @@ describe('photo stats', () => {
     expect(result.cast).toEqual(cast);
   });
 
-  it('keeps the cast of a share that reads as the floor once rounded', () => {
+  it('keeps the cast of a share that reads as the floor once rounded', async () => {
     const width = 512,
       height = 384,
       neutral = 1966;

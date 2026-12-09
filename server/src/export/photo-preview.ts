@@ -1,17 +1,10 @@
 import { BulkFolder } from "../tools/bulk-files.js";
 import { REQUEST_CANCELLED, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
-import { MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
+import { IMAGE_LIMIT, MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
 import { batchReply, inputBatch, oncePerPhoto, reasonOf, type InputBatch } from "../tools/input-batch.js";
 import { jpegOf, previewBatch, previewItem, type PreviewItem, type RenderedPreview } from "./preview-item.js";
-import {
-  cutPixels,
-  decodeJpeg,
-  encodeWithin,
-  pixelBox,
-  readJpegHeader,
-  scaleToEdge,
-  type NormalizedRegion,
-} from "./rendered-image.js";
+import { pixelBox, readJpegHeader, type NormalizedRegion } from "./rendered-image.js";
+import { decodedSize, encodedCrops, type EncodedCrop } from "../catalog/image-codec.js";
 import type { Input, ItemFailure, OnePhoto, PluginReply } from "../tools/tool-result.js";
 
 export interface PreviewArgs {
@@ -40,10 +33,10 @@ interface FittedPreview {
 }
 
 const DEFAULT_SIZE = PREVIEW_SIZES.cull;
-const DEFAULT_BATCH_SIZE = 256;
-const MAX_REGION_SOURCE = 2048;
-const MAX_EDGE = 2000;
-const BATCH_BUDGET_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_BATCH_SIZE = 256;
+export const MAX_REGION_SOURCE = 2048;
+export const MAX_SERVER_EDGE = 2000;
+export const BATCH_BUDGET_BYTES = 8 * 1024 * 1024;
 
 function regionSourceEdge(edge: number, region: NormalizedRegion): number {
   return Math.min(MAX_REGION_SOURCE, Math.ceil(edge / Math.max(region.width, region.height)));
@@ -71,48 +64,60 @@ function inline({ encoded, ...preview }: FittedPreview) {
   return { ...preview, image: { mime_type: "image/jpeg", data: encoded.toString("base64") } };
 }
 
-function fitPreview(preview: RenderedPreview, edge: number): FittedPreview {
-  const source = jpegOf(preview);
-  const header = readJpegHeader(source);
-  const size = header.whole && header.frame ? header.frame : decodeJpeg(source);
-  const target = Math.min(edge, MAX_EDGE);
-  if (Math.max(size.width, size.height) <= target && source.length <= MAX_IMAGE_BYTES) {
-    return fitted(preview, edge, size, source, false);
-  }
-  const image = "data" in size ? size : decodeJpeg(source);
-  const scaled = Math.max(image.width, image.height) > target ? scaleToEdge(image, target) : image;
-  const encoded = encodeWithin(scaled, MAX_IMAGE_BYTES);
-  if (!encoded) throw new Error("Preview exceeds the 3.5 MiB byte limit even at JPEG quality 30");
-  return fitted(preview, edge, scaled, encoded, scaled !== image);
+function fittedJpeg(crop: EncodedCrop, what: string): Buffer {
+  if (!crop.fitted)
+    throw new Error(`${what} exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality ${crop.quality}`);
+  return crop.jpeg;
 }
 
-function fitOrFail(
+async function fitPreview(preview: RenderedPreview, edge: number): Promise<FittedPreview> {
+  const source = jpegOf(preview);
+  const header = readJpegHeader(source);
+  const target = Math.min(edge, MAX_SERVER_EDGE);
+  const frame = header.whole ? header.frame : undefined;
+  if (frame && Math.max(frame.width, frame.height) <= target && source.length <= MAX_IMAGE_BYTES) {
+    return fitted(preview, edge, frame, source, false);
+  }
+  const encoded = await encodedCrops(source, { edge: target, maxBytes: MAX_IMAGE_BYTES });
+  const [crop] = encoded.crops;
+  const jpeg = fittedJpeg(crop, "Preview");
+  return fitted(preview, edge, crop, jpeg, crop.width !== encoded.width || crop.height !== encoded.height);
+}
+
+async function fitOrFail(
   preview: RenderedPreview,
   edge: number,
   fail: (failure: ItemFailure) => void,
-): FittedPreview | undefined {
+): Promise<FittedPreview | undefined> {
   try {
-    return fitPreview(preview, edge);
+    return await fitPreview(preview, edge);
   } catch (error) {
     fail({ photo_id: preview.photo_id, reason: reasonOf(error) });
     return undefined;
   }
 }
 
-function cropPreview(preview: RenderedPreview, region: NormalizedRegion, requestedSize: number): FittedPreview {
-  const decoded = decodeJpeg(jpegOf(preview));
-  const source = Math.max(decoded.width, decoded.height) > MAX_EDGE ? scaleToEdge(decoded, MAX_EDGE) : decoded;
-  const box = pixelBox(region, source.width, source.height);
-  const encoded = encodeWithin({ width: box.width, height: box.height, data: cutPixels(source, box) }, MAX_IMAGE_BYTES);
-  if (!encoded) throw new Error("Region preview exceeds the 3.5 MiB byte limit");
-  return fitted(preview, requestedSize, box, encoded, source !== decoded);
+async function cropPreview(
+  preview: RenderedPreview,
+  region: NormalizedRegion,
+  requestedSize: number,
+): Promise<FittedPreview> {
+  const source = jpegOf(preview);
+  const { width, height } = readJpegHeader(source).frame ?? (await decodedSize(source));
+  const box = pixelBox(region, width, height);
+  const [crop] = (await encodedCrops(source, { crops: [box], edge: MAX_SERVER_EDGE, maxBytes: MAX_IMAGE_BYTES })).crops;
+  const jpeg = fittedJpeg(crop, "Region preview");
+  return fitted(preview, requestedSize, crop, jpeg, crop.width !== box.width || crop.height !== box.height);
 }
 
-function partsOf(item: PreviewItem, fit: (preview: RenderedPreview) => FittedPreview): PluginReply {
+async function partsOf(
+  item: PreviewItem,
+  fit: (preview: RenderedPreview) => Promise<FittedPreview>,
+): Promise<PluginReply> {
   if ("notFound" in item) return { result: { not_found: [item.notFound] } };
   if ("failed" in item) return { result: { failed: [item.failed] } };
   try {
-    return { result: { data: inline(fit(item.value)) } };
+    return { result: { data: inline(await fit(item.value)) } };
   } catch (error) {
     return { result: { failed: [{ photo_id: item.value.photo_id, reason: reasonOf(error) }] } };
   }
@@ -154,8 +159,8 @@ export async function getPhotoPreviews(
     args.photo_ids,
     { action: "render_preview", size: edge, budgetMs },
     options,
-    (rendered, fail) => {
-      const preview = fitOrFail(rendered, edge, fail);
+    async (rendered, fail) => {
+      const preview = await fitOrFail(rendered, edge, fail);
       if (!preview) return;
       if (bytes + preview.bytes > BATCH_BUDGET_BYTES) return false;
       bytes += preview.bytes;
@@ -183,7 +188,7 @@ export async function getPhotoPreviewFiles(
   const once = oncePerPhoto<RenderedPreview>(
     (input, timeoutMs) => previewItem(dispatcher, { action: "render_preview", input, size: edge }, timeoutMs, options),
     async (rendered, fail) => {
-      const preview = fitOrFail(rendered, edge, fail);
+      const preview = await fitOrFail(rendered, edge, fail);
       if (!preview) return;
       const { encoded, ...described } = preview;
       const written = await output.write(preview.photo_id, "jpg", encoded);

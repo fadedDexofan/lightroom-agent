@@ -2,15 +2,16 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import jpeg from 'jpeg-js';
 import { envelopeOf } from '../helpers/envelope.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { DETAIL_RENDER_FOLDER } from '../../src/export/photo-detail.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
-import { cutPixels, pixelBox } from '../../src/export/rendered-image.js';
+import { pixelBox } from '../../src/export/rendered-image.js';
+import { jpegEncodingOf, jpegOfPixels, pixelsOf } from '../helpers/jpeg.js';
+import { MAX_IMAGE_BYTES } from '../../src/export/preview-sizes.js';
 import { PluginTimeoutError, type PluginResponse } from '../../src/bridge/dispatcher.js';
 
-function render(width: number, height: number): Buffer {
+function quadrants(width: number, height: number) {
   const data = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -20,7 +21,23 @@ function render(width: number, height: number): Buffer {
       data[i + 3] = 255;
     }
   }
-  return jpeg.encode({ width, height, data }, 100).data;
+  return { width, height, data };
+}
+
+const RENDERS = new Map(
+  await Promise.all(
+    [
+      [64, 48],
+      [256, 256],
+      [300, 200],
+    ].map(async ([width, height]) => [`${width}x${height}`, await jpegOfPixels(quadrants(width, height))] as const),
+  ),
+);
+
+function render(width: number, height: number): Buffer {
+  const jpeg = RENDERS.get(`${width}x${height}`);
+  if (!jpeg) throw new Error(`No ${width}x${height} render`);
+  return jpeg;
 }
 
 const tempRoots: string[] = [];
@@ -61,21 +78,14 @@ function handlerFor(reply: PluginResponse, frame: PluginResponse = cropOf(64, 48
   return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), calls };
 }
 
-describe('cutPixels', () => {
-  it('returns exactly the pixel box from an image whose every pixel is distinct', () => {
-    const width = 7,
-      height = 5;
-    const data = new Uint8Array(width * height * 4);
-    for (let i = 0; i < width * height; i++) data.set([i, 255 - i, i % 3, 255], i * 4);
-    const box = pixelBox({ x: 2 / 7, y: 1 / 5, width: 3 / 7, height: 2 / 5 }, width, height);
-
-    const cut = cutPixels({ width, height, data }, box);
-
-    expect(box).toEqual({ x: 2, y: 1, width: 3, height: 2 });
-    const expected = [];
-    for (let y = 1; y < 3; y++)
-      for (let x = 2; x < 5; x++) expected.push(...data.subarray((y * width + x) * 4, (y * width + x + 1) * 4));
-    expect([...cut]).toEqual(expected);
+describe('pixelBox', () => {
+  it('places a box on whole pixels', () => {
+    expect(pixelBox({ x: 2 / 7, y: 1 / 5, width: 3 / 7, height: 2 / 5 }, 7, 5)).toEqual({
+      x: 2,
+      y: 1,
+      width: 3,
+      height: 2,
+    });
   });
 
   it('rounds a fractional box outward', () => {
@@ -133,7 +143,7 @@ describe.each<[string, Record<string, unknown>]>([
 
     test.each<[string, Buffer | null, RegExp]>([
       ['cannot be read', null, /^ENOENT/],
-      ['cannot be decoded', Buffer.from('broken'), /^SOI not found/],
+      ['cannot be decoded', Buffer.from('broken'), /^The decoder was given neither a JPEG nor a PNG\./],
     ])(
       `render_error_names_plugin_warnings: names the warning${beside} when the file %s`,
       async (_what, contents, cause) => {
@@ -153,7 +163,7 @@ describe.each<[string, Record<string, unknown>]>([
       const { envelope, folder } = await answer(Buffer.from('broken'), undefined, folderStays);
 
       expect(envelope.outcome).toBe('unknown');
-      expect(envelope.error).toMatch(/^SOI not found/);
+      expect(envelope.error).toMatch(/^The decoder was given neither a JPEG nor a PNG\./);
       if (folderStays) {
         expect(envelope.error).toContain(`${LEFT}; ${folderWarning(folder)}`);
       } else {
@@ -198,8 +208,7 @@ describe('get_photo_detail', () => {
     const data = envelope.data as {
       photo_id: string;
       render: unknown;
-      crop_jpeg_quality: number;
-      regions: { box: unknown; image_index: number }[];
+      regions: { box: unknown; image_index: number; jpeg_quality: number }[];
     };
     expect(data.photo_id).toBe('7');
     expect(data.render).toEqual({
@@ -210,7 +219,8 @@ describe('get_photo_detail', () => {
       output_sharpening: 'off',
       ...EXPORT_SOURCE,
     });
-    expect(data.crop_jpeg_quality).toBe(95);
+    expect(data).not.toHaveProperty('crop_jpeg_quality');
+    expect(data.regions.map((region) => region.jpeg_quality)).toEqual([95, 95]);
     expect(data.regions.map((region) => region.box)).toEqual([
       { x: 0, y: 0, width: 32, height: 24 },
       { x: 32, y: 24, width: 32, height: 24 },
@@ -218,7 +228,7 @@ describe('get_photo_detail', () => {
     expect(data.regions.map((region) => region.image_index)).toEqual([1, 2]);
     const images = response.content.slice(1) as { data: string }[];
     expect(images).toHaveLength(2);
-    const first = jpeg.decode(Buffer.from(images[0].data, 'base64'));
+    const first = await pixelsOf(Buffer.from(images[0].data, 'base64'));
     expect([first.width, first.height]).toEqual([32, 24]);
     expect(existsSync(path)).toBe(false);
   });
@@ -459,5 +469,63 @@ describe('get_photo_detail', () => {
       expect(envelopeOf(await handler('get_photo_detail', { photo_ids: [7], regions })).outcome).toBe('failed');
     }
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('get_photo_detail byte limit', () => {
+  function noise(width: number, height: number) {
+    const data = new Uint8Array(width * height * 4);
+    let seed = 7;
+    for (let i = 0; i < data.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      data[i] = seed >> 23;
+    }
+    return { width, height, data };
+  }
+
+  async function detail(file: Buffer, frame: number, regions: Record<string, number>[]) {
+    const path = renderedFile(file);
+    const { handler } = handlerFor(
+      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
+      cropOf(frame, frame),
+    );
+    const response = await handler('get_photo_detail', { photo_ids: [7], max_edge: frame, regions });
+    const images = response.content.slice(1).map((block) => Buffer.from((block as { data: string }).data, 'base64'));
+    return { envelope: envelopeOf(response), images };
+  }
+
+  it('returns a fitting region as a 4:4:4 JPEG at quality 95', async () => {
+    const { envelope, images } = await detail(render(64, 48), 64, [{ x: 0, y: 0, width: 1, height: 1 }]);
+
+    expect(envelope.outcome).toBe('done');
+    expect((envelope.data as { regions: { jpeg_quality: number }[] }).regions[0].jpeg_quality).toBe(95);
+    expect(images.map(jpegEncodingOf)).toEqual([
+      {
+        sampling: [
+          { h: 1, v: 1 },
+          { h: 1, v: 1 },
+          { h: 1, v: 1 },
+        ],
+        quality: 95,
+      },
+    ]);
+  });
+
+  it('keeps a small region at quality 95 beside a large one stepped down to fit the byte limit, reporting each', async () => {
+    const file = await jpegOfPixels(noise(1600, 1600));
+    const { envelope, images } = await detail(file, 1600, [
+      { x: 0, y: 0, width: 1, height: 1 },
+      { x: 0, y: 0, width: 0.05, height: 0.05 },
+    ]);
+
+    expect(envelope.outcome).toBe('done');
+    expect(envelope.data).not.toHaveProperty('crop_jpeg_quality');
+    const [large, small] = (envelope.data as { regions: { jpeg_quality: number }[] }).regions.map(
+      (region) => region.jpeg_quality,
+    );
+    expect(large).toBeLessThan(95);
+    expect(small).toBe(95);
+    expect(images.map((image) => jpegEncodingOf(image).quality)).toEqual([large, small]);
+    for (const image of images) expect(image.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
   });
 });

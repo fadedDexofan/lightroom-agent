@@ -58,8 +58,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
-    "ajv": "^8.20.0",
-    "jpeg-js": "0.4.4"
+    "ajv": "^8.20.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

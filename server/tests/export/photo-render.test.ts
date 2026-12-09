@@ -2,9 +2,15 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import jpeg from 'jpeg-js';
 import { envelopeOf } from '../helpers/envelope.js';
-import { paddedJpeg } from '../helpers/jpeg.js';
+import { jpegOfPixels, paddedJpeg } from '../helpers/jpeg.js';
+import { runWasiCommand } from '../../src/catalog/wasi-command.js';
+import type * as WasiCommand from '../../src/catalog/wasi-command.js';
+
+vi.mock('../../src/catalog/wasi-command.js', async (importOriginal) => {
+  const real = await importOriginal<typeof WasiCommand>();
+  return { ...real, runWasiCommand: vi.fn(real.runWasiCommand) };
+});
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { DETAIL_RENDER_FOLDER } from '../../src/export/photo-detail.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
@@ -15,14 +21,14 @@ import {
   type PluginResponse,
 } from '../../src/bridge/dispatcher.js';
 
-function jpegOf(width: number, height: number, quality = 80): Buffer {
+function jpegOf(width: number, height: number): Promise<Buffer> {
   const data = Buffer.alloc(width * height * 4);
   let seed = 11;
   for (let i = 0; i < data.length; i++) {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     data[i] = seed >> 23;
   }
-  return jpeg.encode({ width, height, data }, quality).data;
+  return jpegOfPixels({ width, height, data });
 }
 
 const tempRoots: string[] = [];
@@ -71,7 +77,7 @@ describe('render_photo', () => {
   ])(
     'asks the plug-in for one export rendition of size %o at a long edge of %o, naming itself for the lock',
     async (size, edge) => {
-      const path = renderedFile(jpegOf(48, 32));
+      const path = renderedFile(await jpegOf(48, 32));
       const { handler, calls } = handlerFor(async () => source(path));
       await handler('render_photo', { photo_ids: ['/p/a.arw'], ...(size === undefined ? {} : { size }) });
       expect(calls).toEqual([['render_source', { photo_id: '/p/a.arw', long_edge: edge, tool: 'render_photo' }]]);
@@ -79,30 +85,30 @@ describe('render_photo', () => {
   );
 
   it("takes the rendition's size from its JPEG header without decoding it", async () => {
-    const file = jpegOf(48, 32);
+    const file = await jpegOf(48, 32);
     const { handler } = handlerFor(async () => source(renderedFile(file)));
-    const decode = vi.spyOn(jpeg, 'decode');
-    try {
-      const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
+    vi.mocked(runWasiCommand).mockClear();
 
-      expect(decode).not.toHaveBeenCalled();
-      expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { width: 48, height: 32 } });
-    } finally {
-      decode.mockRestore();
-    }
+    const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
+
+    expect(runWasiCommand).not.toHaveBeenCalled();
+    expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { width: 48, height: 32 } });
   });
 
   it('answers a rendition cut inside its image data as its decoder does, naming what the render left', async () => {
-    const whole = jpegOf(48, 32);
+    const whole = await jpegOf(48, 32);
     const { handler } = handlerFor(async () => source(renderedFile(whole.subarray(0, whole.length - 30))));
 
     const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
 
-    expect(envelopeOf(response)).toMatchObject({ outcome: 'unknown', error: `marker was not found${LEFT}` });
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'unknown',
+      error: `The JPEG image data cannot be decoded: failed to fill whole buffer.${LEFT}`,
+    });
   });
 
   it("returns Lightroom's JPEG byte for byte with the canonical photo id and what the render left, and removes the folder", async () => {
-    const file = jpegOf(48, 32);
+    const file = await jpegOf(48, 32);
     const path = renderedFile(file);
     const { handler } = handlerFor(async () => source(path));
 
@@ -178,7 +184,7 @@ describe('render_photo', () => {
   });
 
   it('answers a rendition over the 3.5 MiB image limit as unknown, naming what the render left, without re-encoding it', async () => {
-    const file = paddedJpeg(jpegOf(16, 16), 3.5 * 1024 * 1024 + 1);
+    const file = paddedJpeg(await jpegOf(16, 16), 3.5 * 1024 * 1024 + 1);
     expect(file.length).toBeGreaterThan(3.5 * 1024 * 1024);
     const path = renderedFile(file);
     const { handler } = handlerFor(async () => source(path));
@@ -192,7 +198,7 @@ describe('render_photo', () => {
   });
 
   it('uses a reply that arrives after the call was cancelled', async () => {
-    const path = renderedFile(jpegOf(48, 32));
+    const path = renderedFile(await jpegOf(48, 32));
     const controller = new AbortController();
     const { handler } = handlerFor(async () => {
       controller.abort();

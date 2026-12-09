@@ -3,8 +3,8 @@ import { open, stat } from "node:fs/promises";
 import { pixelBox } from "../export/rendered-image.js";
 import { reasonOf } from "../tools/input-batch.js";
 import type { PluginReply } from "../tools/tool-result.js";
-import { measures, type NamedRegion, regionMeasures } from "./image-measures.js";
-import { decodeReference } from "./reference-decoder.js";
+import { MEASURE_EDGE, measures, type NamedRegion, regionMeasures } from "./image-measures.js";
+import { decodeReference, type Remedy } from "./image-codec.js";
 
 const BANDS = {
   top_third: { x: 0, y: 0, width: 1, height: 1 / 3 },
@@ -15,7 +15,12 @@ export const MAX_MEGAPIXELS = 110;
 const WIDEST_PNG_PIXEL_BYTES = 8;
 const PNG_OVERHEAD = 1.01;
 export const MAX_FILE_MIB = Math.ceil((MAX_MEGAPIXELS * 1e6 * WIDEST_PNG_PIXEL_BYTES * PNG_OVERHEAD) / 1024 / 1024);
-const SMALLER = "export the reference smaller, since it is measured at 512 px";
+const SMALLER = `export the reference smaller, since it is measured at ${MEASURE_EDGE} px`;
+const REFERENCE_REMEDIES: Record<Remedy, string> = {
+  srgb: "export the reference as sRGB and measure that file.",
+  srgb_jpeg_or_png: "export the reference as an sRGB JPEG or PNG and measure that file.",
+  eight_bit: "export the reference as an 8-bit JPEG or PNG and measure that file.",
+};
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const TIFF_SIGNATURES = [Buffer.from("II*\0", "latin1"), Buffer.from("MM\0*", "latin1")];
 
@@ -58,7 +63,7 @@ export async function measureImage({
   regions?: NamedRegion[];
 }): Promise<PluginReply> {
   try {
-    const decoded = await decodeReference(await readReference(filePath), MAX_MEGAPIXELS * 1e6);
+    const decoded = await decodeReference(await readReference(filePath), MAX_MEGAPIXELS * 1e6, MEASURE_EDGE);
     if (decoded.kind === "too_many_pixels") {
       const { width, height } = decoded;
       throw new Error(
@@ -68,7 +73,10 @@ export async function measureImage({
     if (decoded.kind === "out_of_memory") {
       throw new Error(`Decoding this image needs more memory than measure_image's decoder may use: ${SMALLER}.`);
     }
-    if (decoded.kind === "unmeasurable") throw new Error(decoded.reason);
+    if (decoded.kind === "unmeasurable") {
+      const { reason, remedy } = decoded;
+      throw new Error(remedy ? `${reason.replace(/\.$/, "")}; ${REFERENCE_REMEDIES[remedy]}` : reason);
+    }
     const { width, height, profile, grid } = decoded;
     const band = (region: (typeof BANDS)[keyof typeof BANDS]) =>
       measures(grid, pixelBox(region, grid.width, grid.height));

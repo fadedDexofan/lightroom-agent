@@ -2,8 +2,7 @@ use num_traits::ToPrimitive;
 
 use crate::exif::Orientation;
 use crate::refusal::Refusal;
-
-pub(crate) const MEASURE_EDGE: usize = 512;
+use crate::source::Rows;
 
 #[derive(Debug)]
 struct Spans {
@@ -41,9 +40,12 @@ impl Spans {
     }
 }
 
-pub(crate) fn target_size(width: usize, height: usize) -> Option<(usize, usize)> {
-    let scale = f64::from(u32::try_from(MEASURE_EDGE).ok()?)
-        / f64::from(u32::try_from(width.max(height)).ok()?);
+pub(crate) fn sized_to_edge(
+    (width, height): (usize, usize),
+    long_edge: usize,
+    edge: usize,
+) -> Option<(usize, usize)> {
+    let scale = f64::from(u32::try_from(edge).ok()?) / f64::from(u32::try_from(long_edge).ok()?);
     let side = |v: usize| {
         (f64::from(u32::try_from(v).ok()?) * scale + 0.5)
             .floor()
@@ -58,6 +60,14 @@ pub(crate) struct Grid {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) rgba: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub(crate) struct CellSums {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) area: u64,
+    pub(crate) totals: Vec<u64>,
 }
 
 #[derive(Debug)]
@@ -91,7 +101,71 @@ impl Accumulator {
         })
     }
 
-    pub(crate) fn add_rows(&mut self, first_row: usize, rgb: &[u8]) -> Result<(), Refusal> {
+    fn upright_size(&self, orientation: Orientation) -> (usize, usize) {
+        let (stored_width, stored_height) = self.cells;
+        if orientation.swaps_sides() {
+            (stored_height, stored_width)
+        } else {
+            (stored_width, stored_height)
+        }
+    }
+
+    fn stored_totals(
+        &self,
+        orientation: Orientation,
+        upright: (usize, usize),
+    ) -> Result<&[u64], Refusal> {
+        let (x, y) = orientation
+            .stored_of(upright, self.cells)
+            .ok_or_else(|| fault("an upright cell"))?;
+        let at = (y * self.cells.0 + x) * 3;
+        self.totals
+            .get(at..at + 3)
+            .ok_or_else(|| fault("a stored cell"))
+    }
+
+    fn area(&self) -> Result<u64, Refusal> {
+        u64::try_from(self.source_width * self.source_height)
+            .map_err(|_| fault("the image area overflows"))
+    }
+
+    pub(crate) fn sums(self, orientation: Orientation) -> Result<CellSums, Refusal> {
+        let (width, height) = self.upright_size(orientation);
+        let mut totals = Vec::with_capacity(width * height * 3);
+        for index in 0..width * height {
+            totals.extend_from_slice(
+                self.stored_totals(orientation, (index % width, index / width))?,
+            );
+        }
+        Ok(CellSums {
+            width,
+            height,
+            area: self.area()?,
+            totals,
+        })
+    }
+
+    pub(crate) fn finish(self, orientation: Orientation) -> Result<Grid, Refusal> {
+        let area = self.area()?;
+        let (width, height) = self.upright_size(orientation);
+        let mut rgba = vec![255u8; width * height * 4];
+        for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let totals = self.stored_totals(orientation, (index % width, index / width))?;
+            for (level, &total) in pixel.iter_mut().zip(totals) {
+                *level = u8::try_from((2 * total + area) / (2 * area))
+                    .map_err(|_| fault("a cell average passes 255"))?;
+            }
+        }
+        Ok(Grid {
+            width,
+            height,
+            rgba,
+        })
+    }
+}
+
+impl Rows for Accumulator {
+    fn add_rows(&mut self, first_row: usize, rgb: &[u8]) -> Result<(), Refusal> {
         let row_bytes = self.source_width * 3;
         if row_bytes == 0 || !rgb.len().is_multiple_of(row_bytes) {
             return Err(fault("a strip is not whole rows"));
@@ -125,40 +199,6 @@ impl Accumulator {
             }
         }
         Ok(())
-    }
-
-    pub(crate) fn finish(self, orientation: Orientation) -> Result<Grid, Refusal> {
-        let area = u64::try_from(self.source_width * self.source_height)
-            .map_err(|_| fault("the image area overflows"))?;
-        let (stored_width, stored_height) = self.cells;
-        let (width, height) = if orientation.swaps_sides() {
-            (stored_height, stored_width)
-        } else {
-            (stored_width, stored_height)
-        };
-        let mut rgba = vec![255u8; width * height * 4];
-        for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let (x, y) = orientation
-                .stored_of(
-                    (index % width, index / width),
-                    (stored_width, stored_height),
-                )
-                .ok_or_else(|| fault("an upright cell"))?;
-            let at = (y * stored_width + x) * 3;
-            let totals = self
-                .totals
-                .get(at..at + 3)
-                .ok_or_else(|| fault("a stored cell"))?;
-            for (level, &total) in pixel.iter_mut().zip(totals) {
-                *level = u8::try_from((2 * total + area) / (2 * area))
-                    .map_err(|_| fault("a cell average passes 255"))?;
-            }
-        }
-        Ok(Grid {
-            width,
-            height,
-            rgba,
-        })
     }
 }
 

@@ -13,7 +13,7 @@ For a new tool or a change in how an existing tool behaves, open an issue first,
 
 ## Set up
 
-You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua and cargo-deny, and [rustup](https://rustup.rs/), which installs the pinned Rust toolchains of the focus worker and of `measure_image`'s decoder (with its `wasm32-wasip1` target) on first use; `npm run build` compiles the decoder.
+You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua and cargo-deny, and [rustup](https://rustup.rs/), which installs the pinned Rust toolchains of the focus worker and of the server's image codec (with its `wasm32-wasip1` target) on first use; `npm run build` compiles the codec.
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git

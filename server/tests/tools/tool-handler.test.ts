@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { midGreyJpeg } from '../helpers/jpeg.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -17,7 +18,6 @@ import {
   type PluginResponse,
 } from '../../src/bridge/dispatcher.js';
 import { PluginLiveness } from '../../src/bridge/plugin-liveness.js';
-import jpeg from 'jpeg-js';
 
 function makeHandler(
   opts: {
@@ -2464,7 +2464,7 @@ describe('a call bound to the connection admitted on its arrival', () => {
   it('keeps the previews a batch finished and lists the rest as remaining when the connection changes mid-batch', async () => {
     const c = connection();
     await c.connect();
-    const image = jpeg.encode({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 4, 128) }, 90).data.toString('base64');
+    const image = midGreyJpeg(8, 8).toString('base64');
     const batch = c.handler('get_photo_previews', { photo_ids: [1, 2, 3] });
     await flush();
 

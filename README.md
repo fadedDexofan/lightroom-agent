@@ -146,4 +146,4 @@ The [coverage tracker](https://github.com/fadedDexofan/lightroom-agent/issues/81
 
 ## License
 
-MIT. lightroom-agent is a TypeScript MCP server that talks over local sockets to a Lua plug-in inside Lightroom. It is not affiliated with or endorsed by Adobe. The optional [focus component](docs/installation.md#the-focus-component) is released separately under its own licences: its worker links rawler under LGPL-2.1, and its models are AGPL-3.0.
+MIT. lightroom-agent is a TypeScript MCP server that talks over local sockets to a Lua plug-in inside Lightroom. It is not affiliated with or endorsed by Adobe. The optional [focus component](docs/installation.md#the-focus-component) is released separately under its own licences: its worker links rawler under LGPL-2.1, and its models are AGPL-3.0. The server's image codec (`dist/measure-image.wasm`) is compiled from the crates listed with their licences in `dist/measure-image-licenses.txt`; its JPEG encoder, jpeg-encoder, is based in part on the work of the Independent JPEG Group.

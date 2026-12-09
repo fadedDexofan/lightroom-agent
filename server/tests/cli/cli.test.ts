@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import jpeg from 'jpeg-js';
 import { pathToFileURL } from 'node:url';
 import { listToolsHandler } from '../../src/tools/list-tools-handler.js';
 import { FakePlugin, type FakePluginOptions } from '../helpers/fake-plugin.js';
@@ -17,6 +16,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { ToolResponse } from '../../src/tools/tool-result.js';
 import { png } from '../helpers/reference-files.js';
+import { jpegOfPixels } from '../helpers/jpeg.js';
 
 let BUILD = '';
 
@@ -524,9 +524,9 @@ describe('CLI process', () => {
   it(
     'returns the complete preview response and exits after releasing its connection',
     async () => {
-      const pixels = Buffer.alloc(200 * 150 * 4);
+      const pixels = Buffer.alloc(240 * 180 * 4);
       for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 7919) % 251;
-      const image = jpeg.encode({ width: 200, height: 150, data: pixels }, 100).data.toString('base64');
+      const image = (await jpegOfPixels({ width: 240, height: 180, data: pixels })).toString('base64');
       expect(image.length).toBeGreaterThan(80_000);
       const called: string[] = [];
       const env = await startPlugin((action, params) => {
@@ -547,8 +547,8 @@ describe('CLI process', () => {
               data: {
                 photo_id: '914',
                 requested_size: 864,
-                width: 200,
-                height: 150,
+                width: 240,
+                height: 180,
                 bytes: Buffer.from(image, 'base64').length,
                 scaled_by_server: false,
               },

@@ -1,19 +1,16 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { batchReply, reasonOf } from "../tools/input-batch.js";
 import { jpegOf, previewBatch } from "../export/preview-item.js";
-import { decodeJpeg } from "../export/rendered-image.js";
 import type { Input, PluginReply } from "../tools/tool-result.js";
-import { measuredImage, measures, type NamedRegion, regionMeasures, sharpness } from "./image-measures.js";
+import { decodedGrid } from "./image-codec.js";
+import { MEASURE_EDGE, measures, type NamedRegion, regionMeasures, sharpness } from "./image-measures.js";
 
-const STATS_PREVIEW_SIZE = 512;
-
-export function photoStats(encoded: Buffer, regions: readonly NamedRegion[] = []) {
-  const preview = decodeJpeg(encoded);
-  const image = measuredImage(preview);
+export async function photoStats(encoded: Buffer, regions: readonly NamedRegion[] = []) {
+  const { width, height, grid: image } = await decodedGrid(encoded, { edge: MEASURE_EDGE });
   const { histogram, mean_luminance, shadow_fraction, highlight_fraction, channels, cast } = measures(image);
   return {
-    width: preview.width,
-    height: preview.height,
+    width,
+    height,
     histogram,
     mean_luminance,
     shadow_fraction,
@@ -31,15 +28,15 @@ export async function getPhotoStats(
   budgetMs: number,
   options?: CallOptions,
 ): Promise<PluginReply> {
-  const results: ({ photo_id: string } & ReturnType<typeof photoStats>)[] = [];
+  const results: ({ photo_id: string } & Awaited<ReturnType<typeof photoStats>>)[] = [];
   const batch = await previewBatch(
     dispatcher,
     photoIds,
-    { action: "render_preview", size: STATS_PREVIEW_SIZE, budgetMs },
+    { action: "render_preview", size: MEASURE_EDGE, budgetMs },
     options,
-    (preview, fail) => {
+    async (preview, fail) => {
       try {
-        results.push({ photo_id: preview.photo_id, ...photoStats(jpegOf(preview), regions) });
+        results.push({ photo_id: preview.photo_id, ...(await photoStats(jpegOf(preview), regions)) });
       } catch (error) {
         fail({ photo_id: preview.photo_id, reason: reasonOf(error) });
       }

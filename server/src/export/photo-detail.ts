@@ -1,9 +1,10 @@
 import { readFile, rm } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import jpeg from "jpeg-js";
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { beforeWrite } from "../develop/develop-write.js";
-import { cutPixels, decodeJpeg, pixelBox, type NormalizedRegion } from "./rendered-image.js";
+import { pixelBox, readJpegHeader, type NormalizedRegion, type PixelBox } from "./rendered-image.js";
+import { decodedSize, encodedCrops } from "../catalog/image-codec.js";
+import { IMAGE_LIMIT, MAX_IMAGE_BYTES } from "./preview-sizes.js";
 import { reasonOf } from "../tools/input-batch.js";
 import { withWarnings, type OnePhoto, type PluginReply } from "../tools/tool-result.js";
 
@@ -23,9 +24,8 @@ interface RenderSource {
 
 export const DEFAULT_DETAIL_EDGE = 1024;
 export const MAX_DETAIL_EDGE = 2048;
-const CROP_JPEG_QUALITY = 95;
 export const DETAIL_RENDER_FOLDER = "lightroom-agent-detail";
-const RENDER = { jpeg_quality: 100, color_space: "sRGB", output_sharpening: "off" } as const;
+export const DETAIL_RENDER = { jpeg_quality: 100, color_space: "sRGB", output_sharpening: "off" } as const;
 
 const floor4 = (value: number) => Math.floor(value * 10_000) / 10_000;
 
@@ -50,6 +50,16 @@ function clamped(region: NormalizedRegion, width: number, height: number, limit:
     width: fitWidth,
     height: fitHeight,
   };
+}
+
+async function regionJpegs(file: Buffer, boxes: PixelBox[]): Promise<{ quality: number; jpeg: Buffer }[]> {
+  const { crops } = await encodedCrops(file, { crops: boxes, maxBytes: MAX_IMAGE_BYTES });
+  return crops.map((crop, index) => {
+    if (!crop.fitted) {
+      throw new Error(`Region ${index + 1} exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality ${crop.quality}`);
+    }
+    return { quality: crop.quality, jpeg: crop.jpeg };
+  });
 }
 
 export async function getPhotoDetail(
@@ -78,32 +88,28 @@ export async function getPhotoDetail(
     deadline - performance.now(),
     options,
   );
-  return withRenderedFile(reply, (file, source) => {
-    const image = decodeJpeg(file);
-    const cut = fitted(image.width, image.height);
-    const rendered = overLimit(cut, image.width, image.height, limit);
-    if (rendered) throw new Error(`${rendered} (render ${image.width}x${image.height})`);
-    const boxes = cut.map((region) => pixelBox(region, image.width, image.height));
+  return withRenderedFile(reply, async (file, source) => {
+    const { width, height } = readJpegHeader(file).frame ?? (await decodedSize(file));
+    const cut = fitted(width, height);
+    const rendered = overLimit(cut, width, height, limit);
+    if (rendered) throw new Error(`${rendered} (render ${width}x${height})`);
+    const boxes = cut.map((region) => pixelBox(region, width, height));
+    const jpegs = await regionJpegs(file, boxes);
     const regions = boxes.map((box, index) => ({
       box,
       ...(cut[index] === args.regions[index] ? {} : { clamped_region: cut[index] }),
-      image: {
-        mime_type: "image/jpeg",
-        data: jpeg
-          .encode({ width: box.width, height: box.height, data: cutPixels(image, box) }, CROP_JPEG_QUALITY)
-          .data.toString("base64"),
-      },
+      jpeg_quality: jpegs[index].quality,
+      image: { mime_type: "image/jpeg", data: jpegs[index].jpeg.toString("base64") },
     }));
     return {
       photo_id: String(source.photo_id),
       render: {
-        width: image.width,
-        height: image.height,
-        ...RENDER,
+        width,
+        height,
+        ...DETAIL_RENDER,
         source: source.source,
         left_on_photo: source.left_on_photo,
       },
-      crop_jpeg_quality: CROP_JPEG_QUALITY,
       regions,
     };
   });
@@ -118,7 +124,7 @@ export async function withRenderedFile(
   const warnings = [...(reply.result?.warnings ?? [])];
   let used: PluginReply;
   try {
-    used = { result: { data: use(await readFile(source.path), source) } };
+    used = { result: { data: await use(await readFile(source.path), source) } };
   } catch (error) {
     used = { error: `${reasonOf(error)}; the render left ${source.left_on_photo.join(" and ")} on the photo` };
   }
