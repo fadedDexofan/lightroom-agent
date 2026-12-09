@@ -21,7 +21,7 @@ If the plugin's tools do not appear, declare the server in `~/.codex/config.toml
 [mcp_servers.lightroom]
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
-env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+env = { LIGHTROOM_AGENT_TOOLSETS = "all", LIGHTROOM_AGENT_SERVE_SKILL = "false" }
 env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"]
 ```
 
@@ -45,7 +45,7 @@ Set the command, arguments and environment below in your client's MCP settings. 
 }
 ```
 
-`all` adds the Develop and mask tools to the default `core` set. Keep the version pinned: the server refuses to work with a plug-in of another build, so every client should run the same one. To update, change the version in every client. The server offers the skill as the MCP prompt `lightroom-agent`.
+`all` adds the Develop and mask tools to the default `core` set. Keep the version pinned: the server refuses to work with a plug-in of another build, so every client should run the same one. To update, change the version in every client. The server serves the skill to clients that load skills from MCP servers, and offers it to every client as the MCP prompt `guide`.
 
 ## The plug-in from the release zip
 

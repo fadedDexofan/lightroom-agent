@@ -43,6 +43,13 @@
           "isRequired": false,
           "format": "boolean",
           "default": "false"
+        },
+        {
+          "name": "LIGHTROOM_AGENT_SERVE_SKILL",
+          "description": "Serve the bundled skill to clients that load skills from MCP servers; the plugin sets false because it ships the skill itself.",
+          "isRequired": false,
+          "format": "boolean",
+          "default": "true"
         }
       ]
     }

@@ -95,11 +95,11 @@ Codex、Claude Desktop などのクライアントでの使い方や、アップ
 
 [`skills/lightroom-agent`](skills/lightroom-agent/SKILL.md) は、これらのツールで写真を扱う方法をエージェントに教えます。セレクトは 2 段階（まず技術面、次に作品としての判断）で行い、光の条件ごとに代表の 1 枚を現像し、その現像設定を残りの写真にコピーして、マスクの境界を確認し、書き出したファイルを 1 つずつ確認します。
 
-Claude Code と Codex のプラグインはこのスキルを読み込み、サーバーはどのクライアントにも MCP プロンプト `lightroom-agent` として提供します。ほかのエージェントでは、`npx skills add fadedDexofan/lightroom-agent -g` でインストールでき、どのエージェントに入れるかを尋ねられます。サーバーには別途 MCP の設定が必要です。[その他の MCP クライアント](docs/installation.ja.md#any-other-mcp-client)を参照してください。手動でインストールするには、フォルダーを Claude Code なら `~/.claude/skills/`、Codex なら `~/.codex/skills/` にコピーするか、そこにシンボリックリンクを作成します。`agents/openai.yaml` には Codex 用のメタデータが入っています。スキルは同じリリースのサーバーのツールについて書かれているので、サーバーをアップデートするたびにスキルもインストールし直してください。
+Claude Code と Codex のプラグインはこのスキルを読み込みます。サーバーは、MCP スキルが有効になっている対話型の Claude Code セッション（組織の既定設定で無効になっている場合があります）にスキルとして提供します。ただし `LIGHTROOM_AGENT_SERVE_SKILL` が `false` のときは提供しません。プラグインは、同じスキルが二重に表示されないようにこの値を設定します。スキルを手動でもインストールした Claude Code ユーザーには、サーバーの設定でもこの変数を `false` にしない限り、スキルが二重に表示されます。また、サーバーはすべてのクライアントに MCP プロンプト `guide` としてスキルを提供します。ほかのエージェントでは、`npx skills add fadedDexofan/lightroom-agent -g` でインストールでき、どのエージェントに入れるかを尋ねられます。サーバーには別途 MCP の設定が必要です。[その他の MCP クライアント](docs/installation.ja.md#any-other-mcp-client)を参照してください。手動でインストールするには、フォルダーを Claude Code なら `~/.claude/skills/`、Codex なら `~/.codex/skills/` にコピーするか、そこにシンボリックリンクを作成します。`agents/openai.yaml` には Codex 用のメタデータが入っています。スキルは同じリリースのサーバーのツールについて書かれているので、サーバーをアップデートするたびにスキルもインストールし直してください。
 
 ## 設定とリファレンス
 
-サーバーは起動時に `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、2 つのポート変数、`LIGHTROOM_AGENT_TOKEN_PATH` を読み込みます。[docs/reference.md](docs/reference.md)（英語）には、これらの変数と既定値に加え、ツールセット、読み取り専用モード、コマンドライン、マスク作成の動作確認（certification）について書かれています。
+サーバーは起動時に `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、`LIGHTROOM_AGENT_SERVE_SKILL`、2 つのポート変数、`LIGHTROOM_AGENT_TOKEN_PATH` を読み込みます。[docs/reference.md](docs/reference.md)（英語）には、これらの変数と既定値に加え、ツールセット、読み取り専用モード、コマンドライン、マスク作成の動作確認（certification）について書かれています。
 
 ## セキュリティ
 

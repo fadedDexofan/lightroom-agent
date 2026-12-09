@@ -23,7 +23,7 @@ codex plugin add lightroom-agent@lightroom-agent
 [mcp_servers.lightroom]
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
-env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+env = { LIGHTROOM_AGENT_TOOLSETS = "all", LIGHTROOM_AGENT_SERVE_SKILL = "false" }
 env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"]
 ```
 
@@ -51,7 +51,7 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 }
 ```
 
-`all` добавляет инструменты модуля «Обработка» и масок к набору `core` по умолчанию. Не снимайте закрепление версии: сервер отказывается работать с плагином Lightroom другой сборки, поэтому все клиенты должны запускать одну и ту же. Для обновления смените версию во всех клиентах. Сервер предлагает скилл как промпт MCP `lightroom-agent`.
+`all` добавляет инструменты модуля «Обработка» и масок к набору `core` по умолчанию. Не снимайте закрепление версии: сервер отказывается работать с плагином Lightroom другой сборки, поэтому все клиенты должны запускать одну и ту же. Для обновления смените версию во всех клиентах. Клиентам, которые загружают скиллы с серверов MCP, сервер отдаёт скилл как скилл, а любому клиенту предлагает его как промпт MCP `guide`.
 
 <a id="release-zip"></a>
 

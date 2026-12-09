@@ -307,7 +307,7 @@ for (const missing of CODEX_PASSES_ON) {
     assert.equal(run(root, "9.8.7").status, 0);
     const { env, env_vars } = readJson(root, "codex/.mcp.json").mcpServers.lightroom;
     assert.deepEqual(env_vars, CODEX_PASSES_ON);
-    assert.deepEqual(env, { LIGHTROOM_AGENT_TOOLSETS: "all" });
+    assert.deepEqual(env, { LIGHTROOM_AGENT_TOOLSETS: "all", LIGHTROOM_AGENT_SERVE_SKILL: "false" });
     assert.equal(run(root, "--check").status, 0);
   });
 }

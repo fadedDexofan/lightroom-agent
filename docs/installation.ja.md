@@ -23,7 +23,7 @@ codex plugin add lightroom-agent@lightroom-agent
 [mcp_servers.lightroom]
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
-env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+env = { LIGHTROOM_AGENT_TOOLSETS = "all", LIGHTROOM_AGENT_SERVE_SKILL = "false" }
 env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"]
 ```
 
@@ -51,7 +51,7 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 }
 ```
 
-`all` を指定すると、既定の `core` セットに「現像」モジュールのツールとマスクのツールが加わります。バージョンは固定しておいてください。サーバーは別のビルドのプラグインとは連携しないため、すべてのクライアントで同じビルドを実行する必要があります。アップデートするときは、すべてのクライアントでバージョンを変更します。サーバーはスキルを MCP プロンプト `lightroom-agent` として提供します。
+`all` を指定すると、既定の `core` セットに「現像」モジュールのツールとマスクのツールが加わります。バージョンは固定しておいてください。サーバーは別のビルドのプラグインとは連携しないため、すべてのクライアントで同じビルドを実行する必要があります。アップデートするときは、すべてのクライアントでバージョンを変更します。サーバーは、MCP サーバーからスキルを読み込むクライアントにはスキルとして、すべてのクライアントには MCP プロンプト `guide` としてスキルを提供します。
 
 <a id="release-zip"></a>
 

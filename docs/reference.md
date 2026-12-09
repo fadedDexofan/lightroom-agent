@@ -21,11 +21,12 @@ The server reads these environment variables when it starts:
 | --- | --- | --- |
 | `LIGHTROOM_AGENT_TOOLSETS` | `core` | `core` plus `develop`, `masks`, or `all`, comma-separated |
 | `LIGHTROOM_AGENT_READ_ONLY` | `false` | `true`/`1` hides and refuses every tool that writes |
+| `LIGHTROOM_AGENT_SERVE_SKILL` | `true` | `false`/`0` stops serving the bundled skill to clients that load skills from MCP servers |
 | `LIGHTROOM_AGENT_REQUEST_PORT` | `58763` | Must match the plug-in's request port |
 | `LIGHTROOM_AGENT_RESPONSE_PORT` | `58764` | Must match the plug-in's response port |
 | `LIGHTROOM_AGENT_TOKEN_PATH` | `~/.config/lightroom-agent/token` | Where the server reads the token |
 
-The Codex plugin takes both ports and `LIGHTROOM_AGENT_READ_ONLY` from the environment Codex starts in. It always sets `LIGHTROOM_AGENT_TOOLSETS` to `all`, and it does not pass on `LIGHTROOM_AGENT_TOKEN_PATH`.
+The Codex plugin takes both ports and `LIGHTROOM_AGENT_READ_ONLY` from the environment Codex starts in. It always sets `LIGHTROOM_AGENT_TOOLSETS` to `all` and `LIGHTROOM_AGENT_SERVE_SKILL` to `false`, as the Claude Code plugin does, since both plugins carry the skill themselves, and it does not pass on `LIGHTROOM_AGENT_TOKEN_PATH`.
 
 The server and the CLI read no other `LIGHTROOM_AGENT_` variable: when one is set, the operational commands (the MCP server, `tools`, `call`, `install-plugin` and `install-focus`) name it on stderr at start, beside the names above, and run on without reading its value. Names are compared as the system compares them: exactly on macOS, in any case on Windows.
 

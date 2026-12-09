@@ -57,10 +57,6 @@ export class Bridge {
   private waiters: Array<() => void> = [];
   constructor(private readonly opts: BridgeOptions) {}
 
-  /**
-   * Idempotent. Deferred until the MCP client initializes (or first calls a
-   * tool) so short-lived host probes never claim the plugin connection.
-   */
   start(): Promise<void> {
     this.started ??= this.elect();
     return this.started;

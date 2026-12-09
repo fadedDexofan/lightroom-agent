@@ -81,11 +81,11 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 
 [`skills/lightroom-agent`](skills/lightroom-agent/SKILL.md) teaches an agent how to work with these tools on photographs. It culls in two passes (technical, then editorial), develops one representative frame per lighting situation before copying to the rest, inspects mask edges, and checks each exported file.
 
-The Claude Code and Codex plugins load it, and the server offers it to any client as the MCP prompt `lightroom-agent`. For other agents, `npx skills add fadedDexofan/lightroom-agent -g` installs it and asks which agents to install it for; the server still needs its own MCP entry, as under [Any other MCP client](docs/installation.md#any-other-mcp-client). To install it by hand, copy or symlink the folder into `~/.claude/skills/` for Claude Code or `~/.codex/skills/` for Codex; `agents/openai.yaml` carries Codex's metadata. The skill describes the tools of the server it ships with, so install it again whenever you update the server.
+The Claude Code and Codex plugins load it. The server serves it to interactive Claude Code sessions that have MCP skills enabled (an organisation's default can turn them off), unless `LIGHTROOM_AGENT_SERVE_SKILL` is `false`, which the plugins set so their sessions do not list it twice. A Claude Code user who also installs the skill by hand sees it twice unless the server's entry sets that variable to `false` too. The server offers the skill to every client as the MCP prompt `guide`. For other agents, `npx skills add fadedDexofan/lightroom-agent -g` installs it and asks which agents to install it for; the server still needs its own MCP entry, as under [Any other MCP client](docs/installation.md#any-other-mcp-client). To install it by hand, copy or symlink the folder into `~/.claude/skills/` for Claude Code or `~/.codex/skills/` for Codex; `agents/openai.yaml` carries Codex's metadata. The skill describes the tools of the server it ships with, so install it again whenever you update the server.
 
 ## Configuration and reference
 
-The server reads `LIGHTROOM_AGENT_TOOLSETS`, `LIGHTROOM_AGENT_READ_ONLY`, the two port variables and `LIGHTROOM_AGENT_TOKEN_PATH` when it starts. [docs/reference.md](docs/reference.md) lists them with their defaults, and covers the toolsets, read-only mode, the command line and mask certification.
+The server reads `LIGHTROOM_AGENT_TOOLSETS`, `LIGHTROOM_AGENT_READ_ONLY`, `LIGHTROOM_AGENT_SERVE_SKILL`, the two port variables and `LIGHTROOM_AGENT_TOKEN_PATH` when it starts. [docs/reference.md](docs/reference.md) lists them with their defaults, and covers the toolsets, read-only mode, the command line and mask certification.
 
 ## Security
 

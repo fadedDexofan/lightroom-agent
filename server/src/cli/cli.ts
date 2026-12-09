@@ -12,6 +12,7 @@ const SETTINGS = [
   ["LIGHTROOM_AGENT_RESPONSE_PORT", `plugin response port (default ${DEFAULT_RESPONSE_PORT})`],
   ["LIGHTROOM_AGENT_TOOLSETS", "core plus develop, masks, or all (default core)"],
   ["LIGHTROOM_AGENT_READ_ONLY", "hide and refuse writes: true/1 or false/0 (default false)"],
+  ["LIGHTROOM_AGENT_SERVE_SKILL", "serve the bundled skill: true/1 or false/0 (default true)"],
   ["LIGHTROOM_AGENT_TOKEN_PATH", "auth token file      (default ~/.config/lightroom-agent/token)"],
 ] as const;
 
