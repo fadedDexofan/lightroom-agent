@@ -5737,6 +5737,37 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
         end
     )
 
+    it("reports a value Lightroom normalises after echoing it as adjusted, after the full settle", function()
+        local phases, durations = helper.capturePhases(finally)
+        local clock = { now = 0 }
+        local photo = helper.fakePhoto({ id = "1", path = "/1.cr2", fileFormat = "RAW" })
+        local read = photo.getDevelopSettings
+        photo.getDevelopSettings = function(self)
+            local settings = read(self)
+            if settings.Contrast2012 == 100 and clock.now >= 0.75 then settings.Contrast2012 = 90 end
+            return settings
+        end
+        local _, Handler = setup({
+            photos = { photo },
+            tasks = { pcall = pcall, sleep = function(seconds) clock.now = clock.now + seconds end },
+            date = { currentTime = function() return clock.now end },
+        })
+
+        local reply = Handler.setDevelopSettingsBatch({
+            photos = { { photo_id = "1", settings = { Contrast2012 = 100 } } },
+        }, helper.requestContext())
+
+        assert.are.same({ { photo_id = "1", key = "Contrast2012", requested = 100, stored = 90 } }, reply.data.adjusted)
+        assert.truthy(reply.problem:find("Contrast2012 90 on photo 1 (written 100)", 1, true), reply.problem)
+        assert.is_nil(reply.failed)
+        assert.is_nil(reply.unknown)
+        local settle
+        for index, name in ipairs(phases) do
+            if name == "settle" then settle = durations[index] end
+        end
+        assert.are.equal(1000, settle)
+    end)
+
     it("batch_hdr_off_names_removed_curves: names the curves removed from the photo turned off only", function()
         local off = helper.fakePhoto({
             id = "1",
@@ -7400,6 +7431,36 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
             "settle (Auto White Balance)",
             "view_restore",
         }, phases)
+    end)
+
+    it("ends the Auto settle once the changed values have held for a second", function()
+        local phases, durations = helper.capturePhases(finally)
+        local Handler = denoiseSetup({ photos = { { id = "1" } } })
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+
+        assert.are.same({ "1:applied" }, statuses(reply))
+        assert.are.equal("settle (Auto Tone)", phases[2])
+        assert.is_true(durations[2] >= 1000 and durations[2] < 1200, tostring(durations[2]))
+    end)
+
+    it("restarts the Auto settle's hold when the values change again within the deadline", function()
+        local phases, durations = helper.capturePhases(finally)
+        local Handler, _, photos = denoiseSetup({ photos = { { id = "1" } } })
+        local read, reads = photos[1].getDevelopSettings, 0
+        photos[1].getDevelopSettings = function(self)
+            local settings = read(self)
+            reads = reads + 1
+            if settings.Exposure2012 == 1.25 and reads < 8 then settings.Exposure2012 = 0.5 end
+            return settings
+        end
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+
+        assert.are.same({ "1:applied" }, statuses(reply))
+        assert.are.equal(1.25, photos[1]:getDevelopSettings().Exposure2012)
+        assert.are.equal("settle (Auto Tone)", phases[2])
+        assert.is_true(durations[2] >= 1500 and durations[2] < 1900, tostring(durations[2]))
     end)
 
     it("does not apply white balance when only tone is requested", function()
