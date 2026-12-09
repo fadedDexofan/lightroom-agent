@@ -926,8 +926,12 @@ describe('scale to edge', () => {
 
     const { grid } = await decodedGrid(greyPng(1024, 683, level), { edge: 512 });
 
-    const rows = Array.from({ length: 342 }, (_, y) => Array.from(reds(grid).subarray(y * 512, (y + 1) * 512)));
-    rows.forEach((row) => expect(row).toEqual(expected));
+    const red = reds(grid);
+    const differing = Array.from({ length: 342 }, (_, y) => y).filter((y) =>
+      expected.some((value, x) => red[y * 512 + x] !== value),
+    );
+    expect(differing).toEqual([]);
+    expect(Array.from(red.subarray(0, 512))).toEqual(expected);
     const clipped = expected.filter((value) => value === 255).length / 512;
     expect(measures(grid).channels.red.fraction_at_255).toBe(Math.round(clipped * 1e6) / 1e6);
   });

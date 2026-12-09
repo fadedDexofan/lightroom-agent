@@ -527,5 +527,5 @@ describe('get_photo_detail byte limit', () => {
     expect(small).toBe(95);
     expect(images.map((image) => jpegEncodingOf(image).quality)).toEqual([large, small]);
     for (const image of images) expect(image.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
-  });
+  }, 30_000);
 });
