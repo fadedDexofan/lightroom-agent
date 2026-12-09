@@ -27,6 +27,8 @@ function PhotoLookup.inCatalog(catalog, photos)
     return result
 end
 
+function PhotoLookup.masterOf(photo) return photo:getRawMetadata("masterPhoto") or photo end
+
 local function localIdOf(id)
     if type(id) == "number" then return id end
     if type(id) == "string" and id:match("^[1-9]%d*$") then return tonumber(id) end
@@ -55,7 +57,7 @@ function PhotoLookup.resolveMany(catalog, photoIds)
             byPath[id] = false
             local photo = PhotoLookup.findByPath(catalog, id)
             if photo and PathForms.same(photo:getRawMetadata("path"), id) then
-                byPath[id] = photo:getRawMetadata("masterPhoto") or photo
+                byPath[id] = PhotoLookup.masterOf(photo)
             end
         end
     end

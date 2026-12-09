@@ -1,5 +1,9 @@
 # lightroom-agent 0.7.0
 
+## Changed contracts
+
+- `import_photos` returns the photo it added for each file: `imported` and `already_in_catalog` are lists of `{path, photo_id}` in place of counts, so the photos need no search by file name. Whenever the reply has data, it holds both lists, either of which may be empty. `path` is `source_path` as given for a single file and the file as found under it for a folder; `photo_id` is the catalog photo at that path: with `copy_to` the copy, and for a file with virtual copies the master. `failed`, `unknown` and `remaining` are unchanged.
+
 ## Fixes
 
 - While Lightroom has loaded a plug-in build other than the server's, each refused call names the loaded build, the server's build and one action chosen by the plug-in installed on disk: restart Lightroom when it is the server's build, update the client when it is newer, otherwise run the server's `install-plugin`. The admission refusal for another installed build of the same version uses the same action (#126).

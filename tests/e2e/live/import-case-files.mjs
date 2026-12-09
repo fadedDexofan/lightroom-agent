@@ -59,7 +59,7 @@ try {
   fs.copyFileSync(source, path.join(root, "one", "A.jpg"));
   const first = await importFrom(path.join(root, "one", "A.jpg"));
   assert.equal(first.isError, false, first.text);
-  assert.equal(first.data.imported, 1);
+  assert.equal(first.data.imported.length, 1);
 
   fs.copyFileSync(source, path.join(root, "one", "a.jpg"));
   const single = await importFrom(path.join(root, "one", "a.jpg"));
@@ -68,8 +68,8 @@ try {
 
   const folder = await importFrom(path.join(root, "one"));
   assert.equal(folder.outcome, "partial", folder.text);
-  assert.equal(folder.data.imported, 0);
-  assert.equal(folder.data.already_in_catalog, 1);
+  assert.equal(folder.data.imported.length, 0);
+  assert.equal(folder.data.already_in_catalog.length, 1);
   assert.equal(folder.envelope.failed.length, 1);
   assert.equal(folder.envelope.failed[0].path, path.join(root, "one", "a.jpg"));
   assert.match(folder.envelope.failed[0].reason, /differs only in case from .*A\.jpg/);
@@ -79,12 +79,12 @@ try {
   fs.copyFileSync(source, path.join(root, "two", "b.jpg"));
   const fresh = await importFrom(path.join(root, "two"));
   assert.equal(fresh.outcome, "partial", fresh.text);
-  assert.equal(fresh.data.imported, 1);
+  assert.equal(fresh.data.imported.length, 1);
   assert.equal(fresh.envelope.failed.length, 1);
 
   const again = await importFrom(path.join(root, "two"));
   assert.equal(again.outcome, "partial", again.text);
-  assert.equal(again.data.imported, 0);
+  assert.equal(again.data.imported.length, 0);
 
   fs.mkdirSync(path.join(root, "dest"));
   fs.mkdirSync(path.join(root, "src"));
@@ -103,7 +103,7 @@ try {
 
   const exact = await importFrom(path.join(root, "one", "A.jpg"));
   assert.equal(exact.isError, false, exact.text);
-  assert.equal(exact.data.already_in_catalog, 1);
+  assert.equal(exact.data.already_in_catalog.length, 1);
 
   const files = catalogFiles();
   assert.equal(files.filter((file) => file.startsWith("one/")).length, 1);

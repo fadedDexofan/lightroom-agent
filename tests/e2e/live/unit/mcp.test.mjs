@@ -35,7 +35,7 @@ test("client cancel sends the request id and ignores a late result", async () =>
 
   controller.abort();
   await rejected;
-  session.onStdout('{"jsonrpc":"2.0","id":1,"result":{"imported":1}}\n');
+  session.onStdout('{"jsonrpc":"2.0","id":1,"result":{"imported":[{"path":"/photo.jpg","photo_id":"1"}]}}\n');
 
   assert.deepEqual(sent[1], {
     jsonrpc: "2.0",

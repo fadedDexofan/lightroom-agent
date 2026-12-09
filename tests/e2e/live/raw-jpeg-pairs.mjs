@@ -68,7 +68,7 @@ try {
   const folderResult = await session.toolOrThrow("import_photos", { source_path: paired }, { timeoutMs: 300_000 });
   const pairedFiles = await waitForFiles(paired, 4);
   results.folder = { result: folderResult.data, files: pairedFiles };
-  assert.equal(folderResult.data.imported, 4);
+  assert.equal(folderResult.data.imported.length, 4);
   assert.equal(folderResult.data.skipped_sidecar_jpegs, 2);
   assert.deepEqual(pairedFiles.map((row) => row.file).sort(), ["P1.ARW", "P2.ARW", "alone.jpg", "rawonly.ARW"].sort());
   assert.match(pairedFiles.find((row) => row.file === "P1.ARW").sidecars, /jpg/i);
@@ -79,8 +79,8 @@ try {
   const again = await session.toolOrThrow("import_photos", { source_path: paired }, { timeoutMs: 300_000 });
   const againFiles = await waitForFiles(paired, 5);
   results.reimport = { result: again.data, files: againFiles };
-  assert.equal(again.data.imported, 1);
-  assert.equal(again.data.already_in_catalog, 4);
+  assert.equal(again.data.imported.length, 1);
+  assert.equal(again.data.already_in_catalog.length, 4);
   assert.equal(again.data.skipped_sidecar_jpegs, 3);
   assert.equal(againFiles.filter((row) => row.id !== null).length, 5);
 
@@ -91,14 +91,14 @@ try {
   fs.copyFileSync(jpegSource, path.join(renamed, "new.jpg"));
   const renamedResult = await session.toolOrThrow("import_photos", { source_path: renamed }, { timeoutMs: 300_000 });
   results.renamed = renamedResult.data;
-  assert.equal(renamedResult.data.imported, 1);
-  assert.equal(renamedResult.data.already_in_catalog, 1);
+  assert.equal(renamedResult.data.imported.length, 1);
+  assert.equal(renamedResult.data.already_in_catalog.length, 1);
 
   const caseDiffers = makeFolder("case", { "R.ARW": rawSource, "r.jpg": jpegSource });
   const caseResult = await session.toolOrThrow("import_photos", { source_path: caseDiffers }, { timeoutMs: 300_000 });
   const caseFiles = await waitForFiles(caseDiffers, 2);
   results.caseDiffers = { result: caseResult.data, files: caseFiles };
-  assert.equal(caseResult.data.imported, 2);
+  assert.equal(caseResult.data.imported.length, 2);
   assert.equal(caseResult.data.skipped_sidecar_jpegs, undefined);
   assert.equal(caseFiles.filter((row) => row.id !== null).length, 2);
 
@@ -113,7 +113,7 @@ try {
   const caseSingle = makeFolder("case-single", { "Q.ARW": rawSource, "q.jpg": jpegSource });
   const caseJpeg = await session.toolOrThrow("import_photos", { source_path: path.join(caseSingle, "q.jpg") });
   results.caseSingle = caseJpeg.data;
-  assert.equal(caseJpeg.data.imported, 1);
+  assert.equal(caseJpeg.data.imported.length, 1);
 
   const unicode = makeFolder("unicode", { "caf\u00e9.ARW": rawSource, "caf\u00e9.jpg": jpegSource });
   const otherForm = await session.tool("import_photos", { source_path: path.join(unicode, "cafe\u0301.jpg") });
@@ -127,7 +127,7 @@ try {
     source_path: path.join(unicodeCase, "Cafe\u0301.jpg"),
   });
   results.unicodeCase = caseOtherForm.data;
-  assert.equal(caseOtherForm.data.imported, 1);
+  assert.equal(caseOtherForm.data.imported.length, 1);
   const unicodeCaseFiles = await waitForFiles(unicodeCase, 1);
   assert.deepEqual(
     unicodeCaseFiles.filter((row) => row.id !== null).map((row) => row.file.normalize("NFC")),
@@ -135,7 +135,7 @@ try {
   );
 
   const separate = await session.toolOrThrow("import_photos", { source_path: jpegPath, separate_jpegs: true });
-  assert.equal(separate.data.imported, 1);
+  assert.equal(separate.data.imported.length, 1);
   const singleFiles = await waitForFiles(single, 1);
   results.singleSeparate = singleFiles;
 
@@ -147,7 +147,7 @@ try {
   );
   const optOutFiles = await waitForFiles(optOut, 2);
   results.optOut = { result: optOutResult.data, files: optOutFiles };
-  assert.equal(optOutResult.data.imported, 2);
+  assert.equal(optOutResult.data.imported.length, 2);
   assert.equal(optOutResult.data.skipped_sidecar_jpegs, undefined);
   assert.equal(optOutFiles.length, 2);
 
@@ -156,7 +156,7 @@ try {
     const dngResult = await session.toolOrThrow("import_photos", { source_path: dng }, { timeoutMs: 300_000 });
     const dngFiles = await waitForFiles(dng, 2);
     results.dng = { result: dngResult.data, files: dngFiles };
-    assert.equal(dngResult.data.imported, 2);
+    assert.equal(dngResult.data.imported.length, 2);
     assert.equal(dngResult.data.skipped_sidecar_jpegs, undefined);
     assert.equal(dngFiles.filter((row) => row.id !== null).length, 2);
   }
