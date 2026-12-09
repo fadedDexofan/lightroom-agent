@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { midGreyJpeg } from '../helpers/jpeg.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import fs from 'node:fs';
@@ -2046,8 +2046,18 @@ describe('get_develop_settings_file', () => {
     });
   });
 
+  const realTemporaryRoot = os.tmpdir();
+  let temporaryRoot = realTemporaryRoot;
+  beforeEach(() => {
+    temporaryRoot = fs.mkdtempSync(path.join(realTemporaryRoot, 'settings-file-test-'));
+    vi.spyOn(os, 'tmpdir').mockReturnValue(temporaryRoot);
+  });
+  afterEach(() => {
+    vi.mocked(os.tmpdir).mockRestore();
+    fs.rmSync(temporaryRoot, { recursive: true, force: true });
+  });
   const freshTemporaryFolders = () =>
-    new Set(fs.readdirSync(os.tmpdir()).filter((name) => /^lightroom-agent-[A-Za-z0-9]{6}$/.test(name)));
+    new Set(fs.readdirSync(temporaryRoot).filter((name) => /^lightroom-agent-[A-Za-z0-9]{6}$/.test(name)));
 
   it('writes no file and makes no folder when no photo can be read', async () => {
     await inFolder(async (folder) => {
