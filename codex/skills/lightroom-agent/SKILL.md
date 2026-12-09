@@ -63,7 +63,7 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 - Any tool call beyond a simple read, an outcome you do not understand, crop, rotation, black and white, snapshots, presets, exports: [tools](references/tools/tools.md).
 - Any mask: creation, AI masks, values, positions, admission: [masks](references/tools/masks.md).
 - Selecting frames, judging sharpness, sequences, readiness for publication: [cull](references/workflow/cull.md).
-- Developing a RAW, the closed loop of passes, copying settings across a set: [development](references/workflow/development.md).
+- Developing a RAW, the closed loop of passes, matching a reference picture, copying settings across a set: [development](references/workflow/development.md).
 - Composition, crop, colour and light decisions on a new set: [foundations](references/workflow/foundations.md).
 - Birds and animals: [wildlife](references/genres/wildlife.md). Buildings, cities, landscapes, Upright: [architecture and landscape](references/genres/architecture-landscape.md). People, products, food: [portrait and product](references/genres/portrait-product.md).
 - Looks, profiles, Color Grading, Glow, black and white, building and saving a preset: [looks and presets](references/workflow/looks.md).
