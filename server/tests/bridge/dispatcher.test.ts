@@ -1,5 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Dispatcher, PluginNotSentError, PluginTimeoutError } from '../../src/bridge/dispatcher.js';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import {
+  Dispatcher,
+  LATE_REPLY_GRACE_MS,
+  PluginNotSentError,
+  PluginTimeoutError,
+} from '../../src/bridge/dispatcher.js';
 
 interface SentRequest {
   id: string;
@@ -19,6 +24,9 @@ describe('Dispatcher', () => {
     sent = [];
     canSend = true;
     logs = [];
+    vi.spyOn(console, 'error').mockImplementation((msg: unknown) => {
+      logs.push(String(msg));
+    });
     dispatcher = new Dispatcher({
       send: (line) => {
         if (!canSend) return false;
@@ -26,9 +34,12 @@ describe('Dispatcher', () => {
         return true;
       },
       getToken: () => 'test-token',
-      log: (msg) => logs.push(msg),
       connectionGeneration: () => 0,
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('does not send a request with less than a second of its budget left', async () => {
@@ -188,8 +199,6 @@ describe('Dispatcher', () => {
       const graced = new Dispatcher({
         send: () => true,
         getToken: () => 'test-token',
-        log: () => {},
-        lateReplyGraceMs: 50,
         connectionGeneration: () => 0,
       });
       const pending = graced.call('slow', {}, 1000);
@@ -200,7 +209,7 @@ describe('Dispatcher', () => {
       void error.settled.then(() => {
         settled = true;
       });
-      vi.advanceTimersByTime(49);
+      vi.advanceTimersByTime(LATE_REPLY_GRACE_MS - 1);
       await Promise.resolve();
       expect(settled).toBe(false);
       vi.advanceTimersByTime(1);
@@ -285,7 +294,6 @@ describe('Dispatcher cancels', () => {
         return true;
       },
       getToken: () => 't',
-      log: () => {},
       connectionGeneration: () => generation,
     });
     return {

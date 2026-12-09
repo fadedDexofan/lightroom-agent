@@ -50,19 +50,16 @@ async function startHarness(options?: {
     port: plugin.requestPort,
     label: 'request',
     reconnectDelayMs: 50,
-    log: () => {},
   });
   const response = new PluginSocket({
     port: plugin.responsePort,
     label: 'response',
     reconnectDelayMs: 50,
-    log: () => {},
     onLine: (line) => dispatcher.handleResponseLine(line),
   });
   const dispatcher = new Dispatcher({
     send: (line) => request.send(line),
     getToken: () => TOKEN,
-    log: () => {},
     connectionGeneration: () => 0,
   });
 
@@ -176,12 +173,10 @@ describe('plugin rebind cycle (issue #110)', () => {
       port: plugin.requestPort,
       label: 'request-a',
       reconnectDelayMs: 50,
-      log: () => {},
     });
     const dispatcherA = new Dispatcher({
       send: (line) => requestA.send(line),
       getToken: () => TOKEN,
-      log: () => {},
       connectionGeneration: () => 0,
     });
 
@@ -189,14 +184,12 @@ describe('plugin rebind cycle (issue #110)', () => {
     const dispatcherB = new Dispatcher({
       send: () => false,
       getToken: () => TOKEN,
-      log: () => {},
       connectionGeneration: () => 0,
     });
     const responseB = new PluginSocket({
       port: plugin.responsePort,
       label: 'response-b',
       reconnectDelayMs: 50,
-      log: () => {},
       onLine: (line) => {
         responsesOnB.push(line);
         dispatcherB.handleResponseLine(line);

@@ -340,7 +340,9 @@ describe('assess_focus', () => {
   });
 
   it('catalog_read_timeout_keeps_inputs_remaining: a source read past its deadline names the cause and leaves every input remaining', async () => {
-    const late = { call: (): Promise<PluginResponse> => Promise.reject(new PluginTimeoutError(4000)) };
+    const late = {
+      call: (): Promise<PluginResponse> => Promise.reject(new PluginTimeoutError(4000, Promise.resolve())),
+    };
     const reply = await assessFocus({ photo_ids: [1, '2', 3] }, late, BUDGET_MS, undefined, fakeWorker());
     expect(finishReply(true, reply)).toEqual({
       outcome: 'failed',

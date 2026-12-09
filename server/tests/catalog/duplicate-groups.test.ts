@@ -130,6 +130,19 @@ describe('duplicate groups', () => {
     expect(envelope.warnings).toBeUndefined();
   });
 
+  it('lists remaining inputs as given, repeats included, and renders a photo once after its path', async () => {
+    const sent: unknown[] = [];
+    const call = handler(async (_action, args) => {
+      const input = (args as { photo_ids: (number | string)[] }).photo_ids[0];
+      sent.push(input);
+      if (input === 3) throw new Error('Plugin request timed out');
+      return preview(input === '/a.jpg' ? 1 : Number(input));
+    });
+    const envelope = envelopeOf(await call('find_duplicate_groups', { photo_ids: ['/a.jpg', 1, 2, 3, 3, 2] }));
+    expect(sent).toEqual(['/a.jpg', 2, 3]);
+    expect(envelope.remaining).toEqual([3, 3, 2]);
+  });
+
   it('duplicate_groups_report_capture_time_as_iso_text: photos carry capture_time as get_photo_metadata reads it, groups and remaining unchanged', async () => {
     const times: Record<number, { seconds: number; iso: string }> = {
       1: { seconds: 100, iso: '2016-03-13T15:03:39' },

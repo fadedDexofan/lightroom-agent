@@ -4,6 +4,7 @@ import type { ServerIdentity } from "./server-identity.js";
 import { LockHeldError, type InstanceLock } from "./instance-lock.js";
 import type { CallOptions } from "./dispatcher.js";
 import { refusedResponse, type ToolResponse } from "../tools/tool-result.js";
+import { withinReplyLimit } from "../tools/reply-limit.js";
 
 export interface Leader {
   callTool: ToolCaller;
@@ -20,11 +21,11 @@ export interface BridgeOptions {
   holderUnresponsive: () => boolean;
   /** The pid the lock names now; a follower whose owner lost the lock re-elects. */
   lockHolder: () => number | null;
-  holderCheckMs?: number;
-  retryMs?: number;
-  readyWaitMs?: number;
-  log?: (msg: string) => void;
 }
+
+const RETRY_MS = 200;
+const READY_WAIT_MS = 10_000;
+const HOLDER_CHECK_MS = 5_000;
 
 export const NO_OWNER_MESSAGE = "No Lightroom Agent bridge owns the plugin connection yet. Retry in a few seconds.";
 
@@ -54,17 +55,7 @@ export class Bridge {
   private lockError: string | null = null;
   private terminal: string | null = null;
   private waiters: Array<() => void> = [];
-  private readonly retryMs: number;
-  private readonly readyWaitMs: number;
-  private readonly holderCheckMs: number;
-  private readonly log: (msg: string) => void;
-
-  constructor(private readonly opts: BridgeOptions) {
-    this.retryMs = opts.retryMs ?? 200;
-    this.readyWaitMs = opts.readyWaitMs ?? 10_000;
-    this.holderCheckMs = opts.holderCheckMs ?? 5_000;
-    this.log = opts.log ?? ((msg: string) => console.error(msg));
-  }
+  constructor(private readonly opts: BridgeOptions) {}
 
   /**
    * Idempotent. Deferred until the MCP client initializes (or first calls a
@@ -108,9 +99,9 @@ export class Bridge {
     if (this.state.kind === "leader") {
       const pending = this.state.server.inFlightCalls();
       if (pending > 0) {
-        this.log(`[bridge] finishing ${pending} call(s) from other bridges before exiting`);
+        console.error(`[bridge] finishing ${pending} call(s) from other bridges before exiting`);
         if (!(await this.state.server.whenIdle(graceMs))) {
-          this.log("[bridge] calls from other bridges still running, exiting anyway");
+          console.error("[bridge] calls from other bridges still running, exiting anyway");
         }
       }
     }
@@ -164,14 +155,13 @@ export class Bridge {
       server: this.opts.server,
       callTool: (name, args, options) => callTool(name, args, options),
       readToken: this.opts.readToken,
-      log: this.log,
     });
     // Listen before taking the plugin: a bridge that cannot serve the others
     // (a hung owner still holds the named pipe) must not churn its sockets.
     try {
       await server.listen();
     } catch (err) {
-      this.log(`[bridge] failed to serve other bridges: ${(err as Error).message}`);
+      console.error(`[bridge] failed to serve other bridges: ${(err as Error).message}`);
       lock.release();
       this.scheduleElection();
       return;
@@ -183,7 +173,8 @@ export class Bridge {
     }
     let leader: Leader;
     try {
-      leader = this.opts.startLeader();
+      const started = this.opts.startLeader();
+      leader = { ...started, callTool: withinReplyLimit(started.callTool) };
     } catch (err) {
       server.close();
       lock.release();
@@ -191,19 +182,19 @@ export class Bridge {
         this.terminate(err.message);
         return;
       }
-      this.log(`[bridge] failed to start as owner: ${(err as Error).message}`);
+      console.error(`[bridge] failed to start as owner: ${(err as Error).message}`);
       this.scheduleElection();
       return;
     }
     callTool = leader.callTool;
     this.state = { kind: "leader", leader, server, lock };
-    this.log("[bridge] owning the plugin connection");
+    console.error("[bridge] owning the plugin connection");
     lock.onLost(() => this.stepDown(lock));
     this.notify();
   }
 
   private terminate(reason: string): void {
-    this.log(`[bridge] not taking the plugin connection: ${reason}`);
+    console.error(`[bridge] not taking the plugin connection: ${reason}`);
     this.terminal = reason;
     this.stopped = true;
     this.notify();
@@ -213,7 +204,7 @@ export class Bridge {
   private stepDown(lock: InstanceLock): void {
     const state = this.state;
     if (state.kind !== "leader" || state.lock !== lock) return;
-    this.log("[bridge] another bridge took over the plugin connection, stepping down");
+    console.error("[bridge] another bridge took over the plugin connection, stepping down");
     this.state = { kind: "none" };
     state.server.abandon();
     state.leader.stop();
@@ -230,7 +221,7 @@ export class Bridge {
         if (this.state.kind !== "follower" || this.state.client !== client) return;
         clearInterval(this.state.watch);
         this.state = { kind: "none" };
-        this.log("[bridge] owning bridge went away, re-electing");
+        console.error("[bridge] owning bridge went away, re-electing");
         this.scheduleElection();
       },
     });
@@ -247,7 +238,7 @@ export class Bridge {
       return;
     }
     this.state = { kind: "follower", client, watch: this.watchHolder(client, holder) };
-    this.log("[bridge] another bridge owns the plugin connection, forwarding to it");
+    console.error("[bridge] another bridge owns the plugin connection, forwarding to it");
     this.notify();
   }
 
@@ -266,26 +257,26 @@ export class Bridge {
       // Two in a row: after a sleep the owner's overdue beat may just not have run yet.
       if (!moved && strikes < 2) return;
       clearInterval(watch);
-      this.log(
+      console.error(
         moved
           ? "[bridge] another bridge took over from the owning bridge, re-electing"
           : "[bridge] owning bridge stopped responding, re-electing",
       );
       client.close();
-    }, this.holderCheckMs);
+    }, HOLDER_CHECK_MS);
     watch.unref();
     return watch;
   }
 
   private noteLockError(message: string): void {
-    if (message !== this.lockError) this.log(`[bridge] cannot take the bridge lock: ${message}`);
+    if (message !== this.lockError) console.error(`[bridge] cannot take the bridge lock: ${message}`);
     this.lockError = message;
   }
 
   /** Jittered so followers orphaned together do not race for the lock in step. */
   private scheduleElection(): void {
     if (this.stopped || this.retryTimer) return;
-    const delay = this.retryMs + Math.random() * this.retryMs;
+    const delay = RETRY_MS + Math.random() * RETRY_MS;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       void this.elect();
@@ -301,7 +292,7 @@ export class Bridge {
       const timer = setTimeout(() => {
         this.waiters = this.waiters.filter((w) => w !== waiter);
         resolve();
-      }, this.readyWaitMs);
+      }, READY_WAIT_MS);
       this.waiters.push(waiter);
     });
   }

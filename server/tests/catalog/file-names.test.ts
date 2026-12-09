@@ -166,7 +166,7 @@ describe('resolve_file_names', () => {
     let sent = 0;
     const { handler, calls } = lookup(() => {
       sent += 1;
-      if (sent === 2) throw new PluginTimeoutError(30_000);
+      if (sent === 2) throw new PluginTimeoutError(30_000, Promise.resolve());
     });
     const envelope = envelopeOf(await handler('resolve_file_names', { file_names: names, folder }));
     const examined = calls[0].names;

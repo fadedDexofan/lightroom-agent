@@ -1,6 +1,6 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
-import { batchReply, reasonOf } from "../tools/input-batch.js";
-import { jpegOf, previewBatch } from "../export/preview-item.js";
+import { batchReply, inputBatch, oncePerPhoto, reasonOf } from "../tools/input-batch.js";
+import { jpegOf, previewItem, type RenderedPreview } from "../export/preview-item.js";
 import type { Input, PluginReply } from "../tools/tool-result.js";
 import { decodedCellSums } from "./image-codec.js";
 import { luma } from "./image-measures.js";
@@ -37,12 +37,8 @@ export async function findDuplicateGroups(
   const window = args.time_window_seconds ?? 5;
   const distance = args.max_hamming_distance ?? 10;
   const samples: Sample[][] = [];
-  const inputs = [...new Map(args.photo_ids.map((id) => [String(id), id])).values()];
-  const batch = await previewBatch(
-    dispatcher,
-    inputs,
-    { action: "render_duplicate_preview", budgetMs },
-    options,
+  const once = oncePerPhoto<RenderedPreview>(
+    (input, timeoutMs) => previewItem(dispatcher, { action: "render_duplicate_preview", input }, timeoutMs, options),
     async (preview, fail) => {
       const { photo_id } = preview;
       const capture_seconds = preview.capture_seconds as number;
@@ -54,7 +50,6 @@ export async function findDuplicateGroups(
         fail({ photo_id, reason: reasonOf(error) });
         return;
       }
-      if (samples.some((group) => group.some((member) => member.photo_id === photo_id))) return;
       const sample: Sample = { photo_id, capture_seconds, capture_time, hash };
       const group = samples.find((group) =>
         group.every(
@@ -67,6 +62,7 @@ export async function findDuplicateGroups(
       else samples.push([sample]);
     },
   );
+  const batch = await inputBatch(args.photo_ids, budgetMs, options, once.read, once.accept);
   const photos = samples.flat().map(({ photo_id, capture_time }) => ({ photo_id, capture_time }));
   return batchReply(
     batch,

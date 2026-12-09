@@ -16,16 +16,15 @@ export function stagingFolderOf(destination: string): string {
 
 interface Leftover {
   aside: boolean;
-  pid?: number;
+  pid: number;
 }
 
 function leftoverOf(destination: string, entry: string): Leftover | undefined {
   const name = path.basename(destination);
   if (!entry.startsWith(`${name}.`)) return undefined;
-  const owner = /^(?:installing-(\d+)-\d+|replaced(?:-(\d+))?)$/.exec(entry.slice(name.length + 1));
+  const owner = /^(?:installing-(\d+)-\d+|replaced-(\d+))$/.exec(entry.slice(name.length + 1));
   if (!owner) return undefined;
-  const pid = owner[1] ?? owner[2];
-  return { aside: owner[1] === undefined, ...(pid === undefined ? {} : { pid: Number(pid) }) };
+  return { aside: owner[1] === undefined, pid: Number(owner[1] ?? owner[2]) };
 }
 
 function running(pid: number): boolean {
@@ -47,7 +46,7 @@ export function recoverInterruptedSwap(destination: string, restorable: (aside: 
     if (leftover === undefined) continue;
     const folder = path.join(dir, entry);
     const { pid } = leftover;
-    if (pid !== undefined && running(pid)) {
+    if (running(pid)) {
       live.push({ folder, pid });
     } else if (leftover.aside && !fs.existsSync(destination) && restorable(folder)) {
       fs.renameSync(folder, destination);
