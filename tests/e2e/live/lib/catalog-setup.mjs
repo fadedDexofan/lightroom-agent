@@ -63,13 +63,11 @@ export async function importFixtures(session, catalogPath, files) {
     const target = path.join(imagesDirectory, fileName);
     fs.copyFileSync(source, target);
     const imported = await session.toolOrThrow("import_photos", { source_path: target }, { timeoutMs: 180_000 });
-    if (imported.data.imported !== 1)
-      throw new Error(`${key}: import_photos reported ${JSON.stringify(imported.data)}`);
-    const found = await session.toolOrThrow("search_photos", { filename: fileName, limit: 10 });
-    const match = found.data.photos.find((photo) => photo.filename === fileName);
-    if (!match) throw new Error(`${key}: ${fileName} not found after import`);
-    fixtures[key] = { id: match.photo_id, file: fileName, path: target };
-    console.log(`${key}: photo ${match.photo_id}`);
+    const added = imported.data.imported;
+    if (added?.length !== 1) throw new Error(`${key}: import_photos reported ${JSON.stringify(imported.data)}`);
+    const photoId = added[0].photo_id;
+    fixtures[key] = { id: photoId, file: fileName, path: target };
+    console.log(`${key}: photo ${photoId}`);
   }
   return fixtures;
 }

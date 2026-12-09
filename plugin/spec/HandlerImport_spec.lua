@@ -176,7 +176,7 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/dir", collection_name = "Shoot" })
 
             assert.is_not_nil(r.failed)
-            assert.are.equal(2, r.data.imported)
+            assert.are.equal(2, #r.data.imported)
             assert.are.equal("/dir/bad.jpg", r.failed[1].path)
             assert.truthy(r.failed[1].reason:find("dng_error_bad_format", 1, true))
             assert.are.equal(2, #collection.getAddedPhotos())
@@ -198,7 +198,7 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/dir", collection_name = "Shoot" })
 
             assert.is_not_nil(r.failed)
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.same({ "/dir/a.jpg" }, importedPaths(catalog))
             assert.are.equal("/dir/b.jpg", r.failed[1].path)
             assert.truthy(r.failed[1].reason:find("busy", 1, true))
@@ -215,7 +215,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir", collection_name = "Shoot" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.equal(0, r.data.added_to_collection)
             assert.are.equal(0, #collection.getAddedPhotos())
             assert.is_nil(r.failed)
@@ -237,7 +237,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir", collection_name = "Shoot" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.equal(0, r.data.added_to_collection)
             assert.truthy(r.problem:find("not added to collection Shoot: Collection not found: Shoot", 1, true))
             assert.are.same({ "/dir/a.jpg" }, importedPaths(catalog))
@@ -294,7 +294,7 @@ describe("HandlerImport.importPhotos", function()
             },
         })
         local r = Handler.importPhotos({ source_path = "/dir" })
-        assert.are.equal(1, r.data.imported)
+        assert.are.equal(1, #r.data.imported)
         assert.are.equal(2, r.data.skipped_package_files)
         assert.are.same({ "/dir/top.jpg" }, importedPaths(catalog))
     end)
@@ -307,7 +307,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "~/card", copy_to = "~/archive" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.same({ "/home/u/archive/a.jpg" }, importedPaths(catalog))
         end)
 
@@ -338,7 +338,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/card", copy_to = "/archive" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.same({ "/archive/d/a.arw" }, importedPaths(catalog))
             local copied = {}
             for _, pair in ipairs(fs.copies) do
@@ -507,6 +507,101 @@ describe("HandlerImport.importPhotos", function()
         )
     end)
 
+    describe("photo ids", function()
+        local function numberedImports(catalog)
+            local addPhoto = catalog.addPhoto
+            local next = 100
+            catalog.addPhoto = function(self, path)
+                if path:find("bad", 1, true) then error("dng_error_bad_format") end
+                local photo = addPhoto(self, path)
+                next = next + 1
+                photo.localIdentifier = next
+                return photo
+            end
+        end
+
+        it("keys each imported and already cataloged photo's id to its file, leaving failures as they were", function()
+            local catalog, Handler = setup({
+                photos = { helper.fakePhoto({ path = "/dir/old.jpg", id = 7 }) },
+                fs = {
+                    directories = { ["/dir"] = true },
+                    dirContents = { "/dir/a.jpg", "/dir/bad.jpg", "/dir/old.jpg", "/dir/b.jpg" },
+                },
+            })
+            numberedImports(catalog)
+
+            local r = Handler.importPhotos({ source_path = "/dir" })
+
+            assert.are.same({
+                { path = "/dir/a.jpg", photo_id = "101" },
+                { path = "/dir/b.jpg", photo_id = "102" },
+            }, r.data.imported)
+            assert.are.same({ { path = "/dir/old.jpg", photo_id = "7" } }, r.data.already_in_catalog)
+            assert.are.equal("/dir/bad.jpg", r.failed[1].path)
+        end)
+
+        it("keys a copy's id to the source file it was copied from", function()
+            local catalog, Handler = setup({
+                fs = {
+                    directories = { ["/card"] = true },
+                    exists = { ["/card/d/a.jpg"] = true },
+                    dirContents = { "/card/d/a.jpg" },
+                },
+            })
+            numberedImports(catalog)
+
+            local r = Handler.importPhotos({ source_path = "/card", copy_to = "/archive" })
+
+            assert.are.same({ { path = "/card/d/a.jpg", photo_id = "101" } }, r.data.imported)
+            assert.are.same({ "/archive/d/a.jpg" }, importedPaths(catalog))
+        end)
+
+        it("answers an empty imported list when every file was already in the catalog", function()
+            local _, Handler = setup({
+                photos = { helper.fakePhoto({ path = "/photo.jpg", id = 7 }) },
+                fs = { exists = { ["/photo.jpg"] = true } },
+            })
+
+            local r = Handler.importPhotos({ source_path = "/photo.jpg" })
+
+            assert.are.same({}, r.data.imported)
+            assert.are.same({ { path = "/photo.jpg", photo_id = "7" } }, r.data.already_in_catalog)
+        end)
+
+        it("answers an empty already_in_catalog list when every file was new", function()
+            local catalog, Handler = setup({ fs = { exists = { ["/photo.jpg"] = true } } })
+            numberedImports(catalog)
+
+            local r = Handler.importPhotos({ source_path = "/photo.jpg" })
+
+            assert.are.same({ { path = "/photo.jpg", photo_id = "101" } }, r.data.imported)
+            assert.are.same({}, r.data.already_in_catalog)
+        end)
+
+        it("names the master, not a virtual copy, for a file already in the catalog", function()
+            local master = helper.fakePhoto({ path = "/dir/a.jpg", id = 7 })
+            local copy = helper.fakePhoto({ path = "/dir/a.jpg", id = 9, masterPhoto = master, isVirtualCopy = true })
+            local _, Handler = setup({ photos = { copy, master }, fs = { exists = { ["/dir/a.jpg"] = true } } })
+
+            local r = Handler.importPhotos({ source_path = "/dir/a.jpg" })
+
+            assert.are.same({ { path = "/dir/a.jpg", photo_id = "7" } }, r.data.already_in_catalog)
+        end)
+
+        it("keys a single file to the source as given, on the first import and again", function()
+            local fs = { exists = { ["/home/u/card/b.jpg"] = true } }
+            local catalog, Handler = setup({ fs = fs })
+            numberedImports(catalog)
+
+            local first = Handler.importPhotos({ source_path = "~/card/b.jpg" })
+            local again = Handler.importPhotos({ source_path = "~/card/b.jpg" })
+
+            assert.are.same({ { path = "~/card/b.jpg", photo_id = "101" } }, first.data.imported)
+            assert.are.same({ { path = "~/card/b.jpg", photo_id = "101" } }, again.data.already_in_catalog)
+            assert.are.same({ "/home/u/card/b.jpg" }, importedPaths(catalog))
+        end)
+    end)
+
     describe("files already in the catalog", function()
         local function setupFolder(existingPaths, dirContents)
             local photos = {}
@@ -534,8 +629,8 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/dir" })
 
             assert.are.same({ "/dir/c.arw" }, added)
-            assert.are.equal(1, r.data.imported)
-            assert.are.equal(2, r.data.already_in_catalog)
+            assert.are.equal(1, #r.data.imported)
+            assert.are.equal(2, #r.data.already_in_catalog)
             assert.is_nil(r.remaining)
             assert.is_false(catalog:getQueriedInsideWriteAccess())
         end)
@@ -545,8 +640,8 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir" })
 
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
             assert.are.equal(1, r.data.skipped_sidecar_jpegs)
         end)
 
@@ -559,8 +654,8 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/dir/a.arw" })
 
             assert.is_nil(r.failed)
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
             assert.are.equal(1, #catalog:getAllPhotos())
         end)
 
@@ -577,8 +672,8 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir" })
 
-            assert.are.equal(1, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(1, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
         end)
 
         it("counts a lowercase path to an all-caps file on a case-insensitive volume", function()
@@ -589,8 +684,8 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/a.jpg" })
 
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
         end)
 
         describe("on a case-sensitive volume", function()
@@ -642,8 +737,8 @@ describe("HandlerImport.importPhotos", function()
 
                 local r = Handler.importPhotos({ source_path = "/dir" })
 
-                assert.are.equal(0, r.data.imported)
-                assert.are.equal(1, r.data.already_in_catalog)
+                assert.are.equal(0, #r.data.imported)
+                assert.are.equal(1, #r.data.already_in_catalog)
                 assert.is_not_nil(r.failed)
                 assert.are.equal(1, #r.failed)
                 assert.are.equal("/dir/a.jpg", r.failed[1].path)
@@ -656,9 +751,25 @@ describe("HandlerImport.importPhotos", function()
 
                 local r = Handler.importPhotos({ source_path = "/dir" })
 
-                assert.are.equal(1, r.data.imported)
+                assert.are.equal(1, #r.data.imported)
                 assert.are.same({ "/dir/A.jpg" }, added)
                 assert.are.equal("/dir/a.jpg", r.failed[1].path)
+            end)
+
+            it("names the master when the folder holds a virtual copy of the file first", function()
+                local master = helper.fakePhoto({ path = "/dir/a.jpg", id = 7 })
+                local Handler, added = volume({
+                    photos = {
+                        helper.fakePhoto({ path = "/dir/A.jpg", id = 5 }),
+                        helper.fakePhoto({ path = "/dir/a.jpg", id = 9, masterPhoto = master, isVirtualCopy = true }),
+                        master,
+                    },
+                })
+
+                local r = Handler.importPhotos({ source_path = "/dir/a.jpg" })
+
+                assert.are.same({ { path = "/dir/a.jpg", photo_id = "7" } }, r.data.already_in_catalog)
+                assert.are.same({}, added)
             end)
 
             it("refuses it from the other side too", function()
@@ -683,8 +794,8 @@ describe("HandlerImport.importPhotos", function()
 
                 local r = Handler.importPhotos({ source_path = "/dir" })
 
-                assert.are.equal(0, r.data.imported)
-                assert.are.equal(2, r.data.already_in_catalog)
+                assert.are.equal(0, #r.data.imported)
+                assert.are.equal(2, #r.data.already_in_catalog)
                 assert.is_nil(r.failed)
                 assert.are.same({}, added)
             end)
@@ -711,8 +822,8 @@ describe("HandlerImport.importPhotos", function()
 
                 local r = Handler.importPhotos({ source_path = "/dir/a.jpg" })
 
-                assert.are.equal(0, r.data.imported)
-                assert.are.equal(1, r.data.already_in_catalog)
+                assert.are.equal(0, #r.data.imported)
+                assert.are.equal(1, #r.data.already_in_catalog)
                 assert.are.same({}, added)
             end)
         end)
@@ -725,8 +836,8 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/a.ARW" })
 
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
         end)
 
         it("counts a path spelled in another case as the catalog entry", function()
@@ -737,17 +848,9 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/Q.jpg" })
 
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
             assert.are.equal(1, #catalog:getAllPhotos())
-        end)
-
-        it("leaves already_in_catalog out when nothing was there", function()
-            local _, Handler = setupFolder({}, { "/dir/a.arw" })
-
-            local r = Handler.importPhotos({ source_path = "/dir" })
-
-            assert.is_nil(r.data.already_in_catalog)
         end)
 
         it("counts an NFC folder listing against the NFD path in the catalog", function()
@@ -757,8 +860,8 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/dir" })
 
             assert.is_nil(r.failed)
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
             assert.is_nil(r.failed)
         end)
 
@@ -773,7 +876,7 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/dir" })
 
             assert.is_not_nil(r.failed)
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.equal(1, #r.failed)
             assert.are.equal("/dir/bad.arw", r.failed[1].path)
         end)
@@ -847,8 +950,8 @@ describe("HandlerImport.importPhotos", function()
 
             assert.are.same({}, added)
             assert.is_not_nil(r.failed)
-            assert.are.equal(0, r.data.imported)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(0, #r.data.imported)
+            assert.are.equal(1, #r.data.already_in_catalog)
             assert.are.equal("/root/dir2/a.jpg", r.failed[1].path)
             assert.truthy(r.failed[1].reason:find("differs only in case from /root/Dir2", 1, true))
             assert.is_nil(r.remaining)
@@ -873,7 +976,7 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/root" })
 
             assert.are.same({ "/root/Dir2/a.jpg", "/root/Dir2/b.jpg" }, added)
-            assert.are.equal(2, r.data.imported)
+            assert.are.equal(2, #r.data.imported)
             assert.are.equal(1, #r.failed)
             assert.are.equal("/root/dir2/a.jpg", r.failed[1].path)
         end)
@@ -926,7 +1029,7 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/src", copy_to = "/dest" })
 
             assert.are.same({ "/dest/Dir2/a.jpg" }, added)
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.equal("/src/dir2/b.jpg", r.failed[1].path)
         end)
 
@@ -944,7 +1047,7 @@ describe("HandlerImport.importPhotos", function()
 
             assert.are.same({ "/root/dir2/b.jpg" }, added)
             assert.are.equal("/root/Dir2/a.jpg", r.failed[1].path)
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
         end)
 
         it("copies nothing into a case-variant folder", function()
@@ -976,7 +1079,7 @@ describe("HandlerImport.importPhotos", function()
             local r = Handler.importPhotos({ source_path = "/root/dir2" })
 
             assert.is_nil(r.failed)
-            assert.are.equal(1, r.data.already_in_catalog)
+            assert.are.equal(1, #r.data.already_in_catalog)
             assert.are.equal(1, #catalog:getAllPhotos())
         end)
 
@@ -1048,7 +1151,7 @@ describe("HandlerImport.importPhotos", function()
                 local r, paths = importFolder(case.files)
 
                 assert.are.same(case.kept, paths)
-                assert.are.equal(1, r.data.imported)
+                assert.are.equal(1, #r.data.imported)
                 assert.are.equal(#case.files - 1, r.data.skipped_sidecar_jpegs)
                 assert.is_nil(r.data.skipped_by_extension)
             end)
@@ -1228,7 +1331,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/Q.jpg" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.same({ "/dir/Q.jpg" }, importedPaths(catalog))
         end)
 
@@ -1241,7 +1344,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/a.jpg" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.same({ "/dir/a.jpg" }, importedPaths(catalog))
         end)
 
@@ -1277,7 +1380,7 @@ describe("HandlerImport.importPhotos", function()
 
                         local r = Handler.importPhotos({ source_path = case.path })
 
-                        assert.are.equal(1, r.data.imported)
+                        assert.are.equal(1, #r.data.imported)
                         assert.are.same({ case.path }, importedPaths(catalog))
                     end
                 )
@@ -1343,7 +1446,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/cafe\204\129.jpg" })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
         end)
 
         it("imports a lone JPEG beside its raw with separate_jpegs", function()
@@ -1351,7 +1454,7 @@ describe("HandlerImport.importPhotos", function()
 
             local r = Handler.importPhotos({ source_path = "/dir/a.jpg", separate_jpegs = true })
 
-            assert.are.equal(1, r.data.imported)
+            assert.are.equal(1, #r.data.imported)
             assert.are.same({ "/dir/a.jpg" }, importedPaths(catalog))
         end)
 
@@ -1378,7 +1481,7 @@ describe("HandlerImport.importPhotos", function()
 
                 local r = Handler.importPhotos({ source_path = case.source })
 
-                assert.are.equal(1, r.data.imported)
+                assert.are.equal(1, #r.data.imported)
                 assert.are.same({ case.source }, importedPaths(catalog))
             end)
         end
@@ -1397,7 +1500,7 @@ describe("HandlerImport.importPhotos", function()
 
         local r = Handler.importPhotos({ source_path = "/dir" }, context)
 
-        assert.are.equal(1, r.data.imported)
+        assert.are.equal(1, #r.data.imported)
         assert.are.same({ "/dir/b.jpg", "/dir/c.jpg" }, r.remaining)
         assert.are.equal(1, #catalog:getAllPhotos())
     end)
@@ -1425,7 +1528,7 @@ describe("HandlerImport.importPhotos", function()
         local r = Handler.importPhotos({ source_path = "/photo.jpg" })
 
         assert.is_nil(r.failed)
-        assert.are.equal(1, r.data.imported)
+        assert.are.equal(1, #r.data.imported)
     end)
 
     it("refuses a source path that does not exist, naming it", function()
@@ -1446,7 +1549,7 @@ describe("HandlerImport.importPhotos", function()
         })
 
         local r = Handler.importPhotos({ source_path = "/dir" })
-        assert.are.equal(3, r.data.imported)
+        assert.are.equal(3, #r.data.imported)
     end)
 
     it("imports photos nested in subfolders", function()
@@ -1469,7 +1572,7 @@ describe("HandlerImport.importPhotos", function()
         local r = Handler.importPhotos({ source_path = "/dir" })
 
         assert.is_nil(r.failed)
-        assert.are.equal(3, r.data.imported)
+        assert.are.equal(3, #r.data.imported)
     end)
 
     it("imports camera raw formats beyond Canon, Nikon and Sony, in any case", function()
@@ -1494,7 +1597,7 @@ describe("HandlerImport.importPhotos", function()
 
         local r = Handler.importPhotos({ source_path = "/dir" })
 
-        assert.are.equal(10, r.data.imported)
+        assert.are.equal(10, #r.data.imported)
         assert.is_nil(r.data.skipped_by_extension)
         assert.is_nil(r.data.skipped_by_extension)
     end)
@@ -1510,7 +1613,7 @@ describe("HandlerImport.importPhotos", function()
 
         local r = Handler.importPhotos({ source_path = "/dir" })
 
-        assert.are.equal(1, r.data.imported)
+        assert.are.equal(1, #r.data.imported)
         assert.are.same({ xmp = 2, txt = 1, [""] = 1 }, r.data.skipped_by_extension)
     end)
 
@@ -1542,7 +1645,7 @@ describe("HandlerImport.importPhotos", function()
 
         local r = Handler.importPhotos({ source_path = "/dir" })
 
-        assert.are.equal(3, r.data.imported)
+        assert.are.equal(3, #r.data.imported)
         assert.are.equal(3, catalog:getWriteAccessCount())
     end)
 end)

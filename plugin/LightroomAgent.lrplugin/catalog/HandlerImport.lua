@@ -211,18 +211,18 @@ local function catalogPhotoAt(catalog, path, beforeCopy)
     local found = PhotoLookup.findByPath(catalog, path, false)
     if not found then return nil end
     local foundPath = found:getRawMetadata("path")
-    if foundPath == nil or PathForms.same(foundPath, path) then return found end
+    if foundPath == nil or PathForms.same(foundPath, path) then return PhotoLookup.masterOf(found) end
     local separate
     if beforeCopy then
         separate = LrFileUtils.exists(foundPath) == "file" and not LrFileUtils.exists(path)
     else
         separate = distinctOnDisk(foundPath, path)
     end
-    if not separate then return found end
+    if not separate then return PhotoLookup.masterOf(found) end
     local folder = catalog:getFolderByPath(LrPathUtils.parent(path))
     for _, photo in ipairs(folder and folder:getPhotos(false) or {}) do
         local candidate = photo:getRawMetadata("path")
-        if candidate ~= nil and PathForms.same(candidate, path) then return photo end
+        if candidate ~= nil and PathForms.same(candidate, path) then return PhotoLookup.masterOf(photo) end
     end
     return nil, foundPath
 end
@@ -255,6 +255,7 @@ end
 local IMPORT_PHOTO_RESERVE_SECONDS = 60
 
 local function prepareImport(args, catalog)
+    local suppliedSource = args.source_path
     args.source_path = PathForms.absolute(args.source_path, "source_path")
     if args.copy_to then args.copy_to = PathForms.absolute(args.copy_to, "copy_to") end
     local sourceKind = LrFileUtils.exists(args.source_path)
@@ -325,6 +326,7 @@ local function prepareImport(args, catalog)
     if args.collection_name then catalog:withReadAccessDo(requireTargetCollection) end
     return {
         sourceKind = sourceKind,
+        suppliedSource = suppliedSource,
         photosToImport = photosToImport,
         companionsOf = companionsOf,
         requireTargetCollection = requireTargetCollection,
@@ -340,13 +342,13 @@ function ImportHandler.importPhotos(args, context)
     local prepared, plan = LrTasks.pcall(prepareImport, args, catalog)
     if not prepared then Reply.refuse(Reply.messageOf(plan)) end
     local sourceKind, photosToImport, companionsOf = plan.sourceKind, plan.photosToImport, plan.companionsOf
+    local function keyOf(filePath) return sourceKind == "directory" and filePath or plan.suppliedSource end
     local requireTargetCollection = plan.requireTargetCollection
-    local importedCount = 0
+    local imported, alreadyInCatalog = {}, {}
 
     local collectionPhotos = {}
     local failed, unknown = {}, {}
     local remaining = {}
-    local alreadyInCatalogCount = 0
     local processed = 0
     local knownFolders = nil
     local function refuseCaseVariantFolder(path)
@@ -375,12 +377,12 @@ function ImportHandler.importPhotos(args, context)
     for index, filePath in ipairs(photosToImport) do
         if context:stopping(IMPORT_PHOTO_RESERVE_SECONDS) then
             for nextIndex = index, #photosToImport do
-                remaining[#remaining + 1] = photosToImport[nextIndex]
+                remaining[#remaining + 1] = keyOf(photosToImport[nextIndex])
             end
             break
         end
         context:report(processed, #photosToImport, filePath, "Importing photos")
-        local imported, importError, written = context.ledger:attempt(function()
+        local attempted, importError, written = context.ledger:attempt(function()
             local photoPath = filePath
             local rememberFolders
             if args.copy_to then
@@ -401,24 +403,26 @@ function ImportHandler.importPhotos(args, context)
             if clash then refuseCaseVariantFile(photoPath, clash) end
             if existing then
                 table.insert(collectionPhotos, existing)
-                alreadyInCatalogCount = alreadyInCatalogCount + 1
+                alreadyInCatalog[#alreadyInCatalog + 1] =
+                    { path = keyOf(filePath), photo_id = tostring(existing.localIdentifier) }
                 rememberFolders()
                 return
             end
             local beforeImport = context.ledger:mark()
+            local photo
             local added, addError = LrTasks.pcall(CatalogWrite.run, context, catalog, "Import Photo", function()
-                local photo = CatalogWrite.call(context, catalog, "addPhoto", photoPath)
+                photo = CatalogWrite.call(context, catalog, "addPhoto", photoPath)
                 if not photo then error("Lightroom did not add the photo") end
                 table.insert(collectionPhotos, photo)
-                importedCount = importedCount + 1
             end)
             if not added then
                 if catalogPhotoAt(catalog, photoPath) == nil then context.ledger:undone(beforeImport) end
                 error(addError, 0)
             end
+            imported[#imported + 1] = { path = keyOf(filePath), photo_id = tostring(photo.localIdentifier) }
             rememberFolders()
         end)
-        if not imported then
+        if not attempted then
             if sourceKind ~= "directory" then error(filePath .. ": " .. Reply.messageOf(importError), 0) end
             local class, reason = Reply.stopped(importError, written)
             local list = class == "failed" and failed or unknown
@@ -452,18 +456,18 @@ function ImportHandler.importPhotos(args, context)
     Log.info(
         string.format(
             "Imported %d photos from: %s (skipped %d, sidecar JPEGs %d, already in catalog %d)",
-            importedCount,
+            #imported,
             args.source_path,
             plan.skippedCount,
             plan.sidecarJpegCount,
-            alreadyInCatalogCount
+            #alreadyInCatalog
         )
     )
 
     return Reply.parts({
-        data = (importedCount > 0 or alreadyInCatalogCount > 0) and {
-            imported = importedCount,
-            already_in_catalog = alreadyInCatalogCount > 0 and alreadyInCatalogCount or nil,
+        data = (#imported > 0 or #alreadyInCatalog > 0) and {
+            imported = imported,
+            already_in_catalog = alreadyInCatalog,
             added_to_collection = args.collection_name and addedToCollection or nil,
             skipped_package_files = plan.packageFileCount > 0 and plan.packageFileCount or nil,
             skipped_by_extension = plan.skippedCount > 0 and plan.skippedByExtension or nil,

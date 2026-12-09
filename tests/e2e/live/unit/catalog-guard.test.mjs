@@ -250,8 +250,8 @@ function adoption(t, switchWhen) {
         FAKE_SERVER_BEHAVIOUR: "accepts",
         FAKE_SERVER_CALLS: calls,
         FAKE_SERVER_REPLIES: JSON.stringify({
-          search_photos: [{ photos: [] }, { photos: [{ photo_id: "41", filename: "fixture.jpg" }] }],
-          import_photos: [{ imported: 1 }],
+          search_photos: [{ photos: [] }],
+          import_photos: [{ imported: [{ path: fixture, photo_id: "41" }] }],
         }),
       },
     },
@@ -282,7 +282,7 @@ for (const { switchWhen, sent } of [
 test("adopting the open catalog writes the marker and imports when the catalog stays open", (t) => {
   const result = adoption(t, "never");
   assert.equal(result.status, 0, result.output);
-  assert.deepEqual(result.sent, ["started", "list_collections", "search_photos", "import_photos", "search_photos"]);
+  assert.deepEqual(result.sent, ["started", "list_collections", "search_photos", "import_photos"]);
   assert.equal(result.marker.fixtures.fixture.id, "41");
   assert.equal(result.marker.fixtures.fixture.file, "fixture.jpg");
 });

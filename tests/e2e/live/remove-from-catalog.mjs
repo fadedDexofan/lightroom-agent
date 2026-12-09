@@ -18,15 +18,11 @@ try {
     const file = path.join(disposableDirectory, `remove-${i}.jpg`);
     fs.copyFileSync(source, file);
     const imported = await session.toolOrThrow("import_photos", { source_path: file });
-    assert.equal(imported.data.imported, 1);
-    const found = await session.toolOrThrow("search_photos", {
-      filename: path.basename(file),
-      limit: 100,
-      include_path: true,
-    });
-    const photo = found.data.photos.find((photo) => photo.path === file);
-    assert.ok(photo, `imported copy missing: ${file}`);
-    copies.push({ id: photo.photo_id, file });
+    assert.deepEqual(
+      imported.data.imported.map((entry) => entry.path),
+      [file],
+    );
+    copies.push({ id: imported.data.imported[0].photo_id, file });
   }
   const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
   await prompt.question(

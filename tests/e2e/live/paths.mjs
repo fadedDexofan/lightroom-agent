@@ -49,11 +49,10 @@ try {
     : [];
   report.check(
     "import_photos copy_to keeps the whole file name",
-    imported?.imported === 1 && copied.some((entry) => String(entry).endsWith(name)),
+    imported?.imported?.length === 1 && copied.some((entry) => String(entry).endsWith(name)),
     { imported, copied },
   );
-  const found = (await session.toolOrThrow("search_photos", { filename: name, limit: 5 })).data.photos;
-  importedId = found[0]?.photo_id ?? null;
+  importedId = imported?.imported?.[0]?.photo_id ?? null;
   report.finish({ root });
 } finally {
   if (importedId) await session.tool("remove_photos_from_catalog", { photo_ids: [importedId], confirm: true });
