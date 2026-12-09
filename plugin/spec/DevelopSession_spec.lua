@@ -362,7 +362,6 @@ describe("DevelopSession source steps", function()
                 getCurrentModuleName = function() return "library" end,
                 switchToModule = function() end,
             },
-            LrDevelopController = {},
             LrFileUtils = { exists = function(path) return onDisk[path] and "directory" or false end },
             LrPathUtils = { parent = function(path) return path:match("^(.+)/[^/]+$") end },
             LrSelection = { selectNone = function() end },

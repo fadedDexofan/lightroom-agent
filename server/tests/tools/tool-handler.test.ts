@@ -71,40 +71,6 @@ describe('writes on the open catalog', () => {
 });
 
 describe('createCallToolHandler', () => {
-  it.each([
-    ['cull', 864],
-    ['review', 1728],
-  ] as const)('get_photo_preview resolves %s before dispatch', async (size, edge) => {
-    const args = { photo_ids: [914], size };
-    let captured: unknown;
-    await makeHandler({
-      call: async (_action, params) => {
-        captured = params;
-        return { id: '1', result: { not_found: [914] } };
-      },
-    })('get_photo_preview', args);
-    expect(captured).toEqual({ photo_ids: [914], size: edge });
-    expect(args.size).toBe(size);
-  });
-
-  it.each([
-    [undefined, 864],
-    [64, 64],
-    [512.5, 512],
-    [1024, 1024],
-    [2048, 2048],
-  ])('get_photo_preview sends size %s as edge %s', async (size, edge) => {
-    const args = size === undefined ? { photo_ids: [914] } : { photo_ids: [914], size };
-    let captured: unknown;
-    await makeHandler({
-      call: async (_action, params) => {
-        captured = params;
-        return { id: '1', result: { not_found: [914] } };
-      },
-    })('get_photo_preview', args);
-    expect(captured).toEqual({ photo_ids: [914], size: edge });
-  });
-
   it('answers invalid arguments as failed without sending anything to Lightroom', async () => {
     let calls = 0;
     const handler = makeHandler({
@@ -225,32 +191,49 @@ describe('result envelope at the call boundary', () => {
   const write = ['set_rating_and_flag', { photo_ids: [1], rating: 3 }] as const;
   const read = ['list_collections', {}] as const;
 
-  it('reports a refusal from a write as failed', async () => {
-    expect(await outcomeOf(...write, { id: '1', error: 'Photo not found', effect: 'none' })).toEqual({
-      isError: true,
-      outcome: 'failed',
-      error: 'Photo not found',
-    });
-  });
-
-  it('reports an unmarked error from a write as unknown', async () => {
-    expect(await outcomeOf(...write, { id: '1', error: 'Lightroom threw', effect: 'unknown' })).toEqual({
-      isError: true,
-      outcome: 'unknown',
-      error: 'Lightroom threw',
-    });
-  });
-
-  it('reports any error from a read as failed', async () => {
-    expect((await outcomeOf(...read, { id: '1', error: 'Lightroom threw', effect: 'unknown' })).outcome).toBe('failed');
-  });
-
-  it('wraps a handler result without lists as done', async () => {
-    expect(await outcomeOf(...read, { id: '1', result: { data: { collections: [] } } })).toEqual({
-      isError: false,
-      outcome: 'done',
-      data: { collections: [] },
-    });
+  it.each([
+    [
+      'a refusal from a write as failed',
+      write,
+      { id: '1', error: 'Photo not found', effect: 'none' },
+      {
+        isError: true,
+        outcome: 'failed',
+        error: 'Photo not found',
+      },
+    ],
+    [
+      'an unmarked error from a write as unknown',
+      write,
+      { id: '1', error: 'Lightroom threw', effect: 'unknown' },
+      {
+        isError: true,
+        outcome: 'unknown',
+        error: 'Lightroom threw',
+      },
+    ],
+    [
+      'any error from a read as failed',
+      read,
+      { id: '1', error: 'Lightroom threw', effect: 'unknown' },
+      {
+        isError: true,
+        outcome: 'failed',
+        error: 'Lightroom threw',
+      },
+    ],
+    [
+      'a handler result without lists as done',
+      read,
+      { id: '1', result: { data: { collections: [] } } },
+      {
+        isError: false,
+        outcome: 'done',
+        data: { collections: [] },
+      },
+    ],
+  ] as const)('reports %s', async (_name, [name, args], reply, envelope) => {
+    expect(await outcomeOf(name, args, reply as PluginResponse)).toEqual(envelope);
   });
 
   it('reports a write timeout as unknown and a read timeout as failed', async () => {

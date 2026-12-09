@@ -144,7 +144,6 @@ describe("HandlerKeywords.listKeywords", function()
         local catalog = helper.fakeCatalog({ keywords = { helper.fakeKeyword("Zürich"), helper.fakeKeyword("Bern") } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrTasks = { pcall = pcall },
             -- Stand-in for Lightroom's Unicode-aware lower.
             LrStringUtils = { lower = function(s) return (s:lower():gsub("Ü", "ü")) end },
         })

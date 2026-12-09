@@ -8624,6 +8624,7 @@ end)
 
 describe("a full copy replaces the target's masks and admits them under the process version it writes", function()
     local Reply = require "shared/Reply"
+    local Store = require "fake_mask_store"
 
     local function recordingAdmission(log, refusal)
         local admissions = 0
@@ -8637,33 +8638,29 @@ describe("a full copy replaces the target's masks and admits them under the proc
         }
     end
 
-    local function recordingGuard(log, opts)
-        opts = opts or {}
-        return {
-            precheck = function(catalog, photo, _, processVersion)
-                local Admission = require "masks/MaskWriteAdmission"
-                Admission.requireAdmitted(Admission.status(catalog), processVersion)
-                log[#log + 1] = "ids " .. tostring(photo.localIdentifier)
-                if opts.unnamed then Reply.refuse('mask 1 ("A") has no id yet') end
-            end,
-            apply = function(context, _, photo, spec)
-                local settings = photo:getDevelopSettings()
-                log[#log + 1] = "masks "
-                    .. tostring(photo.localIdentifier)
-                    .. " at "
-                    .. tostring(settings.ProcessVersion)
-                if opts.refuseApply then Reply.refuse(opts.refuseApply) end
-                local previous = settings.MaskGroupBasedCorrections or {}
-                context.ledger:record(spec.description)
-                settings.MaskGroupBasedCorrections = spec.build({})
-                return { previous = previous }
-            end,
-        }
+    local function source(masks)
+        return helper.fakePhoto({
+            id = "10",
+            path = "/s.jpg",
+            developSettings = { Exposure2012 = 1, ProcessVersion = "15.4", MaskGroupBasedCorrections = masks },
+        })
     end
 
-    local function target(id, settings, log, opts)
+    local function sourceMask() return { Store.correction("S", { Store.linearComponent() }) } end
+
+    local function target(processVersion, entries, log, opts)
         opts = opts or {}
-        local photo = helper.fakePhoto({ id = id, path = "/" .. id .. ".jpg", developSettings = settings })
+        local photo = helper.fakePhoto({ id = "11", path = "/11.jpg" })
+        local store = Store.attach(photo, {
+            entries = entries,
+            processVersion = processVersion,
+            settings = { Exposure2012 = 0 },
+            writtenEmptyKept = true,
+            transformWrite = opts.transformWrite,
+        })
+        if opts.unnamed then
+            store.entries[1].CorrectionID, store.entries[1].CorrectionSyncID = nil, nil
+        end
         local apply = photo.applyDevelopSettings
         photo.applyDevelopSettings = function(self, written, ...)
             local keys = {}
@@ -8671,88 +8668,68 @@ describe("a full copy replaces the target's masks and admits them under the proc
                 keys[#keys + 1] = key
             end
             table.sort(keys)
-            log[#log + 1] = "write " .. id .. " " .. table.concat(keys, ",")
+            log[#log + 1] = "write " .. table.concat(keys, ",")
             if opts.restThrows and written.Exposure2012 ~= nil then error(opts.restThrows) end
             return apply(self, written, ...)
         end
-        return photo
+        return photo, store
     end
 
     local function oldMasks()
-        return { { What = "Correction", CorrectionID = "A" }, { What = "Correction", CorrectionID = "B" } }
+        return {
+            Store.correction("A", { Store.linearComponent({ MaskID = "A1" }) }, { CorrectionID = "A" }),
+            Store.correction("B", { Store.linearComponent({ MaskID = "B1" }) }, { CorrectionID = "B" }),
+        }
+    end
+
+    local function copy(photos, opts)
+        opts = opts or {}
+        local _, Handler = setup({ photos = photos, realGuard = true, maskWriteAdmission = opts.admission })
+        return Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
     end
 
     it("removes the target's masks through the guarded write when the source has none, and says how many", function()
         for _, sourceMasks in ipairs({ false, {} }) do
             local log = {}
-            local source = helper.fakePhoto({
-                id = "10",
-                path = "/s.jpg",
-                developSettings = {
-                    Exposure2012 = 1,
-                    ProcessVersion = "15.4",
-                    MaskGroupBasedCorrections = sourceMasks or nil,
-                },
-            })
-            local masked =
-                target("11", { Exposure2012 = 0, ProcessVersion = "15.4", MaskGroupBasedCorrections = oldMasks() }, log)
-            local _, Handler = setup({ photos = { source, masked }, guardedMaskWrite = recordingGuard(log) })
+            local masked = target("15.4", oldMasks(), log)
 
-            local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+            local r = copy({ source(sourceMasks or nil), masked })
 
             assert.are.same({}, masked:getDevelopSettings().MaskGroupBasedCorrections)
             assert.are.equal(1, masked:getDevelopSettings().Exposure2012)
             assert.are.same({ { photo_id = "11", count = 2 } }, r.data.masks_removed)
-            assert.are.same({ "masks 11 at 15.4", "write 11 Exposure2012,ProcessVersion" }, log)
+            assert.are.same({ "write MaskGroupBasedCorrections", "write Exposure2012,ProcessVersion" }, log)
         end
     end)
 
     it("does not touch the masks of a maskless target when the source has none", function()
         local log = {}
-        local source = helper.fakePhoto({
-            id = "10",
-            path = "/s.jpg",
-            developSettings = { Exposure2012 = 1, ProcessVersion = "15.4" },
-        })
-        local plain = target("11", { Exposure2012 = 0, ProcessVersion = "15.4" }, log)
-        local _, Handler = setup({ photos = { source, plain }, guardedMaskWrite = recordingGuard(log) })
+        local plain = target("15.4", {}, log)
 
-        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+        local r = copy({ source(nil), plain })
 
         assert.are.equal(1, r.data.copied)
         assert.is_nil(r.data.masks_removed)
-        assert.are.same({ "write 11 Exposure2012,ProcessVersion" }, log)
+        assert.are.same({ "write Exposure2012,ProcessVersion" }, log)
     end)
 
     it("writes the source's process version first and admits the masks under it", function()
         local log = {}
-        local source = helper.fakePhoto({
-            id = "10",
-            path = "/s.jpg",
-            developSettings = {
-                Exposure2012 = 1,
-                ProcessVersion = "15.4",
-                MaskGroupBasedCorrections = { { What = "Correction", CorrectionID = "S" } },
-            },
-        })
-        local older =
-            target("11", { Exposure2012 = 0, ProcessVersion = "11.0", MaskGroupBasedCorrections = oldMasks() }, log)
-        local _, Handler = setup({
-            photos = { source, older },
-            guardedMaskWrite = recordingGuard(log),
-            maskWriteAdmission = recordingAdmission(log),
-        })
+        local older, store = target("11.0", oldMasks(), log)
 
-        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+        local r = copy({ source(sourceMask()), older }, { admission = recordingAdmission(log) })
 
         assert.are.equal(1, r.data.copied)
+        assert.are.equal("S", store.entries[1].CorrectionName)
+        assert.are.equal(1, #store.entries)
+        assert.are.equal("15.4", older:getDevelopSettings().ProcessVersion)
         assert.are.same({
             "admit 15.4",
             "admit 15.4",
-            "ids 11",
-            "write 11 ProcessVersion",
-            "masks 11 at 15.4",
-            "write 11 Exposure2012,ProcessVersion",
+            "write ProcessVersion",
+            "admit 15.4",
+            "write MaskGroupBasedCorrections",
+            "write Exposure2012,ProcessVersion",
         }, log)
     end)
 
@@ -8760,77 +8737,43 @@ describe("a full copy replaces the target's masks and admits them under the proc
         "fails a target with nothing written when it holds a mask Lightroom has not named, before the process version",
         function()
             local log = {}
-            local source = helper.fakePhoto({
-                id = "10",
-                path = "/s.jpg",
-                developSettings = {
-                    Exposure2012 = 1,
-                    ProcessVersion = "15.4",
-                    MaskGroupBasedCorrections = { { What = "Correction", CorrectionID = "S" } },
-                },
-            })
-            local older =
-                target("11", { Exposure2012 = 0, ProcessVersion = "11.0", MaskGroupBasedCorrections = oldMasks() }, log)
-            local _, Handler = setup({
-                photos = { source, older },
-                guardedMaskWrite = recordingGuard(log, { unnamed = true }),
-                maskWriteAdmission = recordingAdmission(log),
-            })
+            local older, store = target("11.0", oldMasks(), log, { unnamed = true })
 
-            local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+            local r = copy({ source(sourceMask()), older }, { admission = recordingAdmission(log) })
 
             assert.are.equal("11", r.failed[1].photo_id)
             assert.truthy(r.failed[1].reason:find("has no id yet", 1, true), r.failed[1].reason)
-            assert.are.same({ "admit 15.4", "admit 15.4", "ids 11" }, log)
+            assert.are.same({ "admit 15.4", "admit 15.4" }, log)
+            assert.are.equal(0, store.attempts)
             assert.are.equal("11.0", older:getDevelopSettings().ProcessVersion)
         end
     )
 
     it("fails a target with nothing written when the planned process version is not admitted", function()
         local log = {}
-        local source = helper.fakePhoto({
-            id = "10",
-            path = "/s.jpg",
-            developSettings = {
-                Exposure2012 = 1,
-                ProcessVersion = "15.4",
-                MaskGroupBasedCorrections = { { What = "Correction", CorrectionID = "S" } },
-            },
-        })
-        local older =
-            target("11", { Exposure2012 = 0, ProcessVersion = "11.0", MaskGroupBasedCorrections = oldMasks() }, log)
-        local _, Handler = setup({
-            photos = { source, older },
-            guardedMaskWrite = recordingGuard(log),
-            maskWriteAdmission = recordingAdmission(log, "The photo's process version (15.4) was not exercised"),
-        })
+        local older, store = target("11.0", oldMasks(), log)
 
-        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+        local r = copy(
+            { source(sourceMask()), older },
+            { admission = recordingAdmission(log, "The photo's process version (15.4) was not exercised") }
+        )
 
         assert.are.equal("11", r.failed[1].photo_id)
         assert.are.same({ "admit 15.4", "admit 15.4" }, log)
+        assert.are.equal(0, store.attempts)
         assert.are.equal("11.0", older:getDevelopSettings().ProcessVersion)
     end)
 
     it("answers unknown and names the process version when the masks are refused after it was written", function()
         local log = {}
-        local source = helper.fakePhoto({
-            id = "10",
-            path = "/s.jpg",
-            developSettings = {
-                Exposure2012 = 1,
-                ProcessVersion = "15.4",
-                MaskGroupBasedCorrections = { { What = "Correction", CorrectionID = "S" } },
-            },
-        })
-        local older =
-            target("11", { Exposure2012 = 0, ProcessVersion = "11.0", MaskGroupBasedCorrections = oldMasks() }, log)
-        local _, Handler = setup({
-            photos = { source, older },
-            guardedMaskWrite = recordingGuard(log, { refuseApply = "Lightroom did not keep the mask data" }),
+        local older, store = target("11.0", oldMasks(), log, {
+            transformWrite = function(stored, writeNumber)
+                if writeNumber == 1 then stored[1].LocalExposure2012 = 0.75 end
+                return stored
+            end,
         })
 
-        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+        local r = copy({ source(sourceMask()), older })
 
         assert.is_nil(r.failed)
         assert.are.equal("11", r.unknown[1].photo_id)
@@ -8838,33 +8781,15 @@ describe("a full copy replaces the target's masks and admits them under the proc
             r.unknown[1].reason:find("written before this stopped: Set Process Version 15.4", 1, true),
             r.unknown[1].reason
         )
+        assert.are.same({ "A", "B" }, { store.entries[1].CorrectionID, store.entries[2].CorrectionID })
         assert.truthy(r.unknown[1].reason:find("did not keep the mask data", 1, true), r.unknown[1].reason)
     end)
 
     it("answers unknown and names what was written when the rest raises after the process version and masks", function()
         local log = {}
-        local source = helper.fakePhoto({
-            id = "10",
-            path = "/s.jpg",
-            developSettings = {
-                Exposure2012 = 1,
-                ProcessVersion = "15.4",
-                MaskGroupBasedCorrections = { { What = "Correction", CorrectionID = "S" } },
-            },
-        })
-        local older = target(
-            "11",
-            { Exposure2012 = 0, ProcessVersion = "11.0", MaskGroupBasedCorrections = oldMasks() },
-            log,
-            { restThrows = "cannot write the rest" }
-        )
-        local _, Handler = setup({
-            photos = { source, older },
-            guardedMaskWrite = recordingGuard(log),
-            tasks = { sleep = function() end, pcall = pcall },
-        })
+        local older = target("11.0", oldMasks(), log, { restThrows = "cannot write the rest" })
 
-        local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } })
+        local r = copy({ source(sourceMask()), older })
 
         assert.is_nil(r.failed)
         assert.are.equal("11", r.unknown[1].photo_id)

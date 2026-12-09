@@ -7,7 +7,7 @@ import { PHOTO_ID_PATTERN } from '../../src/tools/contracts/shared.js';
 import { CHECKED_CONTRACTS, validateToolArgs } from '../../src/tools/validate-args.js';
 
 const KIT = path.resolve(process.cwd(), '..', 'tests', 'e2e');
-const CALLERS = new Set(['tool', 'toolOrThrow', 'callTool', 'toolData', 'data', 'answer']);
+const CALLERS = new Set(['tool', 'toolOrThrow', 'toolData', 'data', 'answer']);
 const HOLE = Symbol('hole');
 const STAND_IN_ID = '1';
 

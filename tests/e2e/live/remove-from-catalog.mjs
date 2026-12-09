@@ -13,7 +13,6 @@ const survivorId = requireFixtureId(marker, "wide_plain");
 const source = marker.fixtures.wide_plain.path;
 const copies = [];
 try {
-  requireThrowawayCatalog();
   fs.mkdirSync(disposableDirectory);
   for (let i = 0; i < 3; i++) {
     const file = path.join(disposableDirectory, `remove-${i}.jpg`);

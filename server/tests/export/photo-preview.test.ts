@@ -180,14 +180,22 @@ describe('get_photo_preview', () => {
     expect(dataOf(result)).toMatchObject({ requested_size: 2048, width: 2000, height: 133, scaled_by_server: true });
   });
 
-  it('asks Lightroom for the cull edge of 864 by default and rounds a fractional size down', async () => {
+  it.each([
+    [undefined, 864],
+    ['cull', 864],
+    ['review', 1728],
+    [64, 64],
+    [512.5, 512],
+    [1024, 1024],
+    [2048, 2048],
+  ] as const)('asks Lightroom for size %s as edge %s and leaves the arguments as given', async (size, edge) => {
     const { handler, call } = makeHandler();
-    await handler('get_photo_preview', { photo_ids: [914] });
-    await handler('get_photo_preview', { photo_ids: [914], size: 512.5 });
-    expect(call.mock.calls.map(([, params]) => params)).toEqual([
-      { photo_ids: [914], size: 864 },
-      { photo_ids: [914], size: 512 },
+    const args = size === undefined ? { photo_ids: [914] } : { photo_ids: [914], size };
+    await handler('get_photo_preview', args);
+    expect(call.mock.calls.map(([action, params]) => [action, params])).toEqual([
+      ['render_preview', { photo_ids: [914], size: edge }],
     ]);
+    expect(args).toEqual(size === undefined ? { photo_ids: [914] } : { photo_ids: [914], size });
   });
 
   it('answers the photo open in Develop as failed with the way out, sending nothing more', async () => {

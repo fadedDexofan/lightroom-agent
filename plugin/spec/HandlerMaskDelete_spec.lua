@@ -73,7 +73,6 @@ local function setup(opts)
             getCurrentModuleName = function() return "library" end,
             switchToModule = function(name) calls.modules[#calls.modules + 1] = name end,
         },
-        LrSelection = {},
         LrTasks = { pcall = pcall, sleep = function() end },
     })
     package.loaded["masks/HandlerMaskDelete"] = nil
@@ -86,43 +85,36 @@ local Store = require "fake_mask_store"
 
 local function savedSetup(opts)
     opts = opts or {}
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, {
-        entries = opts.entries or {
-            Store.correction(
-                "A",
-                { Store.linearComponent({ MaskID = "A1" }), Store.radialComponent({ MaskID = "A2" }) },
-                { CorrectionID = "mask-a", LocalExposure2012 = 0.25, LocalGlow = 0 }
-            ),
-            Store.correction("B", { Store.linearComponent({ MaskID = "B1" }) }, { CorrectionID = "mask-b" }),
-            Store.correction("C", { Store.radialComponent({ MaskID = "C1" }) }, { CorrectionID = "mask-c" }),
+    local Handler, stores, calls, catalog = Store.guardedHandler("masks/HandlerMaskDelete", {}, {
+        photos = {
+            {
+                id = "1",
+                entries = opts.entries
+                    or {
+                        Store.correction(
+                            "A",
+                            { Store.linearComponent({ MaskID = "A1" }), Store.radialComponent({ MaskID = "A2" }) },
+                            { CorrectionID = "mask-a", LocalExposure2012 = 0.25, LocalGlow = 0 }
+                        ),
+                        Store.correction(
+                            "B",
+                            { Store.linearComponent({ MaskID = "B1" }) },
+                            { CorrectionID = "mask-b" }
+                        ),
+                        Store.correction(
+                            "C",
+                            { Store.radialComponent({ MaskID = "C1" }) },
+                            { CorrectionID = "mask-c" }
+                        ),
+                    },
+                transformWrite = opts.transformWrite,
+            },
         },
-        transformWrite = opts.transformWrite,
+        writeAccessAborts = opts.writeAccessAborts,
+        maskWrites = { refuse = "Mask geometry writes are not certified." },
+        developController = {},
     })
-    local catalog = helper.fakeCatalog({ photos = { photo }, writeAccessAborts = opts.writeAccessAborts })
-    Store.trackGates(store, catalog)
-    local modules = {}
-    helper.admitMaskWrites({ refuse = "Mask geometry writes are not certified." })
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) modules[#modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
-        "masks/HandlerMaskDelete",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "develop/DevelopSession",
-        "catalog/CatalogWrite",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskDelete", store, modules, catalog
+    return Handler, stores["1"], calls.modules, catalog
 end
 
 local function entryIds(store)
@@ -250,9 +242,11 @@ describe("HandlerMaskDelete.deleteMasks in the saved settings, with constructing
     it("refuses with nothing written when the catalog stays busy", function()
         local Handler, store = savedSetup({ writeAccessAborts = function() return true end })
 
-        local ok = pcall(Handler.deleteMasks, { photo_ids = { "1" }, mask_ids = { "mask-b" } })
+        local message = helper.failedOf(
+            function() Handler.deleteMasks({ photo_ids = { "1" }, mask_ids = { "mask-b" } }) end
+        )
 
-        assert.is_false(ok)
+        assert.matches("The catalog stayed busy with another write", message, 1, true)
         assert.are.equal(0, store.attempts)
     end)
 

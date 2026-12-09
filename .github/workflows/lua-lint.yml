@@ -38,7 +38,12 @@ jobs:
           path: lua_modules
           key: lua-modules-${{ runner.os }}-${{ env.ImageOS }}-${{ hashFiles('.mise.toml') }}
 
-      - name: Run selene, luacheck and StyLua
+      - name: Run selene and luacheck
         env:
           MISE_AUTO_INSTALL: "false"
         run: mise run lua:lint
+
+      - name: Check the plug-in's formatting with StyLua
+        env:
+          MISE_AUTO_INSTALL: "false"
+        run: mise exec -- stylua --check plugin

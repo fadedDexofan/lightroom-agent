@@ -626,7 +626,7 @@ describe("HandlerExport.exportPhotos", function()
 
     it("runs the export after releasing catalog read access", function()
         -- Holding read access for the whole export wedged the bridge on
-        -- macOS (issue #128). The lock must be released before
+        -- macOS. The lock must be released before
         -- doExportOnCurrentTask runs.
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local insideReadAccess = false

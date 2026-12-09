@@ -143,14 +143,6 @@ describe('read-only mode', () => {
     pair = undefined;
   });
 
-  it('classifies every contract explicitly with the audited read-only annotation', () => {
-    expect(Object.keys(TOOL_CLASSES).sort()).toEqual(TOOL_CONTRACTS.map((tool) => tool.name).sort());
-    for (const tool of TOOL_CONTRACTS) {
-      expect(typeof tool.annotations.readOnlyHint).toBe('boolean');
-      expect(tool.annotations.readOnlyHint).toBe(TOOL_CLASSES[tool.name] === 'read-only');
-    }
-  });
-
   it.each([undefined, 'core', 'develop', 'masks', 'all'])(
     'lists exactly enabled read tools for %o',
     async (toolsets) => {

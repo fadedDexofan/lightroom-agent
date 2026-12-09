@@ -50,14 +50,19 @@ describe("DevelopReadBack.check", function()
         end
         for _, file in ipairs(helper.pluginLuaFiles()) do
             if file ~= "develop/DevelopReadBack.lua" then
-                local source = assert(io.open(directory .. file)):read("*a")
+                local source = "\n" .. assert(io.open(directory .. file)):read("*a")
+                local from = source:find("\nfunction DevelopHandler%.setDevelopSettings%(")
+                local to = from
+                    and math.min(
+                        source:find("\nfunction ", from + 1) or math.huge,
+                        source:find("\nlocal function ", from + 1) or math.huge
+                    )
                 for start, name in source:gmatch("()%f[%w_]DevelopReadBack%.([%w_]+)") do
                     if homes[name] then
-                        local where = file .. " " .. tostring(helper.functionAt(source, start))
-                        if where == "develop/HandlerDevelop.lua DevelopHandler.setDevelopSettings" then
+                        if from and start > from and start < to then
                             single[name] = true
                         else
-                            outside[#outside + 1] = where .. ": " .. name
+                            outside[#outside + 1] = file .. ": " .. name
                         end
                     end
                 end

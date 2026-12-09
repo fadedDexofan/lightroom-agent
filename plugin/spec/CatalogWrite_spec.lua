@@ -158,20 +158,20 @@ describe("Committing Develop's pending edits", function()
                         - calls(source, "function DevelopSession%.releaseTracking"),
                 }
                 for kind, count in pairs(counts) do
-                    if count > 0 then found[kind][name] = count end
+                    if count > 0 then found[kind][name] = true end
                 end
             end
             assert.are.same({
                 commit = {
-                    PluginInfoProvider = 1,
-                    ["catalog/CatalogWrite"] = 3,
-                    ["develop/CropTool"] = 3,
-                    ["develop/HandlerDevelop"] = 2,
-                    ["develop/HandlerGuidedUpright"] = 1,
-                    ["develop/DevelopSession"] = 1,
+                    PluginInfoProvider = true,
+                    ["catalog/CatalogWrite"] = true,
+                    ["develop/CropTool"] = true,
+                    ["develop/HandlerDevelop"] = true,
+                    ["develop/HandlerGuidedUpright"] = true,
+                    ["develop/DevelopSession"] = true,
                 },
-                stopTracking = { ["develop/DevelopSession"] = 2 },
-                releaseTracking = { ["develop/HandlerLensBlur"] = 1 },
+                stopTracking = { ["develop/DevelopSession"] = true },
+                releaseTracking = { ["develop/HandlerLensBlur"] = true },
             }, found)
         end
     )

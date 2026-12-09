@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpSession } from "../lib/mcp.mjs";
+import { fakeServerBin } from "./fake-server.mjs";
 
 test("progress notifications stay associated with the live request", async () => {
   const session = new McpSession();
@@ -62,4 +63,21 @@ test("a tool answer keeps every image block in order beside the envelope", async
   );
   assert.equal(answer.image.data, "AAA");
   assert.equal(answer.data.regions.length, 2);
+});
+
+test("a server that exits at start names its exit code and the end of its stderr", async (t) => {
+  const { bin } = fakeServerBin(t);
+  const saved = { PATH: process.env.PATH, FAKE_SERVER_BEHAVIOUR: process.env.FAKE_SERVER_BEHAVIOUR };
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.PATH = bin;
+  process.env.FAKE_SERVER_BEHAVIOUR = "dies";
+  const session = new McpSession();
+
+  await assert.rejects(session.start(), /server exited with code 3[\s\S]*Error: Cannot find module dist\/index\.js/);
+  await session.stop();
 });

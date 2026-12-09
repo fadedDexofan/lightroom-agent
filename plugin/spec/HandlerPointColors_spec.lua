@@ -89,8 +89,6 @@ local function setup(opts)
     local catalog = helper.fakeCatalog({ photos = { photo } })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = { getCurrentModuleName = function() return "library" end },
-        LrDevelopController = {},
         LrTasks = { pcall = pcall, sleep = function(seconds) clock.now = clock.now + seconds end },
     })
     for _, name in ipairs({ "develop/HandlerPointColors", "develop/GuardedSettingsWrite", "develop/PointColor" }) do

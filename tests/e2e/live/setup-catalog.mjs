@@ -90,10 +90,18 @@ async function createCatalogThroughMenu(expectedCatalogPath) {
   throw new Error(`Lightroom did not open ${expectedCatalogPath} within ${NEW_CATALOG_RELAUNCH_TIMEOUT_MS / 1000}s`);
 }
 
-async function startSessionWhenPluginAnswers() {
+function requireOpenCatalog(catalogPath) {
+  const open = currentOpenCatalogs();
+  if (open.length !== 1 || path.resolve(open[0]) !== catalogPath) {
+    throw new Error(`refusing to run: expected ${catalogPath} open in Lightroom, found ${open.join(", ") || "none"}`);
+  }
+}
+
+async function startSessionWhenPluginAnswers(requireCatalog) {
   const deadline = Date.now() + PLUGIN_READY_TIMEOUT_MS;
   let lastError = null;
   while (Date.now() < deadline) {
+    requireCatalog();
     await ensureLightroomFrontmost();
     const dismissed = await dismissBlockingModals();
     for (const entry of dismissed) console.log(`dismissed "${entry.title}" with ${entry.button}: ${entry.text}`);
@@ -135,10 +143,10 @@ const { files, manifest } = await collectFixtureFiles();
 await assertFixturesReady(manifest);
 
 if (addMissing) {
-  const catalogPath = requireThrowawayCatalog();
-  const marker = readCatalogMarker(catalogPath);
-  const session = await startSessionWhenPluginAnswers();
+  const session = await startSessionWhenPluginAnswers(() => requireThrowawayCatalog());
   try {
+    const catalogPath = requireThrowawayCatalog();
+    const marker = readCatalogMarker(catalogPath);
     const listed = Object.values(marker.fixtures ?? {}).map((fixture) => String(fixture.id));
     const absent =
       listed.length === 0 ? [] : absentFixtureIds(await session.tool("get_photo_metadata", { photo_ids: listed }));
@@ -170,7 +178,7 @@ if (adoptOpenCatalog) {
   await createCatalogThroughMenu(catalogPath);
 }
 
-const session = await startSessionWhenPluginAnswers();
+const session = await startSessionWhenPluginAnswers(() => requireOpenCatalog(catalogPath));
 try {
   if (adoptOpenCatalog) {
     const existing = await session.toolOrThrow("search_photos", { limit: 1 });

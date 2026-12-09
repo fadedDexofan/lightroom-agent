@@ -540,7 +540,7 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
     local active = photos[1]
     local module = "library"
     local calls = { modules = {}, getAllMasks = 0 }
-    catalog = helper.fakeCatalog({ photos = photos })
+    catalog = helper.fakeCatalog({ photos = photos, writeAccessAborts = opts.writeAccessAborts })
     for _, photo in ipairs(photos) do
         FakeMaskStore.trackGates(storeOf[photo], catalog)
     end
@@ -584,7 +584,7 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
                 calls.modules[#calls.modules + 1] = name
             end,
         },
-        LrDevelopController = controller,
+        LrDevelopController = opts.developController or controller,
         LrSelection = { selectNone = function() active = nil end },
         LrTasks = { pcall = pcall, sleep = function() end },
     })

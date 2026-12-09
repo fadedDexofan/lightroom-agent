@@ -15,7 +15,7 @@ local function loadInit(opts)
 
     package.loaded.PluginInfoProvider = {
         -- PluginInit calls this on load/reload to tear down a stale instance
-        -- before auto-start (issues #121, #137); stub it so the require runs.
+        -- before auto-start; stub it so the require runs.
         resetForReload = function() observed.resetForReload = true end,
         startServer = function()
             if opts.startServerError then error(opts.startServerError) end
@@ -60,11 +60,11 @@ describe("PluginInit auto-start", function()
     it("starts the server via an independent function context", function()
         local o = loadInit({ autoStartServer = true })
         -- Durable context that survives the init script returning, not a
-        -- bare startAsyncTask tied to the init context (issue #128).
+        -- bare startAsyncTask tied to the init context.
         assert.is_true(o.usedPostAsyncTaskWithContext)
         assert.is_false(o.usedStartAsyncTask)
         assert.is_true(o.started)
-        -- Reload teardown runs before auto-start (issues #121, #137).
+        -- Reload teardown runs before auto-start.
         assert.is_true(o.resetForReload)
     end)
 
@@ -88,8 +88,7 @@ describe("PluginInit auto-start", function()
 
     it("logs the failure instead of dying silently when startServer throws", function()
         -- The auto-start task owns its own context with no cleanup handler, so
-        -- an unhandled throw would tear it down with nothing logged -- the
-        -- invisible-failure mode of issue #128. It must be surfaced.
+        -- an unhandled throw would tear it down with nothing logged. It must be surfaced.
         local o = loadInit({ autoStartServer = true, startServerError = "bind failed" })
         assert.is_false(o.started)
         assert.is_not_nil(o.loggedError)

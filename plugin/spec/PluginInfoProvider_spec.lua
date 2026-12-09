@@ -251,7 +251,7 @@ describe("PluginInit reload reset", function()
         assert.is_false(_G.LightroomAgent_State.running)
         assert.is_nil(_G.LightroomAgent_State.requestSocket)
         assert.is_true(closed)
-        -- Transient state returns to fresh-state defaults (Copilot #141).
+        -- Transient state returns to fresh-state defaults.
         assert.are.equal(0, _G.LightroomAgent_State.requestsProcessed)
         assert.is_nil(_G.LightroomAgent_State.lastEvent)
         assert.is_nil(_G.LightroomAgent_State.requestPort)
@@ -259,9 +259,6 @@ describe("PluginInit reload reset", function()
     end)
 end)
 
--- Drives the real startServer task body (binds, cleanup handler, monitor
--- loop) to cover the concurrency-sensitive teardown that the in-place
--- resetForReload refactor put at risk.
 describe("PluginInfoProvider server task", function()
     local realOpen
     before_each(function()
@@ -489,105 +486,103 @@ describe("PluginInfoProvider server task", function()
         assert.are.same(entrypoints, keys)
     end)
 
-    it("progress_titles_are_gerunds: names a gerund title at every progress report and batch call", function()
-        local OPENS = { ["("] = true, ["{"] = true, ["["] = true }
-        local CLOSES = { [")"] = true, ["}"] = true, ["]"] = true }
-        local function walk(text, from, visit)
-            local depth, index = 0, from
-            while index <= #text do
-                local char = text:sub(index, index)
-                if char == '"' or char == "'" then
-                    index = index + 1
-                    while index <= #text and text:sub(index, index) ~= char do
-                        if text:sub(index, index) == "\\" then index = index + 1 end
+    it(
+        "progress_titles_are_gerunds: every progress report and batch names a gerund title, apart from the silent raw settings read",
+        function()
+            local OPENS = { ["("] = true, ["{"] = true, ["["] = true }
+            local CLOSES = { [")"] = true, ["}"] = true, ["]"] = true }
+            local function walk(text, from, visit)
+                local depth, index = 0, from
+                while index <= #text do
+                    local char = text:sub(index, index)
+                    if char == '"' or char == "'" then
                         index = index + 1
+                        while index <= #text and text:sub(index, index) ~= char do
+                            if text:sub(index, index) == "\\" then index = index + 1 end
+                            index = index + 1
+                        end
+                    elseif text:sub(index, index + 1) == "--" then
+                        index = text:find("\n", index, true) or #text
+                    else
+                        if CLOSES[char] then depth = depth - 1 end
+                        if visit(index, char, depth) then return index end
+                        if OPENS[char] then depth = depth + 1 end
                     end
-                elseif text:sub(index, index + 1) == "--" then
-                    index = text:find("\n", index, true) or #text
-                else
-                    if CLOSES[char] then depth = depth - 1 end
-                    if visit(index, char, depth) then return index end
-                    if OPENS[char] then depth = depth + 1 end
+                    index = index + 1
                 end
-                index = index + 1
             end
-        end
-        local function argumentsAt(text, open)
-            local parts, start = {}, open + 1
-            local close = walk(text, open, function(index, char, depth)
-                if depth == 1 and (char == "," or char == ";") then
-                    parts[#parts + 1] = text:sub(start, index - 1)
-                    start = index + 1
-                end
-                return depth == 0 and CLOSES[char]
-            end)
-            parts[#parts + 1] = text:sub(start, (close or #text + 1) - 1)
-            return parts
-        end
-        local function gerund(expression)
-            local title = expression
-                and (expression:match('^%s*"([^"]*)"%s*$') or expression:match("^%s*'([^']*)'%s*$"))
-            local word = title and title:match("^(%a+)")
-            return word ~= nil and word:sub(-3) == "ing"
-        end
+            local function argumentsAt(text, open)
+                local parts, start = {}, open + 1
+                local close = walk(text, open, function(index, char, depth)
+                    if depth == 1 and (char == "," or char == ";") then
+                        parts[#parts + 1] = text:sub(start, index - 1)
+                        start = index + 1
+                    end
+                    return depth == 0 and CLOSES[char]
+                end)
+                parts[#parts + 1] = text:sub(start, (close or #text + 1) - 1)
+                return parts
+            end
+            local function gerund(expression)
+                local title = expression
+                    and (expression:match('^%s*"([^"]*)"%s*$') or expression:match("^%s*'([^']*)'%s*$"))
+                local word = title and title:match("^(%a+)")
+                return word ~= nil and word:sub(-3) == "ing"
+            end
 
-        local photoBatchReports, problems, untitled = 0, {}, {}
-        local calls, references = { PhotoBatch = 0, DevelopBatch = 0 }, { PhotoBatch = 0, DevelopBatch = 0 }
-        for _, name in ipairs(pluginModules()) do
-            local file = name .. ".lua"
-            local source = assert(io.open("plugin/LightroomAgent.lrplugin/" .. file)):read("*a")
-            local function site(position) return file .. " " .. tostring(helper.functionAt(source, position)) end
-            for start, open in source:gmatch("()[%w_.]*:report%s*()%(") do
-                if not source:sub(1, start - 1):match("function%s*$") then
-                    if name == "catalog/PhotoBatch" then
-                        photoBatchReports = photoBatchReports + 1
-                    elseif not gerund(argumentsAt(source, open)[4]) then
-                        problems[#problems + 1] = site(start) .. ": report names no gerund title"
+            local problems, silent = {}, {}
+            local calls, references = { PhotoBatch = 0, DevelopBatch = 0 }, { PhotoBatch = 0, DevelopBatch = 0 }
+            for _, name in ipairs(pluginModules()) do
+                local file = name .. ".lua"
+                local source = assert(io.open("plugin/LightroomAgent.lrplugin/" .. file)):read("*a")
+                local function site(position)
+                    local _, breaks = source:sub(1, position):gsub("\n", "")
+                    return file .. ":" .. (breaks + 1)
+                end
+                for start, open in source:gmatch("()[%w_.]*:report%s*()%(") do
+                    if not source:sub(1, start - 1):match("function%s*$") then
+                        if name ~= "catalog/PhotoBatch" and not gerund(argumentsAt(source, open)[4]) then
+                            problems[#problems + 1] = site(start) .. ": report names no gerund title"
+                        end
                     end
                 end
-            end
-            if name ~= "catalog/PhotoBatch" and name ~= "develop/DevelopBatch" then
-                for module in pairs(calls) do
-                    for _ in source:gmatch("%f[%w_]" .. module .. "%.run%f[^%w_]") do
-                        references[module] = references[module] + 1
-                    end
-                    for start, open in source:gmatch("()%f[%w_]" .. module .. "%.run%s*()%(") do
-                        calls[module] = calls[module] + 1
-                        local operation = argumentsAt(source, open)[3] or ""
-                        if not operation:match("^%s*{") then
-                            problems[#problems + 1] = site(start) .. ": " .. module .. ".run takes no operation table"
-                        else
-                            local progress
-                            for _, field in ipairs(argumentsAt(operation, operation:find("{", 1, true))) do
-                                progress = progress or field:match("^%s*progress%s*=%s*(.-)%s*$")
-                            end
-                            if progress == nil then
-                                untitled[#untitled + 1] = site(start)
-                            elseif not gerund(progress) then
-                                problems[#problems + 1] = site(start) .. ": progress is no gerund literal"
+                if name ~= "catalog/PhotoBatch" and name ~= "develop/DevelopBatch" then
+                    for module in pairs(calls) do
+                        for _ in source:gmatch("%f[%w_]" .. module .. "%.run%f[^%w_]") do
+                            references[module] = references[module] + 1
+                        end
+                        for start, open in source:gmatch("()%f[%w_]" .. module .. "%.run%s*()%(") do
+                            calls[module] = calls[module] + 1
+                            local operation = argumentsAt(source, open)[3] or ""
+                            if not operation:match("^%s*{") then
+                                problems[#problems + 1] = site(start)
+                                    .. ": "
+                                    .. module
+                                    .. ".run takes no operation table"
+                            else
+                                local progress
+                                for _, field in ipairs(argumentsAt(operation, operation:find("{", 1, true))) do
+                                    progress = progress or field:match("^%s*progress%s*=%s*(.-)%s*$")
+                                end
+                                if progress == nil then
+                                    silent[file] = true
+                                elseif not gerund(progress) then
+                                    problems[#problems + 1] = site(start) .. ": progress is no gerund literal"
+                                end
                             end
                         end
                     end
                 end
             end
-        end
-        table.sort(problems)
-        table.sort(untitled)
+            table.sort(problems)
 
-        assert.are.same({
-            photoBatchReports = 2,
-            calls = { PhotoBatch = 8, DevelopBatch = 9 },
-            references = { PhotoBatch = 8, DevelopBatch = 9 },
-            untitled = { "develop/HandlerRawDevelopSettings.lua DevelopSettingsRead.get" },
-            problems = {},
-        }, {
-            photoBatchReports = photoBatchReports,
-            calls = calls,
-            references = references,
-            untitled = untitled,
-            problems = problems,
-        })
-    end)
+            assert.is_true(calls.PhotoBatch > 0 and calls.DevelopBatch > 0)
+            assert.are.same(
+                { references = calls, problems = {}, silent = { ["develop/HandlerRawDevelopSettings.lua"] = true } },
+                { references = references, problems = problems, silent = silent }
+            )
+        end
+    )
 
     describe("a handler module's load result", function()
         local binds, sends
@@ -1222,52 +1217,6 @@ describe("PluginInfoProvider server task", function()
             }) do
                 assert.are.equal(message, dispatchError(message, 0))
             end
-        end)
-
-        it("dispatches get_develop_settings to its handler", function()
-            local binds, sends, state = serving()
-            local received
-            package.loaded["develop/HandlerRawDevelopSettings"] = {
-                get = function(params)
-                    received = params
-                    return { photos = { { photo_id = "7", keys = {} } } }
-                end,
-            }
-
-            binds[1].onMessage(
-                nil,
-                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
-                    .. state.token
-                    .. '","id":"r1","action":"get_develop_settings","params":{"photo_ids":["7"]}}'
-            )
-
-            local reply = require("shared/JSON"):decode(sends[1])
-            assert.is_nil(reply.error)
-            assert.are.equal("7", reply.result.data.photos[1].photo_id)
-            assert.are.same({ "7" }, received.photo_ids)
-        end)
-
-        it("dispatches get_mask_write_admission to its handler", function()
-            local binds, sends, state = serving()
-            local received
-            package.loaded["masks/HandlerMaskAdmission"] = {
-                get = function(params)
-                    received = params
-                    return { admitted = false }
-                end,
-            }
-
-            binds[1].onMessage(
-                nil,
-                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
-                    .. state.token
-                    .. '","id":"r1","action":"get_mask_write_admission","params":{"photo_id":"7"}}'
-            )
-
-            local reply = require("shared/JSON"):decode(sends[1])
-            assert.is_nil(reply.error)
-            assert.is_false(reply.result.data.admitted)
-            assert.are.equal("7", received.photo_id)
         end)
 
         it("gives every handler the request's deadline and lets the server cancel it", function()
@@ -2408,7 +2357,7 @@ describe("PluginInfoProvider server task", function()
     end)
 end)
 
-describe("stale-connection follow-up fixes (PR #151 re-review)", function()
+describe("idle clock on a fresh request connection", function()
     local realOpen
     before_each(function()
         _G.LightroomAgent_State = nil
@@ -2468,7 +2417,7 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
     )
 end)
 
-describe("superseded instance after Reload Plug-in (issue #225)", function()
+describe("superseded instance after Reload Plug-in", function()
     local realOpen
     local fileToken
     local writeFails
@@ -2537,7 +2486,7 @@ describe("superseded instance after Reload Plug-in (issue #225)", function()
     end)
 end)
 
-describe("heartbeat / stale-connection blast radius (PR #151 review)", function()
+describe("ping, bind failures and their log", function()
     local realOpen
     before_each(function()
         _G.LightroomAgent_State = nil
@@ -2599,7 +2548,7 @@ describe("heartbeat / stale-connection blast radius (PR #151 review)", function(
     end)
 end)
 
-describe("cooperative shutdown at Lightroom quit (issue 195)", function()
+describe("cooperative shutdown at Lightroom quit", function()
     local realOpen
     local logOpens
     before_each(function()

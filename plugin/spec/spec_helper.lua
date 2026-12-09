@@ -1,10 +1,3 @@
--- Common test helpers + LR SDK mock factory.
--- Usage from a spec file:
---   local helper = require 'spec.spec_helper'
---   local catalog, photos = helper.mockCatalog({...})
---   helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
---   local Handler = require "catalog/HandlerSearch"
-
 local M = { clock = 0 }
 
 -- Make plugin sources requireable.
@@ -229,18 +222,6 @@ function M.withFixtureSlider(fn)
     keys[#keys] = nil
     package.loaded["masks/LocalSliders"] = nil
     if not ok then error(err, 0) end
-end
-
-function M.functionAt(source, position)
-    local text, nearest, name = "\n" .. source, 0, nil
-    for _, pattern in ipairs({ "()\nfunction ([%w_.:]+)", "()\nlocal function ([%w_]+)" }) do
-        for start, found in text:gmatch(pattern) do
-            if start <= position and start > nearest then
-                nearest, name = start, found
-            end
-        end
-    end
-    return name
 end
 
 local uuidCount = 0

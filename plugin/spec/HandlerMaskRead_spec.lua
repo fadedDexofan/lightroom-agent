@@ -5,52 +5,36 @@ local SWATCH = "1.000000, 0.900000, 0.400000, 0.100000, -0.200000, 0.300000, 0.6
     .. " 0.800000, 1.000000, 0.050000, 0.250000, 0.750000, 0.950000, 0.005357, 0.555357, 0.915357, 1.000000"
 
 local function setup(entries)
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local other = helper.fakePhoto({ id = "2", path = "/2.jpg" })
-    local store = Store.attach(photo, {
-        entries = entries or {
-            Store.correction("A", { Store.linearComponent({ MaskID = "C1T1" }) }, {
-                CorrectionID = "mask-a",
-                LocalExposure2012 = 0.125,
-                LocalContrast2012 = 0.1,
-                LocalColorGradeMidtoneHue = 62,
-                BlueCurve = { "0,10", "255,240" },
-                LocalPointColors = { SWATCH },
-                LocalColorVariance = { "0.250000" },
-            }),
-            Store.correction("B", { Store.linearComponent({ MaskID = "C2T1" }) }, {
-                CorrectionID = "mask-b",
-                MainCurve = { "0,20", "128,140", "255,255" },
-            }),
-        },
-    })
-    local catalog = helper.fakeCatalog({ photos = { photo, other } })
-    Store.trackGates(store, catalog)
-    local modules = {}
-    helper.admitMaskWrites({ refuse = "Mask geometry writes are not certified." })
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) modules[#modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
+    local Handler, stores, calls, catalog = Store.guardedHandler(
         "masks/HandlerMaskRead",
-        "masks/MaskValues",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/LocalSliders",
-        "masks/MaskCurves",
-        "masks/MaskPointColors",
-        "develop/DevelopSession",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskRead", { store = store, modules = modules, catalog = catalog }
+        { "masks/MaskCurves", "masks/MaskPointColors" },
+        {
+            photos = {
+                {
+                    id = "1",
+                    entries = entries
+                        or {
+                            Store.correction("A", { Store.linearComponent({ MaskID = "C1T1" }) }, {
+                                CorrectionID = "mask-a",
+                                LocalExposure2012 = 0.125,
+                                LocalContrast2012 = 0.1,
+                                LocalColorGradeMidtoneHue = 62,
+                                BlueCurve = { "0,10", "255,240" },
+                                LocalPointColors = { SWATCH },
+                                LocalColorVariance = { "0.250000" },
+                            }),
+                            Store.correction("B", { Store.linearComponent({ MaskID = "C2T1" }) }, {
+                                CorrectionID = "mask-b",
+                                MainCurve = { "0,20", "128,140", "255,255" },
+                            }),
+                        },
+                },
+            },
+            maskWrites = { refuse = "Mask geometry writes are not certified." },
+            developController = {},
+        }
+    )
+    return Handler, { store = stores["1"], modules = calls.modules, catalog = catalog }
 end
 
 describe("HandlerMaskRead.getMask", function()

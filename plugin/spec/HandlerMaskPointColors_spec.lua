@@ -7,45 +7,32 @@ local SECOND_SWATCH = "1.000000, 0.900000, 0.400000, 0.100000, 0.000000, 0.00000
     .. " 0.800000, 1.000000, 0.000000, 0.200000, 0.800000, 1.000000, 0.000000, 0.200000, 0.800000, 1.000000"
 
 local function savedSetup()
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, {
-        entries = {
-            Store.correction("A", { Store.linearComponent({ MaskID = "C1T1" }) }, {
-                CorrectionID = "mask-a",
-                LocalPointColors = { LIGHTROOM_SWATCH, SECOND_SWATCH },
-                LocalColorVariance = { "0.000000", "0.250000" },
-            }),
-            Store.correction("B", { Store.linearComponent({ MaskID = "C2T1" }) }, { CorrectionID = "mask-b" }),
-        },
-    })
-    local catalog = helper.fakeCatalog({ photos = { photo } })
-    Store.trackGates(store, catalog)
-    catalog.getTargetPhoto = function() return photo end
-    local modules = {}
-    helper.admitMaskWrites({ refuse = "Mask geometry writes are not certified." })
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) modules[#modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
+    local Handler, stores, calls = Store.guardedHandler(
         "masks/HandlerMaskPointColors",
-        "masks/HandlerMaskRead",
-        "masks/MaskPointColors",
-        "masks/MaskValues",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/MaskSelection",
-        "develop/DevelopSession",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskPointColors", store, modules
+        { "masks/HandlerMaskRead", "masks/MaskPointColors" },
+        {
+            photos = {
+                {
+                    id = "1",
+                    entries = {
+                        Store.correction("A", { Store.linearComponent({ MaskID = "C1T1" }) }, {
+                            CorrectionID = "mask-a",
+                            LocalPointColors = { LIGHTROOM_SWATCH, SECOND_SWATCH },
+                            LocalColorVariance = { "0.000000", "0.250000" },
+                        }),
+                        Store.correction(
+                            "B",
+                            { Store.linearComponent({ MaskID = "C2T1" }) },
+                            { CorrectionID = "mask-b" }
+                        ),
+                    },
+                },
+            },
+            maskWrites = { refuse = "Mask geometry writes are not certified." },
+            developController = {},
+        }
+    )
+    return Handler, stores["1"], calls.modules
 end
 
 describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings", function()

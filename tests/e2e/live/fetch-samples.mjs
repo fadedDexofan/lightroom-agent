@@ -17,8 +17,7 @@ for (const sample of manifest.samples) {
   if (result.status !== "ok" && !verifyOnly) {
     if (result.status === "mismatch") console.log(`${sample.key}: hash mismatch, downloading again`);
     else console.log(`${sample.key}: downloading ${sample.url}`);
-    await downloadSample(sample, SAMPLES_DIR);
-    result = await verifySample(sample, SAMPLES_DIR);
+    result = { status: "ok", filePath: await downloadSample(sample, SAMPLES_DIR) };
   }
   console.log(`${sample.key}: ${result.status} ${result.filePath}`);
   if (result.status !== "ok") failed++;

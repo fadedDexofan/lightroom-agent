@@ -1,57 +1,40 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { fakeServerBin } from "./fake-server.mjs";
 
 const RUNNER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "mcp-runner.mjs");
 
-function runWrongToken(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-runner-token-"));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const bin = path.join(root, "bin");
+async function runMode(t, mode, behaviour) {
+  const { root, bin } = fakeServerBin(t);
   const temporary = path.join(root, "tmp");
-  const record = path.join(root, "record.json");
-  fs.mkdirSync(bin);
   fs.mkdirSync(temporary);
-  fs.writeFileSync(
-    path.join(bin, "node"),
-    `#!${process.execPath}
-const fs = require("node:fs");
-const path = require("node:path");
-const token = process.env.LIGHTROOM_AGENT_TOKEN_PATH;
-const directory = path.dirname(token);
-fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
-  token,
-  content: fs.readFileSync(token, "utf8"),
-  siblings: fs.readdirSync(directory),
-  directoryMode: fs.statSync(directory).mode & 0o777,
-}));
-process.exit(1);
-`,
-    { mode: 0o755 },
-  );
-  const { status } = spawnSync(process.execPath, [RUNNER, "wrong-token"], {
-    timeout: 20_000,
-    env: { PATH: bin, HOME: root, TMPDIR: temporary },
+  const child = spawn(process.execPath, [RUNNER, mode], {
+    env: { PATH: bin, HOME: root, TMPDIR: temporary, FAKE_SERVER_BEHAVIOUR: behaviour },
   });
-  return { status, temporary, handed: JSON.parse(fs.readFileSync(record, "utf8")) };
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const [status] = await once(child, "close");
+  return { status, output };
 }
 
-test("wrong_token_file_in_private_directory: the server gets a token alone in a new user-only directory", (t) => {
-  const { temporary, handed } = runWrongToken(t);
-  assert.equal(path.dirname(path.dirname(handed.token)), temporary);
-  assert.deepEqual(handed.siblings, [path.basename(handed.token)]);
-  assert.equal(handed.directoryMode, 0o700);
-  assert.equal(handed.content, "wrong-token-deadbeef");
-});
+test("the refusal modes pass only when the plug-in answers the right settings and not the wrong ones", async (t) => {
+  const [closed, acceptsAll, wrongToken, wrongPorts] = await Promise.all([
+    runMode(t, "wrong-token", "closed"),
+    runMode(t, "wrong-token", "accepts"),
+    runMode(t, "wrong-token", "refuses-wrong-settings"),
+    runMode(t, "port-mismatch", "refuses-wrong-settings"),
+  ]);
 
-test("wrong_token_directory_removed_after_failed_start: nothing is left when the server exits at once", (t) => {
-  const { status, temporary, handed } = runWrongToken(t);
-  assert.equal(status, 1);
-  assert.equal(fs.existsSync(handed.token), false);
-  assert.equal(fs.existsSync(path.dirname(handed.token)), false);
-  assert.deepEqual(fs.readdirSync(temporary), []);
+  assert.equal(closed.status, 1, closed.output);
+  assert.match(closed.output, /no plug-in to test against/);
+  assert.equal(acceptsAll.status, 1, acceptsAll.output);
+  assert.match(acceptsAll.output, /UNEXPECTED/);
+  assert.equal(wrongToken.status, 0, wrongToken.output);
+  assert.equal(wrongPorts.status, 0, wrongPorts.output);
 });

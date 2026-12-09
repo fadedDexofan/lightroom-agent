@@ -33,8 +33,6 @@ local function setup(opts)
     }
     Store.trackGates(state, catalog)
     helper.installImport({
-        LrApplicationView = { getCurrentModuleName = function() return "library" end },
-        LrSelection = {},
         LrApplication = {
             versionTable = function() return { major = 16, minor = 0, revision = 0, build = 1234567 } end,
         },

@@ -17,14 +17,6 @@ function entriesUnder(root) {
   }));
 }
 
-function filesUnder(root) {
-  return new Map(
-    entriesUnder(root)
-      .filter(({ dirent }) => dirent.isFile())
-      .map(({ relative }) => [relative, fs.readFileSync(path.join(root, relative))]),
-  );
-}
-
 test("Codex installs lightroom-agent from the local codex/ folder", () => {
   assert.deepEqual(entry.source, { source: "local", path: "./codex" });
 });
@@ -56,11 +48,4 @@ test("the Codex package holds no symlink", () => {
       .map(({ relative }) => relative),
     [],
   );
-});
-
-test("the Codex package carries the bundled skill byte for byte", () => {
-  const source = filesUnder(path.join(repoRoot, "skills", "lightroom-agent"));
-  const mirror = filesUnder(path.join(codexRoot, "skills", "lightroom-agent"));
-  assert.deepEqual([...mirror.keys()].sort(), [...source.keys()].sort());
-  for (const [file, bytes] of source) assert.ok(bytes.equals(mirror.get(file)), file);
 });

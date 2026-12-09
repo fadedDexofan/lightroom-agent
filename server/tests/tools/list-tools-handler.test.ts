@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { envelopeOf } from '../helpers/envelope.js';
 import { validateToolArgs } from '../helpers/validate.js';
-import { TOOL_DEFINITIONS, listToolsHandler } from '../../src/tools/list-tools-handler.js';
+import { TOOL_DEFINITIONS } from '../../src/tools/list-tools-handler.js';
 import { manifestTools } from '../../src/tools/manifest-tools.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
@@ -91,11 +91,6 @@ describe('published schema', () => {
 });
 
 describe('listToolsHandler', () => {
-  it('returns { tools: TOOL_DEFINITIONS }', () => {
-    const result = listToolsHandler(new Set(['core', 'develop', 'masks']), false);
-    expect(result.tools).toEqual(TOOL_DEFINITIONS);
-  });
-
   it('catalog_info_in_core_and_read_only: lists get_catalog_info and answers with the open catalog', async () => {
     const identity = {
       path: '/Users/tester/Pictures/Iceland.lrcat',
