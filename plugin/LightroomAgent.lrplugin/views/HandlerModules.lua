@@ -37,7 +37,7 @@ function HandlerModules.showModule(args, context)
         if args.view == "people" then
             LrApplicationView.showView("people")
             requireModule(PEOPLE_VIEW_MODULE, "showing the People view")
-            context:warn("Lightroom's People view clears the selection, and it was not restored")
+            context:warn("Lightroom's People view can clear the selection, and it is not restored")
             return { module = PEOPLE_VIEW_MODULE, view = "people", view_confirmed = false, switched = true }
         end
         if currentModule() == args.module then return { module = args.module, switched = false } end

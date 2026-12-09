@@ -169,7 +169,7 @@ describe("show_module", function()
 
         assert.are.same({ module = "library", view = "people", view_confirmed = false, switched = true }, result.data)
         assert.are.same({ "view people" }, ui.events)
-        assert.matches("clears the selection", result.warnings[1], 1, true)
+        assert.matches("can clear the selection", result.warnings[1], 1, true)
     end)
 end)
 

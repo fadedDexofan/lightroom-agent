@@ -69,11 +69,12 @@ Codex、Claude Desktop 與其他用戶端的安裝方式，以及更新與解除
 
 | | 工具的功能 | 可以這樣要求 |
 | --- | --- | --- |
-| **挑圖** | 搜尋編目、依眼睛的模糊程度為每組鳥類連拍排序（選用元件，[需另外安裝](docs/installation.zh-TW.md#the-focus-component)）、在預覽圖上比較相片，並從全解析度算圖結果中裁出局部，以 1:1 檢查銳利度 | *幫我篩選昨天拍的鳥照。以 1080 px 寬檢視時，把不夠銳利的相片標為「排除」，並告訴我原因。* |
-| **編修** | 調整滑桿、以 HDR 編修並調整其 SDR 版本、調整鏡頭描述檔校正的程度、裁切、旋轉、依參考線校正透視、移除或修復污點（Remove、Heal）、移除干擾人物與反射、以全域點顏色在整張相片中調整單一色系、以 Raw Details 與 Super Resolution 增加細節與解析度、從 Lightroom 為相片提供的描述檔中挑選、套用與儲存預設集（可含遮色片），並比照一張相片的風格調整其他相片；可用快照與虛擬副本保留先前的編修 | *先為目前的編修建立快照，再把 DSC_0412 調成寧靜、溫暖的風格。* |
-| **遮色片** | 建立 AI、漸層、筆刷與範圍遮色片，各有自己的滑桿、曲線與點顏色（[需要先設定](docs/reference.md#mask-construction-and-certification)） | *用天空遮色片壓暗所選相片的天空，並讓我看前後對照。* |
+| **挑圖** | 搜尋編目、依眼睛的模糊程度為每組鳥類連拍排序（選用元件，[需另外安裝](docs/installation.zh-TW.md#the-focus-component)）、在預覽圖上比較相片，測量各色版的剪裁、色偏以及主體等指定區域，並從全解析度算圖結果中裁出局部，以 1:1 檢查銳利度 | *幫我篩選昨天拍的鳥照。以 1080 px 寬檢視時，把不夠銳利的相片標為「排除」，並告訴我原因。* |
+| **編修** | 調整滑桿、以 HDR 編修並調整其 SDR 版本、調整鏡頭描述檔校正的程度、裁切、旋轉、依參考線校正透視、新增 Remove 與 Heal 污點（包括 DNG 底片掃描檔），並依 ID 變更或刪除污點、移除干擾人物與反射、以全域點顏色在整張相片中調整單一色系、以 Raw Details 與 Super Resolution 增加細節與解析度、從 Lightroom 為相片提供的描述檔中挑選、套用與儲存預設集（可含遮色片）、比照一張相片的風格調整其他相片，並同時測量編目外的參考圖與相片，讓相片向參考圖靠近；可用快照與虛擬副本保留先前的編修 | *先為目前的編修建立快照，再把 DSC_0412 調成寧靜、溫暖的風格。* |
+| **遮色片** | 建立 AI、漸層、筆刷與範圍遮色片，各有自己的滑桿、曲線與點顏色，也能反轉整個遮色片（[需要先設定](docs/reference.md#mask-construction-and-certification)） | *用天空遮色片壓暗所選相片的天空，並讓我看前後對照。* |
 | **整理** | 設定評等、旗標、標籤、關鍵字、集合、中繼資料與 GPS，也能為每張相片另記私人評分與理由 | *為我的冰島相片加上地點關鍵字，並把五星相片放進一個集合。* |
 | **轉存** | 轉存到資料夾或透過預設集轉存，並可在每次呼叫中指定銳利化、色彩空間、中繼資料與檔名；也能為支援 HDR 的螢幕轉存 HDR 的 JPEG、AVIF 與 JPEG XL 檔案 | *幫我把這週評為五星的相片整理成 4:5 比例，方便我在 Instagram 動態消息中發文。* |
+| **顯示** | 開啟 Lightroom 的模組或「圖庫」的「人物」檢視，並在你的螢幕上以幻燈片播放所選相片 | *用幻燈片播放讓我看今天的五星相片。* |
 
 詳細說明與限制請見參考資料的 [What the tools do](docs/reference.md#what-the-tools-do)（英文）。
 
@@ -129,15 +130,15 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
-| 污點 | 新增 Remove（包括 Generative Remove）與 Heal 污點、變更 Heal 的不透明度、刪除 | 列出、變更 Heal 的不透明度、刪除；無法新增 | 無 | 無 |
+| 污點 | 新增 Remove（包括 Generative Remove）與 Heal 污點、變更 Heal 的不透明度、依 ID 刪除污點 | 列出、變更 Heal 的不透明度、刪除；無法新增 | 無 | 無 |
 | Distracting People、Reflection Removal | 兩者皆有 | 兩者皆無 | 兩者皆無 | 兩者皆無 |
 | Denoise、Raw Details、Super Resolution | 三者皆有 | Denoise | Denoise | 皆無 |
 | 建立遮色片 | AI、漸層、筆刷與範圍遮色片；要等實機測試套件在這台電腦上針對該 Lightroom 組建與相片的處理版本通過後才允許 | AI、漸層、筆刷與範圍遮色片，僅限 Lightroom 15.6 與 16.0 | AI、漸層、筆刷與範圍遮色片；由兩部分組成的遮色片，只限已在 Lightroom 中驗證過的組合 | Subject、Sky 與 Background 透過 Lightroom 本身的呼叫建立；其他遮色片透過 XMP 建立，僅限你授權的原始相片 |
 | 遮色片編修 | 依相片已儲存設定中的遮色片 ID 操作，並讀回結果 | 在「編輯相片」中選取遮色片，再調整目前的選取 | 在「編輯相片」中選取遮色片；若選取被其他遮色片取代，會重新選取 | 在已儲存設定中操作；若設定在代理程式上次讀取後有所變更，就會拒絕 |
 | 寫入結果 | 統一的回應格式：`done`、`partial`、`failed`、`unknown`，依實際寫入的內容判定；`failed` 表示沒有任何變更 | 錯誤訊息文字；無法區分寫入失敗和寫入結果不明 | 具名的錯誤代碼；設定值讀回後與寫入值不符時回傳 `WRITE_NOT_TAKEN` | 每張相片各有寫入前、寫入後與讀回的記錄 |
 | 編修滑桿 | 超出範圍的值在寫入前就會拒絕；回傳讀回的已儲存值 | `set_develop_settings` 回傳 `success` 與相片 ID，不會讀回 | 以多輪調整的工作階段進行：每一輪都會讀回，限制每次滑桿的調整幅度，並把亮部過曝與暗部死黑控制在依最新算圖結果測得的範圍內 | 預設寫入虛擬副本；寫入後讀回，並指出不符之處 |
-| 檢查結果 | 預覽、整張畫面的算圖、從全解析度算圖結果裁出的 1:1 局部，並可選用依眼睛模糊程度為鳥類連拍排序 | 最大 2048 px 的預覽並可裁出局部，以及預覽的統計資料 | 每一輪調整前的最新算圖結果及其測量值 | 全解析度算圖、數值測量與算圖結果比較 |
-| 寫入限制 | 唯讀模式；只寫入你列出的編目 | 唯讀模式 | 每個工作階段前建立快照，按下 Abort 時還原；可選擇逐輪核准 | 綁定單一已註冊編目的安全模式；「編輯相片」的作業在虛擬副本上進行 |
+| 檢查結果 | 預覽、整張畫面的算圖、從全解析度算圖結果裁出的 1:1 局部、在預覽或參考圖片上測量各色版的剪裁、色偏與指定區域，並可選用依眼睛模糊程度為鳥類連拍排序 | 最大 2048 px 的預覽並可裁出局部，以及預覽的統計資料 | 每一輪調整前的最新算圖結果及其測量值 | 全解析度算圖、數值測量與算圖結果比較 |
+| 寫入限制 | 唯讀模式 | 唯讀模式 | 每個工作階段前建立快照，按下 Abort 時還原；可選擇逐輪核准 | 綁定單一已註冊編目的安全模式；「編輯相片」的作業在虛擬副本上進行 |
 | 在哪個平台上以 Lightroom 實測 | macOS | macOS（以其實機測試套件）；Windows 列為支援平台 | 僅 Windows 11 | macOS；Windows 部分驗證 |
 | 授權 | MIT | MIT | MIT | AGPL-3.0 |
 
@@ -148,8 +149,6 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 接下來要做的項目，各自有對應的 issue 追蹤：
 
 - [透過 Lightroom 的發佈服務發佈相片](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [切換 Lightroom 的模組與檢視](https://github.com/fadedDexofan/lightroom-agent/issues/84)
-- 不經「編輯相片」的選取來編修遮色片與污點（[#11](https://github.com/fadedDexofan/lightroom-agent/issues/11)、[#12](https://github.com/fadedDexofan/lightroom-agent/issues/12)）
 - [在 Windows 上以 Lightroom 實測](https://github.com/fadedDexofan/lightroom-agent/issues/23)
 
 [涵蓋範圍追蹤](https://github.com/fadedDexofan/lightroom-agent/issues/81)列出每個版本涵蓋的內容與所有已知的缺口；[里程碑](https://github.com/fadedDexofan/lightroom-agent/milestones)則將規劃中的工作分組。
