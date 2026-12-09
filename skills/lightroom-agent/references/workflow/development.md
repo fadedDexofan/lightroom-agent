@@ -41,7 +41,20 @@ Inspect the eye or key detail, fine structure and a smooth area before accepting
 
 A Develop histogram shows the current rendering, not sensor clipping. A reversible Exposure or Highlights test shows whether bright detail and plausible colour remain; blank white turning blank grey is not recovered detail. When information is absent, consider allowed clipping, a silhouette, another crop or another frame. Lifting every shadow flattens the scene and shows noise; shadow visibility is not the objective. Extreme highlight recovery with strong shadow lifting can flatten tonal separation into the grey "HDR" look: inspect the result.
 
+Check clipping per channel on the subject, not the whole frame: `get_photo_stats` with a `regions` rectangle over the subject, reading each channel's share at 255 and at 0. On two frames of one bird shoot (2026-12-08), a blue sky put most of the frame near 255 in blue while the bird's white plumage clipped, so the whole-frame figure could not tell the plumage from the sky. Confirm what the figures flag on the render.
+
 Choose white balance by the scene's intent: a fixed Kelvin number is not a transferable mood. Mixed sources can keep their character when the main subject is convincing; one white balance cannot neutralise every source, so correct an interfering cast locally when it matters.
+
+## Match a reference picture
+
+When the person approves a reference picture (a phone shot, an earlier edit, another photographer's frame), measure the gap instead of guessing it; no tool writes settings from the measures.
+
+1. Measure the reference with `measure_image` and the target with `get_photo_stats`, naming the same `regions` over corresponding content (the subject, the sky, a neutral surface): whole-frame figures differ whenever the two pictures hold different amounts of sky or shadow. `measure_image` reads sRGB, Display P3 (a phone's pictures) and Adobe RGB (1998) files; ask for any other reference as an sRGB JPEG or PNG export first.
+2. Compare what you mean to bring closer: luma mean and histogram for tone, each channel's clipping, the cast's a\*/b\* for white balance. Skip the cast when either side's `a` and `b` are `null`.
+3. Write one concern at a time with `set_develop_settings`, as in the passes above.
+4. Measure the target again and look at its render.
+
+Stop when the remaining difference does not show on the render, when a change moves one figure closer only by moving another away, or when values oscillate. A reference sets direction, not values: different light or content keeps some figures apart.
 
 ## Copy across the cluster
 

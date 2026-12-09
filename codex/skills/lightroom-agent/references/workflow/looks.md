@@ -4,7 +4,7 @@ A **look** is a visual goal, a **profile** is how the RAW is interpreted, and a 
 
 ## Define a look by its goals
 
-Write the look as goals before numbers: how skin, greens, sky and neutrals should read, highlight roll-off, how open the shadows are, contrast, saturation, grain. When the person has reference images they approve, compare target and reference on exactly those points. Keep technical conditions apart from the look: low light, high ISO or mixed light are modifiers that change noise and white-balance handling under any look, not looks of their own. Do not promote one frame's slider values into a look's definition without seeing them work on other frames.
+Write the look as goals before numbers: how skin, greens, sky and neutrals should read, highlight roll-off, how open the shadows are, contrast, saturation, grain. When the person has reference images they approve, compare target and reference on exactly those points, and measure the gap as [development](development.md#match-a-reference-picture) describes. Keep technical conditions apart from the look: low light, high ISO or mixed light are modifiers that change noise and white-balance handling under any look, not looks of their own. Do not promote one frame's slider values into a look's definition without seeing them work on other frames.
 
 ## Build and compare
 
