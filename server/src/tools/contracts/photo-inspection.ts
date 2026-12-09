@@ -4,8 +4,11 @@ import {
   CAST_CHROMA_BOUND,
   CAST_LIGHTNESS,
   CAST_MIN_FRACTION,
+  CRUSHED_LEVEL,
+  GAMUT_CHROMA,
   MAX_REGIONS,
   MEASURE_EDGE,
+  NEAR_CLIP_LEVEL,
 } from "../../catalog/image-measures.js";
 import { MAX_FILE_MIB, MAX_MEGAPIXELS, measureImage } from "../../catalog/measure-image.js";
 import { getPhotoStats } from "../../catalog/photo-stats.js";
@@ -389,7 +392,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Measure an image file",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { local: localTool(measureImage) },
-    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation, converted to sRGB and area-resampled to a ${MEASURE_EDGE}px long edge before every measure; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. A CMYK JPEG fails: export the reference as an sRGB JPEG or PNG. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. ${MEASURES_TEXT} bands: top_third and bottom_third, measured the same way, standing for sky and ground. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures. These measure an sRGB image at ${MEASURE_EDGE}px, as get_photo_stats measures Lightroom's preview; compare them, then edit the photo and measure again.`,
+    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match or a file export_photos wrote, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation and converted to sRGB; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. A CMYK JPEG fails: export the reference as an sRGB JPEG or PNG. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. These measures are taken after area resampling to a ${MEASURE_EDGE}px long edge, as get_photo_stats measures Lightroom's preview, so the two compare: ${MEASURES_TEXT} bands: top_third and bottom_third, measured the same way, standing for sky and ground. full_resolution is measured on every pixel at the file's own size, where clipping too narrow to survive the ${MEASURE_EDGE}px average (specular highlights, blown feather edges) still counts: near_clip_any_channel, the share of pixels with any channel >=${NEAR_CLIP_LEVEL}; full_clip_all_channels, all three at 255; crushed, all three <=${CRUSHED_LEVEL}; gamut_clip, CIELAB chroma above ${GAMUT_CHROMA} with a channel at 0 or 255; lightness_percentiles {p1, p50, p99}, CIELAB L* to 0.1. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures and its own full_resolution; the bands carry none. Compare them with get_photo_stats, then edit the photo and measure again.`,
     rules: [
       { text: "path must be an absolute path", holds: (args) => path.isAbsolute(args.path as string) },
       REGIONS_FIT_FRAME,
@@ -404,7 +407,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           type: "array",
           minItems: 1,
           maxItems: MAX_REGIONS,
-          description: `Rectangles to measure, normalized 0..1 in the upright frame, pixel bounds round outward on the ${MEASURE_EDGE}px image; each named, such as subject or background, and answered by that name in input order`,
+          description: `Rectangles to measure, normalized 0..1 in the upright frame; pixel bounds round outward on the ${MEASURE_EDGE}px image and, for full_resolution, on the file's own pixels; each named, such as subject or background, and answered by that name in input order`,
           items: NAMED_REGION,
         },
       },

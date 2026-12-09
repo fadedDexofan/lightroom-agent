@@ -105,6 +105,58 @@ export function measures(image: RgbaImage, box: PixelBox = { x: 0, y: 0, width: 
   };
 }
 
+export const NEAR_CLIP_LEVEL = 250;
+export const CRUSHED_LEVEL = 3;
+export const GAMUT_CHROMA = 50;
+const LIGHTNESS_STEPS = 10;
+const PERCENTILES = { p1: 1, p50: 50, p99: 99 } as const;
+
+export function fullResolutionMeasures(
+  image: RgbaImage,
+  box: PixelBox = { x: 0, y: 0, width: image.width, height: image.height },
+) {
+  const { data } = image;
+  const pixels = box.width * box.height;
+  const lightness = new Uint32Array(100 * LIGHTNESS_STEPS + 1);
+  let nearClip = 0,
+    fullClip = 0,
+    crushed = 0,
+    gamutClip = 0;
+  for (let y = box.y; y < box.y + box.height; y++) {
+    for (let x = box.x; x < box.x + box.width; x++) {
+      const offset = (y * image.width + x) * 4;
+      const red = data[offset],
+        green = data[offset + 1],
+        blue = data[offset + 2];
+      const high = Math.max(red, green, blue),
+        low = Math.min(red, green, blue);
+      const [l, a, b] = lab(red, green, blue);
+      lightness[Math.round(l * LIGHTNESS_STEPS)]++;
+      if (high >= NEAR_CLIP_LEVEL) nearClip++;
+      if (low === 255) fullClip++;
+      if (high <= CRUSHED_LEVEL) crushed++;
+      if ((high === 255 || low === 0) && Math.hypot(a, b) > GAMUT_CHROMA) gamutClip++;
+    }
+  }
+  const percentile = (percent: number) => {
+    let count = 0;
+    const bin = lightness.findIndex((inBin) => (count += inBin) * 100 >= percent * pixels);
+    return bin / LIGHTNESS_STEPS;
+  };
+  const fraction = (count: number) => rounded(count / pixels);
+  return {
+    near_clip_any_channel: fraction(nearClip),
+    full_clip_all_channels: fraction(fullClip),
+    crushed: fraction(crushed),
+    gamut_clip: fraction(gamutClip),
+    lightness_percentiles: {
+      p1: percentile(PERCENTILES.p1),
+      p50: percentile(PERCENTILES.p50),
+      p99: percentile(PERCENTILES.p99),
+    },
+  };
+}
+
 export function regionMeasures(image: RgbaImage, regions: readonly NamedRegion[]) {
   return regions.map(({ name, ...region }) => ({
     name,

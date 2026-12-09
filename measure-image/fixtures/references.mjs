@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const here = (name) => fileURLToPath(new URL(name, import.meta.url));
-const { MEASURE_EDGE, measures } = await import(
+const { MEASURE_EDGE, fullResolutionMeasures, measures } = await import(
   new URL("../../server/dist/catalog/image-measures.js", import.meta.url)
 );
 const { resampledToEdge } = await import(new URL("../../server/tests/helpers/area-resample.ts", import.meta.url));
@@ -15,6 +15,7 @@ const FIXTURES = {
   "progressive.jpg": 1,
   "rotated-6.jpg": 6,
   "saturated.jpg": 1,
+  "saturated-444.jpg": 1,
   "saturated-no-restart.jpg": 1,
   "saturated-progressive.jpg": 1,
   "short-strip-2048x241.jpg": 1,
@@ -22,6 +23,7 @@ const FIXTURES = {
   "short-strip-3000x1921.jpg": 1,
   "two-rows.jpg": 1,
   "lines.jpg": 1,
+  "lines-444.jpg": 1,
 };
 
 function ppm(bytes) {
@@ -51,7 +53,10 @@ const fixtures = Object.fromEntries(
   Object.entries(FIXTURES).map(([name, orientation]) => {
     const decoded = ppm(execFileSync("djpeg", ["-ppm", here(name)], { maxBuffer: 1 << 30 }));
     const upright = orientation === 6 ? turnedBack6(decoded) : decoded;
-    return [name, measures(resampledToEdge(upright, MEASURE_EDGE))];
+    return [
+      name,
+      { ...measures(resampledToEdge(upright, MEASURE_EDGE)), full_resolution: fullResolutionMeasures(upright) },
+    ];
   }),
 );
 writeFileSync(

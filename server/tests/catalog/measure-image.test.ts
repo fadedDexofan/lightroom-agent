@@ -7,6 +7,7 @@ import { constants as zlib, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { withLocalTools } from '../../src/tools/local-tools.js';
+import { decodeReference } from '../../src/catalog/image-codec.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
 import { MEASURE_EDGE, measures, regionMeasures } from '../../src/catalog/image-measures.js';
 import { resampledToEdge } from '../helpers/area-resample.js';
@@ -17,6 +18,7 @@ import {
   blownSaturated420,
   decodeFixture,
   expectFixtureWithinDecoderTolerance,
+  expectFullResolutionWithinDecoderTolerance,
   LIBJPEG_TURBO,
 } from '../helpers/decoder-tolerance.js';
 import {
@@ -32,6 +34,14 @@ import {
 
 type Measures = ReturnType<typeof measures>;
 
+interface FullResolution {
+  near_clip_any_channel: number;
+  full_clip_all_channels: number;
+  crushed: number;
+  gamut_clip: number;
+  lightness_percentiles: { p1: number; p50: number; p99: number };
+}
+
 const gridOf = (image: { width: number; height: number; data: Uint8Array }) => resampledToEdge(image, MEASURE_EDGE);
 
 interface MeasuredImage extends Measures {
@@ -39,8 +49,9 @@ interface MeasuredImage extends Measures {
   width: number;
   height: number;
   profile: { name: string | null; space: string; assumed: boolean; conversion: string | null };
+  full_resolution: FullResolution;
   bands: { top_third: Measures; bottom_third: Measures };
-  regions?: ({ name: string } & Measures)[];
+  regions?: ({ name: string; full_resolution: FullResolution } & Measures)[];
 }
 
 const TOP_THIRD = { x: 0, y: 0, width: 1, height: 1 / 3 };
@@ -245,6 +256,14 @@ describe('measure_image', () => {
     turned.regions!.forEach((region, i) => expectClose(region, plain.regions![i], tolerance));
     expect(turned.regions![0].channels.red.fraction_at_255).toBeGreaterThan(0.95);
     expect(turned.regions![1].channels.green.fraction_at_0).toBeGreaterThan(0.95);
+    const corner = turned.regions![1].full_resolution;
+    if (encode === 'png') {
+      expect(corner).toEqual(plain.regions![1].full_resolution);
+      expect([corner.near_clip_any_channel, corner.gamut_clip, corner.full_clip_all_channels]).toEqual([1, 1, 0]);
+    } else {
+      expect(corner.near_clip_any_channel).toBeGreaterThan(0.95);
+      expect(corner.gamut_clip).toBeGreaterThan(0.95);
+    }
   });
 
   const SRGB_TO_P3 = [
@@ -605,19 +624,35 @@ describe('measure_image', () => {
     expect(measuresOf(result)).toEqual(measures(gridOf(rgba(200, 120, colour))));
   });
 
-  it('decodes a 16-bit RGBA PNG at the pixel cap within its memory', async () => {
-    const [width, height] = [12_000, Math.floor(PIXEL_CAP / 12_000)];
-    const bytes = Buffer.concat([
+  const blackRgba16 = (width: number, height: number) =>
+    Buffer.concat([
       PNG_SIGNATURE,
       pngHeader(width, height, 16, 6),
       pngChunk('IDAT', deflateSync(Buffer.alloc(height * (1 + width * 8)), { level: 1 })),
       pngChunk('IEND', Buffer.alloc(0)),
     ]);
 
-    const result = await measured({ path: await file('at-cap.png', bytes) });
+  it('decodes a 16-bit RGBA PNG at the pixel cap within its memory', async () => {
+    const [width, height] = [12_000, Math.floor(PIXEL_CAP / 12_000)];
+
+    const decoded = await decodeReference(blackRgba16(width, height), PIXEL_CAP, { edge: MEASURE_EDGE });
+
+    expect(decoded.kind === 'measured' && [decoded.width, decoded.height]).toEqual([width, height]);
+  }, 120_000);
+
+  it('measures the full-resolution block of a 24-megapixel 16-bit RGBA PNG within its memory', async () => {
+    const [width, height] = [6_000, 4_000];
+
+    const result = await measured({ path: await file('twenty-four.png', blackRgba16(width, height)) });
 
     expect([result.width, result.height]).toEqual([width, height]);
-    expect(result.channels.red.fraction_at_0).toBe(1);
+    expect(result.full_resolution).toEqual({
+      near_clip_any_channel: 0,
+      full_clip_all_channels: 0,
+      crushed: 1,
+      gamut_clip: 0,
+      lightness_percentiles: { p1: 0, p50: 0, p99: 0 },
+    });
   }, 120_000);
 
   it('refuses PNG image data whose compressed stream is cut off, as zlib names it', async () => {
@@ -781,7 +816,8 @@ describe('measure_image', () => {
 
     const grid = gridOf(upright);
     const band = (region: typeof TOP_THIRD) => measures(grid, pixelBox(region, grid.width, grid.height));
-    expect(JSON.stringify(result)).toBe(
+    expect(result.full_resolution.lightness_percentiles.p99).toBeGreaterThan(0);
+    expect(JSON.stringify(result, (key, value: unknown) => (key === 'full_resolution' ? undefined : value))).toBe(
       JSON.stringify({
         path: reference,
         width,
@@ -824,6 +860,11 @@ describe('measure_image', () => {
     },
     { name: 'a 4:2:0 JPEG with blown saturated edges, in strips', fixture: 'saturated.jpg', size: [1088, 816] },
     {
+      name: 'a full-chroma JPEG with blown saturated edges, in strips',
+      fixture: 'saturated-444.jpg',
+      size: [1088, 816],
+    },
+    {
       name: 'a 4:2:0 JPEG with blown saturated edges, decoded whole',
       fixture: 'saturated-no-restart.jpg',
       size: [1088, 816],
@@ -838,14 +879,96 @@ describe('measure_image', () => {
     { name: 'a JPEG whose last of 8-row strips is one row', fixture: 'short-strip-3000x1921.jpg', size: [3000, 1921] },
     { name: 'a JPEG two rows tall', fixture: 'two-rows.jpg', size: [2048, 2] },
     { name: 'a JPEG of thin lines', fixture: 'lines.jpg', size: [1024, 768] },
-  ])('measures $name within the decoder tolerances of libjpeg-turbo', async ({ fixture, size }) => {
-    const path = decodeFixture(fixture);
+    { name: 'a full-chroma JPEG of thin lines', fixture: 'lines-444.jpg', size: [1024, 768] },
+  ])(
+    'measures $name within the decoder tolerances of libjpeg-turbo, native clip shares within 0.003 for decoder rounding at sharp near-white edges',
+    async ({ fixture, size }) => {
+      const path = decodeFixture(fixture);
 
-    const result = await measured({ path });
+      const result = await measured({ path });
 
-    expect([result.width, result.height]).toEqual(size);
-    expect(result.profile).toEqual({ name: null, space: 'sRGB', assumed: true, conversion: null });
-    expectFixtureWithinDecoderTolerance(fixture, result);
+      expect([result.width, result.height]).toEqual(size);
+      expect(result.profile).toEqual({ name: null, space: 'sRGB', assumed: true, conversion: null });
+      expectFixtureWithinDecoderTolerance(fixture, result);
+      expectFullResolutionWithinDecoderTolerance(fixture, result.full_resolution);
+    },
+  );
+
+  it('measures clipping a 512 px grid averages away in the full-resolution block of a region', async () => {
+    const stripes = (x: number): Rgb => (x % 5 === 0 ? [255, 255, 255] : [200, 200, 200]);
+
+    const result = await measured({
+      path: await file('stripes.png', png(2560, 1600, stripes)),
+      regions: [{ name: 'subject', x: 0.25, y: 0.25, width: 0.5, height: 0.5 }],
+    });
+
+    const [subject] = result.regions!;
+    expect(subject.full_resolution.full_clip_all_channels).toBe(0.2);
+    expect(subject.full_resolution.near_clip_any_channel).toBe(0.2);
+    expect(subject.channels.red.histogram[211 >> 2]).toBe(1);
+    for (const name of ['red', 'green', 'blue'] as const) expect(subject.channels[name].fraction_at_255).toBe(0);
+  });
+
+  it.each([
+    {
+      name: 'eight equal patches at and near the clipping levels',
+      width: 80,
+      colour: (x: number): Rgb =>
+        (
+          [
+            [255, 255, 255],
+            [250, 10, 10],
+            [255, 0, 0],
+            [80, 150, 255],
+            [100, 170, 255],
+            [3, 3, 3],
+            [4, 3, 3],
+            [249, 249, 249],
+          ] as Rgb[]
+        )[Math.floor(x / 10)],
+      expected: { near_clip_any_channel: 0.625, full_clip_all_channels: 0.125, crushed: 0.125, gamut_clip: 0.25 },
+    },
+    {
+      name: '2 % black, 96 % grey 119 and 2 % white',
+      width: 100,
+      colour: (x: number): Rgb => (x < 2 ? [0, 0, 0] : x >= 98 ? [255, 255, 255] : [119, 119, 119]),
+      expected: { lightness_percentiles: { p1: 0, p50: 50, p99: 100 } },
+    },
+  ])('measures $name at full resolution', async ({ width, colour, expected }) => {
+    const result = await measured({ path: await file(`full-${width}.png`, png(width, 10, colour)) });
+
+    const block = result.full_resolution;
+    for (const [key, value] of Object.entries(expected)) {
+      if (typeof value === 'number')
+        expect(Math.abs((block[key as keyof FullResolution] as number) - value)).toBeLessThanOrEqual(1e-6);
+      else expect(block[key as keyof FullResolution]).toEqual(value);
+    }
+  });
+
+  it('gives the whole frame and each region a full-resolution block, and the bands none', async () => {
+    const bytes = png(120, 80, scene(120, 80));
+
+    const plain = await measured({ path: await file('blocks.png', bytes) });
+    const withRegions = await measured({
+      path: await file('blocks.png', bytes),
+      regions: [
+        { name: 'bird', ...SUBJECT },
+        { name: 'sky', ...TOP_THIRD },
+      ],
+    });
+
+    expect(Object.keys(plain.full_resolution)).toEqual([
+      'near_clip_any_channel',
+      'full_clip_all_channels',
+      'crushed',
+      'gamut_clip',
+      'lightness_percentiles',
+    ]);
+    expect(plain.regions).toBeUndefined();
+    expect('full_resolution' in plain.bands.top_third).toBe(false);
+    expect('full_resolution' in plain.bands.bottom_third).toBe(false);
+    expect(withRegions.full_resolution).toEqual(plain.full_resolution);
+    expect(withRegions.regions!.map(({ full_resolution }) => full_resolution.near_clip_any_channel)).toEqual([1, 0]);
   });
 
   it('refuses a CMYK JPEG with its reason', async () => {

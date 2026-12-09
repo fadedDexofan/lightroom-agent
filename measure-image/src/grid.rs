@@ -1,7 +1,7 @@
 use num_traits::ToPrimitive;
 
 use crate::refusal::Refusal;
-use crate::source::{RowBlock, Rows};
+use crate::source::{RowBlock, Rows, Stored};
 use image_orientation::Orientation;
 
 #[derive(Debug)]
@@ -63,6 +63,18 @@ pub(crate) struct Accumulator {
     columns: Vec<Span>,
     rows: Vec<Span>,
     totals: Vec<u64>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Exact {
+    stored: Stored,
+    rgb: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub(crate) enum Sampler {
+    Exact(Exact),
+    Averaged(Accumulator),
 }
 
 fn fault(what: &str) -> Refusal {
@@ -169,5 +181,137 @@ fn column_sums(row: &[u8], columns: &[Span], sums: &mut [u64]) {
             }
         }
         *sum = acc;
+    }
+}
+
+impl Exact {
+    fn new(stored: Stored) -> Result<Self, Refusal> {
+        let bytes = stored
+            .width
+            .checked_mul(stored.height)
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or_else(|| fault("the image area overflows"))?;
+        Ok(Self {
+            stored,
+            rgb: vec![0; bytes],
+        })
+    }
+
+    fn finish(self, orientation: Orientation) -> Result<Grid, Refusal> {
+        let stored = (self.stored.width, self.stored.height);
+        let (width, height) = orientation.displayed_size(stored);
+        let mut rgba = vec![255u8; width * height * 4];
+        for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = orientation
+                .stored_position((index % width, index / width), stored)
+                .ok_or_else(|| fault("an upright pixel"))?;
+            let at = (y * self.stored.width + x) * 3;
+            let levels = self
+                .rgb
+                .get(at..at + 3)
+                .ok_or_else(|| fault("a stored pixel"))?;
+            for (level, &stored_level) in pixel.iter_mut().zip(levels) {
+                *level = stored_level;
+            }
+        }
+        Ok(Grid {
+            width,
+            height,
+            rgba,
+        })
+    }
+}
+
+impl Rows for Exact {
+    fn add_rows(&mut self, block: RowBlock<'_>) -> Result<(), Refusal> {
+        for (target, row) in self
+            .rgb
+            .chunks_exact_mut(self.stored.width * 3)
+            .skip(block.first_row())
+            .zip(block.rows())
+        {
+            for (level, &decoded) in target.iter_mut().zip(row) {
+                *level = decoded;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Sampler {
+    pub(crate) fn new(source: (usize, usize), cells: (usize, usize)) -> Result<Self, Refusal> {
+        if source == cells {
+            let (width, height) = source;
+            Exact::new(Stored { width, height }).map(Self::Exact)
+        } else {
+            Accumulator::new(source, cells).map(Self::Averaged)
+        }
+    }
+
+    pub(crate) fn finish(self, orientation: Orientation) -> Result<Grid, Refusal> {
+        match self {
+            Self::Exact(exact) => exact.finish(orientation),
+            Self::Averaged(accumulator) => accumulator.finish(orientation),
+        }
+    }
+}
+
+impl Rows for Sampler {
+    fn add_rows(&mut self, block: RowBlock<'_>) -> Result<(), Refusal> {
+        match self {
+            Self::Exact(exact) => exact.add_rows(block),
+            Self::Averaged(accumulator) => accumulator.add_rows(block),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel(n: u8) -> [u8; 3] {
+        [n, n + 10, n + 20]
+    }
+
+    #[test]
+    fn a_grid_of_the_upright_size_is_the_decoded_pixels_turned_upright() {
+        let stored = Stored {
+            width: 3,
+            height: 2,
+        };
+        let rgb: Vec<u8> = (1..=6).flat_map(pixel).collect();
+        let expected: [(Orientation, (usize, usize), [u8; 6]); 8] = [
+            (Orientation::Normal, (3, 2), [1, 2, 3, 4, 5, 6]),
+            (
+                Orientation::MirroredHorizontally,
+                (3, 2),
+                [3, 2, 1, 6, 5, 4],
+            ),
+            (Orientation::Rotated180, (3, 2), [6, 5, 4, 3, 2, 1]),
+            (Orientation::MirroredVertically, (3, 2), [4, 5, 6, 1, 2, 3]),
+            (Orientation::Transposed, (2, 3), [1, 4, 2, 5, 3, 6]),
+            (Orientation::RotatedRight, (2, 3), [4, 1, 5, 2, 6, 3]),
+            (Orientation::Transversed, (2, 3), [6, 3, 5, 2, 4, 1]),
+            (Orientation::RotatedLeft, (2, 3), [3, 6, 2, 5, 1, 4]),
+        ];
+        for (orientation, size, order) in expected {
+            let grid = Sampler::new((3, 2), (3, 2))
+                .and_then(|mut sampler| {
+                    for (first_row, row) in rgb.as_chunks::<9>().0.iter().enumerate() {
+                        sampler.add_rows(RowBlock::new(stored, first_row, row)?)?;
+                    }
+                    sampler.finish(orientation)
+                })
+                .map(|grid| (grid.width, grid.height, grid.rgba));
+            let rgba: Vec<u8> = order
+                .into_iter()
+                .flat_map(|n| [pixel(n), [255; 3]].concat().into_iter().take(4))
+                .collect();
+            assert_eq!(
+                Ok((size.0, size.1, rgba)),
+                grid.map_err(|refusal| format!("{refusal:?}")),
+                "{orientation:?}"
+            );
+        }
     }
 }

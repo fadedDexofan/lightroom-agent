@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::crop::{Crops, PixelBox};
 use crate::encode::{Encoded, encode_within};
-use crate::grid::{Accumulator, CellSums, Grid, sized_to_edge};
+use crate::grid::{Accumulator, CellSums, Grid, Sampler, sized_to_edge};
 use crate::profile::ProfileReport;
 use crate::refusal::{Refusal, Remedy};
-use crate::source::{Source, Stored};
+use crate::source::{Rows, Source, Stored};
 use image_orientation::Orientation;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -135,21 +135,17 @@ struct Facts {
     orientation: Orientation,
 }
 
-fn accumulated(
+fn fed<R: Rows>(
     file: &[u8],
     max_pixels: u64,
     size: GridSize,
-) -> Result<(Facts, Accumulator), Refusal> {
+    sink: impl FnOnce((usize, usize), (usize, usize)) -> Result<R, Refusal>,
+) -> Result<(Facts, R), Refusal> {
     let source = source::open(file, max_pixels)?;
-    let mut grid = Accumulator::new(
-        (source.stored.width, source.stored.height),
-        stored_cells(&source, size)?,
-    )?;
-    source.feed(&mut grid)?;
-    let (width, height) = source
-        .exif
-        .orientation
-        .displayed_size((source.stored.width, source.stored.height));
+    let stored = (source.stored.width, source.stored.height);
+    let mut rows = sink(stored, stored_cells(&source, size)?)?;
+    source.feed(&mut rows)?;
+    let (width, height) = source.exif.orientation.displayed_size(stored);
     Ok((
         Facts {
             width,
@@ -157,19 +153,19 @@ fn accumulated(
             orientation: source.exif.orientation,
             profile: source.profile,
         },
-        grid,
+        rows,
     ))
 }
 
 fn measure(file: &[u8], max_pixels: u64, size: GridSize) -> Result<(Facts, Grid), Refusal> {
-    let (facts, grid) = accumulated(file, max_pixels, size)?;
-    let grid = grid.finish(facts.orientation)?;
+    let (facts, sampler) = fed(file, max_pixels, size, Sampler::new)?;
+    let grid = sampler.finish(facts.orientation)?;
     Ok((facts, grid))
 }
 
 fn sums(file: &[u8], max_pixels: u64, cells: Cells) -> Result<(Facts, CellSums), Refusal> {
-    let (facts, grid) = accumulated(file, max_pixels, GridSize::Cells(cells))?;
-    let sums = grid.sums(facts.orientation)?;
+    let (facts, accumulator) = fed(file, max_pixels, GridSize::Cells(cells), Accumulator::new)?;
+    let sums = accumulator.sums(facts.orientation)?;
     Ok((facts, sums))
 }
 

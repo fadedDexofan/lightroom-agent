@@ -36,7 +36,7 @@ interface Cells {
   height: number;
 }
 
-type GridSize = { edge: number } | { cells: Cells };
+export type GridSize = { edge: number } | { cells: Cells };
 
 type Request =
   | { measure: { max_pixels: number; size: GridSize } }
@@ -154,8 +154,8 @@ async function run(request: Request, file: Uint8Array): Promise<Answer> {
   return answerOf(JSON.parse(stdout.toString("utf8", 0, end)) as Reply, stdout.subarray(end + 1));
 }
 
-export async function decodeReference(file: Uint8Array, maxPixels: number, edge: number): Promise<DecodedReference> {
-  const answer = await run({ measure: { max_pixels: maxPixels, size: { edge } } }, file);
+export async function decodeReference(file: Uint8Array, maxPixels: number, size: GridSize): Promise<DecodedReference> {
+  const answer = await run({ measure: { max_pixels: maxPixels, size } }, file);
   if (answer.kind === "encoded" || answer.kind === "summed") throw unexpected("a measure", answer.kind);
   return answer;
 }

@@ -33,7 +33,7 @@ vi.mock('../../src/catalog/wasi-command.js', async (importOriginal) => {
 });
 
 const MORE_MEMORY =
-  "Decoding this image needs more memory than measure_image's decoder may use: export the reference smaller, since it is measured at 512 px.";
+  "Decoding this image needs more memory than measure_image's decoder may use: export the reference smaller.";
 const SERVER_MORE_MEMORY = "Decoding this image needs more memory than the server's image codec may use.";
 const ALLOCATION_FAILED = () => {
   throw new Error('memory allocation of 1048576 bytes failed', { cause: new Error('unreachable') });
@@ -140,9 +140,10 @@ describe('local tool timing', () => {
       const lines = logs.filter((line) => !line.includes('codec_compile'));
       expect(lines.map((line) => line.replace(/ms=\d+$/, 'ms=…'))).toEqual([
         expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
+        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
         expect.stringMatching(/^\[timing\] call=\d+ tool=measure_image phase=tool ms=…$/),
       ]);
-      expect(lines[0].match(/call=(\d+)/)?.[1]).toBe(lines[1].match(/call=(\d+)/)?.[1]);
+      expect(new Set(lines.map((line) => line.match(/call=(\d+)/)?.[1])).size).toBe(1);
     } finally {
       logTimingTo(null);
     }
@@ -281,7 +282,7 @@ function summary(value: unknown): unknown {
 async function goldenReplies(file: Buffer) {
   let reference: DecodedReference | { error: string };
   try {
-    reference = await decodeReference(file, 110_000_000, 512);
+    reference = await decodeReference(file, 110_000_000, { edge: 512 });
   } catch (error) {
     reference = { error: error instanceof Error ? error.message : String(error) };
   }
