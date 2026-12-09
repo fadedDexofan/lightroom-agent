@@ -848,7 +848,7 @@ describe('createMcpServer', () => {
       },
     ]);
     const text = (result.messages[0].content as { text: string }).text;
-    expect(text).toContain('\n# references/tools/tools.md\n\n# Tools: mechanics');
+    expect(text).toContain('\n# references/tools/tools.md\n\n# Tools: how they fit together');
     expect([...text.matchAll(/^# (references\/.+\.md)$/gm)].map((m) => m[1])).toEqual([
       'references/tools/masks.md',
       'references/tools/tools.md',
@@ -865,8 +865,8 @@ describe('createMcpServer', () => {
     expect(text).toContain('](references/workflow/cull.md#the-procedure)');
     expect(text).toContain('](references/tools/masks.md#mask-writes-re-render-a-raw)');
     expect(text).not.toMatch(/\]\((?!https?:|SKILL\.md|references\/)/);
-    expect(text).toContain('only the server elected to own the plug-in connection installs its plug-in');
-    expect(text).toContain('A preview batch may list the item it was fetching');
+    expect(text).toContain('only the server that owns the plug-in connection installs it');
+    expect(text).toContain('resend exactly `remaining`, never the whole list');
     expect(text).toContain('items confirmed by their own read-back');
   });
 
