@@ -75,7 +75,7 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 - **Lightroom (the cloud app) or Lightroom Classic before 15.0.** Only Lightroom Classic 15.0 or later runs the plug-in.
 - **Windows, if you need it proven.** The server builds and passes CI on Windows, but nobody has run it against Lightroom there.
 - **Building masks without a Mac.** Certification runs the live kit, which needs macOS.
-- **A catalog that must stay unchanged.** The tools write to the open catalog, so open a copy of it in Lightroom before connecting. `LIGHTROOM_AGENT_READ_ONLY=true` turns off the write tools for browsing, but every call except previews and `get_catalog_info`, reads included, commits a slider change you left pending in Develop.
+- **A catalog that must stay unchanged.** The tools write to the open catalog, so open a copy of it in Lightroom before connecting. `LIGHTROOM_AGENT_READ_ONLY=true` turns off the write tools for browsing, but a read still commits a slider change you left pending in Develop ([which calls do not](docs/reference.md#read-only-mode)).
 
 ## The bundled skill
 
@@ -114,7 +114,7 @@ To see where a call spends its time: the plug-in log stamps each line to the mil
 
 ## How it differs from other Lightroom MCP servers
 
-None of the other Lightroom Classic servers adds Remove, Heal or Generative Remove spots, removes distracting people or reflections, or runs Raw Details and Super Resolution. lightroom-agent does all of these, and it reports each write by what Lightroom stored: `done`, `partial`, `failed` or `unknown`, where `failed` means nothing changed.
+Of the servers compared below, only lightroom-agent adds Remove, Heal or Generative Remove spots, removes distracting people or reflections, or runs Raw Details and Super Resolution. lightroom-agent does all of these, and it reports each write by what Lightroom stored: `done`, `partial`, `failed` or `unknown`, where `failed` means nothing changed.
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |

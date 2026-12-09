@@ -60,7 +60,7 @@ The zip and the npm package of one release carry the same plug-in build, so that
 
 ## From source
 
-The build needs Node.js and [rustup](https://rustup.rs/), which installs the pinned Rust toolchain with its `wasm32-wasip1` target on the first build, for the server's image codec, which decodes and encodes every JPEG the server reads or sends.
+The build needs Node.js and [rustup](https://rustup.rs/), which installs the pinned Rust toolchain with its `wasm32-wasip1` target on the first build, for the server's image codec, which measures images and scales, crops or recompresses the JPEGs the server sends; a preview that already fits passes through unchanged.
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
@@ -87,7 +87,7 @@ After any update, restart all your clients first, then Lightroom, so that it loa
 
 ## The focus component
 
-`assess_focus` ranks bird photos by eye blur with the focus worker and its two models, an optional component outside the MIT packages. Without it the call fails and names the command below; every other tool works as before. `npx -y lightroom-agent@<version> install-focus` (or `node server/dist/index.js install-focus` in a checkout) downloads, from the GitHub release of the server's own version, the worker built for this computer (macOS on Apple silicon or Windows x64), the two models, their licence texts and the source notice, checks each file against the release's `focus-SHA256SUMS`, and only then replaces `~/.config/lightroom-agent/focus` with them; the previous component stays until the new one is in place, and an install that was interrupted is put right by the next one. Its last line names the licences: the worker's own code is MIT and links rawler under LGPL-2.1, and the models are AGPL-3.0. The worker must be the server's version, so run the command again after updating lightroom-agent. A checkout between releases has no release of its own version to download from.
+`assess_focus` ranks bird photos by eye blur with the focus worker and its two models, an optional component outside the MIT packages. Without it the call fails and names the command below; the other tools work without it. `npx -y lightroom-agent@<version> install-focus` (or `node server/dist/index.js install-focus` in a checkout) downloads, from the GitHub release of the server's own version, the worker built for this computer (macOS on Apple silicon or Windows x64), the two models, their licence texts and the source notice, checks each file against the release's `focus-SHA256SUMS`, and only then replaces `~/.config/lightroom-agent/focus` with them; the previous component stays until the new one is in place, and an install that was interrupted is put right by the next one. Its last line names the licences: the worker's own code is MIT and links rawler under LGPL-2.1, and the models are AGPL-3.0. The worker must be the server's version, so run the command again after updating lightroom-agent. A checkout between releases has no release of its own version to download from.
 
 ## install-plugin and uninstalling
 

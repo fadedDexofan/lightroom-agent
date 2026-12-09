@@ -85,7 +85,7 @@ Codex、Claude Desktop 與其他用戶端的安裝方式，以及更新與解除
 - **Lightroom（雲端應用程式）或 15.0 之前的 Lightroom Classic。** 只有 Lightroom Classic 15.0 以上能執行這個增效模組。
 - **需要已在 Windows 版 Lightroom 實測過的工具。** 伺服器能在 Windows 上建置並通過 CI，但還沒有人在 Windows 上搭配 Lightroom 實際執行過這個伺服器。
 - **需要建立遮色片，但手邊沒有 Mac。** 認證必須執行實機測試套件，這套測試需要 macOS。
-- **必須保持不變的編目。** 這些工具會寫入目前開啟的編目，所以連線前請先在 Lightroom 中開啟這個編目的副本。`LIGHTROOM_AGENT_READ_ONLY=true` 會關閉寫入工具，適合單純瀏覽；但除了預覽與 `get_catalog_info` 之外，包括讀取在內的每次呼叫，都會提交你在「編輯相片」中尚未完成的滑桿調整。
+- **必須保持不變的編目。** 這些工具會寫入目前開啟的編目，所以連線前請先在 Lightroom 中開啟這個編目的副本。`LIGHTROOM_AGENT_READ_ONLY=true` 會關閉寫入工具，適合單純瀏覽；但讀取仍會提交你在「編輯相片」中尚未完成的滑桿調整（[不會提交的呼叫](docs/reference.md#read-only-mode)）。
 
 <a id="the-bundled-skill"></a>
 
@@ -128,7 +128,7 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 ## 與其他 Lightroom MCP 伺服器的差異
 
-其他 Lightroom Classic 伺服器都無法新增 Remove、Heal 或 Generative Remove 污點、移除干擾人物或反射，也無法執行 Raw Details 與 Super Resolution。lightroom-agent 這些都能做到，並依 Lightroom 實際儲存的內容回報每次寫入的結果：`done`、`partial`、`failed` 或 `unknown`，其中 `failed` 表示沒有任何變更。
+在下表比較的伺服器中，只有 lightroom-agent 能新增 Remove、Heal 或 Generative Remove 污點、移除干擾人物或反射，並執行 Raw Details 與 Super Resolution。lightroom-agent 這些都能做到，並依 Lightroom 實際儲存的內容回報每次寫入的結果：`done`、`partial`、`failed` 或 `unknown`，其中 `failed` 表示沒有任何變更。
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
@@ -161,4 +161,4 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 ## 授權
 
-MIT。lightroom-agent 是一個 TypeScript MCP 伺服器，透過本機 socket 與 Lightroom 內的 Lua 增效模組溝通。本專案與 Adobe 並無組織上的關聯，也未獲 Adobe 背書。選用的[對焦元件](docs/installation.zh-TW.md#the-focus-component)另行發布，採用各自的授權：其執行檔靜態連結採 LGPL-2.1 授權的 rawler，模型則採 AGPL-3.0 授權。
+MIT。lightroom-agent 是一個 TypeScript MCP 伺服器，透過本機 socket 與 Lightroom 內的 Lua 增效模組溝通。本專案與 Adobe 並無組織上的關聯，也未獲 Adobe 背書。選用的[對焦元件](docs/installation.zh-TW.md#the-focus-component)另行發布，採用各自的授權：其執行檔靜態連結採 LGPL-2.1 授權的 rawler，模型則採 AGPL-3.0 授權。伺服器的影像編解碼器（`dist/measure-image.wasm`）由 `dist/measure-image-licenses.txt` 所列的 crate 編譯而成，該檔案也列出各自的授權；其 JPEG 編碼器 jpeg-encoder 部分基於 Independent JPEG Group 的成果。

@@ -156,7 +156,7 @@ No tool in any toolset does these, because the plug-in has no route to them (Lig
 - Naming a face or confirming a suggested name.
 - Dismissing a Lightroom dialog that is already open.
 - The HDR display toggles: preview for SDR display and visualize HDR ranges.
-- A Raw Details or Super Resolution result as a new DNG photo; Lightroom now applies both to the original.
+- A Raw Details or Super Resolution result as a new DNG photo; Lightroom applies both to the original.
 
 Ask the person before doing one. With their consent and a computer-use tool in your client, do it in Lightroom's window; otherwise tell them what to click, step by step. In the window:
 

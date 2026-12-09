@@ -41,8 +41,8 @@ A format fits when a box of its ratio inside the final crop (full height for a n
 Call `export_photos` with the master's or the copy's id, the delivery `width`/`height` as maxima, `on_existing: "skip"` and a new destination folder, and pick one recipe:
 
 - **SDR JPEG** (any feed): `format: "jpeg"` and an explicit `quality` (90–95 for web). Without an export preset it is sRGB unless `settings` sets another colour space.
-- **HDR JPEG** (feeds that show HDR): the photo edited in HDR (HDREditMode 1), `format: "jpeg"`, `settings.enableHDRDisplay` true and an explicit `quality`; it is Rec2020_hdr with a gain map.
-- **HDR AVIF or JPEG XL**: the photo edited in HDR, `format: "avif"` or `"jxl"`, `settings.enableHDRDisplay` true and no `quality` (refused for both); Rec2020_hdr with a gain map by default, native PQ with `maximumCompatibility` false.
+- **HDR JPEG** (feeds that show HDR): the photo edited in HDR (`HDREditMode` 1), `format: "jpeg"`, `settings.enableHDRDisplay` true and an explicit `quality`; it is `Rec2020_hdr` with a gain map.
+- **HDR AVIF or JPEG XL**: the photo edited in HDR, `format: "avif"` or `"jxl"`, `settings.enableHDRDisplay` true and no `quality` (refused for both); `Rec2020_hdr` with a gain map by default, native PQ with `maximumCompatibility` false.
 
 Without an export preset the export never enlarges, and output sharpening is set only by `settings`. Use `settings` for the sharpening, metadata and file names the destination needs ([exports](../tools/tools.md#exports)). State sharpening as unknown unless the preset or `settings` sets it. Export a few photos per call, one call at a time; after an error inspect the folder before retrying.
 
