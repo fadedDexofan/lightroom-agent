@@ -209,19 +209,19 @@ export const ORGANIZATION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     run: { plugin: "catalog/HandlerOrganization.setColorLabel" },
     description:
-      "Set a color label or none to clear; get_photo_metadata and photo rows report color_label in the same values; an unlabelled photo reads none. Returns updated (photos written); unknown IDs are not_found.",
+      "Set color_label, or none to clear it; get_photo_metadata and photo rows report color_label under the same name and values, so a value read writes back as is; an unlabelled photo reads none. Returns updated (photos written); unknown IDs are not_found.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Array of photo IDs or file paths"),
-        label: {
+        color_label: {
           type: "string",
           enum: [...COLOR_LABEL_NAMES],
           description: "Color name, or none to clear the label",
         },
       },
-      required: ["photo_ids", "label"],
+      required: ["photo_ids", "color_label"],
     },
   },
   {

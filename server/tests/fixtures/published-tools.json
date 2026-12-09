@@ -1785,7 +1785,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Set a color label or none to clear; get_photo_metadata and photo rows report color_label in the same values; an unlabelled photo reads none. Returns updated (photos written); unknown IDs are not_found.",
+      "description": "Set color_label, or none to clear it; get_photo_metadata and photo rows report color_label under the same name and values, so a value read writes back as is; an unlabelled photo reads none. Returns updated (photos written); unknown IDs are not_found.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1804,7 +1804,7 @@
             "maxItems": 1000,
             "description": "Array of photo IDs or file paths"
           },
-          "label": {
+          "color_label": {
             "type": "string",
             "enum": [
               "red",
@@ -1819,7 +1819,7 @@
         },
         "required": [
           "photo_ids",
-          "label"
+          "color_label"
         ]
       },
       "toolset": "core",

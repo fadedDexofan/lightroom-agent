@@ -648,7 +648,7 @@ describe('validateToolArgs', () => {
     ['set_metadata', 'photo_ids', { title: 'Heron' }],
     ['set_keywords', 'photo_ids', { add_keywords: ['bird'] }],
     ['set_rating_and_flag', 'photo_ids', { rating: 3 }],
-    ['set_color_label', 'photo_ids', { label: 'red' }],
+    ['set_color_label', 'photo_ids', { color_label: 'red' }],
     ['export_photos', 'photo_ids', { destination: '/tmp/out' }],
     ['export_photo_metadata', 'photo_ids', { destination: '/tmp/a.json' }],
     ['apply_develop_preset', 'photo_ids', { preset_name: 'Warm film' }],
@@ -663,6 +663,19 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs(name, { ...args, [field]: [] })).toContain(`${field} must NOT have fewer than 1 items`);
     expect(validateToolArgs(name, { ...args, [field]: ids(1001) })).toContain(
       `${field} must NOT have more than 1000 items`,
+    );
+  });
+
+  it('set_color_label takes color_label in the values reads report and refuses label', () => {
+    for (const color_label of ['red', 'yellow', 'green', 'blue', 'purple', 'none']) {
+      expect(validateToolArgs('set_color_label', { photo_ids: [1], color_label })).toBeNull();
+    }
+    expect(validateToolArgs('set_color_label', { photo_ids: [1], color_label: 'pink' })).toContain(
+      'color_label must be one of "red"',
+    );
+    expect(validateToolArgs('set_color_label', { photo_ids: [1], label: 'red' })).toContain('unknown property "label"');
+    expect(validateToolArgs('set_color_label', { photo_ids: [1], color_label: 'red', label: 'red' })).toContain(
+      'unknown property "label"',
     );
   });
 

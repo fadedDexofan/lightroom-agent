@@ -304,7 +304,7 @@ function OrganizationHandler.setColorLabel(args, context)
     return PhotoWrites.each(context, LrApplication.activeCatalog(), {
         photo_ids = args.photo_ids,
         title = "Set Color Label",
-        write = function(call) call("setRawMetadata", "colorNameForLabel", args.label) end,
+        write = function(call) call("setRawMetadata", "colorNameForLabel", args.color_label) end,
     })
 end
 

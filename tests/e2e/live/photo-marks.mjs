@@ -21,7 +21,7 @@ try {
     [0, "none", "none"],
   ]) {
     await data("set_rating_and_flag", { photo_ids: [photoId], rating, flag });
-    await data("set_color_label", { photo_ids: [photoId], label });
+    await data("set_color_label", { photo_ids: [photoId], color_label: label });
     const read = await session.photoMetadata(photoId);
     const found = (await data("search_photos", { rating, flag, color_label: label, filename: "ramp256", limit: 5 }))
       .photos;
@@ -55,6 +55,6 @@ try {
     extended_description: original.accessibility?.extended_description ?? "",
   });
   await session.tool("set_rating_and_flag", { photo_ids: [photoId], rating: original.rating, flag: original.flag });
-  await session.tool("set_color_label", { photo_ids: [photoId], label: original.color_label });
+  await session.tool("set_color_label", { photo_ids: [photoId], color_label: original.color_label });
   await session.stop();
 }

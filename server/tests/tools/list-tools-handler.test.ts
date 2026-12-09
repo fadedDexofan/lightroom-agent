@@ -424,19 +424,6 @@ describe('plug-in actions outside the tool surface', () => {
   });
 });
 
-describe('set_color_label schema', () => {
-  const tool = TOOL_DEFINITIONS.find((t) => t.name === 'set_color_label')!;
-  const validate = new Ajv({ strict: false }).compile(tool.inputSchema);
-
-  it.each(['red', 'yellow', 'green', 'blue', 'purple', 'none'])('accepts %s', (label) => {
-    expect(validate({ photo_ids: ['1'], label })).toBe(true);
-  });
-
-  it('rejects pink in set_color_label', () => {
-    expect(validate({ photo_ids: ['1'], label: 'pink' })).toBe(false);
-  });
-});
-
 describe('create_smart_collection schema', () => {
   const smart = TOOL_DEFINITIONS.find((tool) => tool.name === 'create_smart_collection')!;
   const search = TOOL_DEFINITIONS.find((tool) => tool.name === 'search_photos')!;
