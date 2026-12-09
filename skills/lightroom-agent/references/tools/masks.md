@@ -12,17 +12,11 @@ Use a mask when a global change cannot do the job: a subject that needs light th
 
 ## Values: read and written in the saved settings
 
-`get_mask`, `set_mask_adjustments`, `set_mask_curves` and every action of `edit_mask_point_colors` work on the photo's saved settings by mask id, without opening Develop or selecting the mask.
+Value edits construct nothing and need no certification; the server instructions give their read-back rules.
 
-- A write changes only the named sliders, channels or swatches and is read back as written (Lightroom may add its own sync ids and reference points); a changed value adds one history step, and a request with nothing to change can write nothing. If Lightroom changed anything else or stored another value, the photo is put back and the call fails naming what Lightroom stored; if the restore cannot be confirmed either, the call is `unknown`: read the masks before anything else.
-- The reply gives stored values: sliders to six decimals, colour-grade sliders as whole numbers (a hue of 212.4 is stored as 212), Point Color to six decimals.
-- **A value write turns the mask on**, as Lightroom's own sliders do: a mask `list_masks` shows as `hidden` is shown again, with a warning. Check before writing to a mask the person switched off.
-- Mask curves take at most 16 points; a straight `[0,0,255,255]` is stored as no curve, and a written channel replaces that channel's extended (HDR) curve.
+- **A value write turns the mask on**, as Lightroom's own sliders do: check before writing to a mask the person switched off.
 - Point Color: `add` needs `SrcHue`, `SrcSat`, `SrcLum`; like Lightroom's own add it stores the source rounded to two decimals and gives the other fields Lightroom's defaults. A mask holds at most eight swatches, with no repeated source colour; `delete` moves later swatches up. Each range's edges must be ordered (LowerNone ≤ LowerFull ≤ UpperFull ≤ UpperNone), because Lightroom drops every swatch of the mask otherwise.
-- Slider changes the person has pending in Develop are committed before a mask tool reads or writes anything, so a read shows them and a write builds on them.
 - `delete_masks` removes masks or top-level components from the saved settings in one history step; `delete_empty_masks` removes masks with no tools over many photos, and keeps every mask that has a component, adjusted or not.
-
-These value edits construct nothing, so they need no certification.
 
 ## Constructing writes need admission
 
@@ -36,7 +30,7 @@ Writes that construct mask data in Lightroom's undocumented format are guarded: 
 
 ## Positions
 
-Gradient, brush and range positions are normalised 0..1 in the frame of the rendered preview, as `get_photo_preview` shows it: after crop, straighten and displayed orientation, origin top-left, y down. Read them straight off a preview; the tools convert to the frame Lightroom stores and answer in the preview frame. Gradient widths and heights are fractions of the preview's width and height, brush radius a fraction of its longer edge (default 0.14; dabs are spaced at most half a radius apart).
+Read gradient, brush and range positions straight off a fresh preview; the server instructions give the frame. A brush radius defaults to 0.14 of the preview's longer edge, and dabs are spaced at most half a radius apart.
 
 Lightroom stores masks before the crop, so a mask stays on the same part of the photo when the crop changes; re-read a mask's geometry after a crop change before reshaping it. With Upright, a manual Transform or manual distortion active, a position can land up to about 0.05 of the frame away near the edges (observed on Lightroom Classic 16.0); the write answers with a warning: check the render and move the geometry by the offset you see.
 

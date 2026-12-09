@@ -11,10 +11,12 @@ The tool descriptions and the server instructions are the authority on what each
 
 ## Ground rules
 
-- **Keep a way back before any Develop change.** Make a snapshot (`create_develop_snapshot`) or a named virtual copy (`create_virtual_copies` with `copy_name`), and check that it exists. `create_develop_snapshot` takes up to 100 photos in one call, each with its own outcome; photos of one master share their snapshots, so a later copy of a master already listed is failed. Before a selected-key `copy_develop_settings`, run it with `dry_run` first and keep each target's previous values from `get_develop_settings` with those keys (follow `remaining`); a full copy can remove masks and change the process version, so give every target a snapshot or named copy first, or edit named virtual copies (up to 25 per call) and leave the masters untouched. Recorded values are a way back only when the tools can write the previous state back. Examples where they may not be: white balance, the profile unit (`profile`), and Guided Upright (a target that reads `PerspectiveUpright` 5: the setters take only 0 to 4, and `apply_guided_upright` needs new guides). Before a copy or batch write that can change such a state on a target, give that target a checked snapshot or named copy, unless its previous state can be written back; in a mixed batch, only the affected targets need one. Snapshots do not store ratings, flags, labels or metadata: note those separately if you will change them.
+- **Keep a way back before any Develop change**: a snapshot (`create_develop_snapshot`) or a named virtual copy (`create_virtual_copies` with `copy_name`), checked to exist. Snapshots do not store ratings, flags, labels or metadata: note those separately if you will change them.
+- **Before a copy or batch write**, keep each target's previous values of the keys it will write, from `get_develop_settings` with those keys (follow `remaining`); for `copy_develop_settings`, run it with `dry_run` first. A full copy can remove masks and change the process version: give every target a snapshot or named copy first, or edit named virtual copies and leave the masters untouched.
+- **Recorded values are a way back only when a tool can write them back.** White balance, the profile unit (`profile`) and Guided Upright (`PerspectiveUpright` 5: the setters take only 0 to 4, and `apply_guided_upright` needs new guides) may not be writable: give such targets a checked snapshot or named copy; in a mixed batch, only the affected targets need one.
 - **Anything that deletes, removes, overwrites or replaces the person's work needs their word for that action first.** Examples: `remove_photos_from_catalog`, `reset_develop_adjustments`, `delete_collection`, `delete_collection_set`, `remove_from_collection`, `delete_develop_snapshot`, `apply_develop_snapshot` (it overwrites the current edit), `delete_masks`, `delete_empty_masks`, `delete_spot`, `undo_last_step`, `set_process_version`, keyword subtree removal, a full `copy_develop_settings` (it replaces or removes the target's masks) and exports over existing files. Files on disk are never yours to delete. A request to "prepare" or "improve" photos is not permission for any of these. When the current state of every affected photo is preserved (a snapshot or a virtual copy you checked) and the person has allowed reversible edits, applying a snapshot or a full copy onto those photos needs no separate word; removal from the catalog, deletion and overwriting files always do.
 - **Write within the request.** Selection is not development, development is not publication. Ratings, flags and labels carry the person's meaning: read the existing ones first and change them only as asked.
-- **One writer.** Develop calls run one at a time across every client of the server; do not fire parallel writes, and do not work on a photo the person is editing at that moment.
+- **One writer.** Send one write at a time and wait for its reply; do not work on a photo the person is editing at that moment.
 - **Verify by reading back and looking.** A `done` reply is necessary, not sufficient: read the changed values back and look at a fresh render before you report a change. In a partial or unknown reply, items confirmed by their own read-back are real changes and may be reported after that read-back; read the others before reporting anything about them.
 - **Say what you did not check.** Preview size, unverified full-resolution detail, a mask edge you did not inspect: name them.
 
@@ -28,18 +30,18 @@ The tool descriptions and the server instructions are the authority on what each
 
 Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining, warnings}`. The class comes from what the call wrote, not from the kind of error.
 
-| outcome | meaning | your next step |
-| --- | --- | --- |
-| `done` | everything asked happened and was confirmed | verify the effect as usual |
-| `partial` | `data` holds what happened, the lists what did not | resend exactly `remaining`; fix and retry `failed` items; read `unknown` items first; never repeat what succeeded |
-| `failed` | nothing changed (Lightroom's history may still hold the write and its undo as two steps) | read the reason, fix the cause, retry is safe |
-| `unknown` | something may have been written; the error names what Lightroom reported (a lost reply carries only its error) | read the photo's current state before anything else; a blind retry duplicates |
+| outcome | your next step |
+| --- | --- |
+| `done` | verify the effect as usual |
+| `partial` | resend exactly `remaining`; fix and retry `failed` items; read `unknown` items first; never repeat what succeeded |
+| `failed` | read the reason, fix the cause, retry is safe |
+| `unknown` | read the photo's current state before anything else; a blind retry duplicates |
 
-`warnings` never change the outcome but often matter (a mask placed through Upright, a mask shown again, a key a JPEG cannot store). Details, budgets and timeouts: [tools](references/tools/tools.md#outcomes-ordering-and-time).
+`warnings` never change the outcome but often matter (a mask placed through Upright, a mask shown again, a key a JPEG cannot store). Cancelled batches, photo-list recovery and ordering: [tools](references/tools/tools.md#outcomes-ordering-and-time); a tool's time budget, where it has one, is in its description.
 
 ## Judge pictures on the right evidence
 
-- **A preview's size is not the detail it holds.** Previews come from Lightroom's preview cache, which can answer with an enlargement of a smaller cached preview, a cropped photo most of all, without saying so (the preview tools' descriptions say the same), and every whole-frame preview is a downscale. A preview can hide a slight smear or defocus and can make a sharp frame look soft; streaks or doubled contours across the subject are strong evidence of motion, but check a neighbouring frame or a detail crop when unsure.
+- **A preview's size is not the detail it holds**, as the preview tools' descriptions explain, and every whole-frame preview is a downscale. A preview can hide a slight smear or defocus and can make a sharp frame look soft; streaks or doubled contours across the subject are strong evidence of motion, but check a neighbouring frame or a detail crop when unsure.
 - **On sharpness, reject from a preview only a gross smear:** motion streaks, doubled edges, a subject blurred where the same preview holds sharper areas. A frame that only looks uniformly soft is uncertain, not rejected.
 - **Everything finer comes from `get_photo_detail`:** whether a frame is critically sharp, which of two near-identical frames is sharper, and any keep that rests on sharpness. Each detail render leaves one Export history step and the exported mark on the photo (a request refused before rendering leaves neither), so ask for all regions of a photo in one call.
 - **Look again after every change** on a fresh preview. The photo open in Develop gets no preview: render it with `render_photo` once before editing and once after, not after every step, since each render leaves one Export history step.
@@ -60,7 +62,7 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 
 ## Load the reference for the branch you are on
 
-- Any tool call beyond a simple read, an outcome you do not understand, crop, rotation, black and white, snapshots, presets, exports: [tools](references/tools/tools.md).
+- A write you have not made in this session, an outcome or error you do not understand, a connection or build error, a catalog switch, finding photos by file name or inside stacks, many previews or settings at once, `assess_focus` failing for a missing focus component (ask the person before installing: its models are AGPL-3.0), a cancelled batch, crop or re-crop, Guided Upright, rotation, black and white, snapshots, exports: [tools](references/tools/tools.md).
 - Any mask: creation, AI masks, values, positions, admission: [masks](references/tools/masks.md).
 - Selecting frames, judging sharpness, sequences, readiness for publication: [cull](references/workflow/cull.md).
 - Developing a RAW, the closed loop of passes, matching a reference picture, copying settings across a set: [development](references/workflow/development.md).
