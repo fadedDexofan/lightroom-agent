@@ -1414,7 +1414,6 @@ local AUTO_TONE_KEYS = {
 }
 local AUTO_PHOTO_AND_RESTORE_SECONDS = 60
 local AUTO_SETTLE_TIMEOUT_SECONDS = Contract.AUTO_CHANGE_WAIT_SECONDS
-local AUTO_MINIMUM_WAIT_SECONDS = 2
 local AUTO_STEADY_SECONDS = 1
 
 local function autoValues(catalog, photo, keys)
@@ -1436,13 +1435,11 @@ local function autoOperation(context, catalog, photo, name, keys, controllerFunc
     local before = autoValues(catalog, photo, keys)
     CatalogWrite.develop(context, catalog, photo, controllerFunction)
     DevelopSession.commitPendingEdits()
-    local previous, startedAt = before, LrDate.currentTime()
+    local previous = before
     local held = DevelopSession.heldFor(function(first, second) return sameAutoValues(first, second, keys) end)
     local settled = context:timed("settle", name, waitFor, function()
         previous = DevelopSession.readBack(catalog, photo, autoValues, catalog, photo, keys)
-        return held(previous) >= AUTO_STEADY_SECONDS
-            and LrDate.currentTime() - startedAt >= AUTO_MINIMUM_WAIT_SECONDS
-            and not sameAutoValues(before, previous, keys)
+        return held(previous) >= AUTO_STEADY_SECONDS and not sameAutoValues(before, previous, keys)
     end, AUTO_SETTLE_TIMEOUT_SECONDS)
     if settled then return end
     if sameAutoValues(before, previous, keys) then
