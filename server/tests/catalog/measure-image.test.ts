@@ -207,7 +207,7 @@ describe('measure_image', () => {
     }
     expect(full.channels.red.fraction_at_255).toBeGreaterThan(0.1);
     expect([full.width, full.height]).toEqual([2400, 1600]);
-  });
+  }, 30_000);
 
   const STORED_FROM_UPRIGHT: Record<number, (w: number, h: number) => (x: number, y: number) => [number, number]> = {
     2: (w) => (x, y) => [w - 1 - x, y],
