@@ -26,6 +26,7 @@ import {
   REFLECTION_REMOVAL_WAIT_SECONDS,
 } from "../tools/contracts/spots.js";
 import { STYLE_SUMMARY_MIN_RATING, STYLE_SUMMARY_PHOTO_LIMIT } from "../tools/contracts/style-summary.js";
+import { SLIDESHOW_MINIMUM_TEXT } from "../tools/contracts/views.js";
 import {
   COLOR_LABELS,
   LANDSCAPE_MASK_CATEGORIES,
@@ -119,6 +120,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     DISTRACTING_PEOPLE_SECONDS,
     REFLECTION_REMOVAL_WAIT_SECONDS,
     GENERATIVE_REMOVE_SECONDS,
+    SLIDESHOW_MINIMUM_TEXT,
     STORED_MASK_DECIMAL_PLACES,
     STYLE_SUMMARY_MIN_RATING,
     STYLE_SUMMARY_PHOTO_LIMIT,

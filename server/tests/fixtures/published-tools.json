@@ -2208,6 +2208,102 @@
       "duration": "long"
     },
     {
+      "name": "show_module",
+      "title": "Show module",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Show a Lightroom module, or Library's People view, on the user's screen. The module is confirmed by reading back the module Lightroom shows; asking for the module already showing switches nothing (switched false). view people opens Library's People view: Lightroom offers no read of the view, so the reply confirms the library module and reports view_confirmed false; the People view clears the selection, which is not restored, and a warning says so. Returns module, switched, and view and view_confirmed for the People view. Catalog unchanged. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment. Rules: give exactly one of module or view.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module": {
+            "type": "string",
+            "enum": [
+              "library",
+              "develop",
+              "map",
+              "book",
+              "slideshow",
+              "print",
+              "web"
+            ],
+            "description": "The module to show"
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "people"
+            ],
+            "description": "people: Library's People view"
+          }
+        }
+      },
+      "toolset": "core",
+      "run": "views/HandlerModules.showModule",
+      "develop": "drives",
+      "rules": [
+        "give exactly one of module or view"
+      ]
+    },
+    {
+      "name": "start_slideshow",
+      "title": "Start slideshow",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Play Lightroom's impromptu slideshow of chosen photos on the user's screen. The photos must be visible in the active source or share one folder on disk, which is then shown; otherwise the call is refused, and a failure after the view changed puts the view back; when that rollback fails too, stop_slideshow can finish it. Captures the current module, source and selection, selects the photos alone, the first one given active, and starts Lightroom's slideshow of the selection, which plays in the order and with the playback settings Lightroom has, not the order given. Lightroom reports no playing state, so nothing refuses another call while the slideshow plays: call stop_slideshow before any other call. A photo not in the catalog starts nothing and is listed not_found. A second start before stop_slideshow is refused. Returns photo_ids, source_changed and next_call. Catalog unchanged. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment. Rules: start_slideshow takes at least two different photos: with one photo selected, Lightroom plays the whole filmstrip.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+            },
+            "minItems": 1,
+            "maxItems": 1000,
+            "description": "The photos to show, by photo ID or file path; the first one given becomes the active photo"
+          }
+        },
+        "required": [
+          "photo_ids"
+        ]
+      },
+      "toolset": "core",
+      "run": "views/HandlerModules.startSlideshow",
+      "develop": "drives",
+      "rules": [
+        "start_slideshow takes at least two different photos: with one photo selected, Lightroom plays the whole filmstrip"
+      ]
+    },
+    {
+      "name": "stop_slideshow",
+      "title": "Stop slideshow",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Stop Lightroom's slideshow and bring back the module, source and selection start_slideshow captured, since Lightroom restores none of them itself; the module, source and selection are read back once everything is restored, so restored is true only while all three show as captured. The stop is sent, not confirmed: Lightroom reports no playing state; stop_sent is false when Lightroom raised on it, named in a warning, and the view is restored all the same. Returns stop_sent and restored; a part that could not be restored is named in a warning, and the capture is kept, so calling stop_slideshow again tries the restore again, while start_slideshow may already start a new slideshow. With no capture held (no start_slideshow since the plug-in started, or already restored), the view is left as it is, restored is false and a warning says so. Catalog unchanged. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "toolset": "core",
+      "run": "views/HandlerModules.stopSlideshow",
+      "develop": "drives"
+    },
+    {
       "name": "list_develop_presets",
       "title": "List develop presets",
       "annotations": {
@@ -6394,7 +6490,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Describe every develop key the tools know for one photo on the running Lightroom: its kind and enum values, the range set_develop_settings and the mask tools enforce (\"photo\" for Temperature and Tint, which have no fixed range to enforce), and for number keys the range Lightroom reports for this photo (live, null when it reports none), marked differs where the two disagree. Local sliders get their live range only with mask_id, a mask on the photo, because Lightroom reports them only for a selected mask. Also returns Lightroom's version and build and the photo's process version. Opens the photo in Develop, then restores module, source and selection; runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
+      "description": "Describe every develop key the tools know for one photo on the running Lightroom: its kind and enum values, the range set_develop_settings and the mask tools enforce (\"photo\" for Temperature and Tint, which have no fixed range to enforce), and for number keys the range Lightroom reports for this photo (live, null when it reports none), marked differs where the two disagree. Local sliders get their live range only with mask_id, a mask on the photo, because Lightroom reports them only for a selected mask. Also returns Lightroom's version and build and the photo's process version. Opens the photo in Develop, then restores module, source and selection. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -6704,7 +6800,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Read Lens Blur active/amount/cat_eye/highlights_boost/focal_range near/far/focal_range_raw (four SDK values)/bokeh (Process Version 3+). No computed blur returns active:false and unavailable controls. Opens the photo in Develop, then restores module, source and selection; runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
+      "description": "Read Lens Blur active/amount/cat_eye/highlights_boost/focal_range near/far/focal_range_raw (four SDK values)/bokeh (Process Version 3+). No computed blur returns active:false and unavailable controls. Opens the photo in Develop, then restores module, source and selection. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -7611,7 +7707,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "List the photo's Remove, Heal and other spots, in Lightroom's order, object-aware Remove areas included: count, and for each spot its spot_id (the MaskID Lightroom gave it, which update_spot and delete_spot take; null for a spot Lightroom has not processed yet, which opening the photo in Develop processes) and complete SDK params including nested fields, read from Develop's own spot list (getAllSpots) without opening Remove. Opens the photo in Develop, then restores module, source and selection; runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
+      "description": "List the photo's Remove, Heal and other spots, in Lightroom's order, object-aware Remove areas included: count, and for each spot its spot_id (the MaskID Lightroom gave it, which update_spot and delete_spot take; null for a spot Lightroom has not processed yet, which opening the photo in Develop processes) and complete SDK params including nested fields, read from Develop's own spot list (getAllSpots) without opening Remove. Opens the photo in Develop, then restores module, source and selection. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

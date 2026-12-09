@@ -62,6 +62,8 @@ export const atLeastOneOf = (properties: Readonly<Record<string, unknown>>): Arg
   return { text: `give at least one of ${names.join(", ")}`, holds: anyGiven(...names) };
 };
 
+export const OPENS_PHOTO_IN_DEVELOP = "Opens the photo in Develop, then restores module, source and selection.";
+
 export const MAX_BULK_PHOTO_IDS = 1000;
 
 export const MAX_METADATA_PHOTO_IDS = 100;

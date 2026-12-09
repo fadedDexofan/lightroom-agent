@@ -1275,6 +1275,21 @@ describe('validateToolArgs', () => {
     expect(validateToolArgs('list_export_presets', { folder: '   ' })).toContain('folder');
   });
 
+  it('requires exactly one of module or view for show_module, and two photos for start_slideshow', () => {
+    expect(validateToolArgs('show_module', { module: 'develop' })).toBeNull();
+    expect(validateToolArgs('show_module', { view: 'people' })).toBeNull();
+    expect(validateToolArgs('show_module', {})).toContain('give exactly one of module or view');
+    expect(validateToolArgs('show_module', { module: 'library', view: 'people' })).toContain(
+      'give exactly one of module or view',
+    );
+    expect(validateToolArgs('start_slideshow', { photo_ids: [1, 2] })).toBeNull();
+    for (const photo_ids of [[1], [1, 1]]) {
+      expect(validateToolArgs('start_slideshow', { photo_ids })).toContain(
+        'with one photo selected, Lightroom plays the whole filmstrip',
+      );
+    }
+  });
+
   it('requires exactly one deletion target for delete_masks', () => {
     expect(validateToolArgs('delete_masks', { photo_ids: [914], mask_ids: ['m-1'] })).toBeNull();
     expect(validateToolArgs('delete_masks', { photo_ids: [914], tool_ids: ['t-1', 't-2'] })).toBeNull();

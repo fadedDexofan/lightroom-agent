@@ -31,6 +31,7 @@ import {
   bulkFolderIsAbsolute,
   BULK_PHOTOS_ONCE,
   BULK_FILES,
+  OPENS_PHOTO_IN_DEVELOP,
 } from "./shared.js";
 
 const HDR_EDITING =
@@ -185,7 +186,8 @@ export const DEVELOP_SETTINGS_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     run: { server: serverTool(describeDevelopKeys) },
     description:
-      "Describe every develop key the tools know for one photo on the running Lightroom: its kind and enum values, the range set_develop_settings and the mask tools enforce (\"photo\" for Temperature and Tint, which have no fixed range to enforce), and for number keys the range Lightroom reports for this photo (live, null when it reports none), marked differs where the two disagree. Local sliders get their live range only with mask_id, a mask on the photo, because Lightroom reports them only for a selected mask. Also returns Lightroom's version and build and the photo's process version.",
+      "Describe every develop key the tools know for one photo on the running Lightroom: its kind and enum values, the range set_develop_settings and the mask tools enforce (\"photo\" for Temperature and Tint, which have no fixed range to enforce), and for number keys the range Lightroom reports for this photo (live, null when it reports none), marked differs where the two disagree. Local sliders get their live range only with mask_id, a mask on the photo, because Lightroom reports them only for a selected mask. Also returns Lightroom's version and build and the photo's process version." +
+      ` ${OPENS_PHOTO_IN_DEVELOP}`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -331,7 +333,8 @@ export const DEVELOP_SETTINGS_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     run: { plugin: "develop/HandlerLensBlur.get" },
     description:
-      "Read Lens Blur active/amount/cat_eye/highlights_boost/focal_range near/far/focal_range_raw (four SDK values)/bokeh (Process Version 3+). No computed blur returns active:false and unavailable controls.",
+      "Read Lens Blur active/amount/cat_eye/highlights_boost/focal_range near/far/focal_range_raw (four SDK values)/bokeh (Process Version 3+). No computed blur returns active:false and unavailable controls." +
+      ` ${OPENS_PHOTO_IN_DEVELOP}`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
