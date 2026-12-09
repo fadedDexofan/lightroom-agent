@@ -91,18 +91,38 @@ function DevelopSession.rethrowSwitch(err)
     if DevelopSession.isSwitch(err) then error(err, 0) end
 end
 
-function DevelopSession.selectionMatches(catalog, photo, selection)
-    if not isActive(catalog, photo) then return false end
+local function observe(catalog)
+    local active = catalog:getTargetPhoto()
+    return { active = active, selected = active and catalog:getTargetPhotos() or {} }
+end
+
+local function shows(observation, photo, selection)
+    if observation.active ~= photo then return false end
     local expected = {}
     for _, selected in ipairs(selection or { photo }) do
         expected[selected] = true
     end
-    for _, selected in ipairs(catalog:getTargetPhotos() or {}) do
+    for _, selected in ipairs(observation.selected) do
         if not expected[selected] then return false end
         expected[selected] = nil
     end
     return next(expected) == nil
 end
+
+local DESCRIBED_IDS = 10
+
+local function describeSelection(active, photos)
+    if active == nil then return "no photo active" end
+    local ids = {}
+    for index = 1, math.min(#photos, DESCRIBED_IDS) do
+        ids[#ids + 1] = tostring(photos[index].localIdentifier)
+    end
+    local listed = #ids > 0 and table.concat(ids, ", ") or "none"
+    if #photos > DESCRIBED_IDS then listed = string.format("%s and %d more", listed, #photos - DESCRIBED_IDS) end
+    return string.format("photo %s active with %s selected", tostring(active.localIdentifier), listed)
+end
+
+function DevelopSession.selectionMatches(catalog, photo, selection) return shows(observe(catalog), photo, selection) end
 
 function DevelopSession.requireSelectedAlone(catalog, photo, step)
     if not DevelopSession.selectionMatches(catalog, photo) then
@@ -114,12 +134,12 @@ function DevelopSession.requireSelectedAlone(catalog, photo, step)
 end
 
 function DevelopSession.selectExactly(catalog, photo, selection, timeoutSeconds, intervalSeconds)
-    return retryUntil(
-        function() return DevelopSession.selectionMatches(catalog, photo, selection) end,
-        function() catalog:setSelectedPhotos(photo, selection) end,
-        timeoutSeconds,
-        intervalSeconds
-    )
+    local last
+    local matched = retryUntil(function()
+        last = observe(catalog)
+        return shows(last, photo, selection)
+    end, function() catalog:setSelectedPhotos(photo, selection) end, timeoutSeconds, intervalSeconds)
+    return matched, last
 end
 
 local function selectNoneAndWait(catalog, timeoutSeconds, intervalSeconds)
@@ -202,22 +222,28 @@ local function attemptRestore(part, fn, ...)
 end
 
 local function restoreSelection(catalog, view, restore)
-    local problem = "the previous selection was not restored"
-    local restored = attemptRestore("selection", function()
+    local ok, problem = LrTasks.pcall(function()
         local photos = PhotoLookup.inCatalog(catalog, view.selection)
-        if #photos > 0 then
-            return DevelopSession.selectExactly(
-                catalog,
-                activeAmong(photos, view.active),
-                photos,
-                restore.timeoutSeconds,
-                restore.reselectSeconds
-            )
+        if #photos == 0 then
+            if selectNoneAndWait(catalog, restore.timeoutSeconds, restore.reselectSeconds) then return nil end
+            return "the selection was not cleared"
         end
-        problem = "the selection was not cleared"
-        return selectNoneAndWait(catalog, restore.timeoutSeconds, restore.reselectSeconds)
+        local active = activeAmong(photos, view.active)
+        local matched, last =
+            DevelopSession.selectExactly(catalog, active, photos, restore.timeoutSeconds, restore.reselectSeconds)
+        if matched then return nil end
+        return string.format(
+            "the previous selection was not restored: it asked for %s, and the last read showed %s;"
+                .. " the requested selection was not confirmed within %s s",
+            describeSelection(active, photos),
+            describeSelection(last.active, last.selected),
+            tostring(restore.timeoutSeconds)
+        )
     end)
-    if not restored then return problem end
+    if ok then return problem end
+    local message = Reply.messageOf(problem)
+    Log.warn("Restoring the selection raised: " .. message)
+    return "restoring the previous selection raised: " .. message
 end
 
 function DevelopSession.restoreView(catalog, view, state, restore)
@@ -246,8 +272,14 @@ function DevelopSession.viewProblem(catalog, view)
     end
     local photos = PhotoLookup.inCatalog(catalog, view.selection)
     if #photos > 0 then
-        if not DevelopSession.selectionMatches(catalog, activeAmong(photos, view.active), photos) then
-            return "the previous selection is not showing"
+        local active = activeAmong(photos, view.active)
+        local observation = observe(catalog)
+        if not shows(observation, active, photos) then
+            return string.format(
+                "the previous selection is not showing: it had %s, and Lightroom shows %s",
+                describeSelection(active, photos),
+                describeSelection(observation.active, observation.selected)
+            )
         end
     elseif catalog:getTargetPhoto() ~= nil then
         return "the selection is not cleared"

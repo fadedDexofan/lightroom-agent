@@ -792,9 +792,11 @@ describe("HandlerRotate", function()
         local reply = rotate({ "1" }, "left", context)
 
         assert.are.equal("DA", reply.data.results[1].orientation.after)
-        assert.are.same(
-            { "rotate_photos could not restore the view: the previous selection was not restored" },
-            context.warnings
-        )
+        assert.are.same({
+            "rotate_photos could not restore the view: the previous selection was not restored:"
+                .. " it asked for photo 3 active with 3, 2 selected,"
+                .. " and the last read showed photo 1 active with 1 selected;"
+                .. " the requested selection was not confirmed within 10 s",
+        }, context.warnings)
     end)
 end)

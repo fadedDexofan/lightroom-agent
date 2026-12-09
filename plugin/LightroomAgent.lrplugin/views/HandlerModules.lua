@@ -76,12 +76,12 @@ local function restoreProblems(catalog, view, state)
     local restored, problems =
         LrTasks.pcall(DevelopSession.restoreView, catalog, view, state, DevelopSession.VIEW_RESTORE)
     if not restored then return { Reply.messageOf(problems) } end
-    if #problems == 0 then return { viewProblem(catalog, view) } end
     return problems
 end
 
 local function restoring(context, catalog, view, state)
     local problems = restoreProblems(catalog, view, state)
+    if #problems == 0 then problems = { viewProblem(catalog, view) } end
     DevelopSession.warnUnrestored(context, problems)
     return #problems == 0
 end
@@ -102,11 +102,13 @@ local function restoringHeld(context, catalog, view, state)
     while #problems == 0 do
         local problem = heldProblem(catalog, view)
         if problem == nil then break end
-        problems = { problem .. " after Lightroom changed the view following the restore" }
+        local held = problem .. " after the view changed following the restore"
+        problems = { held }
         if attempts == STOP_RESTORE_ATTEMPTS then break end
         attempts = attempts + 1
         state.switchedSource = not (view.sources and PhotoSources.showing(catalog, view.sources))
         problems = restoreProblems(catalog, view, state)
+        if #problems > 0 then table.insert(problems, 1, held) end
     end
     DevelopSession.warnUnrestored(context, problems)
     return #problems == 0
