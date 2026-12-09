@@ -148,6 +148,19 @@ local WITHOUT_COMMIT = {
     rotate_photos = true,
 }
 
+local REFUSED_WHILE_CROPPING = {}
+for _, action in ipairs(Contract.REFUSED_WHILE_CROPPING) do
+    REFUSED_WHILE_CROPPING[action] = true
+end
+
+local function refusedWhileCropping(action, params)
+    if not REFUSED_WHILE_CROPPING[action] then return false end
+    local target = Contract.DISPATCH[action]
+    local declared = HandlerLoads.resolve(target[1]).drivesDevelop
+    local narrowed = declared and declared[target[2]]
+    return narrowed == nil or narrowed(params) == true
+end
+
 local function handlerFor(action)
     if action == "ping" then return ping end
     local target = Contract.DISPATCH[action]
@@ -267,6 +280,8 @@ local function dispatchAction(request)
         local start = tostring(action) .. " started"
         context:requireRunning(start)
         if request.allowed_catalogs ~= nil then AllowedCatalogs.requireOpenCatalogIn(request.allowed_catalogs) end
+        if refusedWhileCropping(action, params) then DevelopSession.refuseWhileCropping() end
+        context:requireRunning(start)
         if not WITHOUT_COMMIT[action] then DevelopSession.commitPendingEdits() end
         context:requireRunning(start)
         return handler(params, context)

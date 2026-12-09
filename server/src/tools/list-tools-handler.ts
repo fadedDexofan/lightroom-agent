@@ -10,20 +10,27 @@ const DEVELOP_STATE_READ_SENTENCE =
   "Waits for the Develop calls before it, across every client; fails without effect" +
   " if its turn does not come within its time budget.";
 
+const CROPPING_SENTENCE =
+  "While Develop shows the crop tool, or a Develop tool Lightroom does not report, a call that would open a photo" +
+  " or the masking or Remove tool in Develop is refused, failed with nothing written: finish or cancel the crop" +
+  " in Lightroom, then call again.";
+
 export function publishedDescription({
   description,
   rules,
   develop,
+  closesCropTool,
   annotations,
-}: Pick<ToolContract, "description" | "rules" | "develop" | "annotations">): string {
+}: Pick<ToolContract, "description" | "rules" | "develop" | "closesCropTool" | "annotations">): string {
   const developNote =
     develop === "reads"
       ? ` ${DEVELOP_STATE_READ_SENTENCE}`
       : develop === "drives" && isReadOnlyContract({ annotations })
         ? ` ${DEVELOP_READ_SENTENCE}`
         : "";
+  const cropNote = develop === "drives" && !closesCropTool ? ` ${CROPPING_SENTENCE}` : "";
   const ruleNote = rules?.length ? ` Rules: ${rules.map((rule) => rule.text).join("; ")}.` : "";
-  return `${description}${developNote}${ruleNote}`;
+  return `${description}${developNote}${cropNote}${ruleNote}`;
 }
 
 export const TOOL_DEFINITIONS: Tool[] = TOOL_CONTRACTS.map((contract) => ({

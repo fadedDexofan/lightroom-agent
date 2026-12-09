@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
 import { LIGHTROOM_PROCESS_NAME } from "./paths.mjs";
+import { safeFileName } from "./proof.mjs";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -61,7 +62,8 @@ end tell`);
 
 const FIELD_SEPARATOR = "\u001f";
 const RECORD_SEPARATOR = "\u001e";
-const IGNORED_WINDOW_FRAGMENTS = ["Adobe Photoshop Lightroom Classic", "Lightroom Plug-in Manager"];
+const MAIN_WINDOW_FRAGMENT = "Adobe Photoshop Lightroom Classic";
+const PLUGIN_MANAGER_TITLE = "Lightroom Plug-in Manager";
 
 export function listModalWindows() {
   const raw = osascript(`
@@ -78,14 +80,14 @@ tell application "System Events" to tell process "${LIGHTROOM_PROCESS_NAME}"
     try
       set wSubrole to subrole of w as text
     end try
-    if wTitle does not contain "Adobe Photoshop Lightroom Classic" and wTitle does not contain "Lightroom Plug-in Manager" then
+    if wTitle does not contain "${MAIN_WINDOW_FRAGMENT}" then
       set directButtons to {}
       try
         repeat with b in (buttons of w)
           set end of directButtons to (name of b as text)
         end repeat
       end try
-      set looksLikeDialog to wSubrole is "AXDialog" or wSubrole is "AXSystemDialog" or directButtons contains "OK" or directButtons contains "Relaunch"
+      set looksLikeDialog to wSubrole is "AXDialog" or wSubrole is "AXSystemDialog" or directButtons contains "OK" or directButtons contains "Relaunch" or wTitle is "${PLUGIN_MANAGER_TITLE}"
       if looksLikeDialog then
         set buttonNames to {}
         set labels to {}
@@ -126,7 +128,7 @@ export function parseModalWindows(raw) {
       };
     })
     .filter((window) => window.buttons.length > 0)
-    .filter((window) => !IGNORED_WINDOW_FRAGMENTS.some((fragment) => window.title.includes(fragment)));
+    .filter((window) => !window.title.includes(MAIN_WINDOW_FRAGMENT));
 }
 
 const NO_DETECTED_PATTERN = /detected/i;
@@ -234,14 +236,24 @@ export async function dismissBlockingModals({ rounds = 6, pauseMs = 1500 } = {})
   return dismissed;
 }
 
+export function takeScreenshot(
+  directory,
+  label,
+  { capture = (file) => execFileSync("screencapture", ["-x", file]) } = {},
+) {
+  const file = path.join(directory, `${safeFileName(label)}.png`);
+  capture(file);
+  return file;
+}
+
 export async function closePluginManager() {
   const state = osascript(`
 tell application "System Events" to tell process "${LIGHTROOM_PROCESS_NAME}"
-  if exists window "Lightroom Plug-in Manager" then return "open"
+  if exists window "${PLUGIN_MANAGER_TITLE}" then return "open"
   return "closed"
 end tell`);
   if (state === "closed") return false;
-  await clickWindowButton("Lightroom Plug-in Manager", "Done");
+  await clickWindowButton(PLUGIN_MANAGER_TITLE, "Done");
   return true;
 }
 

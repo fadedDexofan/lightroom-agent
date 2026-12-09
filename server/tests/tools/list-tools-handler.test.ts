@@ -504,6 +504,20 @@ describe('Develop-driving reads', () => {
     }
   });
 
+  it('every Develop-driving tool but rotate_photos says it is refused while Develop shows the crop tool', () => {
+    const cropping = 'refused, failed with nothing written: finish or cancel the crop in Lightroom, then call again';
+    const said = TOOL_CONTRACTS.filter((contract) => contract.develop === 'drives').map((contract) => [
+      contract.name,
+      (TOOL_DEFINITIONS.find((tool) => tool.name === contract.name)!.description ?? '').includes(cropping),
+    ]);
+    expect(said.filter(([, says]) => !says)).toEqual([['rotate_photos', false]]);
+    for (const name of ['update_spot', 'delete_spot']) {
+      expect(TOOL_DEFINITIONS.find((tool) => tool.name === name)!.description).toContain(
+        'refused on both routes, the saved-settings route included',
+      );
+    }
+  });
+
   it("and every other read of a photo's develop state say they wait for the Develop calls before them", () => {
     const reads = TOOL_CONTRACTS.filter((contract) => contract.develop === 'reads');
     expect(reads.map((contract) => contract.name)).toEqual(

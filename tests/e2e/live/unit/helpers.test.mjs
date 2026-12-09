@@ -11,6 +11,7 @@ import {
   catalogWindowState,
   chooseModalButton,
   parseModalWindows,
+  takeScreenshot,
   watchModalsWhile,
 } from "../lib/ax.mjs";
 import { absentFixtureIds, fixturesToImport } from "../lib/live-catalog.mjs";
@@ -102,10 +103,26 @@ test("the open catalog is read from Lightroom's main window title", () => {
   assert.equal(catalogWindowState(["Lightroom Plug-in Manager"], requested), "waiting");
 });
 
-test("the main window and Plug-in Manager are never treated as modals", () => {
+test("the main window is never treated as a modal, and the Plug-in Manager is reported open", () => {
   const raw = ["Lightroom Catalog.lrcat - Adobe Photoshop Lightroom Classic - Library", "OK", "x"].join("\u001f");
   assert.deepEqual(parseModalWindows(raw), []);
-  assert.deepEqual(parseModalWindows(["Lightroom Plug-in Manager", "Done", ""].join("\u001f")), []);
+  assert.deepEqual(parseModalWindows(["Lightroom Plug-in Manager", "Add|Done", "Status"].join("\u001f")), [
+    { title: "Lightroom Plug-in Manager", buttons: ["Add", "Done"], text: "Status" },
+  ]);
+});
+
+test("a screenshot whose label holds a slash is saved under a safe name in the folder asked", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-shot-"));
+  try {
+    const file = takeScreenshot(directory, "render 2/3 ../after", {
+      capture: (target) => fs.writeFileSync(target, "png bytes"),
+    });
+    assert.equal(path.dirname(file), directory);
+    assert.equal(path.basename(file), "render-2-3-after.png");
+    assert.equal(fs.readFileSync(file, "utf8"), "png bytes");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("address lookup is never enabled", () => {

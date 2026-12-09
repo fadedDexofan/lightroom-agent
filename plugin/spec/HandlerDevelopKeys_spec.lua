@@ -18,6 +18,7 @@ local function setup(opts)
         version = { major = 16, minor = 0, revision = 0, build = 202611041403 },
         onSleep = opts.onSleep,
         extend = function(controller, state)
+            controller.getSelectedTool = function() return state.tool or "loupe" end
             controller.getRange = function(key)
                 if key == "Exposure2012" then return -5, 5 end
                 if key == "Temperature" then error("no range for this key") end
@@ -106,6 +107,28 @@ describe("HandlerDevelopKeys.ranges", function()
                     )
                 end
             )
+        )
+    end)
+
+    it("refuses to open masking when the crop tool opens while the photo is opened", function()
+        local ctx = setup({
+            onSleep = function(state, seconds)
+                if seconds == 0.5 then state.tool = "crop" end
+            end,
+        })
+
+        local message = helper.failedOf(
+            function()
+                ctx.Handler.ranges(
+                    { photo_id = "1", keys = {}, mask_id = "mask-a", local_keys = { "local_Exposure" } },
+                    helper.requestContext()
+                )
+            end
+        )
+
+        assert.are.same(
+            { "Develop's crop tool is open: close it, then call again", 0 },
+            { message, ctx.calls.goToMasking }
         )
     end)
 end)

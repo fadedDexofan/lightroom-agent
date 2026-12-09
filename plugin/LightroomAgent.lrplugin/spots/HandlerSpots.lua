@@ -244,6 +244,8 @@ local function deleteInDevelop(context, catalog, photo, spotId)
     end)
 end
 
+HandlerSpots.drivesDevelop = { create = function(args) return args.generative == true end }
+
 function HandlerSpots.update(args, context)
     local spotId = args.spot_id
     requireSpotId(spotId)

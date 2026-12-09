@@ -87,7 +87,10 @@ function MaskSelection.selectableTool(tool)
     return tool
 end
 
-local function openMaskingPanel() LrTasks.pcall(LrDevelopController.goToMasking) end
+local function openMaskingPanel()
+    DevelopSession.requireCropToolClosed()
+    LrTasks.pcall(LrDevelopController.goToMasking)
+end
 
 local function selectMaskAndWait(maskId)
     return DevelopSession.retryUntil(

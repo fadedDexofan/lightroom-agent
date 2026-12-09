@@ -261,6 +261,13 @@ function DevelopSession.requireCropToolClosed()
     if tool == "crop" then Reply.refuse("Develop's crop tool is open: close it, then call again") end
 end
 
+function DevelopSession.refuseWhileCropping()
+    if not developModuleShowing() then return end
+    local read, tool = LrTasks.pcall(LrDevelopController.getSelectedTool)
+    if read and type(tool) == "string" and tool ~= "crop" then return end
+    Reply.refuse("the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again")
+end
+
 function DevelopSession.openDevelop(isReady)
     if not developModuleShowing() then LrApplicationView.switchToModule("develop") end
     if not DevelopSession.waitFor(isReady or developModuleShowing, SELECT_TIMEOUT_SECONDS) then
