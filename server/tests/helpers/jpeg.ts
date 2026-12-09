@@ -1,3 +1,7 @@
+import { decodedGrid, encodedCrops } from '../../src/catalog/image-codec.js';
+import { readJpegHeader, type RgbaImage } from '../../src/export/rendered-image.js';
+import { png } from './reference-files.js';
+
 function segment(marker: number, body: number[]): Buffer {
   const length = body.length + 2;
   return Buffer.from([0xff, marker, length >> 8, length & 0xff, ...body]);
@@ -29,4 +33,48 @@ export function paddedJpeg(jpeg: Buffer, bytes: number): Buffer {
     comments.push(header, Buffer.alloc(text, 0x20));
   }
   return Buffer.concat([jpeg.subarray(0, 2), ...comments, jpeg.subarray(2)]);
+}
+
+export async function jpegOfPixels({ width, height, data }: RgbaImage): Promise<Buffer> {
+  const source = png(width, height, (x, y) => {
+    const at = (y * width + x) * 4;
+    return [data[at], data[at + 1], data[at + 2]];
+  });
+  const [crop] = (await encodedCrops(source, {})).crops;
+  if (!crop.fitted) throw new Error('The codec did not encode the test image');
+  return crop.jpeg;
+}
+
+export async function pixelsOf(jpeg: Buffer): Promise<RgbaImage> {
+  const { frame } = readJpegHeader(jpeg);
+  if (!frame) throw new Error('The JPEG has no frame header');
+  return (await decodedGrid(jpeg, { cells: { width: frame.width, height: frame.height } })).grid;
+}
+
+const ANNEX_K_LUMINANCE = [
+  16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51,
+  87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101,
+  72, 92, 95, 98, 112, 100, 103, 99,
+];
+const ZIGZAG = [
+  0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+  35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47,
+  55, 62, 63,
+];
+
+function ijgLuminanceTable(quality: number): number[] {
+  const scale = quality < 50 ? Math.floor(5000 / quality) : 200 - quality * 2;
+  return ANNEX_K_LUMINANCE.map((value) => Math.min(255, Math.max(1, Math.floor((value * scale + 50) / 100))));
+}
+
+export function jpegEncodingOf(encoded: Buffer) {
+  const header = readJpegHeader(encoded);
+  const dqt = header.segments.find((segment) => segment.marker === 0xdb && (segment.body[0] & 0x0f) === 0);
+  if (!dqt || dqt.body[0] >> 4 !== 0) throw new Error('No 8-bit luminance quantization table');
+  const natural = Array<number>(64);
+  ZIGZAG.forEach((at, i) => (natural[at] = dqt.body[1 + i]));
+  const quality = [100, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 35, 30].find((q) =>
+    ijgLuminanceTable(q).every((value, i) => value === natural[i]),
+  );
+  return { sampling: header.frame?.sampling, quality };
 }

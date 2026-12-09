@@ -1,20 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
-import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
-import { midGreyJpeg } from '../helpers/jpeg.js';
+import { jpegOfPixels, midGreyJpeg } from '../helpers/jpeg.js';
+import { png } from '../helpers/reference-files.js';
 
 function image(reverse = false) {
-  const data = Buffer.alloc(90 * 80 * 4);
-  for (let y = 0; y < 80; y++) {
-    for (let x = 0; x < 90; x++) {
-      const i = (y * 90 + x) * 4;
-      data.fill(reverse ? 250 - x * 2 : x * 2, i, i + 3);
-      data[i + 3] = 255;
-    }
-  }
-  return jpeg.encode({ width: 90, height: 80, data }, 100).data.toString('base64');
+  return png(90, 80, (x) => {
+    const level = reverse ? 250 - x * 2 : x * 2;
+    return [level, level, level];
+  }).toString('base64');
 }
 const forward = image(),
   reversed = image(true);
@@ -42,7 +37,37 @@ interface Result {
   photos: { photo_id: string; capture_time: string }[];
 }
 
+function quarterLevelCells(quarter: boolean) {
+  const [width, height] = [144, 128];
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const darker = quarter && Math.floor(x / 16) % 2 === 1 && x % 16 < 8 && y % 16 < 8;
+      data.set([darker ? 127 : 128, darker ? 127 : 128, darker ? 127 : 128, 255], (y * width + x) * 4);
+    }
+  }
+  return jpegOfPixels({ width, height, data });
+}
+
 describe('duplicate groups', () => {
+  it.each([
+    { distance: 31, grouped: false },
+    { distance: 32, grouped: true },
+  ])(
+    'hashes cells a quarter level apart as different: two JPEGs 32 bits apart group at max_hamming_distance $distance: $grouped',
+    async ({ distance, grouped }) => {
+      const [alternating, flat] = (await Promise.all([quarterLevelCells(true), quarterLevelCells(false)])).map((jpeg) =>
+        jpeg.toString('base64'),
+      );
+      const response = await handler(async (_action, args) => {
+        const id = Number((args as { photo_ids: unknown[] }).photo_ids[0]);
+        return preview(id, 1, id === 1 ? alternating : flat);
+      })('find_duplicate_groups', { photo_ids: [1, 2], max_hamming_distance: distance });
+
+      expect((dataOf(response) as Result).groups).toEqual(grouped ? [{ photo_ids: ['1', '2'] }] : []);
+    },
+  );
+
   it('hashes a preview far larger than its 9 by 8 cells', async () => {
     const full = midGreyJpeg(2400, 1600).toString('base64');
     const call = handler(async (_action, args) => preview((args as { photo_ids: number[] }).photo_ids[0], 1, full));

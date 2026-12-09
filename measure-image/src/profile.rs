@@ -5,7 +5,7 @@ use num_traits::ToPrimitive;
 use serde::Serialize;
 
 use crate::bytes::{be_i32, be_u16, be_u32, offset};
-use crate::refusal::Refusal;
+use crate::refusal::{Refusal, Remedy};
 
 type Matrix = [[f64; 3]; 3];
 type Chromaticity = (f64, f64);
@@ -434,13 +434,16 @@ pub(crate) fn read_profile(source: &ColourSource) -> Result<Reading, Refusal> {
         let tags = tags_of(icc);
         let name = description_of(tags.get(&b"desc"[..]));
         let Some(space) = recognised(icc, &tags) else {
-            return Err(Refusal::because(format!(
-                "The image carries the colour profile {}, which is neither sRGB, Display P3 nor Adobe RGB (1998); export the reference as sRGB and measure that file.",
-                name.map_or_else(
-                    || "of an unnamed ICC profile".to_owned(),
-                    |n| format!("\"{n}\"")
-                )
-            )));
+            return Err(Refusal::remedied(
+                format!(
+                    "The image carries the colour profile {}, which is neither sRGB, Display P3 nor Adobe RGB (1998).",
+                    name.map_or_else(
+                        || "of an unnamed ICC profile".to_owned(),
+                        |n| format!("\"{n}\"")
+                    )
+                ),
+                Remedy::Srgb,
+            ));
         };
         return Ok(Reading {
             space,

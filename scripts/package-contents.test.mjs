@@ -92,6 +92,14 @@ test("a build over an older dist leaves the runtime files a clean build makes", 
   );
 });
 
+test("the packed server decodes and encodes JPEGs with the codec it carries, not jpeg-js", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(unpacked, "package", "package.json"), "utf8"));
+
+  assert.equal(manifest.dependencies["jpeg-js"], undefined);
+  assert.equal(manifest.optionalDependencies?.["jpeg-js"], undefined);
+  assert.equal(manifest.peerDependencies?.["jpeg-js"], undefined);
+});
+
 test("the packed plug-in is the checkout's Lua with a contract and a build record rendered from it", async () => {
   const bundle = path.join(unpacked, "package", "LightroomAgent.lrplugin");
   const { expectedIdentity } = await import(
@@ -110,7 +118,7 @@ test("the packed plug-in is the checkout's Lua with a contract and a build recor
 test("the packed decoder's licence notices name every crate compiled into it, with their texts", () => {
   const notices = fs.readFileSync(path.join(unpacked, "package", "dist", "measure-image-licenses.txt"), "utf8");
 
-  for (const crate of ["jpeg-decoder 0.3.2", "miniz_oxide", "serde_json", "md-5", "num-traits"]) {
+  for (const crate of ["jpeg-decoder 0.3.2", "jpeg-encoder 0.7.1", "miniz_oxide", "serde_json", "md-5", "num-traits"]) {
     assert.match(notices, new RegExp(`^${crate.replace(".", "\\.")}`, "m"), crate);
   }
   assert.doesNotMatch(notices, /^serde_derive /m);
@@ -118,6 +126,8 @@ test("the packed decoder's licence notices name every crate compiled into it, wi
   assert.doesNotMatch(notices, /<year> <copyright holders>/);
   assert.match(notices, /Permission is hereby granted, free of charge/);
   assert.match(notices, /Apache License\s+Version 2\.0/);
+  assert.match(notices, /^jpeg-encoder 0\.7\.1: \(MIT OR Apache-2\.0\) AND IJG$/m);
+  assert.match(notices, /Independent JPEG Group/);
   const library = fs.readFileSync(path.join(unpacked, "package", "dist", "measure-image-rust-library.html"), "utf8");
   assert.match(library, /Copyright notices for The Rust Standard Library/);
   assert.match(library, /<b>Copyright:<\/b> The Rust Project Developers/);

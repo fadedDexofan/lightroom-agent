@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 jpeg-decoder = { version = "=0.3.2", default-features = false }
+jpeg-encoder = { version = "=0.7.1", default-features = false }
 md-5 = "0.10"
 miniz_oxide = "0.8"
 num-traits = "0.2"

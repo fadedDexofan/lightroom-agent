@@ -1,9 +1,9 @@
 use jpeg_decoder::{Decoder, PixelFormat};
 
 use crate::bytes::be_u16;
-use crate::grid::Accumulator;
 use crate::profile::ToSrgb;
-use crate::refusal::Refusal;
+use crate::refusal::{Refusal, Remedy};
+use crate::source::Rows;
 use crate::strips;
 
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
@@ -82,8 +82,9 @@ pub(crate) fn headers(file: &[u8]) -> Result<Headers<'_>, Refusal> {
     let icc = match parts {
         Some(parts) if chunks.len() <= chunk_count => (chunk_count > 0).then(|| parts.concat()),
         _ => {
-            return Err(Refusal::because(
-                "The JPEG's ICC profile is split into parts that do not join; export the reference as sRGB and measure that file.",
+            return Err(Refusal::remedied(
+                "The JPEG's ICC profile is split into parts that do not join.",
+                Remedy::Srgb,
             ));
         }
     };
@@ -112,13 +113,15 @@ fn rgb_of(
     match info.pixel_format {
         PixelFormat::L8 | PixelFormat::RGB24 => {}
         PixelFormat::CMYK32 => {
-            return Err(Refusal::because(
-                "The JPEG holds CMYK colour, which measure_image does not read; export the reference as an sRGB JPEG or PNG and measure that file.",
+            return Err(Refusal::remedied(
+                "The JPEG holds CMYK colour, which the image codec does not read.",
+                Remedy::SrgbJpegOrPng,
             ));
         }
         PixelFormat::L16 => {
-            return Err(Refusal::because(
-                "The JPEG holds 16-bit samples, which measure_image does not read; export the reference as an 8-bit JPEG or PNG and measure that file.",
+            return Err(Refusal::remedied(
+                "The JPEG holds 16-bit samples, which the image codec does not read.",
+                Remedy::EightBit,
             ));
         }
     }
@@ -154,22 +157,21 @@ fn strip_rows(strip: &strips::Strip, width: usize, to_srgb: &ToSrgb) -> Result<V
         })
 }
 
-pub(crate) fn accumulate(
+pub(crate) fn feed(
     file: &[u8],
     headers: &Headers,
-    cells: (usize, usize),
+    rows: &mut impl Rows,
     to_srgb: &ToSrgb,
-) -> Result<Accumulator, Refusal> {
-    let mut grid = Accumulator::new((headers.width, headers.height), cells)?;
+) -> Result<(), Refusal> {
     match strips::split(file) {
         Some(strips) => {
             for strip in strips {
-                grid.add_rows(strip.row, &strip_rows(&strip, headers.width, to_srgb)?)?;
+                rows.add_rows(strip.row, &strip_rows(&strip, headers.width, to_srgb)?)?;
             }
         }
-        None => grid.add_rows(0, &rgb_of(file, (headers.width, headers.height), to_srgb)?)?,
+        None => rows.add_rows(0, &rgb_of(file, (headers.width, headers.height), to_srgb)?)?,
     }
-    Ok(grid)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { dataOf } from '../helpers/envelope.js';
+import { midGreyJpeg } from '../helpers/jpeg.js';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import jpeg from 'jpeg-js';
 import { createMcpServer } from '../../src/cli/create-server.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
@@ -761,7 +761,7 @@ describe('createMcpServer', () => {
   });
 
   it('preserves preview image blocks over MCP', async () => {
-    const image = jpeg.encode({ width: 2, height: 1, data: Buffer.alloc(8, 255) }, 90).data.toString('base64');
+    const image = midGreyJpeg(2, 1).toString('base64');
     pair = await connect({
       call: async () => ({
         id: '1',
@@ -792,7 +792,7 @@ describe('createMcpServer', () => {
   });
 
   it('preserves all batch preview image blocks over MCP', async () => {
-    const image = jpeg.encode({ width: 2, height: 1, data: Buffer.alloc(8, 255) }, 90).data.toString('base64');
+    const image = midGreyJpeg(2, 1).toString('base64');
     pair = await connect({
       call: async (_action, params) => ({
         id: '1',

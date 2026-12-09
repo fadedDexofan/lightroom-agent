@@ -4,17 +4,35 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
-import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
-import { areaAverage, encodeWithin, scaleToEdge } from '../../src/export/rendered-image.js';
+import type { PixelBox, RgbaImage } from '../../src/export/rendered-image.js';
+import { decodedGrid, encodedCrops } from '../../src/catalog/image-codec.js';
+import type * as Codec from '../../src/catalog/image-codec.js';
+import { runWasiCommand } from '../../src/catalog/wasi-command.js';
+import type * as WasiCommand from '../../src/catalog/wasi-command.js';
 import { measures } from '../../src/catalog/image-measures.js';
-import { paddedJpeg } from '../helpers/jpeg.js';
+import { photoStats } from '../../src/catalog/photo-stats.js';
+import { decodeFixture, expectFixtureWithinDecoderTolerance, LIBJPEG_TURBO } from '../helpers/decoder-tolerance.js';
+import { jpegEncodingOf, jpegOfPixels, paddedJpeg, pixelsOf } from '../helpers/jpeg.js';
+import { png } from '../helpers/reference-files.js';
+import { MAX_IMAGE_BYTES } from '../../src/export/preview-sizes.js';
+import { MAX_SERVER_EDGE } from '../../src/export/photo-preview.js';
+import { getPhotoDetail, MAX_DETAIL_EDGE } from '../../src/export/photo-detail.js';
 
-const MAX_BYTES = 3.5 * 1024 * 1024;
+vi.mock('../../src/catalog/image-codec.js', async (importOriginal) => {
+  const codec = await importOriginal<typeof Codec>();
+  return { ...codec, encodedCrops: vi.fn(codec.encodedCrops) };
+});
+vi.mock('../../src/catalog/wasi-command.js', async (importOriginal) => {
+  const real = await importOriginal<typeof WasiCommand>();
+  return { ...real, runWasiCommand: vi.fn(real.runWasiCommand) };
+});
 
-function halves(width: number, height: number): string {
+const codecCalls = () => vi.mocked(runWasiCommand).mock.calls.length;
+
+function halvesPixels(width: number, height: number) {
   const data = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -23,18 +41,44 @@ function halves(width: number, height: number): string {
       data[i + 3] = 255;
     }
   }
-  return jpeg.encode({ width, height, data }, 100).data.toString('base64');
+  return { width, height, data };
 }
 
-function noise(width: number, height: number): string {
+function noisePixels(width: number, height: number) {
   const data = Buffer.alloc(width * height * 4);
   let seed = 7;
   for (let i = 0; i < data.length; i++) {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     data[i] = seed >> 23;
   }
-  return jpeg.encode({ width, height, data }, 100).data.toString('base64');
+  return { width, height, data };
 }
+
+const FIXTURES = new Map(
+  await Promise.all(
+    [
+      ...[
+        [32, 16],
+        [128, 64],
+        [512, 256],
+        [2400, 160],
+      ].map(([width, height]) => ['halves', width, height, halvesPixels(width, height)] as const),
+      ...[[256, 256]].map(([width, height]) => ['noise', width, height, noisePixels(width, height)] as const),
+    ].map(
+      async ([kind, width, height, pixels]) =>
+        [`${kind} ${width}x${height}`, (await jpegOfPixels(pixels)).toString('base64')] as const,
+    ),
+  ),
+);
+
+function fixtureJpeg(kind: 'halves' | 'noise', width: number, height: number): string {
+  const jpeg = FIXTURES.get(`${kind} ${width}x${height}`);
+  if (!jpeg) throw new Error(`No ${kind} fixture of ${width}x${height}`);
+  return jpeg;
+}
+
+const halves = (width: number, height: number) => fixtureJpeg('halves', width, height);
+const noise = (width: number, height: number) => fixtureJpeg('noise', width, height);
 
 const THREE_MIB_PREVIEW = paddedJpeg(Buffer.from(halves(32, 16), 'base64'), 3 * 1024 * 1024).toString('base64');
 
@@ -60,11 +104,11 @@ function makeHandler(response: PluginResponse = rendered(halves(32, 16))) {
   return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), call };
 }
 
-function returnedImage(result: Awaited<ReturnType<ReturnType<typeof makeHandler>['handler']>>) {
+async function returnedImage(result: Awaited<ReturnType<ReturnType<typeof makeHandler>['handler']>>) {
   const image = result.content[1];
   if (image?.type !== 'image') throw new Error('Expected a JPEG');
   const encoded = Buffer.from(image.data, 'base64');
-  return { encoded, decoded: jpeg.decode(encoded) };
+  return { encoded, decoded: await pixelsOf(encoded) };
 }
 
 describe('get_photo_preview', () => {
@@ -73,7 +117,7 @@ describe('get_photo_preview', () => {
     const { handler, call } = makeHandler(rendered(source));
     const result = await handler('get_photo_preview', { photo_ids: [914], size: 1024 });
     expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1024 }, 30_000, undefined);
-    const { encoded } = returnedImage(result);
+    const { encoded } = await returnedImage(result);
     expect(encoded.toString('base64')).toBe(source);
     expect(dataOf(result)).toEqual({
       photo_id: '914',
@@ -87,34 +131,30 @@ describe('get_photo_preview', () => {
 
   it('takes the size of a preview that fits from its JPEG header without decoding it', async () => {
     const source = halves(32, 16);
-    const decode = vi.spyOn(jpeg, 'decode');
-    try {
-      const single = await makeHandler(rendered(source)).handler('get_photo_preview', { photo_ids: [914], size: 1024 });
-      const batch = await makeHandler(rendered(source)).handler('get_photo_previews', { photo_ids: [914], size: 1024 });
-      expect(decode).not.toHaveBeenCalled();
-      const described = {
-        photo_id: '914',
-        requested_size: 1024,
-        width: 32,
-        height: 16,
-        bytes: Buffer.from(source, 'base64').length,
-        scaled_by_server: false,
-      };
-      expect(dataOf(single)).toEqual(described);
-      expect(dataOf(batch)).toEqual({ previews: [{ ...described, image_index: 1 }] });
-      expect([single.content[1], batch.content[1]]).toMatchObject([
-        { type: 'image', data: source },
-        { type: 'image', data: source },
-      ]);
-    } finally {
-      decode.mockRestore();
-    }
+    const before = codecCalls();
+    const single = await makeHandler(rendered(source)).handler('get_photo_preview', { photo_ids: [914], size: 1024 });
+    const batch = await makeHandler(rendered(source)).handler('get_photo_previews', { photo_ids: [914], size: 1024 });
+    expect(codecCalls()).toBe(before);
+    const described = {
+      photo_id: '914',
+      requested_size: 1024,
+      width: 32,
+      height: 16,
+      bytes: Buffer.from(source, 'base64').length,
+      scaled_by_server: false,
+    };
+    expect(dataOf(single)).toEqual(described);
+    expect(dataOf(batch)).toEqual({ previews: [{ ...described, image_index: 1 }] });
+    expect([single.content[1], batch.content[1]]).toMatchObject([
+      { type: 'image', data: source },
+      { type: 'image', data: source },
+    ]);
   });
 
   it('scales a preview larger than the requested edge down to that edge', async () => {
     const { handler } = makeHandler(rendered(halves(128, 64)));
     const result = await handler('get_photo_preview', { photo_ids: [914], size: 64 });
-    const { encoded, decoded } = returnedImage(result);
+    const { encoded, decoded } = await returnedImage(result);
     expect([decoded.width, decoded.height]).toEqual([64, 32]);
     expect(dataOf(result)).toEqual({
       photo_id: '914',
@@ -130,22 +170,14 @@ describe('get_photo_preview', () => {
   });
 
   it('brings a full-size JPEG over the byte limit within the edge and byte limits', async () => {
-    const source = paddedJpeg(Buffer.from(halves(2400, 160), 'base64'), MAX_BYTES + 1).toString('base64');
-    expect(Buffer.from(source, 'base64').length).toBeGreaterThan(MAX_BYTES);
+    const source = paddedJpeg(Buffer.from(halves(2400, 160), 'base64'), MAX_IMAGE_BYTES + 1).toString('base64');
+    expect(Buffer.from(source, 'base64').length).toBeGreaterThan(MAX_IMAGE_BYTES);
     const { handler } = makeHandler(rendered(source));
     const result = await handler('get_photo_preview', { photo_ids: [914], size: 2048 });
-    const { encoded, decoded } = returnedImage(result);
+    const { encoded, decoded } = await returnedImage(result);
     expect([decoded.width, decoded.height]).toEqual([2000, 133]);
-    expect(encoded.length).toBeLessThanOrEqual(MAX_BYTES);
+    expect(encoded.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
     expect(dataOf(result)).toMatchObject({ requested_size: 2048, width: 2000, height: 133, scaled_by_server: true });
-  });
-
-  it('lowers the JPEG quality until an image fits the byte limit, and gives up past quality 30', () => {
-    const image = jpeg.decode(Buffer.from(noise(64, 64), 'base64'), { useTArray: true, formatAsRGBA: true });
-    const bytesAt = (quality: number) => jpeg.encode(image, quality).data.length;
-    expect(bytesAt(80)).toBeGreaterThan(bytesAt(70));
-    expect(encodeWithin(image, bytesAt(70))).toEqual(jpeg.encode(image, 70).data);
-    expect(encodeWithin(image, bytesAt(30) - 1)).toBeUndefined();
   });
 
   it('asks Lightroom for the cull edge of 864 by default and rounds a fractional size down', async () => {
@@ -181,8 +213,16 @@ describe('get_photo_preview', () => {
 
 describe('a damaged preview', () => {
   it.each([
-    ['cut inside its image data', (whole: Buffer) => whole.subarray(0, whole.length - 30), 'marker was not found'],
-    ['missing its end marker', (whole: Buffer) => whole.subarray(0, whole.length - 1), 'unknown JPEG marker 0'],
+    [
+      'cut inside its image data',
+      (whole: Buffer) => whole.subarray(0, whole.length - 30),
+      'The JPEG image data cannot be decoded: failed to fill whole buffer.',
+    ],
+    [
+      'missing its end marker',
+      (whole: Buffer) => whole.subarray(0, whole.length - 1),
+      'The JPEG image data cannot be decoded: failed to fill whole buffer.',
+    ],
   ])('answers a preview %s failed for that photo, as its decoder does', async (_case, damage, reason) => {
     const damaged = damage(Buffer.from(halves(32, 16), 'base64')).toString('base64');
     const result = await makeHandler(rendered(damaged)).handler('get_photo_preview', { photo_ids: [914], size: 1024 });
@@ -191,17 +231,13 @@ describe('a damaged preview', () => {
 
   it('takes the size of a whole preview followed by zero padding from its header', async () => {
     const padded = Buffer.concat([Buffer.from(halves(32, 16), 'base64'), Buffer.alloc(5)]);
-    const decode = vi.spyOn(jpeg, 'decode');
-    try {
-      const result = await makeHandler(rendered(padded.toString('base64'))).handler('get_photo_preview', {
-        photo_ids: [914],
-        size: 1024,
-      });
-      expect(decode).not.toHaveBeenCalled();
-      expect(dataOf(result)).toMatchObject({ width: 32, height: 16, bytes: padded.length });
-    } finally {
-      decode.mockRestore();
-    }
+    const before = codecCalls();
+    const result = await makeHandler(rendered(padded.toString('base64'))).handler('get_photo_preview', {
+      photo_ids: [914],
+      size: 1024,
+    });
+    expect(codecCalls()).toBe(before);
+    expect(dataOf(result)).toMatchObject({ width: 32, height: 16, bytes: padded.length });
   });
 });
 
@@ -215,7 +251,7 @@ describe('get_photo_preview region', () => {
 
     expect(result.isError).toBeUndefined();
     expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1728 }, 30_000, undefined);
-    const { encoded, decoded: cropped } = returnedImage(result);
+    const { encoded, decoded: cropped } = await returnedImage(result);
     expect([cropped.width, cropped.height]).toEqual([16, 8]);
     expect(dataOf(result)).toEqual({
       photo_id: '914',
@@ -238,7 +274,7 @@ describe('get_photo_preview region', () => {
       photo_ids: [914],
       region: { x: 0.5, y: 0, width: 0.5, height: 0.5 },
     });
-    const { decoded } = returnedImage(result);
+    const { decoded } = await returnedImage(result);
     expect([decoded.width, decoded.height]).toEqual([1000, 67]);
     expect(dataOf(result)).toMatchObject({ requested_size: 1728, width: 1000, height: 67, scaled_by_server: true });
   });
@@ -294,7 +330,7 @@ describe('get_photo_preview region', () => {
     });
     expect(result.isError).toBeUndefined();
     expect(dataOf(result)).toMatchObject({ width: 1, height: 1 });
-    const { decoded } = returnedImage(result);
+    const { decoded } = await returnedImage(result);
     expect([decoded.width, decoded.height, decoded.data.length]).toEqual([1, 1, 4]);
   });
 
@@ -350,10 +386,12 @@ describe('get_photo_previews', () => {
     return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), call };
   }
   const images = (result: Awaited<ReturnType<ReturnType<typeof batch>['handler']>>) =>
-    result.content.slice(1).map((block) => {
-      if (block.type !== 'image') throw new Error('Expected a JPEG');
-      return jpeg.decode(Buffer.from(block.data, 'base64'));
-    });
+    Promise.all(
+      result.content.slice(1).map((block) => {
+        if (block.type !== 'image') throw new Error('Expected a JPEG');
+        return pixelsOf(Buffer.from(block.data, 'base64'));
+      }),
+    );
 
   it('renders each photo in input order at the requested edge and maps it to its image', async () => {
     const source = halves(512, 256);
@@ -376,7 +414,7 @@ describe('get_photo_previews', () => {
       ['1', 2, 256, 128, true],
       ['2', 3, 256, 128, true],
     ]);
-    expect(images(result).map(({ width, height }) => [width, height])).toEqual([
+    expect((await images(result)).map(({ width, height }) => [width, height])).toEqual([
       [256, 128],
       [256, 128],
       [256, 128],
@@ -410,13 +448,13 @@ describe('get_photo_previews', () => {
       { photo_id: '3', reason: 'Preview failed: file is offline' },
       { photo_id: '4', reason: expect.any(String) as unknown },
     ]);
-    expect(images(result)).toHaveLength(2);
+    expect(await images(result)).toHaveLength(2);
   });
 
   it('leaves the photo that no longer fits the 8 MiB budget, and those after it, remaining', async () => {
     const source = THREE_MIB_PREVIEW;
     const bytes = Buffer.from(source, 'base64').length;
-    expect(bytes).toBeLessThanOrEqual(MAX_BYTES);
+    expect(bytes).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
     expect(3 * bytes).toBeGreaterThan(8 * 1024 * 1024);
     const { handler, call } = batch((id) => rendered(source, id as number));
     const result = await handler('get_photo_previews', { photo_ids: [1, 2, 3, 4], size: 2048 });
@@ -569,7 +607,7 @@ describe('get_photo_preview_files', () => {
         expect(path.dirname(file.path)).toBe(target);
         const written = fs.readFileSync(file.path);
         expect(written.length).toBe(file.bytes);
-        const decoded = jpeg.decode(written);
+        const decoded = await pixelsOf(written);
         expect([decoded.width, decoded.height]).toEqual([file.width, file.height]);
       }
       expect(fs.readdirSync(target).sort()).toEqual(files.map((file) => path.basename(file.path)).sort());
@@ -826,83 +864,229 @@ describe('the batch preview tools', () => {
   );
 });
 
-describe('area-weighted downsample', () => {
+describe('scale to edge', () => {
+  const greyPng = (width: number, height: number, level: (x: number, y: number) => number) =>
+    png(width, height, (x, y) => [level(x, y), level(x, y), level(x, y)]);
+
+  const reds = (image: { data: Uint8Array }) => image.data.filter((_, i) => i % 4 === 0);
+
   it.each([
     {
       name: 'a 5x3 ramp to 2x2, splitting source pixels at both cell edges',
       width: 5,
       height: 3,
-      targetWidth: 2,
-      targetHeight: 2,
-      valueAt: (pixel: number) => (pixel % 5) + 10 * Math.floor(pixel / 5),
-      expected: [0.8 + 10 / 3, 3.2 + 10 / 3, 0.8 + 50 / 3, 3.2 + 50 / 3],
+      cells: { width: 2, height: 2 },
+      level: (x: number, y: number) => 20 * x + 60 * y,
+      expected: [36, 84, 116, 164],
     },
     {
       name: 'a 2x1 row up to 4x1',
       width: 2,
       height: 1,
-      targetWidth: 4,
-      targetHeight: 1,
-      valueAt: (pixel: number) => [10, 30][pixel],
+      cells: { width: 4, height: 1 },
+      level: (x: number) => [10, 30][x],
       expected: [10, 10, 30, 30],
     },
     {
       name: 'a 25x1 row down to 11x1, whose last cell ends past 25 in floating point',
       width: 25,
       height: 1,
-      targetWidth: 11,
-      targetHeight: 1,
-      valueAt: (pixel: number) => Array<number>(25).fill(7)[pixel],
+      cells: { width: 11, height: 1 },
+      level: () => 7,
       expected: Array<number>(11).fill(7),
     },
-  ])('averages $name by covered area', ({ width, height, targetWidth, targetHeight, valueAt, expected }) => {
-    const averages = Array.from(areaAverage(width, height, targetWidth, targetHeight, valueAt));
-    expect(averages).toHaveLength(expected.length);
-    averages.forEach((value, index) => expect(value).toBeCloseTo(expected[index], 10));
+  ])('averages $name by covered area', async ({ width, height, cells, level, expected }) => {
+    const { grid } = await decodedGrid(greyPng(width, height, level), { cells });
+
+    expect(Array.from(reds(grid))).toEqual(expected);
   });
-});
 
-describe('scale to edge', () => {
-  function grey(width: number, height: number, level: (x: number, y: number) => number) {
-    const data = new Uint8Array(width * height * 4);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) data.set([level(x, y), level(x, y), level(x, y), 255], (y * width + x) * 4);
-    }
-    return { width, height, data };
-  }
-
-  const reds = (image: { data: Uint8Array }) => image.data.filter((_, i) => i % 4 === 0);
-
-  it('rounds an exact half-level up: alternating 254 and 255 columns halved read 255 everywhere', () => {
-    const scaled = scaleToEdge(
-      grey(1024, 683, (x) => 254 + (x % 2)),
-      512,
+  it('rounds an exact half-level up: alternating 254 and 255 columns halved read 255 everywhere', async () => {
+    const { grid } = await decodedGrid(
+      greyPng(1024, 683, (x) => 254 + (x % 2)),
+      { edge: 512 },
     );
 
-    expect([scaled.width, scaled.height]).toEqual([512, 342]);
-    expect(reds(scaled).every((level) => level === 255)).toBe(true);
-    expect(measures(scaled).channels.red.fraction_at_255).toBe(1);
+    expect([grid.width, grid.height]).toEqual([512, 342]);
+    expect(reds(grid).every((level) => level === 255)).toBe(true);
+    expect(measures(grid).channels.red.fraction_at_255).toBe(1);
   });
 
-  it('averages a halved gradient exactly, rounding each half-level up', () => {
+  it('averages a halved gradient exactly, rounding each half-level up', async () => {
     const level = (x: number) => Math.round((255 * x) / 1023);
     const expected = Array.from({ length: 512 }, (_, x) => Math.floor((level(2 * x) + level(2 * x + 1) + 1) / 2));
 
-    const scaled = scaleToEdge(grey(1024, 683, level), 512);
+    const { grid } = await decodedGrid(greyPng(1024, 683, level), { edge: 512 });
 
-    const rows = Array.from({ length: 342 }, (_, y) => Array.from(reds(scaled).subarray(y * 512, (y + 1) * 512)));
+    const rows = Array.from({ length: 342 }, (_, y) => Array.from(reds(grid).subarray(y * 512, (y + 1) * 512)));
     rows.forEach((row) => expect(row).toEqual(expected));
     const clipped = expected.filter((value) => value === 255).length / 512;
-    expect(measures(scaled).channels.red.fraction_at_255).toBe(Math.round(clipped * 1e6) / 1e6);
+    expect(measures(grid).channels.red.fraction_at_255).toBe(Math.round(clipped * 1e6) / 1e6);
   });
 
-  it('weights a cell by the integer overlap of a 3-to-2 reduction', () => {
+  it('weights a cell by the integer overlap of a 3-to-2 reduction', async () => {
     const level = (x: number) => [10, 200, 31][x % 3];
     const expected = [Math.floor((2 * (2 * 10 + 200) + 3) / 6), Math.floor((2 * (200 + 2 * 31) + 3) / 6)];
 
-    const scaled = scaleToEdge(grey(768, 3, level), 512);
+    const { grid } = await decodedGrid(greyPng(768, 3, level), { edge: 512 });
 
-    expect([scaled.width, scaled.height]).toEqual([512, 2]);
-    expect(Array.from(reds(scaled).subarray(0, 4))).toEqual([...expected, ...expected]);
+    expect([grid.width, grid.height]).toEqual([512, 2]);
+    expect(Array.from(reds(grid).subarray(0, 4))).toEqual([...expected, ...expected]);
+  });
+});
+
+describe('one JPEG codec', () => {
+  it('encodes a region that fits the byte limit as a 4:4:4 JPEG at quality 95', async () => {
+    const { handler } = makeHandler(rendered(noise(256, 256)));
+    const result = await handler('get_photo_preview', {
+      photo_ids: [914],
+      size: 64,
+      region: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+    });
+    expect(jpegEncodingOf((await returnedImage(result)).encoded)).toEqual({
+      sampling: [
+        { h: 1, v: 1 },
+        { h: 1, v: 1 },
+        { h: 1, v: 1 },
+      ],
+      quality: 95,
+    });
+  });
+
+  const fixture = (name: string) => fs.readFileSync(decodeFixture(name));
+  it.each(Object.keys(LIBJPEG_TURBO.fixtures))(
+    "measures %s for get_photo_stats within F11's tolerances of libjpeg-turbo's full-scale decode",
+    async (name) => {
+      const stats = await photoStats(fixture(name));
+      expectFixtureWithinDecoderTolerance(name, stats);
+    },
+  );
+
+  const imageOf = (result: Awaited<ReturnType<ReturnType<typeof makeHandler>['handler']>>) => {
+    const block = result.content[1];
+    if (block?.type !== 'image') throw new Error(`Expected a JPEG: ${JSON.stringify(result.content[0])}`);
+    return Buffer.from(block.data, 'base64');
+  };
+
+  const meanDifference = (a: { data: Uint8Array }, b: { data: Uint8Array }) => {
+    let total = 0;
+    for (let i = 0; i < a.data.length; i++) if (i % 4 !== 3) total += Math.abs(a.data[i] - b.data[i]);
+    return total / ((a.data.length / 4) * 3);
+  };
+
+  const QUALITY_95_LEVELS = 1;
+  const cut = (image: RgbaImage, box: PixelBox): RgbaImage => {
+    const data = new Uint8Array(box.width * box.height * 4);
+    for (let y = 0; y < box.height; y++) {
+      const start = ((box.y + y) * image.width + box.x) * 4;
+      data.set(image.data.subarray(start, start + box.width * 4), y * box.width * 4);
+    }
+    return { width: box.width, height: box.height, data };
+  };
+  const uprightFixtures = Object.keys(LIBJPEG_TURBO.fixtures).filter((name) => name !== 'rotated-6.jpg');
+
+  it.each(uprightFixtures)(
+    'crops %s whole for a get_photo_preview region and get_photo_detail from the pixels get_photo_stats measures, within quality 95',
+    async (name) => {
+      const path = decodeFixture(name);
+      const source = fs.readFileSync(path);
+      const decoded = await pixelsOf(source);
+      const whole = { x: 0, y: 0, width: 1, height: 1 };
+      const crops: { expected: RgbaImage; cropped: RgbaImage }[] = [];
+      if (Math.max(decoded.width, decoded.height) <= MAX_SERVER_EDGE) {
+        const { handler } = makeHandler(rendered(source.toString('base64')));
+        const region = await handler('get_photo_preview', { photo_ids: [914], size: 2048, region: whole });
+        crops.push({ expected: decoded, cropped: await pixelsOf(imageOf(region)) });
+      }
+      const fitting = {
+        x: 0,
+        y: 0,
+        width: Math.min(1, MAX_DETAIL_EDGE / decoded.width),
+        height: Math.min(1, MAX_DETAIL_EDGE / decoded.height),
+      };
+      const detail = await getPhotoDetail(
+        { photo_ids: [914], regions: [fitting], max_edge: MAX_DETAIL_EDGE },
+        {
+          call: async (action: string): Promise<PluginResponse> =>
+            action === 'get_crop'
+              ? { id: 'crop', result: { data: { size: { width: decoded.width, height: decoded.height } } } }
+              : { id: 'render', result: { data: { photo_id: 914, path, source: 'fixture', left_on_photo: [] } } },
+        },
+        30_000,
+      );
+      const { regions } = (detail.result?.data ?? {}) as {
+        regions: { box: PixelBox; image: { data: string }; jpeg_quality: number }[];
+      };
+      expect(regions[0].jpeg_quality).toBe(95);
+      crops.push({
+        expected: cut(decoded, regions[0].box),
+        cropped: await pixelsOf(Buffer.from(regions[0].image.data, 'base64')),
+      });
+      for (const { expected, cropped } of crops) {
+        expect([cropped.width, cropped.height]).toEqual([expected.width, expected.height]);
+        expect(meanDifference(cropped, expected)).toBeLessThanOrEqual(QUALITY_95_LEVELS);
+      }
+    },
+  );
+
+  const QUALITY_95_SCALED_LEVELS = 1.5;
+
+  it.each(uprightFixtures)(
+    'scales %s for get_photo_preview to the pixels get_photo_stats measures at that edge, within quality 95',
+    async (name) => {
+      const source = fixture(name);
+      const { handler } = makeHandler(rendered(source.toString('base64')));
+
+      const result = await handler('get_photo_preview', { photo_ids: [914], size: 512 });
+
+      const scaled = await pixelsOf(imageOf(result));
+      const expected = (await decodedGrid(source, { edge: 512 })).grid;
+      expect(dataOf(result)).toMatchObject({ scaled_by_server: true });
+      expect([scaled.width, scaled.height]).toEqual([expected.width, expected.height]);
+      expect(meanDifference(scaled, expected)).toBeLessThanOrEqual(QUALITY_95_SCALED_LEVELS);
+    },
+  );
+
+  it('steps the quality of a preview over the byte limit down from 95 only until it fits', async () => {
+    const source = await jpegOfPixels(noisePixels(1600, 1600));
+    expect(source.length).toBeGreaterThan(MAX_IMAGE_BYTES);
+    const { handler } = makeHandler(rendered(source.toString('base64')));
+
+    const result = await handler('get_photo_preview', { photo_ids: [914], size: 2048 });
+
+    const encoded = imageOf(result);
+    const { quality, sampling } = jpegEncodingOf(encoded);
+    expect(encoded.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
+    expect(quality).toBeLessThan(95);
+    expect(sampling).toEqual([
+      { h: 1, v: 1 },
+      { h: 1, v: 1 },
+      { h: 1, v: 1 },
+    ]);
+    expect(dataOf(result)).toMatchObject({ width: 1600, height: 1600, bytes: encoded.length, scaled_by_server: false });
+  });
+
+  it('refuses a region that does not fit even at the lowest quality, naming the limit from MAX_IMAGE_BYTES', async () => {
+    vi.mocked(encodedCrops).mockResolvedValueOnce({
+      width: 32,
+      height: 16,
+      crops: [{ fitted: false, width: 32, height: 16, quality: 30, bytes: MAX_IMAGE_BYTES + 1 }],
+    });
+    const { handler } = makeHandler(rendered(halves(32, 16)));
+
+    const result = await handler('get_photo_preview', {
+      photo_ids: [914],
+      region: { x: 0, y: 0, width: 1, height: 1 },
+    });
+
+    expect(envelopeOf(result)).toMatchObject({
+      outcome: 'failed',
+      failed: [
+        {
+          photo_id: '914',
+          reason: `Region preview exceeds the ${MAX_IMAGE_BYTES / 1024 / 1024} MiB byte limit even at JPEG quality 30`,
+        },
+      ],
+    });
   });
 });

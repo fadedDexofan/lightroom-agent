@@ -5,13 +5,19 @@ import { execFileSync } from 'node:child_process';
 import { constants as zlib, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
-import { measuredImage, measures, regionMeasures } from '../../src/catalog/image-measures.js';
-import { pixelBox, readJpegHeader } from '../../src/export/rendered-image.js';
+import { MEASURE_EDGE, measures, regionMeasures } from '../../src/catalog/image-measures.js';
+import { resampledToEdge } from '../helpers/area-resample.js';
+import { jpegOfPixels } from '../helpers/jpeg.js';
+import { pixelBox } from '../../src/export/rendered-image.js';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
+import {
+  blownSaturated420,
+  decodeFixture,
+  expectFixtureWithinDecoderTolerance,
+  LIBJPEG_TURBO,
+} from '../helpers/decoder-tolerance.js';
 import {
   iccProfile,
   png,
@@ -24,6 +30,8 @@ import {
 } from '../helpers/reference-files.js';
 
 type Measures = ReturnType<typeof measures>;
+
+const gridOf = (image: { width: number; height: number; data: Uint8Array }) => resampledToEdge(image, MEASURE_EDGE);
 
 interface MeasuredImage extends Measures {
   path: string;
@@ -63,7 +71,7 @@ function rgba(width: number, height: number, colour: (x: number, y: number) => R
 }
 
 const jpegOf = (width: number, height: number, colour: (x: number, y: number) => Rgb) =>
-  jpeg.encode(rgba(width, height, colour), 100).data;
+  jpegOfPixels(rgba(width, height, colour));
 
 let folder: string;
 beforeAll(async () => {
@@ -113,25 +121,6 @@ const measuresOf = ({ histogram, mean_luminance, shadow_fraction, highlight_frac
 const channelMean = (histogram: number[]) =>
   histogram.reduce((total, share, bin) => total + share * (bin * 4 + 1.5), 0);
 
-const F11 = { luma: 0.04, channel: 0.06, clipping: 0.001, cast: 0.1 };
-const BLOWN_SATURATED_420_CLIPPING = 0.003;
-const l1 = (got: number[], want: number[]) => got.reduce((total, share, bin) => total + Math.abs(share - want[bin]), 0);
-
-function expectWithinDecoderTolerance(actual: Measures, expected: Measures, clipping = F11.clipping) {
-  expect(l1(actual.histogram, expected.histogram)).toBeLessThanOrEqual(F11.luma);
-  for (const name of ['red', 'green', 'blue'] as const) {
-    const [got, want] = [actual.channels[name], expected.channels[name]];
-    expect(l1(got.histogram, want.histogram)).toBeLessThanOrEqual(F11.channel);
-    expect(Math.abs(got.fraction_at_0 - want.fraction_at_0)).toBeLessThanOrEqual(clipping);
-    expect(Math.abs(got.fraction_at_255 - want.fraction_at_255)).toBeLessThanOrEqual(clipping);
-  }
-  expect(actual.cast.a === null).toBe(expected.cast.a === null);
-  if (actual.cast.a !== null && expected.cast.a !== null && actual.cast.b !== null && expected.cast.b !== null) {
-    expect(Math.abs(actual.cast.a - expected.cast.a)).toBeLessThanOrEqual(F11.cast);
-    expect(Math.abs(actual.cast.b - expected.cast.b)).toBeLessThanOrEqual(F11.cast);
-  }
-}
-
 function expectClose(actual: Measures, expected: Measures, { level, fraction }: { level: number; fraction: number }) {
   expect(Math.abs(actual.mean_luminance - expected.mean_luminance)).toBeLessThanOrEqual(level);
   expect(Math.abs(actual.highlight_fraction - expected.highlight_fraction)).toBeLessThanOrEqual(fraction);
@@ -153,8 +142,8 @@ function expectClose(actual: Measures, expected: Measures, { level, fraction }: 
 describe('measure_image', () => {
   it('measures an sRGB JPEG and an RGB PNG of one picture as get_photo_stats measures the target, without Lightroom', async () => {
     const colour = scene(768, 512);
-    const encoded = withJpegSegments(Buffer.from(jpegOf(768, 512, colour)), { icc: iccProfile(PROFILES.srgb) });
-    const target = photoStats(encoded, [
+    const encoded = withJpegSegments(Buffer.from(await jpegOf(768, 512, colour)), { icc: iccProfile(PROFILES.srgb) });
+    const target = await photoStats(encoded, [
       { name: 'top', ...TOP_THIRD },
       { name: 'bottom', ...BOTTOM_THIRD },
       { name: 'bird', ...SUBJECT },
@@ -174,7 +163,7 @@ describe('measure_image', () => {
     expect([fromJpeg.width, fromJpeg.height]).toEqual([768, 512]);
     expect(fromJpeg.profile).toEqual({ name: 'sRGB IEC61966-2.1', space: 'sRGB', assumed: false, conversion: null });
 
-    const exact = measuredImage(rgba(768, 512, colour));
+    const exact = gridOf(rgba(768, 512, colour));
     expect(measuresOf(fromPng)).toEqual(measures(exact));
     expect(fromPng.regions![0].channels.red.fraction_at_255).toBeGreaterThan(0.95);
     expect(fromPng.bands.top_third.cast).toEqual(measures(exact, { x: 0, y: 0, width: 512, height: 114 }).cast);
@@ -193,7 +182,7 @@ describe('measure_image', () => {
 
       const result = await measured({ path: await file(`${kind}.png`, png(200, 120, colour, { kind })) });
 
-      expect(measuresOf(result)).toEqual(measures(measuredImage(rgba(200, 120, colour))));
+      expect(measuresOf(result)).toEqual(measures(gridOf(rgba(200, 120, colour))));
       expect(result.profile).toEqual({ name: null, space: 'sRGB', assumed: true, conversion: null });
     },
   );
@@ -233,10 +222,10 @@ describe('measure_image', () => {
     const turnedSides = orientation >= 5;
     const toUpright = STORED_FROM_UPRIGHT[orientation](width, height);
     const stored = (x: number, y: number) => upright(...toUpright(x, y));
-    const bytes = (w: number, h: number, colour: (x: number, y: number) => Rgb, exifOrientation?: number) =>
+    const bytes = async (w: number, h: number, colour: (x: number, y: number) => Rgb, exifOrientation?: number) =>
       encode === 'png'
         ? png(w, h, colour, { exif: { orientation: exifOrientation } })
-        : withJpegSegments(Buffer.from(jpegOf(w, h, colour)), { exif: { orientation: exifOrientation } });
+        : withJpegSegments(Buffer.from(await jpegOf(w, h, colour)), { exif: { orientation: exifOrientation } });
     const regions = [
       { name: 'bird', ...SUBJECT },
       { name: 'corner', x: 0, y: 0, width: 0.2, height: 0.2 },
@@ -244,10 +233,13 @@ describe('measure_image', () => {
     const [storedWidth, storedHeight] = turnedSides ? [height, width] : [width, height];
 
     const turned = await measured({
-      path: await file(`turned-${orientation}.${encode}`, bytes(storedWidth, storedHeight, stored, orientation)),
+      path: await file(`turned-${orientation}.${encode}`, await bytes(storedWidth, storedHeight, stored, orientation)),
       regions,
     });
-    const plain = await measured({ path: await file(`upright.${encode}`, bytes(width, height, upright)), regions });
+    const plain = await measured({
+      path: await file(`upright.${encode}`, await bytes(width, height, upright)),
+      regions,
+    });
 
     expect([turned.width, turned.height]).toEqual([width, height]);
     const tolerance = encode === 'png' ? { level: 0, fraction: 0 } : { level: 1, fraction: 0.01 };
@@ -304,8 +296,8 @@ describe('measure_image', () => {
     {
       name: 'Display P3 in a JPEG',
       space: 'Display P3',
-      bytes: () =>
-        withJpegSegments(Buffer.from(jpegOf(256, 64, patches(reencoded(SRGB_TO_P3, encodeSrgb)))), {
+      bytes: async () =>
+        withJpegSegments(Buffer.from(await jpegOf(256, 64, patches(reencoded(SRGB_TO_P3, encodeSrgb)))), {
           icc: iccProfile(PROFILES.displayP3),
           iccChunk: 100,
         }),
@@ -325,10 +317,13 @@ describe('measure_image', () => {
     {
       name: "Adobe RGB (1998) named only by a camera JPEG's EXIF",
       space: 'Adobe RGB (1998)',
-      bytes: () =>
-        withJpegSegments(Buffer.from(jpegOf(256, 64, patches(reencoded(SRGB_TO_ADOBE, (v) => v ** (256 / 563))))), {
-          exif: { colorSpace: 0xffff, interopIndex: 'R03' },
-        }),
+      bytes: async () =>
+        withJpegSegments(
+          Buffer.from(await jpegOf(256, 64, patches(reencoded(SRGB_TO_ADOBE, (v) => v ** (256 / 563))))),
+          {
+            exif: { colorSpace: 0xffff, interopIndex: 'R03' },
+          },
+        ),
       extension: 'jpg',
       profileName: 'Adobe RGB (1998) by EXIF (ColorSpace uncalibrated, InteropIndex R03)',
     },
@@ -352,7 +347,7 @@ describe('measure_image', () => {
       regions,
     });
 
-    const converted = await measured({ path: await file(`patches.${extension}`, bytes()), regions });
+    const converted = await measured({ path: await file(`patches.${extension}`, await bytes()), regions });
 
     expectClose(converted, srgb, { level: 1, fraction: 0.01 });
     converted.regions!.forEach((patch, i) => {
@@ -383,7 +378,7 @@ describe('measure_image', () => {
     { name: 'uncalibrated EXIF without InteropIndex R03', exif: { colorSpace: 0xffff, interopIndex: 'R98' } },
     { name: 'EXIF ColorSpace sRGB', exif: { colorSpace: 1, interopIndex: 'R03' } },
   ])('measures a JPEG without a profile and with $name as sRGB and says the profile was assumed', async ({ exif }) => {
-    const bytes = withJpegSegments(Buffer.from(jpegOf(64, 64, scene(64, 64))), exif ? { exif } : {});
+    const bytes = withJpegSegments(Buffer.from(await jpegOf(64, 64, scene(64, 64))), exif ? { exif } : {});
 
     const result = await measured({ path: await file('untagged.jpg', bytes) });
 
@@ -393,7 +388,7 @@ describe('measure_image', () => {
   const ICC_SRGB_V4 = readFileSync(new URL('../fixtures/icc/sRGB_v4_ICC_preference.icc', import.meta.url));
 
   it("recognises the ICC's published sRGB v4 profile, whose connection space is Lab, as sRGB", async () => {
-    const encoded = withJpegSegments(Buffer.from(jpegOf(96, 64, scene(96, 64))), { icc: ICC_SRGB_V4 });
+    const encoded = withJpegSegments(Buffer.from(await jpegOf(96, 64, scene(96, 64))), { icc: ICC_SRGB_V4 });
 
     const result = await measured({ path: await file('srgb-v4.jpg', encoded) });
 
@@ -403,13 +398,13 @@ describe('measure_image', () => {
       assumed: false,
       conversion: null,
     });
-    expectClose(result, photoStats(encoded) as Measures, { level: 1, fraction: 0.01 });
+    expectClose(result, (await photoStats(encoded)) as Measures, { level: 1, fraction: 0.01 });
   });
 
   it('refuses an altered copy of the sRGB v4 profile by name', async () => {
     const altered = Buffer.from(ICC_SRGB_V4);
     altered[30_000] ^= 0xff;
-    const encoded = withJpegSegments(Buffer.from(jpegOf(32, 32, scene(32, 32))), { icc: altered });
+    const encoded = withJpegSegments(Buffer.from(await jpegOf(32, 32, scene(32, 32))), { icc: altered });
 
     expect(await refusal({ path: await file('srgb-v4-altered.jpg', encoded) })).toMatch(
       /sRGB v4 ICC preference perceptual intent beta.*export.*sRGB/,
@@ -434,14 +429,15 @@ describe('measure_image', () => {
     {
       name: 'a JPEG tagged ProPhoto',
       file: 'prophoto.jpg',
-      bytes: () => withJpegSegments(Buffer.from(jpegOf(32, 32, scene(32, 32))), { icc: iccProfile(PROFILES.proPhoto) }),
+      bytes: async () =>
+        withJpegSegments(Buffer.from(await jpegOf(32, 32, scene(32, 32))), { icc: iccProfile(PROFILES.proPhoto) }),
       reason: /ProPhoto RGB.*export.*sRGB/i,
     },
     {
       name: 'a JPEG tagged with a CMYK profile',
       file: 'cmyk.jpg',
-      bytes: () =>
-        withJpegSegments(Buffer.from(jpegOf(32, 32, scene(32, 32))), {
+      bytes: async () =>
+        withJpegSegments(Buffer.from(await jpegOf(32, 32, scene(32, 32))), {
           icc: iccProfile({ ...PROFILES.srgb, name: 'Coated FOGRA39', colorSpace: 'CMYK' }),
         }),
       reason: /Coated FOGRA39.*export.*sRGB/i,
@@ -465,7 +461,7 @@ describe('measure_image', () => {
       reason: /neither a JPEG nor a PNG/i,
     },
   ])('refuses $name with its reason', async ({ file: name, bytes, reason }) => {
-    const error = await refusal({ path: await file(name, bytes()) });
+    const error = await refusal({ path: await file(name, await bytes()) });
 
     expect(error).toMatch(reason);
   });
@@ -530,7 +526,7 @@ describe('measure_image', () => {
   };
 
   it('measures a small full-chroma (4:4:4) JPEG', async () => {
-    const bytes = Buffer.from(jpegOf(64, 48, scene(64, 48)));
+    const bytes = Buffer.from(await jpegOf(64, 48, scene(64, 48)));
     expect(fullChroma(bytes).components).toEqual([0x11, 0x11, 0x11]);
 
     const result = await measured({ path: await file('full-chroma.jpg', bytes) });
@@ -562,8 +558,8 @@ describe('measure_image', () => {
     },
     {
       name: 'a JPEG',
-      bytes: () => {
-        const encoded = Buffer.from(jpegOf(16, 16, scene(16, 16)));
+      bytes: async () => {
+        const encoded = Buffer.from(await jpegOf(16, 16, scene(16, 16)));
         const frame = encoded.indexOf(Buffer.from([0xff, 0xc0]));
         encoded.writeUInt16BE(11_000, frame + 5);
         encoded.writeUInt16BE(11_000, frame + 7);
@@ -571,7 +567,7 @@ describe('measure_image', () => {
       },
     },
   ])('refuses $name over 110 megapixels before decoding it', async ({ name, bytes }) => {
-    expect(await refusal({ path: await file(`huge-${name.slice(2)}`, bytes()) })).toMatch(
+    expect(await refusal({ path: await file(`huge-${name.slice(2)}`, await bytes()) })).toMatch(
       /11000.11000.*up to 110 megapixels/,
     );
   });
@@ -590,7 +586,7 @@ describe('measure_image', () => {
 
     const result = await measured({ path: await file('split-idat.png', split) });
 
-    expect(measuresOf(result)).toEqual(measures(measuredImage(rgba(200, 120, colour))));
+    expect(measuresOf(result)).toEqual(measures(gridOf(rgba(200, 120, colour))));
   });
 
   it('decodes a 16-bit RGBA PNG at the pixel cap within its memory', async () => {
@@ -710,7 +706,7 @@ describe('measure_image', () => {
     const rows = rgbRows(3, 2);
     const stream = deflateSync(rows);
     const reference = measures(
-      measuredImage(rgba(3, 2, (x, y) => [...rows.subarray(y * 10 + 1 + x * 3, y * 10 + 4 + x * 3)] as unknown as Rgb)),
+      gridOf(rgba(3, 2, (x, y) => [...rows.subarray(y * 10 + 1 + x * 3, y * 10 + 4 + x * 3)] as unknown as Rgb)),
     );
 
     for (let cut = 1; cut < stream.length; cut++) {
@@ -767,7 +763,7 @@ describe('measure_image', () => {
 
     const result = await measured({ path: reference, regions });
 
-    const grid = measuredImage(upright);
+    const grid = gridOf(upright);
     const band = (region: typeof TOP_THIRD) => measures(grid, pixelBox(region, grid.width, grid.height));
     expect(JSON.stringify(result)).toBe(
       JSON.stringify({
@@ -781,30 +777,6 @@ describe('measure_image', () => {
       }),
     );
   });
-
-  const decodeFixture = (name: string) =>
-    fileURLToPath(new URL(`../../../measure-image/fixtures/${name}`, import.meta.url));
-
-  const LIBJPEG_TURBO = JSON.parse(readFileSync(decodeFixture('references.json'), 'utf8')) as {
-    decoder: string;
-    command: string;
-    fixtures: Record<string, Measures>;
-  };
-
-  const blownSaturated420 = (bytes: Buffer, reference: Measures) => {
-    const sampling = readJpegHeader(bytes).frame?.sampling ?? [];
-    const subsampled =
-      sampling.length === 3 &&
-      sampling[0].h === 2 &&
-      sampling[0].v === 2 &&
-      sampling.slice(1).every(({ h, v }) => h === 1 && v === 1);
-    const channels = Object.values(reference.channels);
-    return (
-      subsampled &&
-      channels.some((channel) => channel.fraction_at_255 > 0) &&
-      channels.some((channel) => channel.fraction_at_0 > 0)
-    );
-  };
 
   it("gives F11's clipping exception only to the 4:2:0 fixtures with blown saturated edges", () => {
     const excepted = Object.keys(LIBJPEG_TURBO.fixtures).filter((name) =>
@@ -852,19 +824,17 @@ describe('measure_image', () => {
     { name: 'a JPEG of thin lines', fixture: 'lines.jpg', size: [1024, 768] },
   ])('measures $name within the decoder tolerances of libjpeg-turbo', async ({ fixture, size }) => {
     const path = decodeFixture(fixture);
-    const reference = LIBJPEG_TURBO.fixtures[fixture];
-    const clipping = blownSaturated420(readFileSync(path), reference) ? BLOWN_SATURATED_420_CLIPPING : F11.clipping;
 
     const result = await measured({ path });
 
     expect([result.width, result.height]).toEqual(size);
     expect(result.profile).toEqual({ name: null, space: 'sRGB', assumed: true, conversion: null });
-    expectWithinDecoderTolerance(result, reference, clipping);
+    expectFixtureWithinDecoderTolerance(fixture, result);
   });
 
   it('refuses a CMYK JPEG with its reason', async () => {
     expect(await refusal({ path: decodeFixture('cmyk.jpg') })).toMatch(
-      /CMYK colour, which measure_image does not read; export the reference as an sRGB JPEG or PNG/,
+      /^.*: The JPEG holds CMYK colour, which the image codec does not read; export the reference as an sRGB JPEG or PNG and measure that file\.$/,
     );
   });
 

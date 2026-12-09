@@ -1,12 +1,6 @@
-import {
-  type NormalizedRegion,
-  type PixelBox,
-  pixelBox,
-  type RgbaImage,
-  scaleToEdge,
-} from "../export/rendered-image.js";
+import { type NormalizedRegion, type PixelBox, pixelBox, type RgbaImage } from "../export/rendered-image.js";
 
-const MEASURE_EDGE = 512;
+export const MEASURE_EDGE = 512;
 export const CAST_LIGHTNESS = { min: 20, max: 90 } as const;
 export const CAST_CHROMA_BOUND = 10;
 export const CAST_MIN_FRACTION = 0.01;
@@ -24,6 +18,13 @@ const D65 = { x: 0.95047, z: 1.08883 } as const;
 
 const rounded = (value: number) => Math.round(value * 1e6) / 1e6;
 
+const SRGB_TO_XYZ = [
+  [0.4124, 0.3576, 0.1805],
+  [0.2126, 0.7152, 0.0722],
+  [0.0193, 0.1192, 0.9505],
+] as const;
+const [, LUMA] = SRGB_TO_XYZ;
+
 const LINEAR = Float64Array.from({ length: 256 }, (_, level) => {
   const value = level / 255;
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -31,22 +32,21 @@ const LINEAR = Float64Array.from({ length: 256 }, (_, level) => {
 
 const labCurve = (t: number) => (t > (6 / 29) ** 3 ? Math.cbrt(t) : t / (3 * (6 / 29) ** 2) + 4 / 29);
 
+const weighted = ([wr, wg, wb]: readonly number[], red: number, green: number, blue: number) =>
+  wr * red + wg * green + wb * blue;
+
 function lab(red: number, green: number, blue: number): [number, number, number] {
   const r = LINEAR[red],
     g = LINEAR[green],
     b = LINEAR[blue];
-  const fx = labCurve((0.4124 * r + 0.3576 * g + 0.1805 * b) / D65.x);
-  const fy = labCurve(0.2126 * r + 0.7152 * g + 0.0722 * b);
-  const fz = labCurve((0.0193 * r + 0.1192 * g + 0.9505 * b) / D65.z);
+  const fx = labCurve(weighted(SRGB_TO_XYZ[0], r, g, b) / D65.x);
+  const fy = labCurve(weighted(SRGB_TO_XYZ[1], r, g, b));
+  const fz = labCurve(weighted(SRGB_TO_XYZ[2], r, g, b) / D65.z);
   return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
 }
 
-const luma = (data: Uint8Array, offset: number) =>
-  0.2126 * data[offset] + 0.7152 * data[offset + 1] + 0.0722 * data[offset + 2];
-
-export function measuredImage(image: RgbaImage): RgbaImage {
-  return scaleToEdge(image, MEASURE_EDGE);
-}
+export const luma = (data: ArrayLike<number>, offset: number) =>
+  weighted(LUMA, data[offset], data[offset + 1], data[offset + 2]);
 
 export function measures(image: RgbaImage, box: PixelBox = { x: 0, y: 0, width: image.width, height: image.height }) {
   const { data } = image;

@@ -60,7 +60,7 @@ The zip and the npm package of one release carry the same plug-in build, so that
 
 ## From source
 
-The build needs Node.js and [rustup](https://rustup.rs/), which installs the pinned Rust toolchain with its `wasm32-wasip1` target on the first build, for `measure_image`'s decoder.
+The build needs Node.js and [rustup](https://rustup.rs/), which installs the pinned Rust toolchain with its `wasm32-wasip1` target on the first build, for the server's image codec, which decodes and encodes every JPEG the server reads or sends.
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git

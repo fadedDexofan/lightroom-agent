@@ -6,9 +6,9 @@ use miniz_oxide::inflate::core::{DecompressorOxide, decompress};
 use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
 
 use crate::bytes::be_u32;
-use crate::grid::Accumulator;
 use crate::profile::ToSrgb;
 use crate::refusal::Refusal;
+use crate::source::Rows;
 
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_PROFILE_BYTES: usize = 16 * 1024 * 1024;
@@ -317,11 +317,7 @@ pub(crate) fn max_level(png: &Png) -> u16 {
     }
 }
 
-pub(crate) fn accumulate(
-    png: &Png,
-    cells: (usize, usize),
-    to_srgb: &ToSrgb,
-) -> Result<Accumulator, Refusal> {
+pub(crate) fn feed(png: &Png, rows: &mut impl Rows, to_srgb: &ToSrgb) -> Result<(), Refusal> {
     let Header {
         width,
         height,
@@ -341,7 +337,6 @@ pub(crate) fn accumulate(
     if samples.len() < expected {
         return Err(unreadable("The PNG image data is cut short."));
     }
-    let mut grid = Accumulator::new((width, height), cells)?;
     let mut rgb = vec![0u8; width * 3];
     let pixel_bytes = channels * bytes;
     let level = |pixel: &[u8], channel: usize| -> u16 {
@@ -391,7 +386,7 @@ pub(crate) fn accumulate(
                 })?,
             );
         }
-        grid.add_rows(y, &rgb)?;
+        rows.add_rows(y, &rgb)?;
     }
-    Ok(grid)
+    Ok(())
 }

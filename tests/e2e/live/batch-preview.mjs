@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import jpeg from "../../../server/node_modules/jpeg-js/index.js";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
+import { decodeJpegBase64 } from "./lib/preview.mjs";
 
 const { session, marker } = await openLiveSession();
 const ids = ["wide_plain", "pano", "orient_6"].map((key) => requireFixtureId(marker, key));
@@ -20,10 +20,10 @@ try {
     ids.map(String),
   );
   for (const [index, image] of images.entries()) {
-    const pixels = jpeg.decode(Buffer.from(image.data, "base64"), { useTArray: true });
-    assert.ok(Math.max(pixels.width, pixels.height) <= 2000);
+    const pixels = decodeJpegBase64(image.data);
+    assert.ok(Math.max(pixels.w, pixels.h) <= 2000);
     assert.equal(data.previews[index].image_index, index + 1);
-    console.log(JSON.stringify({ photo_id: ids[index], width: pixels.width, height: pixels.height }));
+    console.log(JSON.stringify({ photo_id: ids[index], width: pixels.w, height: pixels.h }));
   }
   original = await session.photoMetadata(photoId);
   originalReason = (await session.toolOrThrow("get_ai_metadata", { photo_ids: [photoId] })).data.photos[0].reason ?? "";

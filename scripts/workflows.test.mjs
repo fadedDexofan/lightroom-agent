@@ -16,6 +16,7 @@ const PERMISSIVE = new Set([
   "Zlib",
   "Unicode-3.0",
   "CDLA-Permissive-2.0",
+  "IJG",
 ]);
 
 const section = (toml, header) => {

@@ -3,9 +3,10 @@ import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const here = (name) => fileURLToPath(new URL(name, import.meta.url));
-const { measuredImage, measures } = await import(
+const { MEASURE_EDGE, measures } = await import(
   new URL("../../server/dist/catalog/image-measures.js", import.meta.url)
 );
+const { resampledToEdge } = await import(new URL("../../server/tests/helpers/area-resample.ts", import.meta.url));
 const FIXTURES = {
   "restart-rows-420.jpg": 1,
   "restart-rows-444.jpg": 1,
@@ -50,7 +51,7 @@ const fixtures = Object.fromEntries(
   Object.entries(FIXTURES).map(([name, orientation]) => {
     const decoded = ppm(execFileSync("djpeg", ["-ppm", here(name)], { maxBuffer: 1 << 30 }));
     const upright = orientation === 6 ? turnedBack6(decoded) : decoded;
-    return [name, measures(measuredImage(upright))];
+    return [name, measures(resampledToEdge(upright, MEASURE_EDGE))];
   }),
 );
 writeFileSync(

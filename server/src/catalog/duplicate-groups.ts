@@ -1,8 +1,9 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { batchReply, reasonOf } from "../tools/input-batch.js";
 import { jpegOf, previewBatch } from "../export/preview-item.js";
-import { areaAverage, decodeJpeg } from "../export/rendered-image.js";
 import type { Input, PluginReply } from "../tools/tool-result.js";
+import { decodedCellSums } from "./image-codec.js";
+import { luma } from "./image-measures.js";
 
 export interface DuplicateGroupArgs {
   photo_ids: Input[];
@@ -16,18 +17,14 @@ interface Sample {
   hash: boolean[];
 }
 
-function hashPreview(encoded: Buffer): boolean[] {
-  const { width, height, data } = decodeJpeg(encoded);
-  const cells = areaAverage(
-    width,
-    height,
-    9,
-    8,
-    (pixel) => 0.2126 * data[pixel * 4] + 0.7152 * data[pixel * 4 + 1] + 0.0722 * data[pixel * 4 + 2],
-  );
-  return Array.from({ length: 64 }, (_, i) => {
-    const offset = Math.floor(i / 8) * 9 + (i % 8);
-    return cells[offset] > cells[offset + 1];
+const HASH_CELLS = { width: 9, height: 8 } as const;
+
+async function hashPreview(encoded: Buffer): Promise<boolean[]> {
+  const { totals } = await decodedCellSums(encoded, HASH_CELLS);
+  const cell = (offset: number) => luma(totals, offset * 3);
+  return Array.from({ length: (HASH_CELLS.width - 1) * HASH_CELLS.height }, (_, i) => {
+    const offset = Math.floor(i / (HASH_CELLS.width - 1)) * HASH_CELLS.width + (i % (HASH_CELLS.width - 1));
+    return cell(offset) > cell(offset + 1);
   });
 }
 
@@ -46,13 +43,13 @@ export async function findDuplicateGroups(
     inputs,
     { action: "render_duplicate_preview", budgetMs },
     options,
-    (preview, fail) => {
+    async (preview, fail) => {
       const { photo_id } = preview;
       const capture_seconds = preview.capture_seconds as number;
       const capture_time = preview.capture_time as string | undefined;
       let hash: boolean[];
       try {
-        hash = hashPreview(jpegOf(preview));
+        hash = await hashPreview(jpegOf(preview));
       } catch (error) {
         fail({ photo_id, reason: reasonOf(error) });
         return;

@@ -4,6 +4,11 @@
 
 - `LIGHTROOM_AGENT_ALLOWED_CATALOGS` is gone: writes act on whichever catalog Lightroom has open. The operational commands name any `LIGHTROOM_AGENT_` variable they do not read on stderr at start.
 - macOS and Windows are the supported platforms: the focus component has no Linux worker, so `install-focus` and `assess_focus` refuse a Linux host as they refuse any other platform without a worker.
+- `get_photo_detail` reports each region's JPEG quality as `jpeg_quality` on that region; the reply's single `crop_jpeg_quality` is gone.
+
+## Changes
+
+- **One JPEG codec for every image the server reads or sends.** `get_photo_stats`, the preview tools' scaling and region crops, `get_photo_detail` and `find_duplicate_groups` decode JPEGs at full scale with the WebAssembly decoder `measure_image` uses, and every preview or crop the server re-encodes is written at full chroma (4:4:4), at JPEG quality 95, lowered in steps of 5 only as far as the 3.5 MiB image limit needs (previously from 90 in steps of 10). Apart from `get_photo_detail` (above), the replies keep their shape; their values change by the decoder difference. The previous decoder read mean luma about 0.4 levels darker than libjpeg-turbo on average, with less clipping in blown saturated areas, and a single image can differ by more (0.55 levels on one test image); the new one matches libjpeg-turbo's full-scale decode within the tolerances `measure_image` is held to, so `get_photo_stats` values on the same preview change by that difference. `get_photo_detail` now holds every region image within the 3.5 MiB limit too: each region starts at quality 95 and is lowered only as far as it needs, a region that fits at no quality fails the call, naming it. A `get_photo_preview` region over a source larger than 2000 px is now cut from Lightroom's preview first and then scaled, so its size can differ from 0.5.0's by a pixel. An image the decoder cannot read fails with the decoder's own words, and a preview that is not a whole JPEG comes back re-encoded rather than as received.
 
 # lightroom-agent 0.5.0
 
