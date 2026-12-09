@@ -6,8 +6,6 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import {
-  DOWNLOADABLE_URLS,
-  allowlistedUrl,
   downloadSample,
   loadManifest,
   resolveSuppliedFiles,
@@ -41,10 +39,6 @@ after(async () => {
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(workDirectory, { recursive: true, force: true });
 });
-
-function localUrls() {
-  return [`${baseUrl}/ok`, `${baseUrl}/missing`];
-}
 
 function sample(overrides = {}) {
   return { key: "stand_in", file: "stand_in.bin", url: `${baseUrl}/ok`, sha256: PAYLOAD_SHA256, ...overrides };
@@ -84,26 +78,20 @@ test("verify distinguishes missing, ok and mismatch", async () => {
 
 test("download stores a file whose hash matches", async () => {
   const directory = path.join(workDirectory, "download-ok");
-  const filePath = await downloadSample(sample(), directory, { allowedUrls: localUrls() });
+  const filePath = await downloadSample(sample(), directory);
   assert.equal(await sha256File(filePath), PAYLOAD_SHA256);
   assert.deepEqual(fs.readdirSync(directory), ["stand_in.bin"]);
 });
 
 test("download refuses a hash mismatch and leaves nothing behind", async () => {
   const directory = path.join(workDirectory, "download-bad");
-  await assert.rejects(
-    downloadSample(sample({ sha256: "0".repeat(64) }), directory, { allowedUrls: localUrls() }),
-    /sha256 mismatch/,
-  );
+  await assert.rejects(downloadSample(sample({ sha256: "0".repeat(64) }), directory), /sha256 mismatch/);
   assert.deepEqual(fs.readdirSync(directory), []);
 });
 
 test("download refuses an HTTP error", async () => {
   const directory = path.join(workDirectory, "download-404");
-  await assert.rejects(
-    downloadSample(sample({ url: `${baseUrl}/missing` }), directory, { allowedUrls: localUrls() }),
-    /HTTP 404/,
-  );
+  await assert.rejects(downloadSample(sample({ url: `${baseUrl}/missing` }), directory), /HTTP 404/);
 });
 
 test("supplied files are resolved from environment variables, and a declared hash must match", async () => {
@@ -169,19 +157,4 @@ test("validation reports a supplied hash that is not 64 lowercase hex characters
     validateManifest({ supplied: [{ key: "a", envVar: "LRAGENT_LIVE_A", sha256: "ABC" }] }).join("\n"),
     /a: sha256 must be 64 lowercase hex characters/,
   );
-});
-
-test("downloads outside the allowlist are refused before any request", async () => {
-  const directory = path.join(workDirectory, "download-foreign");
-  await assert.rejects(
-    downloadSample(sample({ url: "https://example.com/a.ARW" }), directory),
-    /not in the downloader allowlist/,
-  );
-  assert.equal(fs.existsSync(directory), false);
-  assert.equal(allowlistedUrl(DOWNLOADABLE_URLS[0], DOWNLOADABLE_URLS), DOWNLOADABLE_URLS[0]);
-  assert.throws(() => allowlistedUrl(`${DOWNLOADABLE_URLS[0]}.evil`, DOWNLOADABLE_URLS));
-});
-
-test("every manifest sample url is in the downloader allowlist", () => {
-  for (const entry of loadManifest(MANIFEST_PATH).samples) assert.ok(DOWNLOADABLE_URLS.includes(entry.url), entry.key);
 });

@@ -19,34 +19,12 @@ local function masks()
 end
 
 local function setup()
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, { entries = masks() })
-    local catalog = helper.fakeCatalog({ photos = { photo } })
-    Store.trackGates(store, catalog)
-    catalog.getTargetPhoto = function() return photo end
-    local modules = {}
-    helper.admitMaskWrites({ refuse = "Mask geometry writes are not certified." })
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) modules[#modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
+    local Handler, stores, calls = Store.guardedHandler("masks/HandlerMaskCurves", { "masks/MaskCurves" }, {
+        photos = { { id = "1", entries = masks() } },
+        maskWrites = { refuse = "Mask geometry writes are not certified." },
+        developController = {},
     })
-    for _, name in ipairs({
-        "masks/HandlerMaskCurves",
-        "masks/MaskValues",
-        "masks/MaskCurves",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/LocalSliders",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskCurves", store, modules
+    return Handler, stores["1"], calls.modules
 end
 
 describe("HandlerMaskCurves.setMaskCurves", function()

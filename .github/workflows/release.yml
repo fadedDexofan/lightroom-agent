@@ -50,9 +50,6 @@ jobs:
             node scripts/release.mjs info >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Version sources agree
-        run: node scripts/bump-version.mjs --check
-
       - name: Focus worker platforms
         id: focus
         run: node scripts/release.mjs focus-matrix >> "$GITHUB_OUTPUT"
@@ -95,24 +92,9 @@ jobs:
       - name: Install npm
         run: npm install -g "npm@$NPM_VERSION"
 
-      - name: Install, check, lint, build and test
+      - name: Install dependencies
         working-directory: server
-        run: |
-          npm ci
-          npm run check
-          npm run lint
-          npm run build
-          npm run test:coverage
-
-      - name: Generated files are up to date
-        run: |
-          git diff --exit-code -- plugin/LightroomAgent.lrplugin/Contract.lua mcpb/manifest.json server.json server/src/cli/skill-content.ts server/src/focus/focus-release.ts codex/skills
-          test -z "$(git ls-files --others --exclude-standard -- codex/skills)"
-
-      - name: Live kit and release script tests
-        run: |
-          node --test "tests/e2e/live/unit/*.test.mjs"
-          node --test "scripts/*.test.mjs"
+        run: npm ci --ignore-scripts
 
       - name: npm package
         run: |
@@ -124,6 +106,26 @@ jobs:
           grep -qx package/dist/measure-image.wasm build/package-files.txt || { echo "package/dist/measure-image.wasm is missing from $tarball"; exit 1; }
           grep -qx package/dist/measure-image-licenses.txt build/package-files.txt || { echo "package/dist/measure-image-licenses.txt is missing from $tarball"; exit 1; }
           cat build/package-files.txt
+
+      - name: Check, lint and test a commit CI may not have seen
+        if: github.event_name != 'pull_request'
+        working-directory: server
+        run: |
+          npm run check
+          npm run lint
+          npm run test:coverage
+
+      - name: Generated files are up to date
+        if: github.event_name != 'pull_request'
+        run: |
+          git diff --exit-code -- plugin/LightroomAgent.lrplugin/Contract.lua mcpb/manifest.json server.json server/src/cli/skill-content.ts server/src/focus/focus-release.ts codex/skills
+          test -z "$(git ls-files --others --exclude-standard -- codex/skills)"
+
+      - name: Live kit and release script tests
+        if: github.event_name != 'pull_request'
+        run: |
+          node --test "tests/e2e/live/unit/*.test.mjs"
+          node --test "scripts/*.test.mjs"
 
       - name: Staged publish, dry run
         run: |

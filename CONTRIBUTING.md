@@ -35,10 +35,10 @@ Run what CI runs, after your last edit:
 cd server
 npm run check          # type check
 npm run lint
-npm run format:check   # npm run format rewrites
 npm run build          # regenerates generated files; commit them if they change
 npm run test:coverage
 cd ..
+mise run format:check  # mise run format rewrites
 mise run lua:lint
 mise run lua:test
 mise run live:test
@@ -47,7 +47,6 @@ mise run focus:test
 mise run measure:lint
 mise run measure:test
 node --test "scripts/*.test.mjs"
-node scripts/bump-version.mjs --check
 ```
 
 Add or change a test with every behaviour change, and show it failing before your change. Tests run without Lightroom.

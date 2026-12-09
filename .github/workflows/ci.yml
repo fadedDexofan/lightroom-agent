@@ -102,14 +102,7 @@ jobs:
       - name: Release script tests
         if: needs.changes.outputs.code != 'false' && matrix.os == 'macos-latest'
         working-directory: .
-        run: |
-          test -f scripts/bump-version.test.mjs
-          test -f scripts/ci-changes.test.mjs
-          test -f scripts/codex-package.test.mjs
-          test -f scripts/package-contents.test.mjs
-          test -f scripts/release.test.mjs
-          test -f scripts/workflows.test.mjs
-          node --test "scripts/*.test.mjs"
+        run: node --test "scripts/*.test.mjs"
 
       - name: Generated files are up to date
         if: needs.changes.outputs.code != 'false' && matrix.os == 'ubuntu-latest'
@@ -121,7 +114,7 @@ jobs:
       - name: Live kit scripts parse
         if: needs.changes.outputs.code != 'false' && matrix.os == 'ubuntu-latest'
         working-directory: .
-        run: for f in tests/e2e/live/*.mjs tests/e2e/live/lib/*.mjs; do node --check "$f"; done
+        run: for f in tests/e2e/*.mjs tests/e2e/live/*.mjs tests/e2e/live/lib/*.mjs; do node --check "$f"; done
 
       - name: Test with coverage
         if: needs.changes.outputs.code != 'false' && matrix.os == 'ubuntu-latest'

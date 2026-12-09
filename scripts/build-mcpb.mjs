@@ -12,65 +12,34 @@ const outFile = path.join(outDir, "lightroom-agent.mcpb");
 
 const log = (m) => console.log(`[build-mcpb] ${m}`);
 
-function rm(p) {
-  if (fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true });
-}
-
 function run(cmd, cwd) {
   log(`$ ${cmd} (cwd=${path.relative(repoRoot, cwd)})`);
   execSync(cmd, { cwd, stdio: "inherit" });
 }
 
-function copyFile(src, dest) {
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(src, dest);
-}
-
-function copyDir(src, dest, opts = {}) {
-  const skip = new Set(opts.skip ?? []);
-  fs.mkdirSync(dest, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    if (skip.has(entry.name)) continue;
-    const s = path.join(src, entry.name);
-    const d = path.join(dest, entry.name);
-    if (entry.isDirectory()) copyDir(s, d, opts);
-    else if (entry.isSymbolicLink()) {
-      const link = fs.readlinkSync(s);
-      try {
-        fs.symlinkSync(link, d);
-      } catch {
-        fs.copyFileSync(s, d);
-      }
-    } else fs.copyFileSync(s, d);
-  }
-}
-
 log("cleaning previous stage");
-rm(stage);
+fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(stage, { recursive: true });
 fs.mkdirSync(outDir, { recursive: true });
 
 log("staging server runtime");
 const srcServer = path.join(repoRoot, "server");
 const dstServer = path.join(stage, "server");
-fs.mkdirSync(dstServer, { recursive: true });
-copyDir(path.join(srcServer, "dist"), path.join(dstServer, "dist"));
-copyFile(path.join(srcServer, "package.json"), path.join(dstServer, "package.json"));
-copyFile(path.join(srcServer, "package-lock.json"), path.join(dstServer, "package-lock.json"));
+fs.cpSync(path.join(srcServer, "dist"), path.join(dstServer, "dist"), { recursive: true });
+fs.copyFileSync(path.join(srcServer, "package.json"), path.join(dstServer, "package.json"));
+fs.copyFileSync(path.join(srcServer, "package-lock.json"), path.join(dstServer, "package-lock.json"));
 
 log("installing production node_modules into stage");
 run("npm ci --omit=dev --ignore-scripts", dstServer);
 
 log("staging Lightroom plugin");
-copyDir(path.join(repoRoot, "plugin", "LightroomAgent.lrplugin"), path.join(stage, "LightroomAgent.lrplugin"));
+fs.cpSync(path.join(repoRoot, "plugin", "LightroomAgent.lrplugin"), path.join(stage, "LightroomAgent.lrplugin"), {
+  recursive: true,
+});
 
 log("copying manifest");
-copyFile(path.join(repoRoot, "mcpb", "manifest.json"), path.join(stage, "manifest.json"));
-
-const iconSrc = path.join(repoRoot, "mcpb", "icon.png");
-if (fs.existsSync(iconSrc)) {
-  copyFile(iconSrc, path.join(stage, "icon.png"));
-}
+fs.copyFileSync(path.join(repoRoot, "mcpb", "manifest.json"), path.join(stage, "manifest.json"));
+fs.copyFileSync(path.join(repoRoot, "mcpb", "icon.png"), path.join(stage, "icon.png"));
 
 const MCPB_CLI = "@anthropic-ai/mcpb@2.1.2";
 for (const args of [

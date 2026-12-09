@@ -91,8 +91,6 @@ local function setup(opts)
             getCurrentModuleName = function() return "library" end,
             switchToModule = function(name) calls.modules[#calls.modules + 1] = name end,
         },
-        LrDevelopController = {},
-        LrSelection = {},
         LrTasks = {
             pcall = pcall,
             sleep = function(seconds)

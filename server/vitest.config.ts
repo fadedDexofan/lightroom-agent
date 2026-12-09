@@ -7,8 +7,7 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/**/*.ts'],
       // Ratchet: raise these as coverage climbs. `index.ts` is the bin entrypoint
-      // (socket + stdio wiring) and is not unit-tested yet — issue #97 step 4
-      // tracks covering it before its threshold is lifted off the floor.
+      // (socket + stdio wiring) and is not unit-tested yet.
       thresholds: {
         '!(src/index.ts)': {
           statements: 95,

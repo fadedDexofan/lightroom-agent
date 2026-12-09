@@ -19,39 +19,21 @@ describe("PluginServerPolicy", function()
     end)
 
     describe("staleRestart", function()
-        it("does not restart while idle is within the soft threshold", function()
-            local restart, suffix = PluginServerPolicy.staleRestart(89, 0)
-            assert.is_false(restart)
-            assert.are.equal("", suffix)
-        end)
-
-        it(
-            "treats exactly-at-threshold idle as not yet past it (strict greater-than)",
-            function() assert.is_false((PluginServerPolicy.staleRestart(90, 0))) end
-        )
-
-        it("restarts once idle passes the soft threshold with nothing in flight", function()
-            local restart, suffix = PluginServerPolicy.staleRestart(91, 0)
-            assert.is_true(restart)
-            assert.are.equal("", suffix)
-        end)
-
-        it("defers the restart past the soft threshold while a request is genuinely in flight", function()
-            local restart, suffix = PluginServerPolicy.staleRestart(91, 1)
-            assert.is_false(restart)
-            assert.are.equal("", suffix)
-        end)
-
-        it(
-            "treats exactly-at-hard-cap idle as not yet past it while a request is in flight",
-            function() assert.is_false((PluginServerPolicy.staleRestart(120, 1))) end
-        )
-
-        it("still restarts past the hard cap even if a request is in flight, to bound the wait", function()
-            local restart, suffix = PluginServerPolicy.staleRestart(121, 1)
-            assert.is_true(restart)
-            assert.are.equal(" [hard cap, request still in flight]", suffix)
-        end)
+        for _, case in ipairs({
+            { "within the soft threshold while idle", 89, 0, false, "" },
+            { "exactly at the soft threshold, which is not past it", 90, 0, false, "" },
+            { "past the soft threshold with nothing in flight", 91, 0, true, "" },
+            { "past the soft threshold while a request is in flight", 91, 1, false, "" },
+            { "exactly at the hard cap while a request is in flight", 120, 1, false, "" },
+            { "past the hard cap even with a request in flight", 121, 1, true, " [hard cap, request still in flight]" },
+        }) do
+            local name, idle, inFlight, restarts, suffix = case[1], case[2], case[3], case[4], case[5]
+            it((restarts and "restarts " or "does not restart ") .. name, function()
+                local restart, reported = PluginServerPolicy.staleRestart(idle, inFlight)
+                assert.are.equal(restarts, restart)
+                assert.are.equal(suffix, reported)
+            end)
+        end
     end)
 
     describe("bindFailureLogDue", function()

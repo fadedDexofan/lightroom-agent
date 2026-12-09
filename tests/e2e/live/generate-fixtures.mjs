@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { GENERATED_DIR } from "./lib/paths.mjs";
-import { injectExifOrientation } from "./lib/exif.mjs";
+import { injectExifOrientation, readJpegOrientation } from "./lib/exif.mjs";
 import { encodeJpegWithSips } from "./lib/jpeg.mjs";
 import { encodePng } from "./lib/png.mjs";
 import {
@@ -20,8 +20,6 @@ import {
   STACK_CARDS,
   createCanvas,
 } from "./lib/patterns.mjs";
-
-const skipJpeg = process.argv.includes("--png-only");
 
 fs.mkdirSync(GENERATED_DIR, { recursive: true });
 const index = {};
@@ -54,11 +52,6 @@ for (const card of [...STACK_CARDS, FLAT_FIELD]) {
   });
 }
 
-if (skipJpeg) {
-  fs.writeFileSync(path.join(GENERATED_DIR, "generated.json"), JSON.stringify(index, null, 2) + "\n");
-  process.exit(0);
-}
-
 const widePlain = buildWidePlain();
 write("wide_plain", "wide_plain.jpg", encodeJpegWithSips(widePlain), {
   width: widePlain.width,
@@ -88,3 +81,19 @@ for (const orientation of MARKER_ORIENTATIONS) {
 }
 
 fs.writeFileSync(path.join(GENERATED_DIR, "generated.json"), JSON.stringify(index, null, 2) + "\n");
+
+const misoriented = fs
+  .readdirSync(GENERATED_DIR)
+  .map((name) => ({ name, expected: Number(name.match(/^(?:orient|markers)_(\d)\.jpg$/)?.[1]) }))
+  .filter(({ expected }) => expected > 0)
+  .map(({ name, expected }) => ({
+    name,
+    expected,
+    actual: readJpegOrientation(fs.readFileSync(path.join(GENERATED_DIR, name))),
+  }))
+  .filter(({ expected, actual }) => actual !== expected);
+if (misoriented.length > 0) {
+  for (const { name, expected, actual } of misoriented)
+    console.error(`${name}: EXIF orientation ${actual}, expected ${expected}`);
+  process.exit(1);
+}

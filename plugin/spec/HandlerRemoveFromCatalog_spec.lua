@@ -100,7 +100,6 @@ local function setup(opts)
         LrPathUtils = { parent = function(path) return (path:gsub("/[^/]*$", "")) end },
         LrFileUtils = { exists = function() return not opts.missingFolder and "directory" or false end },
         LrSelection = selection,
-        LrDevelopController = {},
         LrTasks = { pcall = pcall, sleep = advance },
     })
     package.loaded["shared/Log"] = {

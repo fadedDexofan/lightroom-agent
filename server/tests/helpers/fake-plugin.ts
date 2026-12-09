@@ -1,7 +1,7 @@
 // Node-side mimic of the Lua plugin's LrSocket dual-port state machine.
 // Goal: exercise the close+rebind-on-each-request-connect dance against the
 // real PluginSocket/Dispatcher, on every OS the CI matrix runs on, so we can
-// surface Windows-only TCP lifecycle races (issue #110) without Lightroom.
+// surface Windows-only TCP lifecycle races without Lightroom.
 //
 // Mirrors plugin/LightroomAgent.lrplugin/PluginInfoProvider.lua:
 //   - request port: TCP server, single client accepted at a time
@@ -21,8 +21,6 @@ interface PluginRequest {
 }
 
 export interface FakePluginOptions {
-  requestPort?: number;
-  responsePort?: number;
   token: string;
   handler: (action: string, params: unknown, request: PluginRequest) => unknown;
   // Sleep between close and re-listen. The real plugin runs the close+bind
@@ -36,23 +34,17 @@ export interface FakePluginOptions {
   // same port — closest Node knob we have to LrSocket's Win32 socket
   // semantics. Default false (Node's normal behavior).
   exclusivePort?: boolean;
-  log?: (msg: string) => void;
 }
 
 export interface FakePluginEvent {
-  ts: number;
   kind: string;
-  detail?: string;
 }
 
 export class FakePlugin {
   private readonly host = '127.0.0.1';
-  private readonly opts: Required<Omit<FakePluginOptions, 'log' | 'exclusivePort' | 'requestPort' | 'responsePort'>> & {
-    log: (msg: string) => void;
-    exclusivePort: boolean;
-  };
-  private boundRequestPort: number;
-  private boundResponsePort: number;
+  private readonly opts: Required<FakePluginOptions>;
+  private boundRequestPort = 0;
+  private boundResponsePort = 0;
 
   private requestServer: net.Server | null = null;
   private responseServer: net.Server | null = null;
@@ -68,15 +60,12 @@ export class FakePlugin {
   public readonly events: FakePluginEvent[] = [];
 
   constructor(opts: FakePluginOptions) {
-    this.boundRequestPort = opts.requestPort ?? 0;
-    this.boundResponsePort = opts.responsePort ?? 0;
     this.opts = {
       token: opts.token,
       handler: opts.handler,
       rebindDelayMs: opts.rebindDelayMs ?? 0,
       sendWaitMs: opts.sendWaitMs ?? 25_000,
       exclusivePort: opts.exclusivePort ?? false,
-      log: opts.log ?? (() => {}),
     };
   }
 
@@ -88,10 +77,8 @@ export class FakePlugin {
     return this.boundResponsePort;
   }
 
-  private event(kind: string, detail?: string): void {
-    const evt = { ts: Date.now(), kind, detail };
-    this.events.push(evt);
-    this.opts.log(`[fake] ${kind}${detail ? ` ${detail}` : ''}`);
+  private event(kind: string): void {
+    this.events.push({ kind });
   }
 
   async start(): Promise<void> {
@@ -135,7 +122,7 @@ export class FakePlugin {
         () => {
           srv.off('error', reject);
           this.boundResponsePort = (srv.address() as net.AddressInfo).port;
-          this.event('response_bound', `gen=${myGen}`);
+          this.event('response_bound');
           resolve(srv);
         },
       );
@@ -180,8 +167,7 @@ export class FakePlugin {
       client.setEncoding('utf8');
       this.event('request_connected');
       // Mirror Lua plugin: every new request-side client triggers a
-      // response-side rebind. This is the load-bearing fragile move that
-      // issue #110 stress-tests on Windows.
+      // response-side rebind.
       void this.rebindResponse();
 
       client.on('data', (chunk: string) => {
@@ -230,7 +216,7 @@ export class FakePlugin {
       return;
     }
     if (req.hello !== this.opts.token) {
-      this.event('auth_fail', req.id ?? '');
+      this.event('auth_fail');
       return;
     }
     if (typeof req.id !== 'string' || typeof req.action !== 'string') {
@@ -253,11 +239,11 @@ export class FakePlugin {
       await new Promise((r) => setTimeout(r, 50));
     }
     if (!this.sendConnected || !this.responseClient) {
-      this.event('drop_response', `id=${id} waited=${this.opts.sendWaitMs}ms`);
+      this.event('drop_response');
       return;
     }
     this.responseClient.write(JSON.stringify(payload) + '\n');
-    this.event('response_sent', `id=${id}`);
+    this.event('response_sent');
   }
 
   async stop(): Promise<void> {

@@ -5,6 +5,7 @@ import { SERVER_BIN } from "./paths.mjs";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
 const READY_DEADLINE_MS = 30_000;
+const STDERR_TAIL_LINES = 50;
 
 export class McpSession {
   constructor() {
@@ -12,17 +13,24 @@ export class McpSession {
     this.buffer = "";
     this.nextId = 1;
     this.pending = new Map();
+    this.stderrTail = [];
   }
 
   async start() {
     this.process = spawn("node", [SERVER_BIN], {
-      stdio: ["pipe", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, LIGHTROOM_AGENT_TOOLSETS: "all" },
     });
     this.process.stdout.setEncoding("utf8");
     this.process.stdout.on("data", (chunk) => this.onStdout(chunk));
-    this.process.on("exit", (code) => {
-      for (const { reject } of this.pending.values()) reject(new Error(`server exited with code ${code}`));
+    this.process.stderr.setEncoding("utf8");
+    this.process.stderr.on("data", (chunk) => {
+      this.stderrTail.push(...chunk.split("\n").filter(Boolean));
+      this.stderrTail.splice(0, this.stderrTail.length - STDERR_TAIL_LINES);
+    });
+    this.process.on("close", (code) => {
+      const tail = this.stderrTail.length > 0 ? `\nstderr tail:\n${this.stderrTail.join("\n")}` : "";
+      for (const { reject } of this.pending.values()) reject(new Error(`server exited with code ${code}${tail}`));
       this.pending.clear();
     });
     await this.rpc("initialize", {

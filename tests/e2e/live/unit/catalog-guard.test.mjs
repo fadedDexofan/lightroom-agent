@@ -13,6 +13,7 @@ import {
   lightroomPid,
 } from "../lib/catalog-guard.mjs";
 import { LIGHTROOM_PROCESS_NAME, THROWAWAY_CATALOG_ENV, THROWAWAY_MARKER_FILE } from "../lib/paths.mjs";
+import { fakeServerBin } from "./fake-server.mjs";
 
 const HOME = path.resolve("/Users/tester");
 const REAL = path.join(HOME, "Pictures", "Lightroom", "Lightroom Catalog.lrcat");
@@ -140,4 +141,71 @@ test("the runner's mutating modes refuse before starting a server when the open 
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+function catalogsDuringStart(t, { personalFromStart }) {
+  const { root, bin } = fakeServerBin(t, {
+    ps: `#!/bin/sh\necho "4242 /Applications/X.app/Contents/MacOS/${LIGHTROOM_PROCESS_NAME}"\n`,
+  });
+  const answered = path.join(root, "answered");
+  const calls = path.join(root, "calls");
+  const throwaway = path.join(root, "throwaway", "Throwaway.lrcat");
+  const personal = path.join(root, "personal", "Personal.lrcat");
+  fs.mkdirSync(path.dirname(throwaway));
+  fs.writeFileSync(markerFor(throwaway), JSON.stringify({ fixtures: {} }));
+  const switched = personalFromStart ? "true" : `[ -f "${answered}" ]`;
+  fs.writeFileSync(
+    path.join(bin, "lsof"),
+    `#!/bin/sh\necho "p4242"\nif ${switched}; then echo "n${personal}"; else echo "n${throwaway}"; fi\n`,
+    { mode: 0o755 },
+  );
+  const run = (args) =>
+    spawnSync(process.execPath, args, {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: {
+        PATH: bin,
+        HOME: root,
+        FAKE_SERVER_BEHAVIOUR: "accepts",
+        FAKE_SERVER_ANSWERED: answered,
+        FAKE_SERVER_CALLS: calls,
+      },
+    });
+  const sent = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\n").filter(Boolean) : []);
+  return { run, sent };
+}
+
+const REFUSED = /refusing to run: .*Personal\.lrcat is not a throwaway catalog/;
+const openLiveSessionScript = [
+  "--input-type=module",
+  "-e",
+  `import { openLiveSession } from ${JSON.stringify(new URL("../lib/live-catalog.mjs", import.meta.url).href)};
+   const { session } = await openLiveSession();
+   await session.stop();
+   console.log("opened");`,
+];
+
+test("a live session refuses a personal catalog open at start before it starts a server", (t) => {
+  const { run, sent } = catalogsDuringStart(t, { personalFromStart: true });
+  const result = run(openLiveSessionScript);
+  assert.match(`${result.stdout}${result.stderr}`, REFUSED);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(sent(), []);
+});
+
+test("a live session checks the open catalog again after the plug-in answers, so a switch while it waits is refused", (t) => {
+  const { run, sent } = catalogsDuringStart(t, { personalFromStart: false });
+  const result = run(openLiveSessionScript);
+  assert.match(`${result.stdout}${result.stderr}`, REFUSED);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(sent(), ["started", "list_collections"]);
+});
+
+test("the runner's writing modes check the open catalog again after the plug-in answers, before any write", (t) => {
+  const { run, sent } = catalogsDuringStart(t, { personalFromStart: false });
+  const runner = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "mcp-runner.mjs");
+  const result = run([runner, "write"]);
+  assert.match(`${result.stdout}${result.stderr}`, REFUSED);
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(sent(), ["started", "list_collections"]);
 });

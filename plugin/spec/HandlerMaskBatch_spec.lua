@@ -6,17 +6,17 @@ local DIGEST = Store.DIGEST
 local function setup(opts)
     opts = opts or {}
     local specs = opts.photos or { { id = "1" }, { id = "2" }, { id = "3" } }
-    local photos, stores = {}, {}
-    local calls = { updates = {}, modules = {} }
-    for _, spec in ipairs(specs) do
-        local photo = helper.fakePhoto({ id = spec.id, path = "/" .. spec.id .. ".jpg" })
-        local store = Store.attach(photo, { entries = spec.entries or {} })
-        stores[spec.id] = store
-        photos[#photos + 1] = photo
-        if not opts.withoutUpdateApi then
-            photo.updateAISettings = function()
+    local Handler, stores, calls, catalog, photos = Store.guardedHandler(
+        "masks/HandlerMaskBatch",
+        { "masks/HandlerMaskCreate", "masks/AIMaskCompute", "masks/MaskTypes", "develop/DevelopBatch" },
+        { photos = specs, maskWrites = opts.maskWrites, developController = {} }
+    )
+    calls.updates = {}
+    if not opts.withoutUpdateApi then
+        for index, spec in ipairs(specs) do
+            photos[index].updateAISettings = function()
                 calls.updates[#calls.updates + 1] = spec.id
-                Store.computeAI(store, function()
+                Store.computeAI(stores[spec.id], function()
                     if spec.ai == "nothing found" then return "absent" end
                     if spec.ai == "pending" then return "pending" end
                     return "computed"
@@ -24,35 +24,8 @@ local function setup(opts)
             end
         end
     end
-    local catalog = helper.fakeCatalog({ photos = photos })
-    for _, spec in ipairs(specs) do
-        Store.trackGates(stores[spec.id], catalog)
-    end
     catalog.getTargetPhoto = function() return nil end
-    helper.admitMaskWrites(opts.maskWrites)
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) calls.modules[#calls.modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
-        "masks/HandlerMaskBatch",
-        "masks/HandlerMaskCreate",
-        "masks/AIMaskCompute",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/MaskTypes",
-        "develop/DevelopSession",
-        "develop/DevelopBatch",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskBatch", { stores = stores, calls = calls }
+    return Handler, { stores = stores, calls = calls }
 end
 
 local function itemFor(list, photoId)

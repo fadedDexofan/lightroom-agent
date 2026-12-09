@@ -103,3 +103,24 @@ for (const { crate, workflow: workflowFile, tasks, lint: lintRuns, exceptions } 
     assert.doesNotMatch(deny, /^ignore\s*=/m);
   });
 }
+
+test("release_repeats_no_ci_check_on_a_pull_request: the release build runs CI's checks only outside pull requests", () => {
+  const ci = read(".github", "workflows", "ci.yml");
+  const release = read(".github", "workflows", "release.yml");
+  const build = release.slice(release.indexOf("\n  build:\n"), release.indexOf("\n  focus-worker:\n"));
+  const steps = build.split(/\n(?= {6}- )/).slice(1);
+  const checks = [
+    "npm run check",
+    "npm run lint",
+    "npm run test:coverage",
+    "git diff --exit-code",
+    'node --test "tests/e2e/live/unit/*.test.mjs"',
+    'node --test "scripts/*.test.mjs"',
+  ];
+  for (const check of checks) {
+    assert.ok(ci.includes(check), `ci.yml runs ${check}`);
+    const running = steps.filter((step) => step.includes(check));
+    assert.notEqual(running.length, 0, `the release build runs ${check}`);
+    for (const step of running) assert.match(step, /^ {8}if: github\.event_name != 'pull_request'$/m, check);
+  }
+});

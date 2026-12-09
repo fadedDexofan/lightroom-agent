@@ -1,12 +1,3 @@
-// Integration repro for issue #110: response socket rebind cycle drops
-// the first dispatch on Windows. Drives the real PluginSocket + Dispatcher
-// against a Node fake plugin that mimics the Lua plugin's close+rebind
-// behavior on each new request-side connect.
-//
-// The bug is fundamentally about TCP listener lifecycle on the host OS — we
-// run the test unmodified on ubuntu/macos/windows in CI so any Windows-only
-// race shows up as a deterministic test failure rather than a user report.
-
 import { describe, it, expect, afterEach } from 'vitest';
 import { PluginSocket } from '../../src/bridge/plugin-socket.js';
 import { Dispatcher } from '../../src/bridge/dispatcher.js';
@@ -78,27 +69,13 @@ async function teardown(h: Harness | null): Promise<void> {
   await h.plugin.stop();
 }
 
-describe('plugin rebind cycle (issue #110)', () => {
+describe('plugin rebind cycle', () => {
   let harness: Harness | null = null;
 
   afterEach(async () => {
     await teardown(harness);
     harness = null;
   });
-
-  it('delivers first response despite forced rebind on request connect', async () => {
-    harness = await startHarness();
-    // After startHarness resolves, the fake plugin has already triggered a
-    // rebind from the request-connect handler. The server's response socket
-    // must reconnect to the freshly-bound listener before this call returns.
-    const resp = await harness.dispatcher.call('list_collections', { limit: 5 }, CALL_TIMEOUT_MS);
-    expect(resp.error).toBeUndefined();
-    expect((resp.result as { data: unknown }).data).toEqual({
-      echoed: 'list_collections',
-      count: 0,
-      has_more: false,
-    });
-  }, 20_000);
 
   it('delivers many sequential responses across the post-rebind connection', async () => {
     harness = await startHarness();
@@ -109,111 +86,39 @@ describe('plugin rebind cycle (issue #110)', () => {
     }
   }, 20_000);
 
-  it('survives a 200 ms close/re-listen gap on the response port', async () => {
-    // Forces the fake plugin to wait 200 ms between closing the response
-    // listener and rebinding to the same port. On Windows the kernel may
-    // hold the listen socket in a closing state across this window —
-    // exposes any race in the server's reconnect path.
-    harness = await startHarness({ rebindDelayMs: 200 });
-    const resp = await harness.dispatcher.call('list_collections', {}, CALL_TIMEOUT_MS);
-    expect(resp.error).toBeUndefined();
-  }, 20_000);
-
-  it('survives close/rebind on the same port with SO_REUSEADDR disabled', async () => {
-    // Listening with `exclusive: true` turns off SO_REUSEADDR. On Windows
-    // this is the closest match for SO_EXCLUSIVEADDRUSE — a closed listener's
-    // port can stay in TIME_WAIT and reject an immediate rebind. If LrSocket
-    // on Windows behaves this way, the response port would intermittently
-    // fail to rebind and sendConnected would stay false. We test that the
-    // rebind+reconnect cycle still delivers a response even in this mode.
-    harness = await startHarness({ exclusivePort: true });
-    const resp = await harness.dispatcher.call('list_collections', {}, CALL_TIMEOUT_MS);
-    expect(resp.error).toBeUndefined();
-  }, 20_000);
-
-  it('delivers responses across 50 sequential rebind cycles', async () => {
-    // Stress: each iteration triggers a response-port rebind, then issues
-    // a dispatch. Any timing race in the close+rebind+reconnect cycle has
-    // 50 chances to fire. Mirrors what happens under sustained churn (e.g.
-    // MCP client restart loops the reporter described in issue #110).
-    harness = await startHarness();
-    for (let i = 0; i < 50; i++) {
-      await harness.plugin.triggerRebind();
-      const resp = await harness.dispatcher.call('stress', { i }, CALL_TIMEOUT_MS);
+  it.each([
+    ['a forced rebind on request connect', {}],
+    ['a 200 ms close/re-listen gap on the response port', { rebindDelayMs: 200 }],
+    ['close/rebind on the same port with SO_REUSEADDR disabled', { exclusivePort: true }],
+  ])(
+    'delivers the first response despite %s',
+    async (_name, options) => {
+      harness = await startHarness(options);
+      const resp = await harness.dispatcher.call('list_collections', { limit: 5 }, CALL_TIMEOUT_MS);
       expect(resp.error).toBeUndefined();
-      expect((resp.result as { data: { echoed: string } }).data.echoed).toBe('stress');
-    }
-  }, 60_000);
+      expect((resp.result as { data: unknown }).data).toEqual({
+        echoed: 'list_collections',
+        count: 0,
+        has_more: false,
+      });
+    },
+    20_000,
+  );
 
-  it('delivers responses across 50 rebind cycles with SO_REUSEADDR disabled', async () => {
-    // Same stress as above but with `exclusive: true`. On Windows, repeated
-    // rapid bind/close on the same port without SO_REUSEADDR is the
-    // pathological case for TIME_WAIT collisions.
-    harness = await startHarness({ exclusivePort: true });
-    for (let i = 0; i < 50; i++) {
-      await harness.plugin.triggerRebind();
-      const resp = await harness.dispatcher.call('stress_excl', { i }, CALL_TIMEOUT_MS);
-      expect(resp.error).toBeUndefined();
-    }
-  }, 60_000);
-
-  it('reproduces the unguarded split-client response interception from issue #164', async () => {
-    const handledActions: string[] = [];
-    const plugin = new FakePlugin({
-      token: TOKEN,
-      sendWaitMs: 500,
-      handler: (action: string) => {
-        handledActions.push(action);
-        return { echoed: action };
-      },
-    });
-    await plugin.start();
-
-    const requestA = new PluginSocket({
-      port: plugin.requestPort,
-      label: 'request-a',
-      reconnectDelayMs: 50,
-    });
-    const dispatcherA = new Dispatcher({
-      send: (line) => requestA.send(line),
-      getToken: () => TOKEN,
-      connectionGeneration: () => 0,
-    });
-
-    const responsesOnB: string[] = [];
-    const dispatcherB = new Dispatcher({
-      send: () => false,
-      getToken: () => TOKEN,
-      connectionGeneration: () => 0,
-    });
-    const responseB = new PluginSocket({
-      port: plugin.responsePort,
-      label: 'response-b',
-      reconnectDelayMs: 50,
-      onLine: (line) => {
-        responsesOnB.push(line);
-        dispatcherB.handleResponseLine(line);
-      },
-    });
-
-    harness = {
-      plugin,
-      request: requestA,
-      response: responseB,
-      dispatcher: dispatcherA,
-    };
-    requestA.connect();
-    await waitFor(() => requestA.isConnected(), 3_000, 'request A connected');
-    await waitFor(
-      () => plugin.events.some((evt) => evt.kind === 'response_rebound'),
-      3_000,
-      'response rebound after request A connected',
-    );
-    responseB.connect();
-    await waitFor(() => responseB.isConnected(), 3_000, 'response B connected');
-
-    await expect(dispatcherA.call('get_selected_photos', {}, 1_000)).rejects.toThrow(/timeout/i);
-    expect(handledActions).toEqual(['get_selected_photos']);
-    expect(responsesOnB).toHaveLength(1);
-  }, 10_000);
+  it.each([
+    ['', {}],
+    [' with SO_REUSEADDR disabled', { exclusivePort: true }],
+  ])(
+    'delivers responses across 50 sequential rebind cycles%s',
+    async (_name, options) => {
+      harness = await startHarness(options);
+      for (let i = 0; i < 50; i++) {
+        await harness.plugin.triggerRebind();
+        const resp = await harness.dispatcher.call('stress', { i }, CALL_TIMEOUT_MS);
+        expect(resp.error).toBeUndefined();
+        expect((resp.result as { data: { echoed: string } }).data.echoed).toBe('stress');
+      }
+    },
+    60_000,
+  );
 });

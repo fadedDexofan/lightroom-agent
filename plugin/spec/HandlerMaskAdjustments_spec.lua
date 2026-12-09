@@ -20,35 +20,12 @@ end
 
 local function setup(opts)
     opts = opts or {}
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, { entries = opts.entries or twoMasks() })
-    local catalog = helper.fakeCatalog({ photos = { photo } })
-    Store.trackGates(store, catalog)
-    catalog.getTargetPhoto = function() return photo end
-    local modules = {}
-    helper.admitMaskWrites({ refuse = "Mask geometry writes are not certified." })
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) modules[#modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
+    local Handler, stores, calls = Store.guardedHandler("masks/HandlerMaskAdjustments", {}, {
+        photos = { { id = "1", entries = opts.entries or twoMasks() } },
+        maskWrites = { refuse = "Mask geometry writes are not certified." },
+        developController = {},
     })
-    for _, name in ipairs({
-        "masks/HandlerMaskAdjustments",
-        "masks/MaskValues",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/LocalSliders",
-        "develop/DevelopSession",
-        "masks/MaskSelection",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskAdjustments", store, modules
+    return Handler, stores["1"], calls.modules
 end
 
 describe("HandlerMaskAdjustments.setMaskAdjustments", function()

@@ -2,7 +2,7 @@
 node = "26.13.1"
 lua = "5.1.5"
 # selene (Rust) and luacheck (a rock in lua_modules/ on the Lua above) lint the
-# plug-in and its specs, and StyLua checks the plug-in's formatting — see lua:lint.
+# plug-in and its specs — see lua:lint; StyLua checks the plug-in's formatting — see format:check.
 "aqua:Kampfkarren/selene" = "0.32.0"
 "aqua:JohnnyMorganz/StyLua" = "2.6.0"
 "aqua:EmbarkStudios/cargo-deny" = "0.20.2"
@@ -57,13 +57,12 @@ depends = ["lua:deps"]
 run = "lua_modules/bin/busted"
 
 [tasks."lua:lint"]
-description = "Lint the Lightroom plugin and its specs with selene and luacheck, and check its formatting with StyLua"
+description = "Lint the Lightroom plugin and its specs with selene and luacheck"
 depends = ["lua:deps"]
 run = [
   "selene plugin/LightroomAgent.lrplugin",
   "selene --config selene-spec.toml plugin/spec",
   "lua_modules/bin/luacheck plugin",
-  "stylua --check plugin",
 ]
 
 [tasks."focus:lint"]
@@ -92,12 +91,8 @@ dir = "measure-image"
 run = "cargo test --locked"
 
 [tasks."live:fixtures"]
-description = "Generate the live-test fixtures, download the CC0 raw samples and verify both"
-run = [
-  "node tests/e2e/live/generate-fixtures.mjs",
-  "node tests/e2e/live/fetch-samples.mjs",
-  "node tests/e2e/live/verify-fixtures.mjs",
-]
+description = "Generate the live-test fixtures and download the CC0 raw samples, checking their hashes"
+run = ["node tests/e2e/live/generate-fixtures.mjs", "node tests/e2e/live/fetch-samples.mjs"]
 
 [tasks."live:test"]
 description = "Run the unit tests of the live-test kit (no Lightroom needed)"

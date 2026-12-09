@@ -2,7 +2,7 @@ local helper = require "spec_helper"
 
 -- Mirrors the real SDK: LrFileUtils.exists returns 'file' / 'directory' / false,
 -- and LrFileUtils.isDirectory is intentionally absent (nil on some Lightroom
--- Classic runtimes -- issue #129).
+-- Classic runtimes).
 --
 -- Two omissions here are deliberate and load-bearing:
 --   * no `extension` -- that field lives on LrPathUtils, not LrFileUtils.
@@ -1162,19 +1162,61 @@ describe("HandlerImport.importPhotos", function()
             end
         end
 
-        it("uses the JPEG's name on disk when the path spells it in another case", function()
-            local catalog, Handler = setup({
-                fs = {
-                    caseInsensitiveVolume = true,
-                    exists = { ["/dir/S1.JPG"] = true, ["/dir/S1.ARW"] = true },
-                },
-            })
+        for _, case in ipairs({
+            {
+                name = "uses the JPEG's name on disk when the path spells it in another case",
+                caseInsensitiveVolume = true,
+                path = "/dir/s1.jpg",
+                exists = { ["/dir/S1.JPG"] = true, ["/dir/S1.ARW"] = true },
+                raw = "/dir/S1.ARW",
+            },
+            {
+                name = "names the raw as on disk when the path uses another Unicode form",
+                caseInsensitiveVolume = true,
+                normalizationInsensitiveVolume = true,
+                path = "/dir/cafe\204\129.jpg",
+                exists = { ["/dir/caf\195\169.jpg"] = true, ["/dir/caf\195\169.ARW"] = true },
+                raw = "/dir/caf\195\169.ARW",
+            },
+            {
+                name = "names a mixed-case raw extension as on disk across Unicode forms on a case-sensitive volume",
+                normalizationInsensitiveVolume = true,
+                path = "/dir/cafe\204\129.jpg",
+                exists = { ["/dir/caf\195\169.jpg"] = true, ["/dir/caf\195\169.ArW"] = true },
+                raw = "/dir/caf\195\169.ArW",
+            },
+            {
+                name = "refuses a JPEG in another Unicode form whose raw has the same stem as on disk",
+                caseInsensitiveVolume = true,
+                normalizationInsensitiveVolume = true,
+                path = "/dir/Cafe\204\129.jpg",
+                exists = { ["/dir/Caf\195\169.jpg"] = true, ["/dir/Caf\195\169.ARW"] = true },
+                raw = "/dir/Caf\195\169.ARW",
+            },
+            {
+                name = "matches the on-disk name across Unicode forms and case together",
+                caseInsensitiveVolume = true,
+                normalizationInsensitiveVolume = true,
+                path = "/dir/Cafe\204\129.jpg",
+                exists = { ["/dir/caf\195\169.jpg"] = true, ["/dir/caf\195\169.ARW"] = true },
+                raw = "/dir/caf\195\169.ARW",
+            },
+        }) do
+            it(case.name, function()
+                local catalog, Handler = setup({
+                    fs = {
+                        caseInsensitiveVolume = case.caseInsensitiveVolume,
+                        normalizationInsensitiveVolume = case.normalizationInsensitiveVolume,
+                        exists = case.exists,
+                    },
+                })
 
-            local refusal = helper.failedOf(function() Handler.importPhotos({ source_path = "/dir/s1.jpg" }) end)
+                local refusal = helper.failedOf(function() Handler.importPhotos({ source_path = case.path }) end)
 
-            assert.truthy(refusal:find("Import /dir/S1.ARW instead", 1, true))
-            assert.are.same({}, importedPaths(catalog))
-        end)
+                assert.truthy(refusal:find("Import " .. case.raw .. " instead", 1, true))
+                assert.are.same({}, importedPaths(catalog))
+            end)
+        end
 
         it("imports a JPEG whose name on disk differs from its raw's, however the path spells it", function()
             local catalog, Handler = setup({
@@ -1201,39 +1243,6 @@ describe("HandlerImport.importPhotos", function()
 
             assert.are.equal(1, r.data.imported)
             assert.are.same({ "/dir/a.jpg" }, importedPaths(catalog))
-        end)
-
-        it("names the raw as on disk when the path uses another Unicode form", function()
-            local catalog, Handler = setup({
-                fs = {
-                    caseInsensitiveVolume = true,
-                    normalizationInsensitiveVolume = true,
-                    exists = { ["/dir/caf\195\169.jpg"] = true, ["/dir/caf\195\169.ARW"] = true },
-                },
-            })
-
-            local refusal = helper.failedOf(
-                function() Handler.importPhotos({ source_path = "/dir/cafe\204\129.jpg" }) end
-            )
-
-            assert.truthy(refusal:find("Import /dir/caf\195\169.ARW instead", 1, true))
-            assert.are.same({}, importedPaths(catalog))
-        end)
-
-        it("names a mixed-case raw extension as on disk across Unicode forms on a case-sensitive volume", function()
-            local catalog, Handler = setup({
-                fs = {
-                    normalizationInsensitiveVolume = true,
-                    exists = { ["/dir/caf\195\169.jpg"] = true, ["/dir/caf\195\169.ArW"] = true },
-                },
-            })
-
-            local refusal = helper.failedOf(
-                function() Handler.importPhotos({ source_path = "/dir/cafe\204\129.jpg" }) end
-            )
-
-            assert.truthy(refusal:find("Import /dir/caf\195\169.ArW instead", 1, true))
-            assert.are.same({}, importedPaths(catalog))
         end)
 
         for _, case in ipairs({
@@ -1274,23 +1283,6 @@ describe("HandlerImport.importPhotos", function()
                 )
             end
         end
-
-        it("refuses a JPEG in another Unicode form whose raw has the same stem as on disk", function()
-            local catalog, Handler = setup({
-                fs = {
-                    caseInsensitiveVolume = true,
-                    normalizationInsensitiveVolume = true,
-                    exists = { ["/dir/Caf\195\169.jpg"] = true, ["/dir/Caf\195\169.ARW"] = true },
-                },
-            })
-
-            local refusal = helper.failedOf(
-                function() Handler.importPhotos({ source_path = "/dir/Cafe\204\129.jpg" }) end
-            )
-
-            assert.truthy(refusal:find("Import /dir/Caf\195\169.ARW instead", 1, true))
-            assert.are.same({}, importedPaths(catalog))
-        end)
 
         for _, case in ipairs({
             {
@@ -1340,23 +1332,6 @@ describe("HandlerImport.importPhotos", function()
                 )
             end
         end
-
-        it("matches the on-disk name across Unicode forms and case together", function()
-            local catalog, Handler = setup({
-                fs = {
-                    caseInsensitiveVolume = true,
-                    normalizationInsensitiveVolume = true,
-                    exists = { ["/dir/caf\195\169.jpg"] = true, ["/dir/caf\195\169.ARW"] = true },
-                },
-            })
-
-            local refusal = helper.failedOf(
-                function() Handler.importPhotos({ source_path = "/dir/Cafe\204\129.jpg" }) end
-            )
-
-            assert.truthy(refusal:find("Import /dir/caf\195\169.ARW instead", 1, true))
-            assert.are.same({}, importedPaths(catalog))
-        end)
 
         it("imports a JPEG in another Unicode form when no raw is beside it", function()
             local _, Handler = setup({
@@ -1555,7 +1530,7 @@ describe("HandlerImport.importPhotos", function()
 
     it("acquires catalog write access per photo, not once for the batch", function()
         -- A batch-wide write lock wedges the bridge for the whole multi-minute
-        -- import (issue #128); each photo must get its own short transaction so
+        -- import; each photo must get its own short transaction so
         -- the exclusive lock is released between photos.
         local catalog, Handler = setup({
             fs = {

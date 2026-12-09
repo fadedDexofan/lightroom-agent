@@ -45,14 +45,19 @@ end
 
 local function setup(opts)
     opts = opts or {}
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local other = helper.fakePhoto({ id = "2", path = "/2.jpg" })
-    local store = Store.attach(photo, {
-        entries = opts.entries or { subject(opts.subject), brush() },
-        transformWrite = opts.transformWrite,
+    local Handler, stores, _, catalog, photos = Store.guardedHandler("masks/MaskValues", { "shared/JsonValue" }, {
+        photos = {
+            {
+                id = "1",
+                entries = opts.entries or { subject(opts.subject), brush() },
+                transformWrite = opts.transformWrite,
+            },
+        },
+        writeAccessAborts = opts.writeAccessAborts,
+        maskWrites = { refuse = "Mask geometry writes are not certified." },
+        developController = {},
     })
-    local catalog = helper.fakeCatalog({ photos = { photo, other }, writeAccessAborts = opts.writeAccessAborts })
-    Store.trackGates(store, catalog)
+    local photo, store = photos[1], stores["1"]
     local readInsideWrite = 0
     local getDevelopSettings = photo.getDevelopSettings
     photo.getDevelopSettings = function(self)
@@ -66,26 +71,9 @@ local function setup(opts)
             return withWriteAccessDo(self, ...)
         end
     end
-    helper.admitMaskWrites({ refuse = "Mask geometry writes are not certified." })
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
-        "masks/MaskValues",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/LocalSliders",
-        "shared/JsonValue",
-        "catalog/CatalogWrite",
-        "develop/DevelopSession",
-    }) do
-        package.loaded[name] = nil
-    end
     local ctx = { store = store, catalog = catalog, photo = photo }
     function ctx.readsInsideWrite() return readInsideWrite end
-    return require "masks/MaskValues", ctx
+    return Handler, ctx
 end
 
 describe("MaskValues.read", function()

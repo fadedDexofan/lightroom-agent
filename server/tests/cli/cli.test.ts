@@ -45,26 +45,17 @@ describe('parseCli', () => {
     return parseCli(['node', 'index.js', ...args]);
   }
 
-  it('defaults to stdio with no args', () => {
-    expect(p().command).toBe('stdio');
-  });
-
-  it('parses explicit stdio', () => {
-    expect(p('stdio').command).toBe('stdio');
-  });
-
-  it.each(['install-plugin', 'install-focus'])('parses the %s command', (command) => {
-    expect(p(command).command).toBe(command);
-  });
-
-  it('parses help', () => {
-    expect(p('--help').command).toBe('help');
-    expect(p('-h').command).toBe('help');
-  });
-
-  it('parses version', () => {
-    expect(p('--version').command).toBe('version');
-    expect(p('-v').command).toBe('version');
+  it.each([
+    [[], 'stdio'],
+    [['stdio'], 'stdio'],
+    [['install-plugin'], 'install-plugin'],
+    [['install-focus'], 'install-focus'],
+    [['--help'], 'help'],
+    [['-h'], 'help'],
+    [['--version'], 'version'],
+    [['-v'], 'version'],
+  ])('parses %j as the %s command', (args, command) => {
+    expect(p(...args).command).toBe(command);
   });
 
   it('throws on unknown command', () => {

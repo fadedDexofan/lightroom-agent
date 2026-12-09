@@ -31,11 +31,19 @@ end
 
 local function setup(opts)
     opts = opts or {}
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, { entries = opts.entries or existing(), rejectWrite = opts.rejectWrite })
-    local calls = { updateAI = 0, modules = {} }
+    local Handler, stores, calls, _, photos = Store.guardedHandler(
+        "masks/HandlerMaskCombine",
+        { "masks/AIMaskCompute", "masks/MaskTypes" },
+        {
+            photos = { { id = "1", entries = opts.entries or existing(), rejectWrite = opts.rejectWrite } },
+            maskWrites = opts.maskWrites,
+            developController = {},
+        }
+    )
+    local store = stores["1"]
+    calls.updateAI = 0
     if not opts.withoutUpdateAi then
-        photo.updateAISettings = function()
+        photos[1].updateAISettings = function()
             calls.updateAI = calls.updateAI + 1
             Store.computeAI(store, function(_, component)
                 if opts.becomes and opts.becomes[component.MaskID] then return opts.becomes[component.MaskID] end
@@ -49,32 +57,7 @@ local function setup(opts)
             end
         end
     end
-    local catalog = helper.fakeCatalog({ photos = { photo } })
-    Store.trackGates(store, catalog)
-    catalog.getTargetPhoto = function() return photo end
-    helper.admitMaskWrites(opts.maskWrites)
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) calls.modules[#calls.modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
-        "masks/HandlerMaskCombine",
-        "masks/AIMaskCompute",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/MaskTypes",
-        "masks/MaskValues",
-        "develop/DevelopSession",
-    }) do
-        package.loaded[name] = nil
-    end
-    return require "masks/HandlerMaskCombine", store, calls
+    return Handler, store, calls
 end
 
 local SEEDS = {

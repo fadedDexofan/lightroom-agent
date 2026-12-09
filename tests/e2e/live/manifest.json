@@ -34,11 +34,6 @@
       "file": "iphone_portrait_photo.heic"
     },
     {
-      "key": "subject_photo",
-      "envVar": "LRAGENT_LIVE_SUBJECT_PHOTO",
-      "description": "Photo with one clear foreground subject for create_mask subject/object checks; optional"
-    },
-    {
       "key": "people_photo",
       "envVar": "LRAGENT_LIVE_PEOPLE_PHOTO",
       "description": "Photo with at least one person for People masks and certification's Subject and combine steps. The bundled file is a 4000x5000 black-and-white portrait of a bearded man with long hair (Pixabay, author subhamshome28)",

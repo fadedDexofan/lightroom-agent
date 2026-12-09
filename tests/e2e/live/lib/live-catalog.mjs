@@ -40,8 +40,13 @@ export function requireFixtureId(marker, key) {
 }
 
 export async function openLiveSession() {
-  const catalogPath = requireThrowawayCatalog();
-  const marker = readCatalogMarker(catalogPath);
+  requireThrowawayCatalog();
   const session = await new McpSession().start();
-  return { session, marker, catalogPath };
+  try {
+    const catalogPath = requireThrowawayCatalog();
+    return { session, marker: readCatalogMarker(catalogPath), catalogPath };
+  } catch (error) {
+    await session.stop();
+    throw error;
+  }
 }

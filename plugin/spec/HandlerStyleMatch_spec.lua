@@ -69,11 +69,7 @@ describe("reference style matching", function()
             LrApplication = { activeCatalog = function() return catalog end },
             LrDate = { currentTime = function() return 123 end },
             LrTasks = { pcall = pcall, sleep = function() end },
-            LrDevelopController = {},
-            LrFileUtils = {},
             LrPathUtils = {},
-            LrApplicationView = { getCurrentModuleName = function() return "library" end },
-            LrSelection = {},
         })
         handler = require "develop/HandlerDevelop"
     end)
@@ -508,11 +504,7 @@ describe("reference style matching within the budget", function()
             LrApplication = { activeCatalog = function() return catalog end },
             LrDate = { currentTime = function() return 123 end },
             LrTasks = { pcall = pcall, sleep = function() end },
-            LrDevelopController = {},
-            LrFileUtils = {},
             LrPathUtils = {},
-            LrSelection = {},
-            LrApplicationView = { getCurrentModuleName = function() return "library" end },
         })
         for _, name in ipairs({
             "develop/HandlerDevelop",

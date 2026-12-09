@@ -27,8 +27,6 @@ local function setup(opts)
     local files = opts.files or {}
     helper.installImport({
         LrApplicationView = {},
-        LrDevelopController = {},
-        LrSelection = {},
         LrApplication = {
             activeCatalog = function() return catalog end,
             versionTable = function() return { major = 16, minor = 0, revision = 0, build = 1234567 } end,

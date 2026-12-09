@@ -8,7 +8,6 @@ local function setup(imports)
     local catalog = helper.fakeCatalog({ photos = photos })
     local installed = {
         LrApplicationView = { getCurrentModuleName = function() return "library" end, switchToModule = function() end },
-        LrDevelopController = {},
         LrSelection = { selectNone = function() end },
         LrTasks = { pcall = pcall, sleep = function() end },
     }

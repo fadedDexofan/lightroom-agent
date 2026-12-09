@@ -27,50 +27,28 @@ function restoreEnv(): void {
   vi.restoreAllMocks();
 }
 
-describe('lightroomModulesDir', () => {
+describe.each([
+  ['Modules', lightroomModulesDir],
+  ['Plugins', lightroomPluginsDir],
+] as const)('the Lightroom %s folder', (folder, folderPath) => {
   afterEach(restoreEnv);
 
-  it('returns a darwin path on macOS', () => {
+  it('is under Application Support on macOS', () => {
     setPlatform('darwin');
-    expect(
-      lightroomModulesDir().endsWith(path.join('Library', 'Application Support', 'Adobe', 'Lightroom', 'Modules')),
-    ).toBe(true);
+    expect(folderPath().endsWith(path.join('Library', 'Application Support', 'Adobe', 'Lightroom', folder))).toBe(true);
   });
 
-  it('returns an APPDATA-based path on win32', () => {
+  it('is under APPDATA on win32', () => {
     setPlatform('win32');
     process.env.APPDATA = path.join('C:', 'Users', 'tester', 'AppData', 'Roaming');
-    expect(lightroomModulesDir().endsWith(path.join('Adobe', 'Lightroom', 'Modules'))).toBe(true);
-    expect(lightroomModulesDir()).toContain(process.env.APPDATA);
+    expect(folderPath().endsWith(path.join('Adobe', 'Lightroom', folder))).toBe(true);
+    expect(folderPath()).toContain(process.env.APPDATA);
   });
 
-  it('falls back to homedir AppData on win32 when APPDATA unset', () => {
+  it('falls back to the home folder AppData on win32 when APPDATA is unset', () => {
     setPlatform('win32');
     delete process.env.APPDATA;
-    expect(lightroomModulesDir()).toContain(path.join('AppData', 'Roaming', 'Adobe'));
-  });
-});
-
-describe('lightroomPluginsDir', () => {
-  afterEach(restoreEnv);
-
-  it('returns a darwin path on macOS', () => {
-    setPlatform('darwin');
-    expect(
-      lightroomPluginsDir().endsWith(path.join('Library', 'Application Support', 'Adobe', 'Lightroom', 'Plugins')),
-    ).toBe(true);
-  });
-
-  it('returns an APPDATA-based path on win32', () => {
-    setPlatform('win32');
-    process.env.APPDATA = path.join('C:', 'Users', 'tester', 'AppData', 'Roaming');
-    expect(lightroomPluginsDir().endsWith(path.join('Adobe', 'Lightroom', 'Plugins'))).toBe(true);
-  });
-
-  it('falls back to homedir AppData on win32 when APPDATA unset', () => {
-    setPlatform('win32');
-    delete process.env.APPDATA;
-    expect(lightroomPluginsDir()).toContain(path.join('AppData', 'Roaming', 'Adobe'));
+    expect(folderPath()).toContain(path.join('AppData', 'Roaming', 'Adobe'));
   });
 });
 

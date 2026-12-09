@@ -6,7 +6,6 @@ local function setup(photos)
     local catalog = helper.fakeCatalog({ photos = photos or {} })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrTasks = { pcall = pcall },
     })
     package.loaded["catalog/HandlerMetadata"] = nil
     return catalog, require "catalog/HandlerMetadata"
@@ -467,7 +466,6 @@ describe("HandlerMetadata.getPhotoMetadata", function()
         local catalog = helper.fakeCatalog({ photos = { top, photo } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrTasks = { pcall = pcall },
             LrExportSession = {},
             LrFileUtils = {
                 exists = function(path)

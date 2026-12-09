@@ -13,14 +13,25 @@ end
 
 local function setup(opts)
     opts = opts or {}
-    local photo = helper.fakePhoto({ id = "1", path = "/1.jpg" })
-    local store = Store.attach(photo, {
-        entries = opts.entries or { existingGradient() },
-        transformWrite = opts.transformWrite,
-        settings = opts.settings,
-        writtenEmptyKept = opts.writtenEmptyKept,
-    })
-    local calls = { updateAI = 0, modules = {} }
+    local Handler, stores, calls, catalog, photos = Store.guardedHandler(
+        "masks/HandlerMaskCreate",
+        { "masks/HandlerAiMasks", "masks/AIMaskCompute", "masks/MaskTypes" },
+        {
+            photos = {
+                {
+                    id = "1",
+                    entries = opts.entries or { existingGradient() },
+                    transformWrite = opts.transformWrite,
+                    settings = opts.settings,
+                    writtenEmptyKept = opts.writtenEmptyKept,
+                },
+            },
+            maskWrites = opts.maskWrites,
+            developController = {},
+        }
+    )
+    local photo, store = photos[1], stores["1"]
+    calls.updateAI = 0
     if not opts.withoutUpdateAi then
         photo.updateAISettings = function()
             calls.updateAI = calls.updateAI + 1
@@ -41,34 +52,8 @@ local function setup(opts)
             end
         end
     end
-    local catalog = helper.fakeCatalog({ photos = { photo } })
-    Store.trackGates(store, catalog)
-    catalog.getTargetPhoto = function() return photo end
-    helper.admitMaskWrites(opts.maskWrites)
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrApplicationView = {
-            getCurrentModuleName = function() return "library" end,
-            switchToModule = function(name) calls.modules[#calls.modules + 1] = name end,
-        },
-        LrDevelopController = {},
-        LrSelection = {},
-        LrTasks = { pcall = pcall, sleep = function() end },
-    })
-    for _, name in ipairs({
-        "masks/HandlerMaskCreate",
-        "masks/HandlerAiMasks",
-        "masks/AIMaskCompute",
-        "masks/GuardedMaskWrite",
-        "develop/GuardedSettingsWrite",
-        "masks/MaskTypes",
-        "masks/MaskValues",
-        "develop/DevelopSession",
-    }) do
-        package.loaded[name] = nil
-    end
     calls.catalog, calls.photo = catalog, photo
-    return require "masks/HandlerMaskCreate", store, calls
+    return Handler, store, calls
 end
 
 local SEEDS = {
