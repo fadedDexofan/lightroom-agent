@@ -98,12 +98,6 @@ The open catalog's absolute path and name (its file name without the extension),
 
 - Avoid: catalog id, catalog info
 
-### Allowed catalogs
-
-The catalogs a client's `LIGHTROOM_AGENT_ALLOWED_CATALOGS` lists, by path or glob. Every request of that client's write tools carries the list, and the plug-in refuses a request at dispatch unless the open catalog is in it. It says nothing about which listed catalog is open, and it does not cover reads.
-
-- Avoid: catalog whitelist, catalog lock
-
 ### Throwaway catalog
 
 A catalog the live kit creates from its own fixtures and marks with its marker file. Anything may be written to it and it may be deleted at any time. Use only the kit's fixtures in it.

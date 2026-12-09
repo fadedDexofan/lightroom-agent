@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EDITED_LUA = "shared/PathForms.lua";
 const EDIT = `\n-- packed edit ${process.pid}\n`;
+const STALE_DIST = path.join("dist", "tools", "retired-module.js");
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "package-contents-"));
 const copy = path.join(root, "repo");
@@ -36,6 +37,8 @@ before(() => {
   }
   fs.symlinkSync(path.join(repoRoot, "server", "node_modules"), path.join(copy, "server", "node_modules"), "junction");
   fs.appendFileSync(path.join(copy, "plugin", "LightroomAgent.lrplugin", EDITED_LUA), EDIT);
+  fs.mkdirSync(path.dirname(path.join(copy, "server", STALE_DIST)), { recursive: true });
+  fs.writeFileSync(path.join(copy, "server", STALE_DIST), "export const retired = true;\n");
   [packed] = JSON.parse(npm(path.join(copy, "server"), "pack", "--json", "--pack-destination", root));
   fs.mkdirSync(unpacked);
   execFileSync("tar", ["-xzf", path.join(root, packed.filename), "-C", unpacked]);
@@ -71,6 +74,22 @@ test("the npm package carries the Lightroom plug-in and the bundled skill, decla
   for (const staged of ["LightroomAgent.lrplugin", "skills"]) {
     assert.equal(fs.existsSync(path.join(copy, "server", staged)), false, `server/${staged} is left behind`);
   }
+});
+
+test("a build over an older dist leaves the runtime files a clean build makes", () => {
+  const server = path.join(copy, "server");
+  const scripts = (folder, extension) =>
+    fs
+      .readdirSync(path.join(server, folder), { recursive: true })
+      .filter((file) => file.endsWith(extension) && !file.endsWith(".d.ts"))
+      .map((file) => file.slice(0, -extension.length).split(path.sep).join("/"))
+      .sort();
+
+  assert.deepEqual(scripts("dist", ".js"), scripts("src", ".ts"));
+  assert.equal(
+    packed.files.some((entry) => entry.path === STALE_DIST.split(path.sep).join("/")),
+    false,
+  );
 });
 
 test("the packed plug-in is the checkout's Lua with a contract and a build record rendered from it", async () => {

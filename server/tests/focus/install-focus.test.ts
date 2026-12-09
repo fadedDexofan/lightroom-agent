@@ -9,9 +9,9 @@ import { VERSION } from '../../src/version.js';
 import { onHost, restoreHost } from '../helpers/host-platform.js';
 
 const RELEASE = `https://github.com/fadedDexofan/lightroom-agent/releases/download/v${VERSION}/`;
-const WORKER = 'focus-worker-linux-x64';
+const WORKER = 'focus-worker-darwin-arm64';
 const HOST_IS_WINDOWS = process.platform === 'win32';
-const WORKERS = ['focus-worker-darwin-arm64', 'focus-worker-linux-x64', 'focus-worker-win32-x64.exe'];
+const WORKERS = ['focus-worker-darwin-arm64', 'focus-worker-win32-x64.exe'];
 const MODELS = ['bird_detect_v1_dyn.onnx', 'eye_pose_v0_dyn.onnx'];
 const LICENCES = ['focus-worker-LICENSE-LGPL-2.1.txt', 'focus-models-LICENSE-AGPL-3.0.txt'];
 const ASSETS = new Map(
@@ -29,7 +29,7 @@ function configFolder(): string {
   return path.join(home, '.config', 'lightroom-agent');
 }
 
-beforeEach(() => onHost('linux', 'x64'));
+beforeEach(() => onHost('darwin', 'arm64'));
 
 afterEach(() => {
   restoreHost();
@@ -117,12 +117,15 @@ describe('install-focus', () => {
     expect(report).toContain(`${live} (pid ${process.ppid})`);
   });
 
-  it('refuses a platform without a published worker before downloading anything', async () => {
+  it.each([
+    ['darwin', 'x64'],
+    ['linux', 'x64'],
+  ])('refuses %s-%s, a platform without a published worker, before downloading anything', async (platform, arch) => {
     configFolder();
-    onHost('darwin', 'x64');
+    onHost(platform, arch);
     const requested = serve();
     await expect(installFocus()).rejects.toThrow(
-      'No focus worker is built for darwin-x64, only for darwin-arm64, linux-x64, win32-x64',
+      `No focus worker is built for ${platform}-${arch}, only for darwin-arm64, win32-x64`,
     );
     expect(requested).toEqual([]);
   });

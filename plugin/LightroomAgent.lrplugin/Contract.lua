@@ -463,7 +463,6 @@ return {
         max_swatches = 8,
     },
     PROFILE_UNIT = "profile",
-    ALLOWED_CATALOGS_SETTING = "LIGHTROOM_AGENT_ALLOWED_CATALOGS",
     PREVIEW_REPLY_RESERVE_SECONDS = 10,
     DETAIL_RENDER_FOLDER = "lightroom-agent-detail",
     RENDITION_JPEG_QUALITY = 80,
@@ -487,5 +486,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.5.0",
-    BUILD = "d72bd00672d2302b",
+    BUILD = "6f80224d145de6fc",
 }

@@ -100,7 +100,7 @@ jobs:
         run: npm run build
 
       - name: Release script tests
-        if: needs.changes.outputs.code != 'false' && matrix.os == 'ubuntu-latest'
+        if: needs.changes.outputs.code != 'false' && matrix.os == 'macos-latest'
         working-directory: .
         run: |
           test -f scripts/bump-version.test.mjs

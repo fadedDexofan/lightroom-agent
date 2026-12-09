@@ -85,7 +85,7 @@ describe('brokerPath', () => {
 
   it('falls back to the temp dir when the config path is too long for a Unix socket', () => {
     const long = '/' + 'a'.repeat(120);
-    const p = brokerPath(1, 2, long, 'linux');
+    const p = brokerPath(1, 2, long, 'darwin');
     expect(p.startsWith(os.tmpdir())).toBe(true);
     expect(p).toMatch(/bridge-1-2\.sock$/);
   });
@@ -152,34 +152,6 @@ describe('broker', () => {
     closers.push(() => owner.close());
     return p;
   }
-
-  it.each([
-    ['null', null],
-    ['a string', '/a.lrcat'],
-    ['an object', { root: '/', names: [['a.lrcat']] }],
-    ['an empty array', []],
-  ])('drops a call whose allowed catalogs are %s instead of making it without them', async (_what, allowedCatalogs) => {
-    const calls: string[] = [];
-    const logs: string[] = [];
-    const { p } = await serve(
-      async (name) => {
-        calls.push(name);
-        return ok('x');
-      },
-      't',
-      (message) => logs.push(message),
-    );
-    const { sock, hello, lines } = await rawHandshake(p, 't', SERVER);
-    const request = { auth: signNonce('t', `follower:${hello.nonce}`), args: {} };
-
-    sock.write(JSON.stringify({ ...request, id: 1, name: 'set_rating_and_flag', allowedCatalogs }) + '\n');
-    sock.write(JSON.stringify({ ...request, id: 2, name: 'list_collections' }) + '\n');
-    await waitFor(() => lines.length > 0);
-
-    expect(calls).toEqual(['list_collections']);
-    expect(lines.map((line) => (JSON.parse(line) as { id: number }).id)).toEqual([2]);
-    expect(logs).toEqual([expect.stringContaining('malformed request from follower')]);
-  });
 
   const refusal = (differences: string) =>
     'This server and the server that owns the Lightroom connection differ in ' +

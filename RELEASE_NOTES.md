@@ -1,3 +1,10 @@
+# lightroom-agent 0.6.0
+
+## Changed contracts
+
+- `LIGHTROOM_AGENT_ALLOWED_CATALOGS` is gone: writes act on whichever catalog Lightroom has open. The operational commands name any `LIGHTROOM_AGENT_` variable they do not read on stderr at start.
+- macOS and Windows are the supported platforms: the focus component has no Linux worker, so `install-focus` and `assess_focus` refuse a Linux host as they refuse any other platform without a worker.
+
 # lightroom-agent 0.5.0
 
 This release adds HDR editing and HDR export: `set_develop_settings` turns Lightroom's HDR editing on and sets the HDR limit and the SDR rendition sliders, and `export_photos` writes HDR files in JPEG, AVIF and JPEG XL. A new tool, `edit_point_colors`, edits global Point Color, and the strength of a lens profile's distortion and vignetting corrections can be set from 0 to 200. It ships 99 tools.

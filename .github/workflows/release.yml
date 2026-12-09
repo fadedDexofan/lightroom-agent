@@ -245,7 +245,7 @@ jobs:
   focus-assets:
     name: Focus assets, licences, sources and checksums
     needs: [focus-worker, focus-models]
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -266,7 +266,7 @@ jobs:
           name: ${{ env.MODELS_ARTIFACT }}
           path: build/focus
 
-      - name: Start the Linux worker on the models, then add licences, sources and checksums
+      - name: Start the macOS worker on the models, then add licences, sources and checksums
         run: |
           node scripts/release.mjs focus-assets build/focus "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
           ls -l build/focus

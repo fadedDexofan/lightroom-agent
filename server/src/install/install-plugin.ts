@@ -29,25 +29,19 @@ const CONTRACT_VERSION = /\n    VERSION = "([^"]+)",\n/;
 const CONTRACT_BUILD = /\n    BUILD = "([^"]+)",\n/;
 
 export function lightroomModulesDir(): string {
-  if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Modules");
-  }
   if (process.platform === "win32") {
     const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
     return path.join(appData, "Adobe", "Lightroom", "Modules");
   }
-  return path.join(os.homedir(), ".local", "share", "Adobe", "Lightroom", "Modules");
+  return path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Modules");
 }
 
 export function lightroomPluginsDir(): string {
-  if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Plugins");
-  }
   if (process.platform === "win32") {
     const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
     return path.join(appData, "Adobe", "Lightroom", "Plugins");
   }
-  return path.join(os.homedir(), ".local", "share", "Adobe", "Lightroom", "Plugins");
+  return path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Plugins");
 }
 
 const RETIRED_PROFILE_PRESETS = [

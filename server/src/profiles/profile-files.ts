@@ -34,14 +34,11 @@ export interface ReadProfile {
 }
 
 export function cameraRawDir(): string {
-  if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support", "Adobe", "CameraRaw");
-  }
   if (process.platform === "win32") {
     const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
     return path.join(appData, "Adobe", "CameraRaw");
   }
-  return path.join(os.homedir(), ".local", "share", "Adobe", "CameraRaw");
+  return path.join(os.homedir(), "Library", "Application Support", "Adobe", "CameraRaw");
 }
 
 function lightroomResourcesDir(): string {

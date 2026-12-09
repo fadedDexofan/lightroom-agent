@@ -98,7 +98,7 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 
 ## 設定とリファレンス
 
-サーバーは起動時に `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、`LIGHTROOM_AGENT_ALLOWED_CATALOGS`、2 つのポート変数、`LIGHTROOM_AGENT_TOKEN_PATH` を読み込みます。[docs/reference.md](docs/reference.md)（英語）には、これらの変数と既定値に加え、ツールセット、読み取り専用モード、許可するカタログ、コマンドライン、マスク作成の動作確認（certification）について書かれています。
+サーバーは起動時に `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、2 つのポート変数、`LIGHTROOM_AGENT_TOKEN_PATH` を読み込みます。[docs/reference.md](docs/reference.md)（英語）には、これらの変数と既定値に加え、ツールセット、読み取り専用モード、コマンドライン、マスク作成の動作確認（certification）について書かれています。
 
 ## セキュリティ
 

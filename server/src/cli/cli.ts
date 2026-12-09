@@ -5,6 +5,29 @@ export type ParsedCli =
   | { command: "tools"; name?: string }
   | { command: "call"; name: string; args: Record<string, unknown> };
 
+const SETTING_PREFIX = "LIGHTROOM_AGENT_";
+
+const SETTINGS = [
+  ["LIGHTROOM_AGENT_REQUEST_PORT", `plugin request port  (default ${DEFAULT_REQUEST_PORT})`],
+  ["LIGHTROOM_AGENT_RESPONSE_PORT", `plugin response port (default ${DEFAULT_RESPONSE_PORT})`],
+  ["LIGHTROOM_AGENT_TOOLSETS", "core plus develop, masks, or all (default core)"],
+  ["LIGHTROOM_AGENT_READ_ONLY", "hide and refuse writes: true/1 or false/0 (default false)"],
+  ["LIGHTROOM_AGENT_TOKEN_PATH", "auth token file      (default ~/.config/lightroom-agent/token)"],
+] as const;
+
+export function unsupportedSettings(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const asHostReads = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
+  const supported: readonly string[] = SETTINGS.map(([name]) => name);
+  const unknown = Object.keys(env)
+    .filter((name) => asHostReads(name).startsWith(SETTING_PREFIX) && !supported.includes(asHostReads(name)))
+    .sort();
+  if (unknown.length === 0) return undefined;
+  return `lightroom-agent does not read ${unknown.join(", ")}; the settings it reads are ${supported.join(", ")}`;
+}
+
 const HELP = `lightroom-agent — MCP bridge and CLI for Adobe Lightroom Classic
 
 USAGE
@@ -16,13 +39,7 @@ USAGE
   lightroom-agent --help | --version
 
 ENV
-  LIGHTROOM_AGENT_REQUEST_PORT      plugin request port  (default ${DEFAULT_REQUEST_PORT})
-  LIGHTROOM_AGENT_RESPONSE_PORT     plugin response port (default ${DEFAULT_RESPONSE_PORT})
-  LIGHTROOM_AGENT_TOOLSETS          core plus develop, masks, or all (default core)
-  LIGHTROOM_AGENT_READ_ONLY         hide and refuse writes: true/1 or false/0 (default false)
-  LIGHTROOM_AGENT_ALLOWED_CATALOGS  refuse writes unless the open catalog is listed:
-                                    JSON array of absolute catalog paths or globs (default empty: off)
-  LIGHTROOM_AGENT_TOKEN_PATH        auth token file      (default ~/.config/lightroom-agent/token)
+${SETTINGS.map(([name, meaning]) => `  ${name.padEnd(34)}${meaning}`).join("\n")}
 `;
 
 export function parseCli(argv: string[]): ParsedCli {

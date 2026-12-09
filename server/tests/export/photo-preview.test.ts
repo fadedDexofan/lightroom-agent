@@ -72,9 +72,7 @@ describe('get_photo_preview', () => {
     const source = halves(32, 16);
     const { handler, call } = makeHandler(rendered(source));
     const result = await handler('get_photo_preview', { photo_ids: [914], size: 1024 });
-    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1024 }, 30_000, {
-      allowedCatalogs: undefined,
-    });
+    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1024 }, 30_000, undefined);
     const { encoded } = returnedImage(result);
     expect(encoded.toString('base64')).toBe(source);
     expect(dataOf(result)).toEqual({
@@ -216,9 +214,7 @@ describe('get_photo_preview region', () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1728 }, 30_000, {
-      allowedCatalogs: undefined,
-    });
+    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1728 }, 30_000, undefined);
     const { encoded, decoded: cropped } = returnedImage(result);
     expect([cropped.width, cropped.height]).toEqual([16, 8]);
     expect(dataOf(result)).toEqual({
@@ -258,9 +254,12 @@ describe('get_photo_preview region', () => {
       ...(size === undefined ? {} : { size }),
       region: { x: 0, y: 0, width: 0.1, height: 0.1 },
     });
-    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: ['/photo.raw'], size: expected }, 30_000, {
-      allowedCatalogs: undefined,
-    });
+    expect(call).toHaveBeenCalledWith(
+      'render_preview',
+      { photo_ids: ['/photo.raw'], size: expected },
+      30_000,
+      undefined,
+    );
   });
 
   it.each([
@@ -274,9 +273,7 @@ describe('get_photo_preview region', () => {
       region: { x: 0, y: 0, width: 0.5, height: 0.5 },
     });
     expect(result.isError).toBeUndefined();
-    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: expected }, 30_000, {
-      allowedCatalogs: undefined,
-    });
+    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: expected }, 30_000, undefined);
   });
 
   it('rounds a subpixel region outward to at least one pixel', async () => {

@@ -9,7 +9,6 @@ local LrUUID = import "LrUUID"
 local LrFileUtils = import "LrFileUtils"
 
 local PluginLoader = require "PluginLoader"
-local AllowedCatalogs = PluginLoader.load "bridge/AllowedCatalogs"
 local JSON = PluginLoader.load "shared/JSON"
 local PluginFiles = PluginLoader.load "bridge/PluginFiles"
 local Contract = PluginLoader.load "Contract"
@@ -121,7 +120,6 @@ local function writeTokenFile(token)
     fh:close()
     -- Lightroom's Lua sandbox has no os.execute, so chmod is impossible here.
     -- On macOS single-user installs ~/.config/ inherits home-dir privacy (700).
-    -- On Linux/multi-user systems run: chmod 700 ~/.config/lightroom-agent
     -- See README "Security" section. Token gates localhost only; threat is
     -- local-user access on the same machine.
     return true
@@ -279,7 +277,6 @@ local function dispatchAction(request)
     local execOk, resultOrErr = LrTasks.pcall(function()
         local start = tostring(action) .. " started"
         context:requireRunning(start)
-        if request.allowed_catalogs ~= nil then AllowedCatalogs.requireOpenCatalogIn(request.allowed_catalogs) end
         if refusedWhileCropping(action, params) then DevelopSession.refuseWhileCropping() end
         context:requireRunning(start)
         if not WITHOUT_COMMIT[action] then DevelopSession.commitPendingEdits() end

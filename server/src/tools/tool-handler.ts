@@ -1,4 +1,4 @@
-import { PluginNotSentError, PluginTimeoutError, type Dispatcher, type ToolCallOptions } from "../bridge/dispatcher.js";
+import { PluginNotSentError, PluginTimeoutError, type Dispatcher, type CallOptions } from "../bridge/dispatcher.js";
 import { DevelopQueue, type DevelopTurn } from "../develop/develop-queue.js";
 import { developUseOf } from "./tool-contracts.js";
 import { isReadOnlyContract, type ToolArgs } from "./contracts/contract.js";
@@ -36,7 +36,7 @@ const CONNECTION_CHANGED_MESSAGE =
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
   const queue = new DevelopQueue();
-  return async (name: string, args: unknown, options?: ToolCallOptions): Promise<ToolResponse> => {
+  return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
     const checked = CHECKED_CONTRACTS.get(name);
     if (!checked) return unknownToolResponse(name);
     const { contract } = checked;
@@ -51,13 +51,11 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     if (generation === null) return refusedResponse(notReady());
     const withdrawn = (): string | null => (deps.admitted() === generation ? null : CONNECTION_CHANGED_MESSAGE);
     const readOnly = isReadOnlyContract(contract);
-    const allowedCatalogs = readOnly ? undefined : options?.allowedCatalogs;
     let held: DevelopTurn | null = null;
     const send: Dispatcher["call"] = async (action, params, timeoutMs, callOptions) => {
       const reason = withdrawn();
       if (reason !== null) throw new PluginNotSentError(reason);
-      const dispatch = (budget: number) =>
-        deps.dispatcher.call(action, params, budget, { ...callOptions, allowedCatalogs });
+      const dispatch = (budget: number) => deps.dispatcher.call(action, params, budget, callOptions);
       const dispatchWithin = (turn: DevelopTurn, budget: number) =>
         dispatch(budget).catch((error: unknown) => {
           if (error instanceof PluginTimeoutError) turn.outlive(error.settled);

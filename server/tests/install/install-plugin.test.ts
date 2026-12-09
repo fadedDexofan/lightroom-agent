@@ -51,11 +51,6 @@ describe('lightroomModulesDir', () => {
     delete process.env.APPDATA;
     expect(lightroomModulesDir()).toContain(path.join('AppData', 'Roaming', 'Adobe'));
   });
-
-  it('returns an XDG-style path on linux', () => {
-    setPlatform('linux');
-    expect(lightroomModulesDir().endsWith(path.join('.local', 'share', 'Adobe', 'Lightroom', 'Modules'))).toBe(true);
-  });
 });
 
 describe('lightroomPluginsDir', () => {
@@ -78,11 +73,6 @@ describe('lightroomPluginsDir', () => {
     setPlatform('win32');
     delete process.env.APPDATA;
     expect(lightroomPluginsDir()).toContain(path.join('AppData', 'Roaming', 'Adobe'));
-  });
-
-  it('returns an XDG-style path on linux', () => {
-    setPlatform('linux');
-    expect(lightroomPluginsDir().endsWith(path.join('.local', 'share', 'Adobe', 'Lightroom', 'Plugins'))).toBe(true);
   });
 });
 
@@ -127,7 +117,7 @@ describe('installPlugin', () => {
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-install-'));
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-home-'));
-    setPlatform('linux');
+    setPlatform('darwin');
     vi.spyOn(os, 'homedir').mockReturnValue(home);
     installed = path.join(lightroomModulesDir(), 'LightroomAgent.lrplugin');
   });
@@ -496,7 +486,7 @@ describe.each([
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-home-'));
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-start-'));
-    setPlatform('linux');
+    setPlatform('darwin');
     vi.spyOn(os, 'homedir').mockReturnValue(home);
     const upstream = path.join(dirOf(), 'LightroomMCP.lrplugin');
     fs.mkdirSync(upstream, { recursive: true });
@@ -536,7 +526,7 @@ describe('admitLeader', () => {
   beforeEach(() => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-home-'));
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-start-'));
-    setPlatform('linux');
+    setPlatform('darwin');
     vi.spyOn(os, 'homedir').mockReturnValue(home);
   });
 

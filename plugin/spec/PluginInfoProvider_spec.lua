@@ -64,7 +64,7 @@ local function installStubs(prefs, asyncTasks, opts)
         },
         LrApplication = {
             activeCatalog = function()
-                return { getPath = opts.catalogPath or function() return "/Users/me/Catalogs/Main.lrcat" end }
+                return { getPath = function() return "/Users/me/Catalogs/Main.lrcat" end }
             end,
         },
         LrDialogs = { message = function() end },
@@ -154,7 +154,6 @@ local function serving(opts, asyncTasks)
     package.loaded["shared/Reply"] = nil
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/CatalogIdentity"] = nil
-    package.loaded["bridge/AllowedCatalogs"] = nil
     package.loaded["bridge/RequestContext"] = nil
     local mod = loadInfoProvider()
     mod.startServer()
@@ -873,124 +872,6 @@ describe("PluginInfoProvider server task", function()
             local answer = call("list_spots", { photo_ids = { "2" } })
 
             assert.are.same({ ran = "list_spots" }, answer.result.data)
-        end)
-    end)
-
-    describe("allowed catalogs", function()
-        local MAIN = { root = "/", names = { { "Users" }, { "me" }, { "Catalogs" }, { "Main.lrcat" } } }
-        local WORK = { root = "/", names = { { "Users" }, { "me" }, { "Catalogs" }, { "Work.lrcat" } } }
-
-        local function dispatching(catalogPath)
-            local events = {}
-            local binds, sends, state = serving({
-                develop = events,
-                catalogPath = function()
-                    events[#events + 1] = "catalog read"
-                    return catalogPath()
-                end,
-            })
-            local function handler()
-                events[#events + 1] = "handler"
-                return { ran = true }
-            end
-            package.loaded["catalog/HandlerOrganization"] = { setRatingAndFlag = handler }
-            package.loaded["catalog/HandlerSearch"] = { searchPhotos = handler }
-            package.loaded["export/HandlerPreview"] = { renderPreview = handler }
-            local JSON = require "shared/JSON"
-            return function(action, allowed)
-                for index = #events, 1, -1 do
-                    events[index] = nil
-                end
-                binds[1].onMessage(
-                    nil,
-                    JSON:encode({
-                        hello = state.token,
-                        id = "r1",
-                        action = action,
-                        params = {},
-                        budget_ms = 30000,
-                        allowed_catalogs = allowed,
-                    })
-                )
-                return JSON:decode(sends[#sends]), events
-            end
-        end
-
-        for _, action in ipairs({ "set_rating_and_flag", "render_preview" }) do
-            it(
-                "allowed_catalogs_refuses_other_catalog_at_dispatch: runs no commit and no handler for " .. action,
-                function()
-                    local dispatch = dispatching(function() return "/Users/me/Catalogs/Travel.lrcat" end)
-
-                    local answer, events = dispatch(action, { MAIN, WORK })
-
-                    assert.are.same({ "catalog read" }, events)
-                    assert.are.equal("none", answer.effect)
-                    assert.is_nil(answer.result)
-                    assert.is_truthy(answer.error:find("/Users/me/Catalogs/Travel.lrcat", 1, true))
-                    assert.is_truthy(answer.error:find("LIGHTROOM_AGENT_ALLOWED_CATALOGS", 1, true))
-                end
-            )
-        end
-
-        it(
-            "allowed_catalogs_refuses_other_catalog_at_dispatch: judges each request on the catalog open then",
-            function()
-                local open = "/Users/me/Catalogs/Main.lrcat"
-                local dispatch = dispatching(function() return open end)
-
-                local admitted, ran = dispatch("set_rating_and_flag", { MAIN })
-                assert.are.same({ "catalog read", "commit true", "handler" }, ran)
-                assert.is_nil(admitted.error)
-
-                open = "/Users/me/Catalogs/Travel.lrcat"
-                local refused, stopped = dispatch("set_rating_and_flag", { MAIN })
-                assert.are.same({ "catalog read" }, stopped)
-                assert.are.equal("none", refused.effect)
-            end
-        )
-
-        for _, case in ipairs({
-            { what = "reading the path raises", path = function() error("the catalog is closing", 0) end },
-            { what = "Lightroom reports no path", path = function() return nil end },
-            { what = "Lightroom reports an empty path", path = function() return "" end },
-            { what = "Lightroom reports a relative path", path = function() return "Main.lrcat" end },
-        }) do
-            it("allowed_catalogs_refuses_unreadable_catalog: when " .. case.what, function()
-                local dispatch = dispatching(case.path)
-
-                local answer, events =
-                    dispatch("set_rating_and_flag", { { root = "/", names = { { any = "names" } } } })
-
-                assert.are.same({ "catalog read" }, events)
-                assert.are.equal("none", answer.effect)
-                assert.is_truthy(answer.error:find("could not be read", 1, true))
-            end)
-        end
-
-        it("allowed_catalogs_refuses_unreadable_catalog: keeps the cause of a raise", function()
-            local dispatch = dispatching(function() error("the catalog is closing", 0) end)
-
-            local answer = dispatch("set_rating_and_flag", { MAIN })
-
-            assert.is_truthy(answer.error:find("the catalog is closing", 1, true))
-        end)
-
-        it("allowed_catalogs_admits_match_and_leaves_reads: checks, commits, then runs the handler", function()
-            local open = "/Users/me/Catalogs/Travel.lrcat"
-            local dispatch = dispatching(function() return open end)
-
-            local read, readEvents = dispatch("search_photos", nil)
-            assert.are.same({ "commit true", "handler" }, readEvents)
-            assert.are.same({ ran = true }, read.result.data)
-
-            open = "/Users/me/Catalogs/Main.lrcat"
-            local write, writeEvents = dispatch("set_rating_and_flag", { MAIN })
-            assert.are.same({ "catalog read", "commit true", "handler" }, writeEvents)
-            assert.are.same({ ran = true }, write.result.data)
-
-            local _, uncommitted = dispatch("render_preview", { MAIN })
-            assert.are.same({ "catalog read", "handler" }, uncommitted)
         end)
     end)
 
