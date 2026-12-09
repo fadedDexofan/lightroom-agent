@@ -70,6 +70,8 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 
 ## ソースからインストールする
 
+ビルドには Node.js と [rustup](https://rustup.rs/) が必要です。rustup は最初のビルドで、`measure_image` のデコーダー用に固定版の Rust ツールチェーンと `wasm32-wasip1` ターゲットをインストールします。
+
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
 cd lightroom-agent

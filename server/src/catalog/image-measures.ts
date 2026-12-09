@@ -44,8 +44,8 @@ function lab(red: number, green: number, blue: number): [number, number, number]
 const luma = (data: Uint8Array, offset: number) =>
   0.2126 * data[offset] + 0.7152 * data[offset + 1] + 0.0722 * data[offset + 2];
 
-export function measuredImage(image: RgbaImage, orientation = 1): RgbaImage {
-  return scaleToEdge(image, MEASURE_EDGE, orientation);
+export function measuredImage(image: RgbaImage): RgbaImage {
+  return scaleToEdge(image, MEASURE_EDGE);
 }
 
 export function measures(image: RgbaImage, box: PixelBox = { x: 0, y: 0, width: image.width, height: image.height }) {

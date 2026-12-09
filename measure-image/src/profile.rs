@@ -1,0 +1,534 @@
+use std::collections::HashMap;
+
+use md5::{Digest, Md5};
+use num_traits::ToPrimitive;
+use serde::Serialize;
+
+use crate::bytes::{be_i32, be_u16, be_u32, offset};
+use crate::refusal::Refusal;
+
+type Matrix = [[f64; 3]; 3];
+type Chromaticity = (f64, f64);
+
+const D65: Chromaticity = (0.3127, 0.329);
+const D50: Chromaticity = (0.3457, 0.3585);
+const COLORANT_TOLERANCE: f64 = 0.003;
+const CURVE_TOLERANCE: f64 = 0.004;
+const CURVE_SAMPLES: [f64; 7] = [0.02, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0];
+const ENCODE_STEPS: u16 = 65535;
+const PUBLISHED_SRGB_PROFILE_ID: &str = "34562abf994ccd066d2c5721d0d68c5d";
+const EXIF_ADOBE_RGB: &str = "Adobe RGB (1998) by EXIF (ColorSpace uncalibrated, InteropIndex R03)";
+const BRADFORD: Matrix = [
+    [0.8951, 0.2664, -0.1614],
+    [-0.7502, 1.7135, 0.0367],
+    [0.0389, -0.0685, 1.0296],
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Space {
+    Srgb,
+    DisplayP3,
+    AdobeRgb,
+}
+
+impl Space {
+    const RECOGNISED: [Space; 3] = [Space::Srgb, Space::DisplayP3, Space::AdobeRgb];
+
+    fn name(self) -> &'static str {
+        match self {
+            Space::Srgb => "sRGB",
+            Space::DisplayP3 => "Display P3",
+            Space::AdobeRgb => "Adobe RGB (1998)",
+        }
+    }
+
+    fn primaries(self) -> [Chromaticity; 3] {
+        match self {
+            Space::Srgb => [(0.64, 0.33), (0.3, 0.6), (0.15, 0.06)],
+            Space::DisplayP3 => [(0.68, 0.32), (0.265, 0.69), (0.15, 0.06)],
+            Space::AdobeRgb => [(0.64, 0.33), (0.21, 0.71), (0.15, 0.06)],
+        }
+    }
+
+    fn decode(self, encoded: f64) -> f64 {
+        match self {
+            Space::Srgb | Space::DisplayP3 => srgb_decode(encoded),
+            Space::AdobeRgb => encoded.powf(563.0 / 256.0),
+        }
+    }
+
+    fn conversion(self) -> Option<String> {
+        (self != Space::Srgb).then(|| {
+            format!(
+                "{} to sRGB by the standard primaries and curves; out-of-gamut values clipped",
+                self.name()
+            )
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ProfileReport {
+    name: Option<String>,
+    space: &'static str,
+    assumed: bool,
+    conversion: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Reading {
+    pub(crate) space: Space,
+    pub(crate) report: ProfileReport,
+}
+
+#[derive(Debug)]
+pub(crate) struct ColourSource<'a> {
+    pub(crate) icc: Option<&'a [u8]>,
+    pub(crate) srgb_chunk: bool,
+    pub(crate) exif_adobe_rgb: bool,
+}
+
+fn srgb_decode(v: f64) -> f64 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn srgb_encode(v: f64) -> f64 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn xyz_of((x, y): Chromaticity) -> [f64; 3] {
+    [x / y, 1.0, (1.0 - x - y) / y]
+}
+
+fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn transpose(m: &Matrix) -> Matrix {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+fn applied(m: &Matrix, v: &[f64; 3]) -> [f64; 3] {
+    m.map(|row| dot(&row, v))
+}
+
+fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+    let columns = transpose(b);
+    a.map(|row| columns.map(|column| dot(&row, &column)))
+}
+
+fn diagonal(v: [f64; 3]) -> Matrix {
+    [[v[0], 0.0, 0.0], [0.0, v[1], 0.0], [0.0, 0.0, v[2]]]
+}
+
+fn inverse(m: &Matrix) -> Matrix {
+    let [[m00, m01, m02], [m10, m11, m12], [m20, m21, m22]] = *m;
+    let det = m00 * (m11 * m22 - m12 * m21) - m01 * (m10 * m22 - m12 * m20)
+        + m02 * (m10 * m21 - m11 * m20);
+    [
+        [
+            (m11 * m22 - m12 * m21) / det,
+            (m02 * m21 - m01 * m22) / det,
+            (m01 * m12 - m02 * m11) / det,
+        ],
+        [
+            (m12 * m20 - m10 * m22) / det,
+            (m00 * m22 - m02 * m20) / det,
+            (m02 * m10 - m00 * m12) / det,
+        ],
+        [
+            (m10 * m21 - m11 * m20) / det,
+            (m01 * m20 - m00 * m21) / det,
+            (m00 * m11 - m01 * m10) / det,
+        ],
+    ]
+}
+
+fn to_xyz(space: Space) -> Matrix {
+    let m = transpose(&space.primaries().map(xyz_of));
+    multiply(&m, &diagonal(applied(&inverse(&m), &xyz_of(D65))))
+}
+
+fn colorants_d50(space: Space) -> Matrix {
+    let cone = |white| applied(&BRADFORD, &xyz_of(white));
+    let (to, from) = (cone(D50), cone(D65));
+    let ratio = [to[0] / from[0], to[1] / from[1], to[2] / from[2]];
+    let adapt = multiply(&inverse(&BRADFORD), &multiply(&diagonal(ratio), &BRADFORD));
+    multiply(&adapt, &to_xyz(space))
+}
+
+struct Tag<'a> {
+    kind: &'a [u8],
+    body: &'a [u8],
+}
+
+fn tags_of(profile: &[u8]) -> HashMap<&[u8], Tag<'_>> {
+    let Some(count) = be_u32(profile, 128)
+        .and_then(offset)
+        .filter(|_| profile.len() >= 132)
+    else {
+        return HashMap::new();
+    };
+    (0..count)
+        .take_while(|i| 144 + i * 12 <= profile.len())
+        .filter_map(|i| {
+            let at = 132 + i * 12;
+            let start = be_u32(profile, at + 4).and_then(offset)?;
+            let size = be_u32(profile, at + 8).and_then(offset)?;
+            if start + size > profile.len() || size < 8 {
+                return None;
+            }
+            let body = profile.get(start..start + size)?;
+            Some((
+                profile.get(at..at + 4)?,
+                Tag {
+                    kind: body.get(0..4)?,
+                    body,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
+}
+
+fn description_of(tag: Option<&Tag>) -> Option<String> {
+    let Tag { kind, body } = tag?;
+    let text = match *kind {
+        b"desc" => {
+            let length = be_u32(body, 8)
+                .and_then(offset)?
+                .min(body.len().checked_sub(12)?);
+            let raw = latin1(body.get(12..12 + length)?);
+            raw.split('\0').next().unwrap_or_default().trim().to_owned()
+        }
+        b"mluc" if be_u32(body, 8)? > 0 => {
+            let length = be_u32(body, 20).and_then(offset)?;
+            let start = be_u32(body, 24).and_then(offset)?;
+            let units: Vec<u16> = body
+                .get(start..start + length)?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| u16::from_be_bytes(pair))
+                .collect();
+            String::from_utf16_lossy(&units)
+                .trim_end_matches('\0')
+                .trim()
+                .to_owned()
+        }
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+enum Curve {
+    Identity,
+    Gamma(f64),
+    Table(Vec<f64>),
+    Parametric {
+        kind: u16,
+        g: f64,
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        e: f64,
+        f: f64,
+    },
+}
+
+impl Curve {
+    fn eval(&self, x: f64) -> Option<f64> {
+        Some(match self {
+            Curve::Identity => x,
+            Curve::Gamma(gamma) => x.powf(*gamma),
+            Curve::Table(entries) => {
+                let last = entries.len().checked_sub(1)?;
+                let position = x * f64::from(u32::try_from(last).ok()?);
+                let low = position.floor().to_usize()?;
+                let high = (low + 1).min(last);
+                let (lo, hi) = (*entries.get(low)?, *entries.get(high)?);
+                lo + (hi - lo) * (position - position.floor())
+            }
+            Curve::Parametric {
+                kind,
+                g,
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+            } => {
+                let power = |x: f64| {
+                    if a * x + b > 0.0 {
+                        (a * x + b).powf(*g)
+                    } else {
+                        0.0
+                    }
+                };
+                match kind {
+                    0 => x.powf(*g),
+                    1 => {
+                        if x >= -b / a {
+                            power(x)
+                        } else {
+                            0.0
+                        }
+                    }
+                    2 => {
+                        if x >= -b / a {
+                            power(x) + c
+                        } else {
+                            *c
+                        }
+                    }
+                    3 => {
+                        if x >= *d {
+                            power(x)
+                        } else {
+                            c * x
+                        }
+                    }
+                    _ => {
+                        if x >= *d {
+                            power(x) + e
+                        } else {
+                            c * x + f
+                        }
+                    }
+                }
+            }
+        })
+    }
+}
+
+fn s15_fixed16(bytes: &[u8], at: usize) -> Option<f64> {
+    be_i32(bytes, at).map(|value| f64::from(value) / 65536.0)
+}
+
+fn curve_of(tag: Option<&Tag>) -> Option<Curve> {
+    let Tag { kind, body } = tag?;
+    match *kind {
+        b"curv" if body.len() >= 12 => {
+            let count = be_u32(body, 8).and_then(offset)?;
+            if body.len() < 12 + count * 2 {
+                return None;
+            }
+            Some(match count {
+                0 => Curve::Identity,
+                1 => Curve::Gamma(f64::from(be_u16(body, 12)?) / 256.0),
+                _ => Curve::Table(
+                    (0..count)
+                        .map(|i| be_u16(body, 12 + i * 2).map(|v| f64::from(v) / 65535.0))
+                        .collect::<Option<_>>()?,
+                ),
+            })
+        }
+        b"para" if body.len() >= 16 => {
+            let kind = be_u16(body, 8)?;
+            let count = *[1usize, 3, 4, 5, 7].get(usize::from(kind))?;
+            if body.len() < 12 + count * 4 {
+                return None;
+            }
+            let p: Vec<f64> = (0..count)
+                .map(|i| s15_fixed16(body, 12 + i * 4))
+                .collect::<Option<_>>()?;
+            let at = |i: usize, default: f64| p.get(i).copied().unwrap_or(default);
+            Some(Curve::Parametric {
+                kind,
+                g: at(0, 1.0),
+                a: at(1, 1.0),
+                b: at(2, 0.0),
+                c: at(3, 0.0),
+                d: at(4, 0.0),
+                e: at(5, 0.0),
+                f: at(6, 0.0),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn xyz_tag(tag: Option<&Tag>) -> Option<[f64; 3]> {
+    let tag = tag.filter(|tag| tag.kind == b"XYZ " && tag.body.len() >= 20)?;
+    Some([
+        s15_fixed16(tag.body, 8)?,
+        s15_fixed16(tag.body, 12)?,
+        s15_fixed16(tag.body, 16)?,
+    ])
+}
+
+fn profile_id(profile: &[u8]) -> Option<String> {
+    let size = be_u32(profile, 0).and_then(offset)?;
+    let end = if (128..=profile.len()).contains(&size) {
+        size
+    } else {
+        profile.len()
+    };
+    let mut bytes = profile.get(..end)?.to_vec();
+    for range in [44..48, 64..68, 84..100] {
+        bytes.get_mut(range)?.fill(0);
+    }
+    Md5::digest(&bytes)
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 0xf])
+        .map(|nibble| char::from_digit(u32::from(nibble), 16))
+        .collect::<Option<String>>()
+}
+
+fn recognised(profile: &[u8], tags: &HashMap<&[u8], Tag>) -> Option<Space> {
+    if profile.len() < 128 {
+        return None;
+    }
+    if profile_id(profile).as_deref() == Some(PUBLISHED_SRGB_PROFILE_ID) {
+        return Some(Space::Srgb);
+    }
+    if profile.get(16..20)? != b"RGB " || profile.get(20..24)? != b"XYZ " {
+        return None;
+    }
+    let colorants: Vec<[f64; 3]> = [&b"rXYZ"[..], b"gXYZ", b"bXYZ"]
+        .iter()
+        .map(|s| xyz_tag(tags.get(s)))
+        .collect::<Option<_>>()?;
+    let curves: Vec<Curve> = [&b"rTRC"[..], b"gTRC", b"bTRC"]
+        .iter()
+        .map(|s| curve_of(tags.get(s)))
+        .collect::<Option<_>>()?;
+    Space::RECOGNISED.into_iter().find(|&space| {
+        let expected = transpose(&colorants_d50(space));
+        let colorants_match = colorants.iter().zip(expected.iter()).all(|(column, want)| {
+            column
+                .iter()
+                .zip(want)
+                .all(|(v, w)| (v - w).abs() <= COLORANT_TOLERANCE)
+        });
+        colorants_match
+            && curves.iter().all(|curve| {
+                CURVE_SAMPLES.iter().all(|&x| {
+                    curve
+                        .eval(x)
+                        .is_some_and(|y| (y - space.decode(x)).abs() <= CURVE_TOLERANCE)
+                })
+            })
+    })
+}
+
+pub(crate) fn read_profile(source: &ColourSource) -> Result<Reading, Refusal> {
+    if let Some(icc) = source.icc {
+        let tags = tags_of(icc);
+        let name = description_of(tags.get(&b"desc"[..]));
+        let Some(space) = recognised(icc, &tags) else {
+            return Err(Refusal::because(format!(
+                "The image carries the colour profile {}, which is neither sRGB, Display P3 nor Adobe RGB (1998); export the reference as sRGB and measure that file.",
+                name.map_or_else(
+                    || "of an unnamed ICC profile".to_owned(),
+                    |n| format!("\"{n}\"")
+                )
+            )));
+        };
+        return Ok(Reading {
+            space,
+            report: ProfileReport {
+                name: Some(name.unwrap_or_else(|| space.name().to_owned())),
+                space: space.name(),
+                assumed: false,
+                conversion: space.conversion(),
+            },
+        });
+    }
+    let (space, name, assumed) = if source.srgb_chunk {
+        (Space::Srgb, Some("sRGB".to_owned()), false)
+    } else if source.exif_adobe_rgb {
+        (Space::AdobeRgb, Some(EXIF_ADOBE_RGB.to_owned()), false)
+    } else {
+        (Space::Srgb, None, true)
+    };
+    Ok(Reading {
+        space,
+        report: ProfileReport {
+            name,
+            space: space.name(),
+            assumed,
+            conversion: space.conversion(),
+        },
+    })
+}
+
+#[derive(Debug)]
+pub(crate) enum ToSrgb {
+    Scale(f64),
+    Matrix {
+        m: Matrix,
+        linear: Vec<f64>,
+        encoded: Vec<u8>,
+    },
+}
+
+fn level_of(value: f64) -> Option<u8> {
+    (value + 0.5).floor().to_u8()
+}
+
+impl ToSrgb {
+    pub(crate) fn new(space: Space, max_level: u16) -> Option<Self> {
+        let max = f64::from(max_level);
+        if space == Space::Srgb {
+            return Some(ToSrgb::Scale(255.0 / max));
+        }
+        let m = multiply(&inverse(&to_xyz(Space::Srgb)), &to_xyz(space));
+        let linear = (0..=max_level)
+            .map(|level| space.decode(f64::from(level) / max))
+            .collect();
+        let encoded = (0..=ENCODE_STEPS)
+            .map(|step| level_of(255.0 * srgb_encode(f64::from(step) / f64::from(ENCODE_STEPS))))
+            .collect::<Option<_>>()?;
+        Some(ToSrgb::Matrix { m, linear, encoded })
+    }
+
+    pub(crate) fn is_identity(&self) -> bool {
+        match self {
+            ToSrgb::Scale(scale) => (scale - 1.0).abs() < f64::EPSILON,
+            ToSrgb::Matrix { .. } => false,
+        }
+    }
+
+    pub(crate) fn convert(&self, [red, green, blue]: [u16; 3]) -> Option<[u8; 3]> {
+        match self {
+            ToSrgb::Scale(scale) => Some([
+                level_of(f64::from(red) * scale)?,
+                level_of(f64::from(green) * scale)?,
+                level_of(f64::from(blue) * scale)?,
+            ]),
+            ToSrgb::Matrix { m, linear, encoded } => {
+                let lin = |level: u16| linear.get(usize::from(level)).copied();
+                let v = [lin(red)?, lin(green)?, lin(blue)?];
+                let clip = |x: f64| {
+                    (x.clamp(0.0, 1.0) * f64::from(ENCODE_STEPS) + 0.5)
+                        .floor()
+                        .to_usize()
+                        .and_then(|step| encoded.get(step).copied())
+                };
+                Some([
+                    clip(dot(&m[0], &v))?,
+                    clip(dot(&m[1], &v))?,
+                    clip(dot(&m[2], &v))?,
+                ])
+            }
+        }
+    }
+}

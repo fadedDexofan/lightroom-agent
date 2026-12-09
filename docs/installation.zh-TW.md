@@ -70,6 +70,8 @@ MCP 用戶端啟動伺服器時，伺服器會安裝 Lightroom 增效模組。�
 
 ## 從原始碼安裝
 
+建置需要 Node.js 與 [rustup](https://rustup.rs/)；第一次建置時，rustup 會為 `measure_image` 的解碼器安裝固定版本的 Rust 工具鏈及其 `wasm32-wasip1` 目標。
+
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
 cd lightroom-agent

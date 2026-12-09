@@ -76,6 +76,21 @@ description = "Run the focus worker's tests on synthetic images"
 dir = "focus-worker"
 run = "cargo test --locked"
 
+[tasks."measure:lint"]
+description = "Check the measure_image decoder's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
+dir = "measure-image"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo clippy --target wasm32-wasip1 --locked -- -D warnings",
+  "cargo deny --locked check",
+]
+
+[tasks."measure:test"]
+description = "Run the measure_image decoder's tests on its fixtures"
+dir = "measure-image"
+run = "cargo test --locked"
+
 [tasks."live:fixtures"]
 description = "Generate the live-test fixtures, download the CC0 raw samples and verify both"
 run = [

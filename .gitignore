@@ -37,6 +37,7 @@ CLAUDE.local.md
 
 # Rust build output
 focus-worker/target/
+measure-image/target/
 
 # Testing
 coverage/

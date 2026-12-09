@@ -117,6 +117,7 @@ describe('CLI process', () => {
       { cwd: process.cwd() },
     );
     fs.writeFileSync(path.join(build, 'package.json'), '{"type":"module"}');
+    fs.copyFileSync(path.resolve('dist', 'measure-image.wasm'), path.join(build, 'measure-image.wasm'));
     fs.symlinkSync(path.resolve('node_modules'), path.join(directory, 'node_modules'), 'junction');
     const bundle = path.join(directory, 'package', 'LightroomAgent.lrplugin');
     fs.mkdirSync(bundle);

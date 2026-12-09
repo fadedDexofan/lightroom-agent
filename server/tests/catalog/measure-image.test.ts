@@ -2,13 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { deflateSync } from 'node:zlib';
+import { constants as zlib, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
-import { measuredImage, measures } from '../../src/catalog/image-measures.js';
+import { measuredImage, measures, regionMeasures } from '../../src/catalog/image-measures.js';
+import { pixelBox, readJpegHeader } from '../../src/export/rendered-image.js';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
 import {
   iccProfile,
@@ -111,6 +113,25 @@ const measuresOf = ({ histogram, mean_luminance, shadow_fraction, highlight_frac
 const channelMean = (histogram: number[]) =>
   histogram.reduce((total, share, bin) => total + share * (bin * 4 + 1.5), 0);
 
+const F11 = { luma: 0.04, channel: 0.06, clipping: 0.001, cast: 0.1 };
+const BLOWN_SATURATED_420_CLIPPING = 0.003;
+const l1 = (got: number[], want: number[]) => got.reduce((total, share, bin) => total + Math.abs(share - want[bin]), 0);
+
+function expectWithinDecoderTolerance(actual: Measures, expected: Measures, clipping = F11.clipping) {
+  expect(l1(actual.histogram, expected.histogram)).toBeLessThanOrEqual(F11.luma);
+  for (const name of ['red', 'green', 'blue'] as const) {
+    const [got, want] = [actual.channels[name], expected.channels[name]];
+    expect(l1(got.histogram, want.histogram)).toBeLessThanOrEqual(F11.channel);
+    expect(Math.abs(got.fraction_at_0 - want.fraction_at_0)).toBeLessThanOrEqual(clipping);
+    expect(Math.abs(got.fraction_at_255 - want.fraction_at_255)).toBeLessThanOrEqual(clipping);
+  }
+  expect(actual.cast.a === null).toBe(expected.cast.a === null);
+  if (actual.cast.a !== null && expected.cast.a !== null && actual.cast.b !== null && expected.cast.b !== null) {
+    expect(Math.abs(actual.cast.a - expected.cast.a)).toBeLessThanOrEqual(F11.cast);
+    expect(Math.abs(actual.cast.b - expected.cast.b)).toBeLessThanOrEqual(F11.cast);
+  }
+}
+
 function expectClose(actual: Measures, expected: Measures, { level, fraction }: { level: number; fraction: number }) {
   expect(Math.abs(actual.mean_luminance - expected.mean_luminance)).toBeLessThanOrEqual(level);
   expect(Math.abs(actual.highlight_fraction - expected.highlight_fraction)).toBeLessThanOrEqual(fraction);
@@ -144,10 +165,12 @@ describe('measure_image', () => {
     const fromPng = await measured({ path: await file('scene.png', png(768, 512, colour)), regions });
 
     const [top, bottom, bird] = target.regions!;
-    expect(measuresOf(fromJpeg)).toEqual(measuresOf(target as Measures));
-    expect(measuresOf(fromJpeg.bands.top_third)).toEqual(measuresOf(top));
-    expect(measuresOf(fromJpeg.bands.bottom_third)).toEqual(measuresOf(bottom));
-    expect(fromJpeg.regions).toEqual([bird]);
+    const withinALevel = { level: 1, fraction: 0.01 };
+    expectClose(fromJpeg, target as Measures, withinALevel);
+    expectClose(fromJpeg.bands.top_third, top, withinALevel);
+    expectClose(fromJpeg.bands.bottom_third, bottom, withinALevel);
+    expect(fromJpeg.regions!.map(({ name }) => name)).toEqual(['bird']);
+    expectClose(fromJpeg.regions![0], bird, withinALevel);
     expect([fromJpeg.width, fromJpeg.height]).toEqual([768, 512]);
     expect(fromJpeg.profile).toEqual({ name: 'sRGB IEC61966-2.1', space: 'sRGB', assumed: false, conversion: null });
 
@@ -380,7 +403,7 @@ describe('measure_image', () => {
       assumed: false,
       conversion: null,
     });
-    expect(measuresOf(result)).toEqual(measuresOf(photoStats(encoded) as Measures));
+    expectClose(result, photoStats(encoded) as Measures, { level: 1, fraction: 0.01 });
   });
 
   it('refuses an altered copy of the sRGB v4 profile by name', async () => {
@@ -515,17 +538,6 @@ describe('measure_image', () => {
     expect([result.width, result.height]).toEqual([64, 48]);
   });
 
-  it("refuses a full-chroma JPEG whose decode would pass the decoder's memory budget, before decoding", async () => {
-    const bytes = Buffer.from(jpegOf(16, 16, scene(16, 16)));
-    const { frame } = fullChroma(bytes);
-    bytes.writeUInt16BE(8_736, frame + 5);
-    bytes.writeUInt16BE(11_648, frame + 7);
-
-    expect(await refusal({ path: await file('panorama-444.jpg', bytes) })).toMatch(
-      /11648.8736.*2048 MiB.*export it smaller/,
-    );
-  });
-
   it('admits a 100-megapixel PNG past the size checks, reaching its image data', async () => {
     const bytes = Buffer.concat([
       PNG_SIGNATURE,
@@ -564,6 +576,159 @@ describe('measure_image', () => {
     );
   });
 
+  it('decodes PNG image data spread over several IDAT chunks as one stream', async () => {
+    const colour = scene(200, 120);
+    const whole = png(200, 120, colour);
+    const at = whole.indexOf(Buffer.from('IDAT', 'latin1')) - 4;
+    const data = whole.subarray(at + 8, at + 8 + whole.readUInt32BE(at));
+    const cuts = [0, 7, Math.floor(data.length / 2), data.length];
+    const split = Buffer.concat([
+      whole.subarray(0, at),
+      ...cuts.slice(1).map((end, i) => pngChunk('IDAT', data.subarray(cuts[i], end))),
+      whole.subarray(at + 12 + data.length),
+    ]);
+
+    const result = await measured({ path: await file('split-idat.png', split) });
+
+    expect(measuresOf(result)).toEqual(measures(measuredImage(rgba(200, 120, colour))));
+  });
+
+  it('decodes a 16-bit RGBA PNG at the pixel cap within its memory', async () => {
+    const [width, height] = [12_000, Math.floor(PIXEL_CAP / 12_000)];
+    const bytes = Buffer.concat([
+      PNG_SIGNATURE,
+      pngHeader(width, height, 16, 6),
+      pngChunk('IDAT', deflateSync(Buffer.alloc(height * (1 + width * 8)), { level: 1 })),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+
+    const result = await measured({ path: await file('at-cap.png', bytes) });
+
+    expect([result.width, result.height]).toEqual([width, height]);
+    expect(result.channels.red.fraction_at_0).toBe(1);
+  }, 120_000);
+
+  it('refuses PNG image data whose compressed stream is cut off, as zlib names it', async () => {
+    const stream = deflateSync(Buffer.alloc(8 * (1 + 8 * 3), 7));
+    const bytes = Buffer.concat([
+      PNG_SIGNATURE,
+      pngHeader(8, 8),
+      pngChunk('IDAT', stream.subarray(0, stream.length - 6)),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+    const reference = await file('cut-stream.png', bytes);
+
+    expect(await refusal({ path: reference })).toBe(`${reference} was not measured: unexpected end of file`);
+  });
+
+  it.each([
+    { side: 'width', offset: 7 },
+    { side: 'height', offset: 5 },
+  ])('refuses a JPEG whose frame header gives a $side of 0, with its reason', async ({ offset }) => {
+    const source = readFileSync(decodeFixture('restart-rows-420.jpg'));
+    const frame = source.indexOf(Buffer.from([0xff, 0xc0]));
+    const scan = source.indexOf(Buffer.from([0xff, 0xda]));
+    const bytes = Buffer.concat([
+      source.subarray(0, scan + 2 + source.readUInt16BE(scan + 2)),
+      Buffer.from([0xff, 0xd9]),
+    ]);
+    bytes.writeUInt16BE(0, frame + offset);
+
+    expect(await refusal({ path: await file(`zero-${offset}.jpg`, bytes) })).toMatch(/The JPEG has no pixels\.$/);
+  });
+
+  it('runs its decoder in a memory that cannot grow past 3 GiB', () => {
+    const module = new WebAssembly.Module(readFileSync(new URL('../../dist/measure-image.wasm', import.meta.url)));
+    const imports = Object.fromEntries(WebAssembly.Module.imports(module).map(({ name }) => [name, () => 0]));
+    const { memory } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: imports }).exports as {
+      memory: WebAssembly.Memory;
+    };
+    const pages = memory.buffer.byteLength / 65_536;
+
+    expect(() => memory.grow(3 * 16_384 - pages + 1)).toThrow(RangeError);
+  });
+
+  const pngOfStreams = (width: number, height: number, parts: Buffer[]) =>
+    Buffer.concat([
+      PNG_SIGNATURE,
+      pngHeader(width, height),
+      ...parts.map((part) => pngChunk('IDAT', part)),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+  const rgbRows = (width: number, height: number) =>
+    Buffer.concat(
+      Array.from({ length: height }, (_, y) =>
+        Buffer.from([0, ...Array.from({ length: width * 3 }, (_, i) => (i * 7 + y * 13) % 256)]),
+      ),
+    );
+  const adler32 = (data: Buffer) => {
+    let [a, b] = [1, 0];
+    for (const byte of data) [a, b] = [(a + byte) % 65_521, (b + ((a + byte) % 65_521)) % 65_521];
+    const out = Buffer.alloc(4);
+    out.writeUInt32BE(((b << 16) | a) >>> 0);
+    return out;
+  };
+
+  it('measures a 1x1 PNG whose stream ends in a later IDAT than its last pixel byte', async () => {
+    const stream = deflateSync(rgbRows(1, 1));
+    expect(stream.length).toBe(12);
+
+    const result = await measured({
+      path: await file('split-1x1.png', pngOfStreams(1, 1, [stream.subarray(0, 7), stream.subarray(7)])),
+    });
+
+    expect([result.width, result.height]).toEqual([1, 1]);
+  });
+
+  it('measures a 32x32 PNG whose sync-flushed data fills its rows before the end marker arrives', async () => {
+    const rows = rgbRows(32, 32);
+    const flushed = deflateSync(rows, { finishFlush: zlib.Z_SYNC_FLUSH });
+    const end = Buffer.concat([Buffer.from([0x03, 0x00]), adler32(rows)]);
+
+    const result = await measured({
+      path: await file('sync-flushed.png', pngOfStreams(32, 32, [flushed.subarray(0, 2), flushed.subarray(2), end])),
+    });
+
+    expect([result.width, result.height]).toEqual([32, 32]);
+  });
+
+  it('measures a PNG whose second IDAT holds only the final empty block and Adler-32', async () => {
+    const rows = rgbRows(16, 8);
+    const end = Buffer.concat([Buffer.from([0x03, 0x00]), adler32(rows)]);
+
+    const result = await measured({
+      path: await file(
+        'end-alone.png',
+        pngOfStreams(16, 8, [deflateSync(rows, { finishFlush: zlib.Z_SYNC_FLUSH }), end]),
+      ),
+    });
+
+    expect([result.width, result.height]).toEqual([16, 8]);
+  });
+
+  it('measures a PNG whose image stream is split into two IDATs at every byte', async () => {
+    const rows = rgbRows(3, 2);
+    const stream = deflateSync(rows);
+    const reference = measures(
+      measuredImage(rgba(3, 2, (x, y) => [...rows.subarray(y * 10 + 1 + x * 3, y * 10 + 4 + x * 3)] as unknown as Rgb)),
+    );
+
+    for (let cut = 1; cut < stream.length; cut++) {
+      const result = await measured({
+        path: await file(`split-${cut}.png`, pngOfStreams(3, 2, [stream.subarray(0, cut), stream.subarray(cut)])),
+      });
+      expect(measuresOf(result), `split after byte ${cut}`).toEqual(reference);
+    }
+  });
+
+  it('refuses PNG image data one byte longer than its header allows', async () => {
+    const reference = await file('one-over.png', pngOfStreams(1, 1, [deflateSync(Buffer.from([0, 1, 2, 3, 4]))]));
+
+    expect(await refusal({ path: reference })).toBe(
+      `${reference} was not measured: The PNG image data is larger than its header's 1×1 pixels allow.`,
+    );
+  });
+
   it('refuses PNG image data that inflates past the size its header gives', async () => {
     const bytes = Buffer.concat([
       PNG_SIGNATURE,
@@ -584,6 +749,123 @@ describe('measure_image', () => {
     ]);
 
     expect(await refusal({ path: await file('icc-bomb.png', bytes) })).toMatch(/colour profile.*16 MiB/);
+  });
+
+  it('measures a PNG to JSON byte-identical to the TypeScript resample of the same pixels turned upright', async () => {
+    const [width, height] = [1203, 677];
+    const colour = (x: number, y: number): Rgb => [(x * 7 + y * 3) % 256, (x * x + 5 * y) % 251, (x ^ y) & 255];
+    const upright = rgba(width, height, colour);
+    const stored = (x: number, y: number): Rgb => {
+      const at = ((height - 1 - x) * width + y) * 4;
+      return [upright.data[at], upright.data[at + 1], upright.data[at + 2]];
+    };
+    const regions = [
+      { name: 'bird', ...SUBJECT },
+      { name: 'corner', x: 0, y: 0, width: 0.2, height: 0.2 },
+    ];
+    const reference = await file('varied-8.png', png(height, width, stored, { exif: { orientation: 8 } }));
+
+    const result = await measured({ path: reference, regions });
+
+    const grid = measuredImage(upright);
+    const band = (region: typeof TOP_THIRD) => measures(grid, pixelBox(region, grid.width, grid.height));
+    expect(JSON.stringify(result)).toBe(
+      JSON.stringify({
+        path: reference,
+        width,
+        height,
+        profile: { name: null, space: 'sRGB', assumed: true, conversion: null },
+        ...measures(grid),
+        bands: { top_third: band(TOP_THIRD), bottom_third: band(BOTTOM_THIRD) },
+        regions: regionMeasures(grid, regions),
+      }),
+    );
+  });
+
+  const decodeFixture = (name: string) =>
+    fileURLToPath(new URL(`../../../measure-image/fixtures/${name}`, import.meta.url));
+
+  const LIBJPEG_TURBO = JSON.parse(readFileSync(decodeFixture('references.json'), 'utf8')) as {
+    decoder: string;
+    command: string;
+    fixtures: Record<string, Measures>;
+  };
+
+  const blownSaturated420 = (bytes: Buffer, reference: Measures) => {
+    const sampling = readJpegHeader(bytes).frame?.sampling ?? [];
+    const subsampled =
+      sampling.length === 3 &&
+      sampling[0].h === 2 &&
+      sampling[0].v === 2 &&
+      sampling.slice(1).every(({ h, v }) => h === 1 && v === 1);
+    const channels = Object.values(reference.channels);
+    return (
+      subsampled &&
+      channels.some((channel) => channel.fraction_at_255 > 0) &&
+      channels.some((channel) => channel.fraction_at_0 > 0)
+    );
+  };
+
+  it("gives F11's clipping exception only to the 4:2:0 fixtures with blown saturated edges", () => {
+    const excepted = Object.keys(LIBJPEG_TURBO.fixtures).filter((name) =>
+      blownSaturated420(readFileSync(decodeFixture(name)), LIBJPEG_TURBO.fixtures[name]),
+    );
+
+    expect(excepted).toEqual(['saturated.jpg', 'saturated-no-restart.jpg', 'saturated-progressive.jpg']);
+  });
+
+  it("holds reference measures from libjpeg-turbo's full-scale decode of each fixture", () => {
+    expect(LIBJPEG_TURBO.decoder).toMatch(/^libjpeg-turbo version \d+\.\d+\.\d+/);
+    expect(LIBJPEG_TURBO.command).toBe('djpeg -ppm <fixture>');
+  });
+
+  it.each([
+    { name: 'a baseline JPEG with restart markers every MCU row', fixture: 'restart-rows-420.jpg', size: [1088, 816] },
+    {
+      name: 'a full-chroma JPEG with restart markers every MCU row',
+      fixture: 'restart-rows-444.jpg',
+      size: [1088, 816],
+    },
+    { name: 'a progressive JPEG', fixture: 'progressive.jpg', size: [1088, 816] },
+    { name: 'a JPEG turned by EXIF orientation 6', fixture: 'rotated-6.jpg', size: [1088, 816] },
+    { name: 'a JPEG without restart markers', fixture: 'no-restart.jpg', size: [1088, 816] },
+    {
+      name: 'a JPEG whose restart markers do not fall on rows',
+      fixture: 'restart-blocks-unaligned.jpg',
+      size: [1088, 816],
+    },
+    { name: 'a 4:2:0 JPEG with blown saturated edges, in strips', fixture: 'saturated.jpg', size: [1088, 816] },
+    {
+      name: 'a 4:2:0 JPEG with blown saturated edges, decoded whole',
+      fixture: 'saturated-no-restart.jpg',
+      size: [1088, 816],
+    },
+    {
+      name: 'a progressive 4:2:0 JPEG with blown saturated edges',
+      fixture: 'saturated-progressive.jpg',
+      size: [1088, 816],
+    },
+    { name: 'a JPEG whose last strip is one row', fixture: 'short-strip-2048x241.jpg', size: [2048, 241] },
+    { name: 'a JPEG whose last strip is two rows', fixture: 'short-strip-1600x962.jpg', size: [1600, 962] },
+    { name: 'a JPEG whose last of 8-row strips is one row', fixture: 'short-strip-3000x1921.jpg', size: [3000, 1921] },
+    { name: 'a JPEG two rows tall', fixture: 'two-rows.jpg', size: [2048, 2] },
+    { name: 'a JPEG of thin lines', fixture: 'lines.jpg', size: [1024, 768] },
+  ])('measures $name within the decoder tolerances of libjpeg-turbo', async ({ fixture, size }) => {
+    const path = decodeFixture(fixture);
+    const reference = LIBJPEG_TURBO.fixtures[fixture];
+    const clipping = blownSaturated420(readFileSync(path), reference) ? BLOWN_SATURATED_420_CLIPPING : F11.clipping;
+
+    const result = await measured({ path });
+
+    expect([result.width, result.height]).toEqual(size);
+    expect(result.profile).toEqual({ name: null, space: 'sRGB', assumed: true, conversion: null });
+    expectWithinDecoderTolerance(result, reference, clipping);
+  });
+
+  it('refuses a CMYK JPEG with its reason', async () => {
+    expect(await refusal({ path: decodeFixture('cmyk.jpg') })).toMatch(
+      /CMYK colour, which measure_image does not read; export the reference as an sRGB JPEG or PNG/,
+    );
   });
 
   it('refuses a missing file, naming it', async () => {

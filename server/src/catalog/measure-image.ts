@@ -1,19 +1,10 @@
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import {
-  decodeJpeg,
-  JPEG_DECODE_BUDGET_MIB,
-  jpegDecodeBytes,
-  pixelBox,
-  readJpegHeader,
-  type RgbaImage,
-} from "../export/rendered-image.js";
+import { pixelBox } from "../export/rendered-image.js";
 import { reasonOf } from "../tools/input-batch.js";
 import type { PluginReply } from "../tools/tool-result.js";
-import { type ColourSource, readProfile, type ToSrgb, toSrgb, UnmeasurableProfile } from "./color-profile.js";
-import { readExif } from "./exif.js";
-import { measuredImage, measures, type NamedRegion, regionMeasures } from "./image-measures.js";
-import { PNG_SIGNATURE, readPng } from "./png-decoder.js";
+import { measures, type NamedRegion, regionMeasures } from "./image-measures.js";
+import { decodeReference } from "./reference-decoder.js";
 
 const BANDS = {
   top_third: { x: 0, y: 0, width: 1, height: 1 / 3 },
@@ -25,60 +16,8 @@ const WIDEST_PNG_PIXEL_BYTES = 8;
 const PNG_OVERHEAD = 1.01;
 export const MAX_FILE_MIB = Math.ceil((MAX_MEGAPIXELS * 1e6 * WIDEST_PNG_PIXEL_BYTES * PNG_OVERHEAD) / 1024 / 1024);
 const SMALLER = "export the reference smaller, since it is measured at 512 px";
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const TIFF_SIGNATURES = [Buffer.from("II*\0", "latin1"), Buffer.from("MM\0*", "latin1")];
-const EXIF_HEADER = "Exif\0\0";
-const ICC_HEADER = "ICC_PROFILE\0";
-
-interface Source extends ColourSource {
-  width: number;
-  height: number;
-  exif?: Buffer;
-  pixels: (converterFor: (maxLevel: number) => ToSrgb) => RgbaImage;
-}
-
-function jpegOf(file: Buffer): Source {
-  const chunks: Buffer[] = [];
-  let chunkCount = 0;
-  let exif: Buffer | undefined;
-  const { frame, segments } = readJpegHeader(file);
-  for (const { marker, body } of segments) {
-    if (marker === 0xe1 && !exif && body.toString("latin1", 0, 6) === EXIF_HEADER) exif = body.subarray(6);
-    if (marker === 0xe2 && body.toString("latin1", 0, 12) === ICC_HEADER && body[12] >= 1) {
-      chunks[body[12] - 1] = body.subarray(14);
-      chunkCount = body[13];
-    }
-  }
-  if (!frame) throw new Error("The JPEG has no frame header before its image data.");
-  const parts = Array.from({ length: chunkCount }, (_, index) => chunks[index]);
-  if (parts.some((part) => part === undefined) || chunks.length > chunkCount) {
-    throw new UnmeasurableProfile(
-      "The JPEG's ICC profile is split into parts that do not join; export the reference as sRGB and measure that file.",
-    );
-  }
-  const { width, height } = frame;
-  const needed = jpegDecodeBytes(frame);
-  return {
-    width,
-    height,
-    exif,
-    exifAdobeRgb: readExif(exif).adobeRgb,
-    ...(chunkCount ? { icc: Buffer.concat(parts) } : {}),
-    pixels: (converterFor) => {
-      if (needed > JPEG_DECODE_BUDGET_MIB * 1024 * 1024) {
-        throw new Error(
-          `Decoding this ${width}×${height} JPEG with its colour sampling needs about ${Math.ceil(needed / 1024 / 1024)} MiB, more than the ${JPEG_DECODE_BUDGET_MIB} MiB its decoder may use: export it smaller (or with subsampled colour).`,
-        );
-      }
-      const image = decodeJpeg(file);
-      const convert = converterFor(255);
-      const { data } = image;
-      for (let offset = 0; offset < data.length; offset += 4) {
-        convert(data[offset], data[offset + 1], data[offset + 2], data, offset);
-      }
-      return image;
-    },
-  };
-}
 
 async function readReference(filePath: string): Promise<Buffer> {
   const notRegular = "The path is not a regular file; give the path of a JPEG or PNG.";
@@ -111,16 +50,6 @@ async function readReference(filePath: string): Promise<Buffer> {
   }
 }
 
-function sourceOf(file: Buffer): Source {
-  const source = file.subarray(0, 8).equals(PNG_SIGNATURE) ? readPng(file) : jpegOf(file);
-  if (source.width * source.height > MAX_MEGAPIXELS * 1e6) {
-    throw new Error(
-      `The image is ${source.width}×${source.height} (${((source.width * source.height) / 1e6).toFixed(1)} megapixels); measure_image reads images up to ${MAX_MEGAPIXELS} megapixels: ${SMALLER}.`,
-    );
-  }
-  return source;
-}
-
 export async function measureImage({
   path: filePath,
   regions = [],
@@ -129,26 +58,30 @@ export async function measureImage({
   regions?: NamedRegion[];
 }): Promise<PluginReply> {
   try {
-    const source = sourceOf(await readReference(filePath));
-    const { space, report } = readProfile(source);
-    const { orientation } = readExif(source.exif);
-    const measured = measuredImage(
-      source.pixels((maxLevel) => toSrgb(space, maxLevel)),
-      orientation,
-    );
-    const turned = orientation >= 5;
+    const decoded = await decodeReference(await readReference(filePath), MAX_MEGAPIXELS * 1e6);
+    if (decoded.kind === "too_many_pixels") {
+      const { width, height } = decoded;
+      throw new Error(
+        `The image is ${width}×${height} (${((width * height) / 1e6).toFixed(1)} megapixels); measure_image reads images up to ${MAX_MEGAPIXELS} megapixels: ${SMALLER}.`,
+      );
+    }
+    if (decoded.kind === "out_of_memory") {
+      throw new Error(`Decoding this image needs more memory than measure_image's decoder may use: ${SMALLER}.`);
+    }
+    if (decoded.kind === "unmeasurable") throw new Error(decoded.reason);
+    const { width, height, profile, grid } = decoded;
     const band = (region: (typeof BANDS)[keyof typeof BANDS]) =>
-      measures(measured, pixelBox(region, measured.width, measured.height));
+      measures(grid, pixelBox(region, grid.width, grid.height));
     return {
       result: {
         data: {
           path: filePath,
-          width: turned ? source.height : source.width,
-          height: turned ? source.width : source.height,
-          profile: report,
-          ...measures(measured),
+          width,
+          height,
+          profile,
+          ...measures(grid),
           bands: { top_third: band(BANDS.top_third), bottom_third: band(BANDS.bottom_third) },
-          ...(regions.length ? { regions: regionMeasures(measured, regions) } : {}),
+          ...(regions.length ? { regions: regionMeasures(grid, regions) } : {}),
         },
       },
     };

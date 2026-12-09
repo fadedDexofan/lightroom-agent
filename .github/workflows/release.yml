@@ -121,6 +121,8 @@ jobs:
           tarball="build/lightroom-agent-$VERSION.tgz"
           tar -tzf "$tarball" | sort > build/package-files.txt
           grep -qx package/dist/index.js build/package-files.txt || { echo "package/dist/index.js is missing from $tarball"; exit 1; }
+          grep -qx package/dist/measure-image.wasm build/package-files.txt || { echo "package/dist/measure-image.wasm is missing from $tarball"; exit 1; }
+          grep -qx package/dist/measure-image-licenses.txt build/package-files.txt || { echo "package/dist/measure-image-licenses.txt is missing from $tarball"; exit 1; }
           cat build/package-files.txt
 
       - name: Staged publish, dry run
