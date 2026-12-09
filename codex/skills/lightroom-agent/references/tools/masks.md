@@ -32,7 +32,7 @@ Writes that construct mask data in Lightroom's undocumented format are guarded: 
 - `get_mask_write_admission` (with `photo_ids`, one photo) reports admitted or not and why, without writing.
 - A refusal names the reason. After a Lightroom update the guarded writes refuse until certification is rerun: report that to the person instead of working around it. A refusal that a mask has no id yet clears when Lightroom names it a few seconds later: retry that call, or in a batch that item.
 - They check what they construct against the certified format, leave every other mask as Lightroom stored it, read the whole mask list back and roll back on a mismatch. A preset with masks is the exception: its masks replace the photo's, and a mismatch on the read-back is `unknown` with nothing restored, since the preset also wrote its other settings.
-- `create_spot` is admitted the same way, but only by a certification run whose spot steps passed for the photo's process version; a record from an older run admits masks and refuses spots. `get_mask_write_admission` reports spot admission for a photo under `spots`.
+- `create_spot` is admitted the same way, but only by a certification run whose spot steps passed for the photo's process version; a record from an older run admits masks and refuses spots. `get_mask_write_admission` reports spot admission for a photo under `spots`, beside `file_format` and `operations`: whether `create_spot` serves a Heal, a Remove and a generative Remove on that format, with the reason when not.
 
 ## Positions
 

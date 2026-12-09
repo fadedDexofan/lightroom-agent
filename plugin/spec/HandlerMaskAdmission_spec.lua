@@ -11,9 +11,15 @@ local CERTIFIED = '{"lightroom":{"version":"16.0","build":"'
     .. '"},'
     .. '"process_versions":["15.4"],"certified_at":"2026-11-12T10:00:00Z","checks":["linear create"]}'
 
+local SPOT_CERTIFIED = '{"lightroom":{"version":"16.0","build":"'
+    .. RUNNING_BUILD
+    .. '"},'
+    .. '"process_versions":["15.4"],"spots":{"process_versions":["15.4"]},'
+    .. '"certified_at":"2026-11-12T10:00:00Z","checks":["linear create"]}'
+
 local function setup(opts)
     opts = opts or {}
-    local photo = helper.fakePhoto({ localIdentifier = 7 })
+    local photo = helper.fakePhoto({ localIdentifier = 7, fileFormat = opts.fileFormat })
     local state = Store.attach(photo, opts)
     local catalog = helper.fakeCatalog({ photos = { photo } })
     catalog.getPath = function() return PERSONAL_CATALOG end
@@ -50,6 +56,7 @@ local function setup(opts)
         "shared/RunningLightroom",
         "bridge/PluginFiles",
         "catalog/PhotoLookup",
+        "spots/SpotFormats",
         "shared/Log",
     }) do
         package.loaded[name] = nil
@@ -115,6 +122,67 @@ describe("HandlerMaskAdmission.get", function()
             }, result.photo)
         end)
     end
+
+    local function notTested(operation, format)
+        return {
+            eligible = false,
+            reason = "A "
+                .. operation
+                .. " spot on a photo of format "
+                .. format
+                .. " was not tested; create_spot writes a Heal on camera raw and JPEG photos and a Remove,"
+                .. " generative or not, on camera raw photos",
+        }
+    end
+
+    for _, case in ipairs({
+        {
+            format = "RAW",
+            operations = {
+                heal = { eligible = true },
+                remove = { eligible = true },
+                generative_remove = { eligible = true },
+            },
+        },
+        {
+            format = "JPG",
+            operations = {
+                heal = { eligible = true },
+                remove = notTested("remove", "JPG"),
+                generative_remove = notTested("generative remove", "JPG"),
+            },
+        },
+        {
+            format = "DNG",
+            operations = {
+                heal = notTested("heal", "DNG"),
+                remove = notTested("remove", "DNG"),
+                generative_remove = notTested("generative remove", "DNG"),
+            },
+        },
+    }) do
+        it("reports each spot operation's format eligibility as create_spot judges it: " .. case.format, function()
+            local Handler = setup({ files = { [CERTIFICATION_FILE] = SPOT_CERTIFIED }, fileFormat = case.format })
+
+            local spots = Handler.get({ photo_ids = { "7" } }).photo.spots
+
+            assert.are.same({
+                admitted = true,
+                file_format = case.format,
+                operations = case.operations,
+            }, spots)
+        end)
+    end
+
+    it("keeps spots.admitted the certification answer whatever the format allows", function()
+        local Handler = setup({ files = { [CERTIFICATION_FILE] = CERTIFIED }, fileFormat = "RAW" })
+
+        local spots = Handler.get({ photo_ids = { "7" } }).photo.spots
+
+        assert.is_false(spots.admitted)
+        assert.is_truthy(spots.reason:find("no passed spot steps", 1, true))
+        assert.are.same({ eligible = true }, spots.operations.remove)
+    end)
 
     it("does not admit a photo whose process version the certification did not exercise", function()
         local Handler = setup({ files = { [CERTIFICATION_FILE] = CERTIFIED }, processVersion = "11.0" })
