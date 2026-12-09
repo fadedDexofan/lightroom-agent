@@ -1,4 +1,5 @@
 import { isReadOnlyContract, type DevelopUse, type PluginAction, type ToolContract } from "./contracts/contract.js";
+import type { Toolset } from "./toolsets.js";
 import { SEARCH_TOOLS } from "./contracts/search.js";
 import { STYLE_SUMMARY_TOOLS } from "./contracts/style-summary.js";
 import { PHOTO_INSPECTION_TOOLS } from "./contracts/photo-inspection.js";
@@ -51,6 +52,11 @@ export const TOOL_CONTRACTS: ToolContract[] = [
   ...SPOT_TOOLS,
   ...MASK_TOOLS,
 ];
+
+export function toolsetsOf({ name, toolset }: Pick<ToolContract, "name" | "toolset">): readonly Toolset[] {
+  const guarding = TOOL_CONTRACTS.filter((contract) => contract.preflight === name).map((contract) => contract.toolset);
+  return [...new Set([toolset, ...guarding])];
+}
 
 export const DISPATCHED_ACTIONS: readonly PluginAction[] = [
   ...TOOL_CONTRACTS.flatMap(({ name, run, develop, closesCropTool }) =>

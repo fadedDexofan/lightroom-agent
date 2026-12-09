@@ -35,7 +35,7 @@ To change the ports, set both variables and enter the same values in the plug-in
 | Toolset | Contents |
 | --- | --- |
 | `core` | The open catalog's path and name, catalog search, metadata (with GPS, location and private AI scores), keywords, collections, ratings, flags and labels, previews, renders and detail crops, focus triage, import, export, undo and removal from the catalog, modules, the People view and slideshows. Always on. |
-| `develop` | Develop settings, global Point Color, crop, rotation, Guided Upright, presets, style match, snapshots, virtual copies, treatment, profile, process version, Lens Blur, Denoise, Raw Details and Super Resolution, Auto, reset, Update AI Settings, creating Remove and Heal spots, deleting spots and editing a Heal spot's opacity, removing distracting people, Reflection Removal. |
+| `develop` | Develop settings, global Point Color, crop, rotation, Guided Upright, presets, style match, snapshots, virtual copies, treatment, profile, process version, Lens Blur, Denoise, Raw Details and Super Resolution, Auto, reset, Update AI Settings, creating Remove and Heal spots, deleting spots and editing a Heal spot's opacity, removing distracting people, Reflection Removal, and `get_mask_write_admission`, which reports admission for spot creation and guarded mask writes (conditions in [Mask construction and certification](#mask-construction-and-certification)). |
 | `masks` | Every mask tool: listing, geometry, AI masks, sliders, curves, Point Color, deletion. |
 | `all` | All of the above. |
 

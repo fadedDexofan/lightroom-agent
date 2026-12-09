@@ -1,5 +1,5 @@
 import type { ToolCaller } from "../bridge/broker.js";
-import { TOOL_CONTRACTS } from "./tool-contracts.js";
+import { TOOL_CONTRACTS, toolsetsOf } from "./tool-contracts.js";
 import { listToolsHandler } from "./list-tools-handler.js";
 import type { Toolset } from "./toolsets.js";
 import { refusedResponse, unknownToolResponse } from "./tool-result.js";
@@ -16,7 +16,9 @@ export function createToolAccess({ toolsets, readOnly }: ToolAccessOptions) {
   const tools = listToolsHandler(enabledToolsets, readOnly);
   const allowedTools = new Set(tools.tools.map((tool) => tool.name));
   const hiddenTools = new Map(
-    TOOL_CONTRACTS.filter((tool) => !enabledToolsets.has(tool.toolset)).map((tool) => [tool.name, tool.toolset]),
+    TOOL_CONTRACTS.map((tool) => [tool.name, toolsetsOf(tool)] as const).filter(([, sets]) =>
+      sets.every((toolset) => !enabledToolsets.has(toolset)),
+    ),
   );
 
   return {
@@ -29,10 +31,10 @@ export function createToolAccess({ toolsets, readOnly }: ToolAccessOptions) {
             `Tool "${name}" is unavailable with LIGHTROOM_AGENT_READ_ONLY enabled and the selected LIGHTROOM_AGENT_TOOLSETS. Only listed read tools can be called. Change the settings and restart the server to enable other tools.`,
           );
         }
-        const toolset = hiddenTools.get(name);
-        if (toolset) {
+        const toolsets = hiddenTools.get(name);
+        if (toolsets) {
           return refusedResponse(
-            `Tool "${name}" is disabled. Enable "${toolset}" in LIGHTROOM_AGENT_TOOLSETS and restart the server.`,
+            `Tool "${name}" is disabled. Enable ${toolsets.map((toolset) => `"${toolset}"`).join(" or ")} in LIGHTROOM_AGENT_TOOLSETS and restart the server.`,
           );
         }
         if (!allowedTools.has(name)) return unknownToolResponse(name);

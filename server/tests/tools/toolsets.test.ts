@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseToolsets } from '../../src/tools/toolsets.js';
-import { TOOL_DEFINITIONS } from '../../src/tools/list-tools-handler.js';
-import { PLUGIN_ACTIONS, TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
+import { parseToolsets, type Toolset } from '../../src/tools/toolsets.js';
+import { TOOL_DEFINITIONS, listToolsHandler } from '../../src/tools/list-tools-handler.js';
+import { PLUGIN_ACTIONS, TOOL_CONTRACTS, toolsetsOf } from '../../src/tools/tool-contracts.js';
 
 describe('toolset parser', () => {
   it.each([undefined, '', '   ', '\t\n'])('defaults %o to core', (raw) => {
@@ -54,7 +54,8 @@ describe('published tool contracts', () => {
     const published = {
       tools: TOOL_CONTRACTS.map((contract, index) => ({
         ...TOOL_DEFINITIONS[index],
-        toolset: contract.toolset,
+        toolsets: toolsetsOf(contract),
+        preflight: contract.preflight,
         run: 'plugin' in contract.run ? contract.run.plugin : 'server' in contract.run ? 'server' : 'local',
         duration: contract.duration,
         develop: contract.develop,
@@ -63,5 +64,54 @@ describe('published tool contracts', () => {
       plugin_actions: PLUGIN_ACTIONS,
     };
     await expect(JSON.stringify(published, null, 2) + '\n').toMatchFileSnapshot('../fixtures/published-tools.json');
+  });
+});
+
+describe('preflight tools', () => {
+  const byName = new Map(TOOL_CONTRACTS.map((contract) => [contract.name, contract]));
+  const guarded = TOOL_CONTRACTS.filter((contract) => contract.preflight !== undefined);
+  const preflights = new Set(guarded.map((contract) => contract.preflight!));
+  const listed = (toolset: Toolset, readOnly = false) =>
+    listToolsHandler(new Set(parseToolsets(toolset)), readOnly).tools.map((tool) => tool.name);
+
+  it('lists get_mask_write_admission under develop', () => {
+    expect(listed('develop')).toContain('get_mask_write_admission');
+    expect(listed('develop', true)).toContain('get_mask_write_admission');
+  });
+
+  it('names a read tool as every guarded tool preflight', () => {
+    expect(guarded.length).toBeGreaterThan(0);
+    for (const contract of guarded) {
+      const preflight = byName.get(contract.preflight!);
+      expect(preflight, contract.name).toBeDefined();
+      expect(preflight!.annotations.readOnlyHint, contract.name).toBe(true);
+    }
+  });
+
+  it.each(guarded.map((contract) => [contract.name, contract.toolset, contract.preflight!] as const))(
+    'lists %s and its preflight together under %s',
+    (name, toolset, preflight) => {
+      expect(listed(toolset)).toEqual(expect.arrayContaining([name, preflight]));
+    },
+  );
+
+  it('marks every tool whose description sends the caller to a preflight', () => {
+    for (const contract of TOOL_CONTRACTS) {
+      const named = [...preflights].find(
+        (preflight) => preflight !== contract.name && contract.description.includes(preflight),
+      );
+      if (named) expect(contract.preflight, contract.name).toBe(named);
+    }
+  });
+
+  it('offers a preflight in no toolset that holds none of its guarded tools', () => {
+    for (const toolset of ['core', 'develop', 'masks'] as const) {
+      const names = listed(toolset);
+      for (const preflight of preflights) {
+        expect(names.includes(preflight), `${preflight} under ${toolset}`).toBe(
+          guarded.some((contract) => contract.preflight === preflight && names.includes(contract.name)),
+        );
+      }
+    }
   });
 });

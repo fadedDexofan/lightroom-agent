@@ -246,6 +246,7 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
   {
     name: "apply_develop_preset",
     toolset: "develop",
+    preflight: "get_mask_write_admission",
     title: "Apply develop preset",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
@@ -278,6 +279,7 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
   {
     name: "copy_develop_settings",
     toolset: "develop",
+    preflight: "get_mask_write_admission",
     title: "Copy develop settings",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",

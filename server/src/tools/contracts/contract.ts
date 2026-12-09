@@ -17,6 +17,7 @@ export interface PluginAction {
 export interface ToolContract {
   name: string;
   toolset: Toolset;
+  preflight?: string;
   title: string;
   annotations: {
     readOnlyHint: boolean;

@@ -97,6 +97,7 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
   {
     name: "create_spot",
     toolset: "develop",
+    preflight: "get_mask_write_admission",
     title: "Create Remove or Heal spot",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     develop: "drives",

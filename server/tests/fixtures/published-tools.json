@@ -127,7 +127,9 @@
       "_meta": {
         "anthropic/alwaysLoad": true
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerSearch.searchPhotos",
       "rules": [
         "start_date and end_date must be real calendar dates",
@@ -167,7 +169,9 @@
           "file_names"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "rules": [
         "folder must be an absolute path"
@@ -201,7 +205,9 @@
           }
         }
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerSelection.getSelectedPhotos"
     },
     {
@@ -237,7 +243,9 @@
           }
         }
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerStyleSummary.summarize",
       "develop": "reads"
     },
@@ -276,7 +284,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server"
     },
     {
@@ -363,7 +373,9 @@
       "_meta": {
         "anthropic/alwaysLoad": true
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "rules": [
         "region must fit within the rendered frame (x + width and y + height at most 1)"
@@ -453,7 +465,9 @@
           "regions"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "duration": "long",
       "rules": [
@@ -509,7 +523,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server"
     },
     {
@@ -561,7 +577,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server"
     },
     {
@@ -618,7 +636,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "rules": [
         "folder must be an absolute path"
@@ -668,7 +688,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server"
     },
     {
@@ -702,7 +724,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "duration": "long"
     },
@@ -782,7 +806,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "rules": [
         "regions name places in one picture, so they need a single photo in photo_ids",
@@ -856,7 +882,9 @@
           "path"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "local",
       "rules": [
         "path must be an absolute path",
@@ -920,7 +948,9 @@
           "longitude"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerMetadata.setGps",
       "rules": [
         "altitude cannot be combined with clear_altitude"
@@ -978,7 +1008,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerMetadata.setLocation",
       "rules": [
         "give at least one of sublocation, city, state_province, country, iso_country_code"
@@ -1056,7 +1088,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerMetadata.setMetadata",
       "rules": [
         "give at least one of title, caption, headline, creator, copyright, rights_usage_terms, copyright_info_url, creator_url, alt_text, extended_description"
@@ -1110,7 +1144,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerAiMetadata.setAiMetadata",
       "rules": [
         "give score or reason"
@@ -1147,7 +1183,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerAiMetadata.getAiMetadata"
     },
     {
@@ -1163,7 +1201,9 @@
         "additionalProperties": false,
         "properties": {}
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCatalogInfo.get"
     },
     {
@@ -1190,7 +1230,9 @@
           }
         }
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerFolders.listFolders"
     },
     {
@@ -1229,7 +1271,9 @@
           "folder_path"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerFolders.getFolderPhotos"
     },
     {
@@ -1256,7 +1300,9 @@
           }
         }
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.listCollections"
     },
     {
@@ -1286,7 +1332,9 @@
           "name"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.createCollection"
     },
     {
@@ -1412,7 +1460,9 @@
           "name"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.createSmartCollection",
       "rules": [
         "give at least one search filter",
@@ -1458,7 +1508,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.addToCollection"
     },
     {
@@ -1497,7 +1549,9 @@
           "collection_name"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.getCollectionPhotos"
     },
     {
@@ -1538,7 +1592,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.removeFromCollection"
     },
     {
@@ -1564,7 +1620,9 @@
           "collection_name"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.deleteCollection"
     },
     {
@@ -1594,7 +1652,9 @@
           "path"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerCollections.deleteCollectionSet"
     },
     {
@@ -1651,7 +1711,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerOrganization.setKeywords",
       "rules": [
         "give add_keywords or remove_keywords"
@@ -1698,7 +1760,9 @@
           "parent"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerOrganization.removeKeywordSubtree",
       "rules": [
         "give photo_ids or catalog_wide true, not both"
@@ -1742,7 +1806,9 @@
           }
         }
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerKeywords.listKeywords"
     },
     {
@@ -1774,7 +1840,9 @@
           "new_name"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerKeywords.renameKeyword"
     },
     {
@@ -1818,7 +1886,9 @@
           "keyword"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerKeywords.setKeywordSynonyms",
       "rules": [
         "give add or remove"
@@ -1847,7 +1917,9 @@
           "confirm"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerUndo.undoLastStep",
       "develop": "settings"
     },
@@ -1906,7 +1978,9 @@
       "_meta": {
         "anthropic/alwaysLoad": true
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerOrganization.setRatingAndFlag",
       "rules": [
         "give rating or flag"
@@ -1957,7 +2031,9 @@
           "color_label"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerOrganization.setColorLabel"
     },
     {
@@ -2000,7 +2076,9 @@
           "confirm"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerRemoveFromCatalog.removePhotos",
       "duration": "long",
       "develop": "drives"
@@ -2040,7 +2118,9 @@
           "source_path"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "catalog/HandlerImport.importPhotos",
       "duration": "long"
     },
@@ -2218,7 +2298,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "server",
       "duration": "long",
       "rules": [
@@ -2245,7 +2327,9 @@
           }
         }
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "export/HandlerExport.listExportPresets"
     },
     {
@@ -2289,7 +2373,9 @@
           "destination"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "export/HandlerExport.exportPhotoMetadata",
       "duration": "long"
     },
@@ -2327,7 +2413,9 @@
           }
         }
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "views/HandlerModules.showModule",
       "develop": "drives",
       "rules": [
@@ -2365,7 +2453,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "views/HandlerModules.startSlideshow",
       "develop": "drives",
       "rules": [
@@ -2385,7 +2475,9 @@
         "additionalProperties": false,
         "properties": {}
       },
-      "toolset": "core",
+      "toolsets": [
+        "core"
+      ],
       "run": "views/HandlerModules.stopSlideshow",
       "develop": "drives"
     },
@@ -2423,7 +2515,9 @@
           }
         }
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.listDevelopPresets"
     },
     {
@@ -2463,7 +2557,9 @@
           }
         }
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.getDevelopPreset",
       "rules": [
         "give preset_uuid or preset_name"
@@ -2571,7 +2667,9 @@
           "candidate"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.compareDevelopPresets"
     },
     {
@@ -3793,7 +3891,9 @@
           "preset_name"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "develop": "reads",
       "rules": [
@@ -3862,7 +3962,9 @@
           "destination_dir"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.exportDevelopPreset",
       "rules": [
         "give preset_uuid or preset_name"
@@ -3933,7 +4035,10 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "develop/HandlerDevelop.applyDevelopPreset",
       "duration": "long",
       "develop": "settings",
@@ -4142,7 +4247,10 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "develop/HandlerDevelop.copyDevelopSettings",
       "duration": "long",
       "develop": "settings",
@@ -4192,7 +4300,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.matchPhotoStyle",
       "duration": "long",
       "develop": "settings"
@@ -5255,7 +5365,9 @@
           "settings"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "develop": "settings",
       "rules": [
@@ -6332,7 +6444,9 @@
           "photos"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "duration": "long",
       "develop": "settings",
@@ -6559,7 +6673,9 @@
           "action"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerPointColors.editPointColors",
       "develop": "settings",
       "rules": [
@@ -6605,7 +6721,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "develop": "drives"
     },
@@ -6734,7 +6852,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "develop": "settings",
       "rules": [
@@ -6775,7 +6895,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerCrop.read",
       "develop": "reads"
     },
@@ -6874,7 +6996,9 @@
           "guides"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerGuidedUpright.apply",
       "duration": "long",
       "develop": "drives"
@@ -6910,7 +7034,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerLensBlur.get",
       "develop": "drives"
     },
@@ -6956,7 +7082,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerRawDevelopSettings.get",
       "develop": "reads",
       "rules": [
@@ -7011,7 +7139,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "develop": "reads",
       "rules": [
@@ -7099,7 +7229,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerLensBlur.set",
       "duration": "long",
       "develop": "drives",
@@ -7160,7 +7292,9 @@
           "confirm"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.setProcessVersion",
       "duration": "long",
       "develop": "drives"
@@ -7202,7 +7336,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "catalog/HandlerVirtualCopies.create",
       "duration": "long",
       "develop": "drives"
@@ -7238,7 +7374,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server"
     },
     {
@@ -7294,7 +7432,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "server",
       "duration": "long",
       "rules": [
@@ -7342,7 +7482,9 @@
           "treatment"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerTreatment.set",
       "duration": "long",
       "develop": "drives"
@@ -7387,7 +7529,9 @@
           "direction"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerRotate.rotate",
       "duration": "long",
       "develop": "drives"
@@ -7423,7 +7567,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerSnapshots.list",
       "develop": "reads"
     },
@@ -7469,7 +7615,9 @@
           "name"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerSnapshots.create",
       "develop": "settings"
     },
@@ -7511,7 +7659,9 @@
           "snapshot_id"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerSnapshots.apply",
       "develop": "drives"
     },
@@ -7553,7 +7703,9 @@
           "snapshot_id"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerSnapshots.delete",
       "develop": "drives"
     },
@@ -7597,7 +7749,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.applyAutoAdjustments",
       "duration": "long",
       "develop": "drives",
@@ -7637,7 +7791,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "masks/HandlerAiSettings.updateAISettings",
       "duration": "long",
       "develop": "settings"
@@ -7682,7 +7838,9 @@
           "confirm"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.resetDevelopAdjustments",
       "duration": "long",
       "develop": "drives"
@@ -7730,7 +7888,9 @@
           "amount"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerDevelop.applyDenoise",
       "duration": "long",
       "develop": "drives"
@@ -7781,7 +7941,9 @@
           "on"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "develop/HandlerEnhance.set",
       "duration": "long",
       "develop": "drives"
@@ -7817,7 +7979,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "spots/HandlerSpots.list",
       "develop": "drives"
     },
@@ -7877,7 +8041,9 @@
           "params"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "spots/HandlerSpots.update",
       "develop": "drives"
     },
@@ -7927,7 +8093,9 @@
           "confirm"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "spots/HandlerSpots.delete",
       "develop": "drives"
     },
@@ -8042,7 +8210,10 @@
           "size"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "spots/HandlerSpots.create",
       "duration": "long",
       "develop": "drives",
@@ -8088,7 +8259,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "spots/HandlerRemovePanel.removeDistractingPeople",
       "duration": "long",
       "develop": "drives"
@@ -8145,7 +8318,9 @@
           "on"
         ]
       },
-      "toolset": "develop",
+      "toolsets": [
+        "develop"
+      ],
       "run": "spots/HandlerRemovePanel.setReflectionRemoval",
       "duration": "long",
       "develop": "drives",
@@ -8184,7 +8359,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMasks.listMasks",
       "develop": "reads"
     },
@@ -8216,7 +8393,10 @@
           }
         }
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks",
+        "develop"
+      ],
       "run": "masks/HandlerMaskAdmission.get",
       "develop": "reads"
     },
@@ -8544,7 +8724,10 @@
           "shape"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerGradientMasks.createGradientMask",
       "develop": "settings",
       "rules": [
@@ -8698,7 +8881,10 @@
           "tool_id"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerGradientMasks.updateGradientMask",
       "develop": "settings",
       "rules": [
@@ -8983,7 +9169,10 @@
           "strokes"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerBrushMasks.createBrushMask",
       "develop": "settings",
       "rules": [
@@ -9103,7 +9292,10 @@
           "strokes"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerBrushMasks.addBrushStrokes",
       "develop": "settings",
       "rules": [
@@ -9483,7 +9675,10 @@
           "type"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerRangeMasks.createRangeMask",
       "develop": "settings",
       "rules": [
@@ -9561,7 +9756,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMaskDelete.deleteMasks",
       "develop": "settings",
       "rules": [
@@ -9600,7 +9797,9 @@
           "photo_ids"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMaskDelete.deleteEmptyMasks",
       "develop": "settings"
     },
@@ -9806,7 +10005,9 @@
           "adjustments"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMaskAdjustments.setMaskAdjustments",
       "develop": "settings"
     },
@@ -9862,7 +10063,9 @@
           "mask_id"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMaskRead.getMask",
       "develop": "reads"
     },
@@ -9913,7 +10116,10 @@
           "mode"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerMaskInvert.invertMask",
       "develop": "settings"
     },
@@ -10167,7 +10373,10 @@
           "type"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerMaskCreate.createMask",
       "duration": "long",
       "develop": "settings",
@@ -10384,7 +10593,10 @@
           "type"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerMaskBatch.createMaskBatch",
       "duration": "long",
       "develop": "settings"
@@ -10728,7 +10940,9 @@
           "curves"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMaskCurves.setMaskCurves",
       "develop": "settings",
       "rules": [
@@ -10957,7 +11171,9 @@
           "action"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
       "run": "masks/HandlerMaskPointColors.editMaskPointColors",
       "develop": "settings",
       "rules": [
@@ -11026,7 +11242,10 @@
           "type"
         ]
       },
-      "toolset": "masks",
+      "toolsets": [
+        "masks"
+      ],
+      "preflight": "get_mask_write_admission",
       "run": "masks/HandlerMaskCombine.combineMask",
       "duration": "long",
       "develop": "settings"

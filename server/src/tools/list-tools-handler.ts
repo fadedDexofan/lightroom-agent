@@ -1,6 +1,6 @@
 import type { Tool } from "@modelcontextprotocol/server";
 import type { Toolset } from "./toolsets.js";
-import { TOOL_CONTRACTS } from "./tool-contracts.js";
+import { TOOL_CONTRACTS, toolsetsOf } from "./tool-contracts.js";
 import { isReadOnlyContract, type ToolContract } from "./contracts/contract.js";
 
 const DEVELOP_READ_SENTENCE =
@@ -46,7 +46,9 @@ export function listToolsHandler(toolsets: ReadonlySet<Toolset>, readOnly: boole
   return {
     tools: TOOL_DEFINITIONS.filter((_tool, index) => {
       const contract = TOOL_CONTRACTS[index];
-      return toolsets.has(contract.toolset) && (!readOnly || isReadOnlyContract(contract));
+      return (
+        toolsetsOf(contract).some((toolset) => toolsets.has(toolset)) && (!readOnly || isReadOnlyContract(contract))
+      );
     }),
   };
 }
