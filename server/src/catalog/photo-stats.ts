@@ -1,16 +1,11 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { batchReply, reasonOf } from "../tools/input-batch.js";
 import { jpegOf, previewBatch } from "../export/preview-item.js";
-import { decodeJpeg, type NormalizedRegion, pixelBox } from "../export/rendered-image.js";
+import { decodeJpeg } from "../export/rendered-image.js";
 import type { Input, PluginReply } from "../tools/tool-result.js";
-import { measuredImage, measures, sharpness } from "./image-measures.js";
+import { measuredImage, measures, type NamedRegion, regionMeasures, sharpness } from "./image-measures.js";
 
 const STATS_PREVIEW_SIZE = 512;
-export const MAX_STATS_REGIONS = 8;
-
-export interface NamedRegion extends NormalizedRegion {
-  name: string;
-}
 
 export function photoStats(encoded: Buffer, regions: readonly NamedRegion[] = []) {
   const preview = decodeJpeg(encoded);
@@ -26,14 +21,7 @@ export function photoStats(encoded: Buffer, regions: readonly NamedRegion[] = []
     sharpness: sharpness(image),
     channels,
     cast,
-    ...(regions.length
-      ? {
-          regions: regions.map(({ name, ...region }) => ({
-            name,
-            ...measures(image, pixelBox(region, image.width, image.height)),
-          })),
-        }
-      : {}),
+    ...(regions.length ? { regions: regionMeasures(image, regions) } : {}),
   };
 }
 

@@ -55,7 +55,7 @@ describe('published tool contracts', () => {
       tools: TOOL_CONTRACTS.map((contract, index) => ({
         ...TOOL_DEFINITIONS[index],
         toolset: contract.toolset,
-        run: 'plugin' in contract.run ? contract.run.plugin : 'server',
+        run: 'plugin' in contract.run ? contract.run.plugin : 'server' in contract.run ? 'server' : 'local',
         duration: contract.duration,
         develop: contract.develop,
         rules: contract.rules?.map((rule) => rule.text),

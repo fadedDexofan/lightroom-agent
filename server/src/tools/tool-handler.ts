@@ -12,6 +12,7 @@ import {
   type ToolResponse,
 } from "./tool-result.js";
 import { CHECKED_CONTRACTS, validateToolArgs } from "./validate-args.js";
+import { runLocalTool } from "./local-tools.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
@@ -39,6 +40,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     const checked = CHECKED_CONTRACTS.get(name);
     if (!checked) return unknownToolResponse(name);
     const { contract } = checked;
+    if ("local" in contract.run) return runLocalTool(checked, args);
     const values = (args ?? {}) as ToolArgs;
     const invalid = validateToolArgs(checked, values);
     if (invalid) return refusedResponse(invalid);
