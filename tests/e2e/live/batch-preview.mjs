@@ -28,7 +28,7 @@ try {
   original = await session.photoMetadata(photoId);
   originalReason = (await session.toolOrThrow("get_ai_metadata", { photo_ids: [photoId] })).data.photos[0].reason ?? "";
   await session.toolOrThrow("set_rating_and_flag", { photo_ids: [photoId], flag: "reject" });
-  await session.toolOrThrow("set_color_label", { photo_ids: [photoId], label: "yellow" });
+  await session.toolOrThrow("set_color_label", { photo_ids: [photoId], color_label: "yellow" });
   await session.toolOrThrow("set_ai_metadata", {
     photo_ids: [photoId],
     reason: "Live batch-preview cull verification",
@@ -43,7 +43,7 @@ try {
   try {
     if (original && originalReason !== undefined) {
       await session.toolOrThrow("set_rating_and_flag", { photo_ids: [photoId], flag: original.flag });
-      await session.toolOrThrow("set_color_label", { photo_ids: [photoId], label: original.color_label });
+      await session.toolOrThrow("set_color_label", { photo_ids: [photoId], color_label: original.color_label });
       await session.toolOrThrow("set_ai_metadata", { photo_ids: [photoId], reason: originalReason });
       const restored = await session.photoMetadata(photoId);
       assert.equal(restored.flag, original.flag);

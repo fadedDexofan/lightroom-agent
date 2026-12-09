@@ -141,7 +141,7 @@ describe("HandlerOrganization.setColorLabel", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", colorNameForLabel = "none" })
         local catalog, Handler = setup({ photos = { p1 } })
 
-        Handler.setColorLabel({ photo_ids = { "1" }, label = "red" })
+        Handler.setColorLabel({ photo_ids = { "1" }, color_label = "red" })
 
         assert.is_false(catalog.getQueriedInsideWriteAccess())
     end)
@@ -151,15 +151,15 @@ describe("HandlerOrganization.setColorLabel", function()
         local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg", colorNameForLabel = "red" })
         local _, Handler = setup({ photos = { p1, p2 } })
 
-        local r = Handler.setColorLabel({ photo_ids = { "1", "2" }, label = "red" })
+        local r = Handler.setColorLabel({ photo_ids = { "1", "2" }, color_label = "red" })
         assert.are.equal(2, r.data.updated)
         assert.are.equal("red", p1:getRawMetadata("colorNameForLabel"))
         assert.are.equal("red", p2:getRawMetadata("colorNameForLabel"))
 
-        Handler.setColorLabel({ photo_ids = { "1" }, label = "red" })
+        Handler.setColorLabel({ photo_ids = { "1" }, color_label = "red" })
         assert.are.equal("red", p1:getRawMetadata("colorNameForLabel"))
 
-        Handler.setColorLabel({ photo_ids = { "1" }, label = "none" })
+        Handler.setColorLabel({ photo_ids = { "1" }, color_label = "none" })
         assert.are.equal("none", p1:getRawMetadata("colorNameForLabel"))
     end)
 
@@ -167,7 +167,7 @@ describe("HandlerOrganization.setColorLabel", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", colorNameForLabel = "none" })
         local catalog, Handler = setup({ photos = { p1 } })
 
-        local r = Handler.setColorLabel({ photo_ids = { "1", "missing" }, label = "red" })
+        local r = Handler.setColorLabel({ photo_ids = { "1", "missing" }, color_label = "red" })
 
         assert.are.equal(1, r.data.updated)
         assert.are.same({ "missing" }, r.not_found)
@@ -829,7 +829,7 @@ end)
 describe("HandlerOrganization writes when no photo_id is known", function()
     for _, case in ipairs({
         { "setRatingAndFlag", { rating = 2 } },
-        { "setColorLabel", { label = "red" } },
+        { "setColorLabel", { color_label = "red" } },
         { "setKeywords", { add_keywords = { "summer" } } },
     }) do
         it(case[1] .. " answers with not_found and no data, writing nothing", function()
