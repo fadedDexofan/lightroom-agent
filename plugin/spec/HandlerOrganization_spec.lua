@@ -547,6 +547,14 @@ describe("HandlerOrganization.setKeywords", function()
     end)
 
     describe("keyword lookup", function()
+        local function mostReads(reads)
+            local most = 0
+            for _, count in pairs(reads) do
+                most = math.max(most, count)
+            end
+            return most
+        end
+
         it("reads each top-level name a fixed number of times however many keywords a call adds", function()
             local top = {}
             for i = 1, 2000 do
@@ -565,11 +573,87 @@ describe("HandlerOrganization.setKeywords", function()
 
             assert.are.equal(400, #added(p1))
             assert.are.equal(200, #catalog.getCreatedKeywords())
-            local most = 0
-            for _, count in pairs(reads) do
-                most = math.max(most, count)
-            end
+            local most = mostReads(reads)
             assert.is_true(most <= 3, "a top-level name was read " .. most .. " times")
+        end)
+
+        local function bareNameTree(ambiguous)
+            local top, all = {}, {}
+            for i = 1, 50 do
+                local parent = helper.fakeKeyword(string.format("p%02d", i))
+                top[i] = parent
+                all[#all + 1] = parent
+                for j = 1, 20 do
+                    all[#all + 1] = helper.fakeKeyword(string.format("n%02d%02d", i, j), { parent = parent })
+                end
+            end
+            if ambiguous then all[#all + 1] = helper.fakeKeyword(ambiguous, { parent = top[50] }) end
+            local reads = {}
+            for _, kw in ipairs(all) do
+                local getAttributes = kw.getAttributes
+                reads[kw] = 0
+                kw.getAttributes = function(self)
+                    reads[kw] = reads[kw] + 1
+                    return getAttributes(self)
+                end
+            end
+            local names = {}
+            for i = 1, 10 do
+                names[i] = string.format("n%02d%02d", i * 5, i)
+            end
+            return top, reads, names
+        end
+
+        it("scans the tree once per gate for bare names when create_missing is false", function()
+            local top, reads, names = bareNameTree()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
+            local _, Handler = setup({ photos = { p1 }, keywords = top })
+
+            Handler.setKeywords({ photo_ids = { "1" }, add_keywords = names, create_missing = false })
+
+            assert.are.equal(10, #added(p1))
+            assert.are.equal(2, mostReads(reads))
+        end)
+
+        it("refuses an ambiguous bare name after one scan of the tree", function()
+            local top, reads, names = bareNameTree("n0501")
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
+            local catalog, Handler = setup({ photos = { p1 }, keywords = top })
+
+            assert.are.equal(
+                "Keywords not resolved (create_missing is false): "
+                    .. "Keyword is ambiguous, give its path: n0501 (p05|n0501, p50|n0501)",
+                helper.failedOf(
+                    function()
+                        Handler.setKeywords({ photo_ids = { "1" }, add_keywords = names, create_missing = false })
+                    end
+                )
+            )
+            assert.are.equal(0, catalog.getWriteAccessCount())
+            assert.are.equal(1, mostReads(reads))
+        end)
+
+        it("refuses a bare name made ambiguous while the write gate waited", function()
+            local top, _, names = bareNameTree()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
+            local _, Handler = setup({
+                photos = { p1 },
+                keywords = top,
+                writeAccessAborts = function(action)
+                    if action == "Set Keywords" then helper.fakeKeyword("n0501", { parent = top[50] }) end
+                    return false
+                end,
+            })
+
+            assert.are.equal(
+                "Keyword is ambiguous, give its path: n0501 (p05|n0501, p50|n0501)",
+                helper.failedOf(
+                    function()
+                        Handler.setKeywords({ photo_ids = { "1" }, add_keywords = names, create_missing = false })
+                    end
+                )
+            )
+            assert.are.same({}, added(p1))
         end)
 
         it("finds the keywords it creates, in that call and the next", function()

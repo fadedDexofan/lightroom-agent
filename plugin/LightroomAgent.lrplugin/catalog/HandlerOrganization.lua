@@ -35,6 +35,14 @@ local function parseKeywordList(keywords)
     return entries
 end
 
+local function keysOf(entries)
+    local keys = {}
+    for i, entry in ipairs(entries) do
+        keys[i] = entry.key
+    end
+    return keys
+end
+
 local function createMissingLevels(context, catalog, pathsToEnsure)
     local function prefixOf(parts, depth)
         local prefix = {}
@@ -112,9 +120,8 @@ function OrganizationHandler.setKeywords(args, context)
     if not createMissing and #addEntries > 0 then
         local problems = {}
         catalog:withReadAccessDo(function()
-            for _, entry in ipairs(addEntries) do
-                local _, problem = KeywordTree.find(catalog, entry.key)
-                if problem then table.insert(problems, problem) end
+            for _, result in ipairs(KeywordTree.findAll(catalog, keysOf(addEntries))) do
+                if result.problem then table.insert(problems, result.problem) end
             end
         end)
         if #problems > 0 then
@@ -137,18 +144,18 @@ function OrganizationHandler.setKeywords(args, context)
         local keywordObjs = {}
         local seenKeywords = {}
         local resolve = KeywordTree.resolver(catalog)
-        for _, entry in ipairs(addEntries) do
+        local strict = not createMissing and KeywordTree.findAll(catalog, keysOf(addEntries))
+        for i, entry in ipairs(addEntries) do
             local keyword
-            if entry.parts or createMissing then
+            if strict then
+                keyword = strict[i].keyword
+                if not keyword then Reply.refuse(strict[i].problem) end
+            else
                 keyword = resolve(entry.parts or { entry.name })
                 if not keyword then
                     if entry.parts then Reply.refuse("Keyword not found: " .. entry.key) end
                     error("Keyword not resolved: " .. entry.key)
                 end
-            else
-                local problem
-                keyword, problem = KeywordTree.find(catalog, entry.key)
-                if not keyword then Reply.refuse(problem) end
             end
             if not seenKeywords[keyword] then
                 seenKeywords[keyword] = true
