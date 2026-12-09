@@ -1219,6 +1219,12 @@ describe("create_spot", function()
         { what = "a TIFF", format = "TIFF", args = HEAL, reason = "format TIFF was not tested" },
         { what = "a Remove on a JPEG", format = "JPG", args = REMOVE, reason = "remove spot on a photo of format JPG" },
         {
+            what = "a generative Remove on a JPEG",
+            format = "JPG",
+            args = GENERATIVE,
+            reason = "A generative remove spot on a photo of format JPG was not tested",
+        },
+        {
             what = "a Remove on a mask-only certification",
             maskWrites = { refuse = "no spot steps", family = "spots" },
             reason = "no spot steps",

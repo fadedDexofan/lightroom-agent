@@ -278,7 +278,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     develop: "reads",
     run: { plugin: "masks/HandlerMaskAdmission.get" },
     description:
-      "Whether guarded mask writes are admitted here: running Lightroom version/build, certified build/time/checks, throwaway-catalog flag, refusal reason. photo_ids (one photo) adds its process version, mask count and where the existing masks leave the tested format (reported only: a guarded write leaves those masks as Lightroom stored them), and spots: whether a certification admits create_spot for that photo's process version and why not (the photo's format is checked only by create_spot). No Develop.",
+      "Whether guarded mask writes are admitted here: running Lightroom version/build, certified build/time/checks, throwaway-catalog flag, refusal reason. photo_ids (one photo) adds its process version, mask count and where the existing masks leave the tested format (reported only: a guarded write leaves those masks as Lightroom stored them), and spots: admitted and reason, whether a certification admits create_spot for that photo's process version and why not; file_format, as Lightroom reports it; and operations { heal, remove, generative_remove }, each { eligible: true } or { eligible: false, reason }, the format check create_spot makes (generative_remove's sign-in, network and credits are not judged). No Develop.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

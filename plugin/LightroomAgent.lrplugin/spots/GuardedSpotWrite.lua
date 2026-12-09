@@ -15,6 +15,7 @@ local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
+local SpotFormats = PluginLoader.load "spots/SpotFormats"
 
 local GuardedSpotWrite = {}
 
@@ -38,7 +39,6 @@ local closeEnough = GuardedSettingsWrite.closeEnough
 local describeProblems = GuardedSettingsWrite.describeProblems
 local maskIdOf = RemoveTool.maskIdOf
 
-local SERVED = { RAW = { heal = true, remove = true }, JPG = { heal = true } }
 local KEYS = { RetouchAreas = true, RetouchInfo = true }
 local NOT_KEPT = "Lightroom does not show the new spot after the write"
 local NOT_LANDED = "Lightroom has not processed the new spot"
@@ -273,21 +273,6 @@ local function storedOf(frame, request)
         stored.sourceX, stored.sourceY = frame.toStored(request.source.x, request.source.y)
     end
     return stored
-end
-
-local function requireServed(catalog, photo, kind)
-    local format
-    catalog:withReadAccessDo(function() format = photo:getRawMetadata("fileFormat") end)
-    if not (SERVED[format] and SERVED[format][kind]) then
-        Reply.refuse(
-            string.format(
-                "A %s spot on a photo of format %s was not tested; create_spot writes a Heal on camera raw and"
-                    .. " JPEG photos and a Remove on camera raw photos",
-                kind,
-                tostring(format)
-            )
-        )
-    end
 end
 
 local function requireAdmissible(route, spots, settings)
@@ -750,7 +735,7 @@ end
 function GuardedSpotWrite.create(context, catalog, photo, request)
     local photoId = tostring(photo.localIdentifier)
     local route = ROUTES[request.type]
-    requireServed(catalog, photo, request.type)
+    SpotFormats.requireServed(catalog, photo, request)
     requireAdmissible(route, GuardedSettingsWrite.read(catalog, photo, SPOTS))
     requireCurrent(photo)
     requireTime(context, route, request)
