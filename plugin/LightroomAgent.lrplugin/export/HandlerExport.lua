@@ -241,7 +241,7 @@ end
 
 ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
 
-local function renderSession(context, exportSession, plan, photoId, files)
+local function exportRenditions(context, exportSession, plan, photoId, files)
     CatalogWrite.invoke(
         context,
         "Export photo " .. photoId .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")",
@@ -269,6 +269,10 @@ local function renderSession(context, exportSession, plan, photoId, files)
         end
     end
     return outcome
+end
+
+local function renderSession(context, exportSession, plan, photoId, files)
+    return context:timed("render", "photo " .. photoId, exportRenditions, context, exportSession, plan, photoId, files)
 end
 
 local function requireCurrentAISettings(context, photo)

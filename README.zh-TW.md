@@ -109,6 +109,8 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 伺服器將診斷訊息寫到 stderr，MCP 用戶端會把它保留在伺服器記錄中。**增效模組管理員（Plug-in Manager）** 中的伺服器狀態（或 **Library → Plug-in Extras → Lightroom Agent — Show Status**）會顯示兩個 socket、最後一個事件、已處理的請求數，以及增效模組記錄檔的路徑（預設為 `~/Documents/LrClassicLogs/LightroomAgent.log`）。
 
+要查看呼叫把時間花在哪裡：增效模組記錄檔的每一行都帶有精確到毫秒的時間，呼叫的每個步驟不論完成或失敗都各寫一行 `Phase`，載明請求的 id 與以毫秒計的耗時（`task_wait`、`commit`、`gate_wait`、`photo_open`、`thumbnail`、`thumbnail_retry_wait`、`render`、`settle`、`ai_compute`、`view_restore`、`handler`、`reply`）。MCP 伺服器寫到 stderr 的 `[timing]` 行為每次工具呼叫編號（`call=`），列出其總時間（`tool`）、等待 Develop 佇列的時間（`queue_wait`，僅限經過該佇列的呼叫）、送給增效模組的每個請求（`plugin`，使用增效模組記錄檔中的同一請求 id），以及影像編解碼器的每次執行。Lightroom 工具的記錄寫在主導的 MCP 伺服器的 stderr，包括其他伺服器轉送給它的呼叫；不經過 Lightroom 的工具（例如 `measure_image`）則寫在收到呼叫的伺服器。心跳不記錄。
+
 | 你看到的情況 | 原因與解決方式 |
 | --- | --- |
 | 工具回覆 "Lightroom plugin not connected" | 伺服器與增效模組的一個或兩個 socket 之間沒有連線。Lightroom 要等視窗切換到最前面後才會啟動增效模組，所以在背景啟動的 Lightroom 還沒有任何增效模組在執行：切換到 Lightroom，或按一下 **Start Server**。否則請依照[無法正常運作？](#something-not-working)中的步驟檢查。 |

@@ -1,3 +1,4 @@
+local LrDate = import "LrDate"
 local LrDevelopController = import "LrDevelopController"
 local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
@@ -49,11 +50,14 @@ end
 local function throughGate(context, catalog, title, fn)
     DevelopSession.commitPendingEdits()
     local returned
-    local outcome = catalog:withWriteAccessDo(
-        title,
-        function() returned = fn() end,
-        { timeout = CatalogWrite.WAIT_SECONDS }
-    )
+    local startedAt = LrDate.currentTime()
+    local entered = false
+    local outcome = catalog:withWriteAccessDo(title, function()
+        entered = true
+        context:phaseSince("gate_wait", startedAt, title)
+        returned = fn()
+    end, { timeout = CatalogWrite.WAIT_SECONDS })
+    if not entered then context:phaseSince("gate_wait", startedAt, title) end
     if outcome == "aborted" then
         Reply.refuse(
             "The catalog stayed busy with another write for "

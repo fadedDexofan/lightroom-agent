@@ -1,4 +1,5 @@
 import type { ToolCaller } from "../bridge/broker.js";
+import { timedCall } from "../bridge/timing-log.js";
 import { isReadOnlyContract, type LocalTool, type ToolArgs } from "./contracts/contract.js";
 import { finishLost, finishReply, refusedResponse, toolResponse, type ToolResponse } from "./tool-result.js";
 import { reasonOf } from "./input-batch.js";
@@ -28,6 +29,6 @@ async function runLocalTool(checked: CheckedContract, run: LocalTool, args: unkn
 export function withLocalTools(next: ToolCaller): ToolCaller {
   return (name, args, options) => {
     const local = localToolOf(name);
-    return local ? runLocalTool(local.checked, local.run, args) : next(name, args, options);
+    return local ? timedCall(name, () => runLocalTool(local.checked, local.run, args)) : next(name, args, options);
   };
 }

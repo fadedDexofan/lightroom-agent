@@ -7388,6 +7388,20 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
         assert.are.equal("1", calls.selections[#calls.selections])
     end)
 
+    it("logs_the_auto_phases: opening each photo, each settle wait and the view restore", function()
+        local phases = helper.capturePhases(finally)
+        local Handler = denoiseSetup({ photos = { { id = "1" } } })
+
+        Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true, white_balance = true })
+
+        assert.are.same({
+            "photo_open (photo 1)",
+            "settle (Auto Tone)",
+            "settle (Auto White Balance)",
+            "view_restore",
+        }, phases)
+    end)
+
     it("does not apply white balance when only tone is requested", function()
         local Handler, calls = denoiseSetup({ photos = { { id = "1" } } })
         assert.are.same({ "1:applied" }, statuses(Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })))

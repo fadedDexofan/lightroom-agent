@@ -1,3 +1,4 @@
+local LrDate = import "LrDate"
 local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
 
@@ -25,11 +26,16 @@ local function rotateIfLarge(path, size)
     end)
 end
 
+local function stamp()
+    local ms = math.floor((LrDate.currentTime() - LrDate.timeFromPosixDate(0)) * 1000 + 0.5)
+    return os.date("%Y-%m-%d %H:%M:%S", math.floor(ms / 1000)) .. string.format(".%03d", ms % 1000)
+end
+
 local function write(level, msg)
     local path = Log.filePath()
     local fh = io.open(path, "a")
     if not fh then return end
-    fh:write(os.date("%Y-%m-%d %H:%M:%S") .. " [" .. level .. "] " .. tostring(msg) .. "\n")
+    fh:write(stamp() .. " [" .. level .. "] " .. tostring(msg) .. "\n")
     local size = fh:seek("end")
     fh:close()
     rotateIfLarge(path, size)

@@ -214,6 +214,25 @@ function M.requestContext(budgetSeconds, overrides)
     return context
 end
 
+function M.capturePhases(finally)
+    local phases, durations = {}, {}
+    local function discard() end
+    package.loaded["shared/Log"] = {
+        filePath = function() return "/Users/me/Documents/LrClassicLogs/LightroomAgent.log" end,
+        info = function(message)
+            local name, ms, detail = tostring(message):match("^Phase id=%S+ action=%S+ phase=(%S+) ms=(%d+)(.*)$")
+            if name then
+                phases[#phases + 1] = name .. detail
+                durations[#durations + 1] = tonumber(ms)
+            end
+        end,
+        warn = discard,
+        error = discard,
+    }
+    finally(function() package.loaded["shared/Log"] = nil end)
+    return phases, durations
+end
+
 function M.withFixtureSlider(fn)
     local keys = require("Contract").LOCAL_KEYS
     keys[#keys + 1] = { name = "local_Fixture", stored = "LocalFixture", scale = 100 }

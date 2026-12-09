@@ -1,6 +1,6 @@
 local helper = require "spec_helper"
 
-local function setup()
+local function setup(options)
     local first, second =
         helper.fakePhoto({ id = "1", path = "/1.jpg" }), helper.fakePhoto({ id = "2", path = "/2.jpg" })
     local catalog = helper.fakeCatalog({ photos = { first, second } })
@@ -17,7 +17,7 @@ local function setup()
         LrApplicationView = {
             getCurrentModuleName = function() return module end,
             switchToModule = function(name)
-                module = name
+                if not (options and options.stuckIn) then module = name end
                 events[#events + 1] = "module " .. name
             end,
         },
@@ -37,11 +37,30 @@ local function setup()
 end
 
 describe("DevelopSession.openPhoto", function()
+    it("logs_photo_open_when_refused: the phase is logged when Develop never opens", function()
+        local phases = helper.capturePhases(finally)
+        local DevelopSession, ctx = setup({ stuckIn = true })
+        local context = helper.requestContext(nil, { title = "tool" })
+
+        local ok, err = pcall(
+            DevelopSession.run,
+            context,
+            ctx.catalog,
+            nil,
+            function(state) DevelopSession.openPhoto(context, ctx.catalog, ctx.first, state) end
+        )
+
+        assert.is_false(ok)
+        assert.truthy(require("shared/Reply").messageOf(err):find("Develop module did not open", 1, true))
+        assert.are.same({ "photo_open (photo 1)" }, phases)
+    end)
+
     it("leaves the photo alone selected before Develop acts on it", function()
         local DevelopSession, ctx = setup()
         local selection
-        DevelopSession.run(helper.requestContext(nil, { title = "tool" }), ctx.catalog, nil, function(state)
-            DevelopSession.openPhoto(ctx.catalog, ctx.first, state)
+        local context = helper.requestContext(nil, { title = "tool" })
+        DevelopSession.run(context, ctx.catalog, nil, function(state)
+            DevelopSession.openPhoto(context, ctx.catalog, ctx.first, state)
             local _, selected = ctx.state()
             selection = selected
         end)
@@ -239,7 +258,7 @@ describe("DevelopSession.run", function()
             local context = helper.requestContext(nil, { title = "tool" })
 
             pcall(DevelopSession.run, context, ctx.catalog, DevelopSession.VIEW_RESTORE, function(state)
-                DevelopSession.openPhoto(ctx.catalog, ctx.second, state)
+                DevelopSession.openPhoto(context, ctx.catalog, ctx.second, state)
                 ctx.write.develop(context, ctx.catalog, ctx.second, "setValue", "Exposure", 1)
                 case.body()
             end)
@@ -257,7 +276,7 @@ describe("DevelopSession.run", function()
         context.ledger:record("Apply Develop Snapshot")
 
         DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function(state)
-            DevelopSession.openPhoto(ctx.catalog, ctx.second, state)
+            DevelopSession.openPhoto(context, ctx.catalog, ctx.second, state)
             context.ledger:record("Delete Develop Snapshot")
         end)
 

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { measureImage } from '../../src/catalog/measure-image.js';
 import { MAX_DECODE_MEGAPIXELS } from '../../src/catalog/image-codec.js';
 import { IMAGE_LIMIT } from '../../src/export/preview-sizes.js';
+import { logTimingTo } from '../../src/bridge/timing-log.js';
+import { withLocalTools } from '../../src/tools/local-tools.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
 import type * as WasiCommand from '../../src/catalog/wasi-command.js';
@@ -89,6 +91,57 @@ describe('measure_image replies to image codec outcomes', () => {
     expect(await measureImage({ path: reference })).toEqual({
       error: `${reference} was not measured: panicked at src/png.rs:1:1:\nindex out of bounds`,
     });
+  });
+});
+
+describe('image codec timing', () => {
+  it("logs_codec_time: each run's request kind, file size and time, also when the codec traps", async () => {
+    const logs: string[] = [];
+    logTimingTo((line) => logs.push(line));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const bytes = readFileSync(reference).length;
+      run.outcome = () => {
+        vi.setSystemTime(Date.now() + 37);
+        return { code: 0, stdout: Buffer.from('"out_of_memory"\n'), stderr: '' };
+      };
+      await measureImage({ path: reference });
+      run.outcome = () => {
+        vi.setSystemTime(Date.now() + 5);
+        return ALLOCATION_FAILED();
+      };
+      await measureImage({ path: reference });
+      expect(logs.filter((line) => line.startsWith('[timing]') && !line.includes('codec_compile'))).toEqual([
+        `[timing] phase=codec_measure bytes=${bytes} ms=37`,
+        `[timing] phase=codec_measure bytes=${bytes} ms=5`,
+      ]);
+    } finally {
+      vi.useRealTimers();
+      logTimingTo(null);
+      vi.restoreAllMocks();
+      run.outcome = undefined;
+    }
+  });
+});
+
+describe('local tool timing', () => {
+  it("logs_a_local_tool_call: measure_image gets a whole-call line sharing its codec line's call id", async () => {
+    const logs: string[] = [];
+    logTimingTo((line) => logs.push(line));
+    try {
+      run.outcome = undefined;
+      await withLocalTools(async () => {
+        throw new Error('reached the bridge');
+      })('measure_image', { path: reference });
+      const lines = logs.filter((line) => !line.includes('codec_compile'));
+      expect(lines.map((line) => line.replace(/ms=\d+$/, 'ms=…'))).toEqual([
+        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
+        expect.stringMatching(/^\[timing\] call=\d+ tool=measure_image phase=tool ms=…$/),
+      ]);
+      expect(lines[0].match(/call=(\d+)/)?.[1]).toBe(lines[1].match(/call=(\d+)/)?.[1]);
+    } finally {
+      logTimingTo(null);
+    }
   });
 });
 

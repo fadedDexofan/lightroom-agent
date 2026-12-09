@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { midGreyJpeg } from '../helpers/jpeg.js';
+import { logTimingTo } from '../../src/bridge/timing-log.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -697,6 +698,66 @@ describe('Develop call queue', () => {
       error: expect.stringContaining('cancelled') as unknown,
     });
     expect(pending).toHaveLength(1);
+  });
+
+  it('logs_queue_wait_and_tool_time: each call logs its wait for the Develop turn and its whole time', async () => {
+    vi.useFakeTimers();
+    const logs: string[] = [];
+    logTimingTo((line) => logs.push(line));
+    try {
+      const { pending, handler, settle } = gatedDispatcher();
+      const first = handler(...develop(1));
+      const second = handler(...develop(2));
+      await settle();
+      vi.advanceTimersByTime(10_000);
+      pending[0].resolve(done('1'));
+      await first;
+      await settle();
+      vi.advanceTimersByTime(250);
+      pending[1].resolve(done('2'));
+      await second;
+      expect(logs.map((line) => line.replace(/call=\d+ /, ''))).toEqual([
+        '[timing] tool=set_develop_settings phase=queue_wait ms=0',
+        '[timing] tool=set_develop_settings phase=tool ms=10000',
+        '[timing] tool=set_develop_settings phase=queue_wait ms=10000',
+        '[timing] tool=set_develop_settings phase=tool ms=10250',
+      ]);
+    } finally {
+      vi.useRealTimers();
+      logTimingTo(null);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('logs_one_call_id_per_invocation: overlapping calls join their plug-in requests by call id', async () => {
+    const logs: string[] = [];
+    logTimingTo((line) => logs.push(line));
+    try {
+      const frames: { id: string }[] = [];
+      const dispatcher = new Dispatcher({
+        send: (line) => {
+          frames.push(JSON.parse(line) as { id: string });
+          return true;
+        },
+        getToken: () => 't',
+        connectionGeneration: () => 0,
+      });
+      const handler = createCallToolHandler({ admitted: () => 0, dispatcher });
+      const first = handler('list_collections', {});
+      const second = handler('get_catalog_info', {});
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      dispatcher.handleResponseLine(JSON.stringify({ id: frames[1].id, result: { data: {} } }));
+      await second;
+      dispatcher.handleResponseLine(JSON.stringify({ id: frames[0].id, result: { data: {} } }));
+      await first;
+      const callOf = (part: string) => logs.find((line) => line.includes(part))?.match(/^\[timing\] call=(\d+) /)?.[1];
+      expect(callOf('tool=list_collections phase=tool')).toBeDefined();
+      expect(callOf(`id=${frames[0].id} action=list_collections`)).toBe(callOf('tool=list_collections phase=tool'));
+      expect(callOf(`id=${frames[1].id} action=get_catalog_info`)).toBe(callOf('tool=get_catalog_info phase=tool'));
+      expect(callOf('tool=list_collections phase=tool')).not.toBe(callOf('tool=get_catalog_info phase=tool'));
+    } finally {
+      logTimingTo(null);
+    }
   });
 
   it('hands the plug-in the budget left after the wait', async () => {

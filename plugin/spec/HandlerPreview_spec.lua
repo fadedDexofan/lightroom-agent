@@ -88,6 +88,40 @@ describe("HandlerPreview.renderPreview", function()
         assert.are.equal(0, sleeps.count)
     end)
 
+    it("logs_the_thumbnail_wait: one phase line naming the photo, also when the render fails", function()
+        local phases = helper.capturePhases(finally)
+        local good = previewPhoto({ id = "1", path = "/a.nef" }, function(_, _, _, cb) cb("JPEGDATA") end)
+        local bad = previewPhoto({ id = "2", path = "/b.nef" }, function(_, _, _, cb) cb(nil, "broken") end)
+        local _, Handler = setup({ good, bad })
+
+        Handler.renderPreview({ photo_ids = { "1" }, size = 700 }, helper.requestContext())
+        Handler.renderPreview({ photo_ids = { "2" }, size = 700 }, helper.requestContext())
+
+        assert.are.same({ "thumbnail (photo 1)", "thumbnail (photo 2)" }, phases)
+    end)
+
+    it("logs_each_thumbnail_attempt: times Lightroom's answer, the retry wait apart, and no Base64 encoding", function()
+        local phases, durations = helper.capturePhases(finally)
+        local attempts = 0
+        local photo = previewPhoto({ id = "1", path = "/a.nef" }, function(_, _, _, cb)
+            attempts = attempts + 1
+            if attempts == 1 then return cb(nil, "error loading thumb") end
+            cb("JPEGDATA")
+        end)
+        local _, Handler, sleeps = setup({ photo })
+        local encode = import("LrStringUtils").encodeBase64
+        import("LrStringUtils").encodeBase64 = function(data)
+            sleeps.now = sleeps.now + 0.4
+            return encode(data)
+        end
+
+        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 700 }, helper.requestContext())
+
+        assert.are.equal("b64(JPEGDATA)", reply.data.image.data)
+        assert.are.same({ "thumbnail (photo 1)", "thumbnail_retry_wait (photo 1)", "thumbnail (photo 1)" }, phases)
+        assert.are.same({ 0, 1000, 0 }, durations)
+    end)
+
     it("hands an image of any size to the server from one request", function()
         local big = string.rep("x", 9047577)
         local edges = {}

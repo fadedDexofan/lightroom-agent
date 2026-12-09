@@ -223,6 +223,12 @@ describe("HandlerExport.exportPhotos", function()
                 child = function() error("path join failed", 0) end,
             },
         }) do
+            it("logs_render_when_raised: the render phase is logged when " .. case.name, function()
+                local phases = helper.capturePhases(finally)
+                exportWith(case.renditions, nil, { "/out/a.jpg" }, case.child)
+                assert.are.same({ "render (photo 1)" }, phases)
+            end)
+
             it("export_keeps_confirmed_file: lists a file Lightroom confirmed when " .. case.name, function()
                 local r = exportWith(case.renditions, nil, { "/out/a.jpg" }, case.child)
                 assert.are.same({ { photo_id = "1", path = "/out/a.jpg" } }, r.data.files)
@@ -2127,6 +2133,15 @@ describe("HandlerExport.renderSource", function()
             assert.is_nil(s.LR_jpeg_limitSize)
         end
     )
+
+    it("logs_the_export_render: one phase line naming the photo", function()
+        local phases = helper.capturePhases(finally)
+        local Handler = detailSetup()
+
+        Handler.renderSource(DETAIL)
+
+        assert.are.same({ "render (photo 7)" }, phases)
+    end)
 
     it("renders each call into a folder of its own and leaves other calls' files alone", function()
         local Handler, sessions, files, deleted = detailSetup({ leftovers = { "other/b.jpg" } })

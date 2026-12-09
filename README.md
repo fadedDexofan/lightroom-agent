@@ -95,6 +95,8 @@ Starting the plug-in's server writes a random token to `~/.config/lightroom-agen
 
 The server writes its diagnostics to stderr, which MCP clients keep in their server log. The server status in **Plug-in Manager** (or **Library → Plug-in Extras → Lightroom Agent — Show Status**) shows both sockets, the last event, the number of requests processed and the path of the plug-in log (`~/Documents/LrClassicLogs/LightroomAgent.log` by default).
 
+To see where a call spends its time: the plug-in log stamps each line to the millisecond and writes one `Phase` line per step of a call, finished or failed, with the call's request id and its duration in milliseconds (`task_wait`, `commit`, `gate_wait`, `photo_open`, `thumbnail`, `thumbnail_retry_wait`, `render`, `settle`, `ai_compute`, `view_restore`, `handler`, `reply`). The MCP server's `[timing]` lines on stderr number each tool call (`call=`) and give its whole time (`tool`), its wait for the Develop queue (`queue_wait`, only for calls that go through that queue), each plug-in request it sent (`plugin`, under the request id the plug-in logs) and each run of the image codec. A Lightroom tool's lines are in the stderr of the leading MCP server, also for calls another server forwarded to it; a tool that runs without Lightroom, such as `measure_image`, logs in the server that received it. Heartbeats are not logged.
+
 | What you see | Cause and fix |
 | --- | --- |
 | Tools answer "Lightroom plugin not connected" | The server has no connection to one or both of the plug-in's sockets. Lightroom starts plug-ins only once its window has come to the front, so a Lightroom launched in the background has none yet: switch to it, or click **Start Server**. Otherwise follow [Something not working?](#something-not-working) |

@@ -134,7 +134,7 @@ function DevelopReadBack.savedIn(catalog, photo)
 end
 
 function DevelopReadBack.afterWrite(context, catalog, photo)
-    LrTasks.sleep(DevelopReadBack.WRITE_SETTLE_SECONDS)
+    context:timed("settle", nil, LrTasks.sleep, DevelopReadBack.WRITE_SETTLE_SECONDS)
     if context:timeLeft() < DevelopReadBack.REPLY_SECONDS then
         error("written; not read back within the time budget", 0)
     end
@@ -166,7 +166,7 @@ end
 
 function DevelopReadBack.check(context, catalog, written)
     if #written == 0 then return {} end
-    LrTasks.sleep(NORMALISE_SECONDS)
+    context:timed("settle", nil, LrTasks.sleep, NORMALISE_SECONDS)
     local checked = {}
     catalog:withReadAccessDo(function()
         for _, entry in ipairs(written) do
