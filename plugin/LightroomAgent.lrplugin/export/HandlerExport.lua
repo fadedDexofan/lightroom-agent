@@ -508,6 +508,30 @@ local function renditionSettings(directory, edge)
     return settings
 end
 
+local RENDERING_KEYS = {
+    "LR_jpeg_quality",
+    "LR_export_colorSpace",
+    "LR_size_doConstrain",
+    "LR_outputSharpeningOn",
+    "LR_removeLocationMetadata",
+}
+
+local function originalSettings(directory)
+    local settings = detailSettings(directory)
+    for _, key in ipairs(RENDERING_KEYS) do
+        settings[key] = nil
+    end
+    settings.LR_format = "ORIGINAL"
+    settings.LR_embeddedMetadataOption = "all"
+    return settings
+end
+
+local function exportSettingsFor(directory, rendition)
+    if rendition.format == "ORIGINAL" then return originalSettings(directory) end
+    if rendition.long_edge then return renditionSettings(directory, rendition.long_edge) end
+    return detailSettings(directory)
+end
+
 local function discard(context, render)
     if LrFileUtils.exists(render.directory) == "directory" then removeDirectory(render.directory) end
     if render.created ~= render.directory and LrFileUtils.exists(render.created) == "directory" then
@@ -528,7 +552,7 @@ function ExportHandler.discardRender(context, render)
     )
 end
 
-function ExportHandler.render(context, photo, run, longEdge)
+function ExportHandler.render(context, photo, run, rendition)
     local beforeFolder = context.ledger:mark()
     local ready, export = LrTasks.pcall(exporterFor, context, photo)
     if not ready then return nil, export, beforeFolder, "refused" end
@@ -536,8 +560,7 @@ function ExportHandler.render(context, photo, run, longEdge)
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
     run.lastPhotoAt = LrDate.currentTime()
-    local exportSettings = longEdge and renditionSettings(render.directory, longEdge)
-        or detailSettings(render.directory)
+    local exportSettings = exportSettingsFor(render.directory, rendition)
     local plan = { collisionHandling = "overwrite" }
     local files = {}
     local beforeExport = context.ledger:mark()
@@ -558,7 +581,7 @@ function ExportHandler.renderSource(args, context)
         local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), args.photo_id)
         if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
         local photoId = tostring(photo.localIdentifier)
-        local render, problem, mark = ExportHandler.render(context, photo, run, args.long_edge)
+        local render, problem, mark = ExportHandler.render(context, photo, run, { long_edge = args.long_edge })
         if not render then
             local class, reason = Reply.stopped(problem, context.ledger:since(mark))
             return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })

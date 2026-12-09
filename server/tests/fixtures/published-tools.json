@@ -232,7 +232,7 @@
           "exported_only": {
             "type": "boolean",
             "default": false,
-            "description": "Require an exported photo as well as the minimum rating; get_photo_detail, render_photo and apply_guided_upright mark their photos exported too"
+            "description": "Require an exported photo as well as the minimum rating; get_photo_detail, render_photo, get_subject_box and apply_guided_upright mark their photos exported too"
           },
           "max_photos": {
             "type": "integer",
@@ -482,7 +482,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality 80, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over 3.5 MiB is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: \"one Export history step\", \"the exported mark\"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, apply_guided_upright (from before it opens the photo until it ends) or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the export goes ahead with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.",
+      "description": "Render one photo's whole frame, after crop and rotation, with its current Develop settings by a temporary export (JPEG quality 80, sRGB, output sharpening off, no catalog add) at the requested long edge, never enlarged; any photo, the one open in Develop included, whose thumbnail the preview tools refuse. Returns photo_id, width, height, bytes, jpeg_quality, left_on_photo and the image, which is Lightroom's JPEG unchanged: a rendition over 3.5 MiB is not re-encoded but answered unknown, so ask for a smaller size. Each export adds one Export history step to the photo and marks it exported (left_on_photo: \"one Export history step\", \"the exported mark\"; a refused call adds neither); Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below). For the photo open in Develop, take one look before editing and one after, not one per step. Like other writes it first commits a slider change pending in Develop, then renders the saved settings the export reads: a slider still moving or an AI update still pending may be missing. It runs alongside Develop calls. While this plug-in's export_photos, get_photo_detail, get_subject_box, apply_guided_upright (from before it opens the photo until it ends) or another render_photo runs, it is refused, not queued, with nothing written; an export started from Lightroom's own menu does not take that lock, and the lock lapses 300 s after the running export last started a photo, though a still-open export session or dialog can make the next rendition wait or time out. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the export goes ahead with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. A call refused before the render for another reason (such as an unknown photo or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -527,6 +527,44 @@
         "core"
       ],
       "run": "server"
+    },
+    {
+      "name": "get_subject_box",
+      "title": "Get subject box",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Locate the subject Lightroom's Subject mask found on one photo, as box {x, y, width, height}: normalized in the displayed frame after develop crop and rotation, origin top-left, rounded outward to 0.0001. Pass it with a name added as a get_photo_stats region, or as a measure_image region of an export of the photo made after the same Develop state; for get_photo_detail pass only its x, y, width and height as a region, which must fit that tool's max_edge (or ask for fit clamp). The box is the rectangle of Lightroom's soft mask backing, not the subject's outline: most of it can be background (on one bird about two thirds), so a bright sky behind a small subject lands inside it. With a crop angle it is the axis-aligned box around the turned rectangle and holds background at its corners. Every Subject component counts, in any mask, whatever its operation, inversion or the mask's other components; computed ones with the same rectangle give one box. It reads the saved settings, then makes a temporary Original export to read the size Lightroom writes into the export's .acr sidecar, and deletes it before the call returns. The whole call holds one turn of the Develop queue: it waits for the Develop calls before it, and Develop calls after it, a second get_subject_box included, wait until its export, the wait of up to 2 s for the sidecar and the cleanup have finished. A call that reaches the export lock while another holds it is refused, not queued: this call fails when an export_photos, render_photo, get_photo_detail render or apply_guided_upright already holds the lock as it reaches its export, and an export_photos or render_photo that reaches the lock during its export is refused; get_photo_detail and apply_guided_upright wait for their Develop turn behind this call and then proceed. The export adds one Export history step to the photo and marks it exported; left_on_photo lists that (\"one Export history step\", \"the exported mark\") whenever the export ran. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the export goes ahead with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. Without a box the reply has absent and detail instead: no_subject (no Subject component: create_mask subject), not_computed (Subject components that are pending or failed, with Lightroom's ErrorReason; \"ErrorReason 1, no result\" means Lightroom found no subject), both decided before any export; subjects_disagree (computed Subjects cover different rectangles, each named by tool id: delete the stale one), no_sidecar (the export wrote no .acr), digest_not_in_sidecar (the sidecar lacks the mask's block, for example after a recompute: call again), undecodable (the stored numbers or the sidecar fail a check, which detail names) and outside_frame (the subject lies outside the crop). An active Upright, Transform or manual distortion adds a warning: the box can be off by about 0.05 of the frame near the edges, and an export applies the same correction. An unknown photo or a running export is failed with nothing left; an error once the export started is unknown and names the export and what it leaves on the photo. Waits for the Develop calls before it, across every client; fails without effect if its turn does not come within its time budget.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+            },
+            "minItems": 1,
+            "maxItems": 1,
+            "description": "One photo ID or file path"
+          }
+        },
+        "required": [
+          "photo_ids"
+        ]
+      },
+      "toolsets": [
+        "core"
+      ],
+      "run": "masks/HandlerSubjectBox.read",
+      "develop": "reads"
     },
     {
       "name": "get_photo_previews",
@@ -7767,7 +7805,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Run Lightroom's Update AI Settings on each photo, one photo at a time, without opening Develop or selecting anything: export_photos, render_photo, get_photo_detail and apply_guided_upright refuse a photo whose AI settings Lightroom reports as out of date until this is done. A photo Lightroom reports as current, with no AI mask still computing, gets no update and is returned with updated false. Any other photo is updated, then read until Lightroom reports it current with no AI mask still computing, for up to 30 s: it is returned with updated true, and a warning names every develop setting that differs from the read before the update, the AI masks (MaskGroupBasedCorrections) included, apart from the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance \"As Shot\" or absent before and after). The update covers the whole photo: it recomputes its AI masks and can refresh Lens Blur depth, Enhance filters, Remove areas or an adaptive profile, and nothing is rolled back. A photo still out of date or computing when the wait ends is unknown and nothing more is written to it: do not write to it until Lightroom has finished computing, since a write while Lightroom computes can freeze it. When Lightroom cannot be asked whether a photo is current, or answers neither true nor false, that photo is failed with the cause before its update and unknown with the cause after it. A photo starts only while the time budget covers its catalog wait (up to 10 s), the compute wait and the reply; photos not started get no update and are remaining: resend exactly those. Returns results [{photo_id, updated}]; unknown IDs are not_found.",
+      "description": "Run Lightroom's Update AI Settings on each photo, one photo at a time, without opening Develop or selecting anything: export_photos, render_photo, get_photo_detail, get_subject_box and apply_guided_upright refuse a photo whose AI settings Lightroom reports as out of date until this is done. A photo Lightroom reports as current, with no AI mask still computing, gets no update and is returned with updated false. Any other photo is updated, then read until Lightroom reports it current with no AI mask still computing, for up to 30 s: it is returned with updated true, and a warning names every develop setting that differs from the read before the update, the AI masks (MaskGroupBasedCorrections) included, apart from the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance \"As Shot\" or absent before and after). The update covers the whole photo: it recomputes its AI masks and can refresh Lens Blur depth, Enhance filters, Remove areas or an adaptive profile, and nothing is rolled back. A photo still out of date or computing when the wait ends is unknown and nothing more is written to it: do not write to it until Lightroom has finished computing, since a write while Lightroom computes can freeze it. When Lightroom cannot be asked whether a photo is current, or answers neither true nor false, that photo is failed with the cause before its update and unknown with the cause after it. A photo starts only while the time budget covers its catalog wait (up to 10 s), the compute wait and the reply; photos not started get no update and are remaining: resend exactly those. Returns results [{photo_id, updated}]; unknown IDs are not_found.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

@@ -185,3 +185,9 @@ A line along an edge that should be vertical or horizontal. `apply_guided_uprigh
 The unrotated, uncropped frame in which Lightroom stores mask geometry and Upright guides.
 
 - Avoid: base coordinates, raw frame
+
+### Subject box
+
+The rectangle Lightroom's Subject mask covers on a photo, in the displayed frame, as `get_subject_box` returns it: the mask's origin in its grid and the size of its trimmed backing image, read from the `.acr` sidecar block whose fingerprint is the mask's `MaskDigest`. It bounds the soft mask, not the subject's outline, so part of it is background.
+
+- Avoid: subject bounds, bounding box of the bird

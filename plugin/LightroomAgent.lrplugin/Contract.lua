@@ -42,6 +42,7 @@ return {
         get_mask = { "masks/HandlerMaskRead", "getMask" },
         get_mask_write_admission = { "masks/HandlerMaskAdmission", "get" },
         get_selected_photos = { "catalog/HandlerSelection", "getSelectedPhotos" },
+        get_subject_box = { "masks/HandlerSubjectBox", "read" },
         import_photos = { "catalog/HandlerImport", "importPhotos" },
         invert_mask = { "masks/HandlerMaskInvert", "invertMask" },
         list_collections = { "catalog/HandlerCollections", "listCollections" },
@@ -492,5 +493,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.6.0",
-    BUILD = "5ca439ae220e669b",
+    BUILD = "d61bfef1b53c95ce",
 }

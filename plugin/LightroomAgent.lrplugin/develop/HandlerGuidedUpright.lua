@@ -74,7 +74,7 @@ local function imageDataOf(content)
 end
 
 local function renderedImage(context, photo, run)
-    local render, problem = HandlerExport.render(context, photo, run, Contract.INTERNAL_RENDITION_EDGE)
+    local render, problem = HandlerExport.render(context, photo, run, { long_edge = Contract.INTERNAL_RENDITION_EDGE })
     if not render then error(problem, 0) end
     local read, content = LrTasks.pcall(LrFileUtils.readFile, render.path)
     HandlerExport.discardRender(context, render)
