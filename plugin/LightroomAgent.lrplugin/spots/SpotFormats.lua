@@ -7,8 +7,10 @@ local OPERATIONS = { "heal", "remove", "generative_remove" }
 local NAMES = { heal = "heal", remove = "remove", generative_remove = "generative remove" }
 local SERVED = {
     RAW = { heal = true, remove = true, generative_remove = true },
+    DNG = { heal = true, remove = true, generative_remove = true },
     JPG = { heal = true },
 }
+local ADMISSION = { DNG = "whole_format" }
 
 local function formatOf(catalog, photo)
     local format
@@ -19,8 +21,8 @@ end
 local function refusalOf(format, operation)
     if SERVED[format] and SERVED[format][operation] then return nil end
     return string.format(
-        "A %s spot on a photo of format %s was not tested; create_spot writes a Heal on camera raw and JPEG"
-            .. " photos and a Remove, generative or not, on camera raw photos",
+        "A %s spot on a photo of format %s was not tested; create_spot writes a Heal on camera raw, DNG and JPEG"
+            .. " photos and a Remove, generative or not, on camera raw and DNG photos",
         NAMES[operation],
         tostring(format)
     )
@@ -33,7 +35,7 @@ function SpotFormats.of(catalog, photo)
         local reason = refusalOf(format, operation)
         operations[operation] = reason == nil and { eligible = true } or { eligible = false, reason = reason }
     end
-    return { file_format = format, operations = operations }
+    return { file_format = format, dng_admission = ADMISSION[format], operations = operations }
 end
 
 function SpotFormats.requireServed(catalog, photo, request)

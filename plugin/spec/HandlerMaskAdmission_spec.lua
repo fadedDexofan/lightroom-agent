@@ -130,8 +130,8 @@ describe("HandlerMaskAdmission.get", function()
                 .. operation
                 .. " spot on a photo of format "
                 .. format
-                .. " was not tested; create_spot writes a Heal on camera raw and JPEG photos and a Remove,"
-                .. " generative or not, on camera raw photos",
+                .. " was not tested; create_spot writes a Heal on camera raw, DNG and JPEG photos and a Remove,"
+                .. " generative or not, on camera raw and DNG photos",
         }
     end
 
@@ -154,10 +154,19 @@ describe("HandlerMaskAdmission.get", function()
         },
         {
             format = "DNG",
+            dng_admission = "whole_format",
             operations = {
-                heal = notTested("heal", "DNG"),
-                remove = notTested("remove", "DNG"),
-                generative_remove = notTested("generative remove", "DNG"),
+                heal = { eligible = true },
+                remove = { eligible = true },
+                generative_remove = { eligible = true },
+            },
+        },
+        {
+            format = "TIFF",
+            operations = {
+                heal = notTested("heal", "TIFF"),
+                remove = notTested("remove", "TIFF"),
+                generative_remove = notTested("generative remove", "TIFF"),
             },
         },
     }) do
@@ -169,6 +178,7 @@ describe("HandlerMaskAdmission.get", function()
             assert.are.same({
                 admitted = true,
                 file_format = case.format,
+                dng_admission = case.dng_admission,
                 operations = case.operations,
             }, spots)
         end)
