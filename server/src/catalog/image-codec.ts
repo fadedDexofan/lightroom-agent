@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { PixelBox, RgbaImage } from "../export/rendered-image.js";
+import { logTiming } from "../bridge/timing-log.js";
 import { runWasiCommand } from "./wasi-command.js";
 
 const CODEC = new URL("../../dist/measure-image.wasm", import.meta.url);
@@ -92,8 +93,13 @@ const ALLOCATION_FAILED = /^memory allocation of \d+ bytes failed/;
 let compiled: Promise<WebAssembly.Module> | undefined;
 
 function codec(): Promise<WebAssembly.Module> {
+  const startedAt = Date.now();
   compiled ??= readFile(CODEC)
     .then((bytes) => WebAssembly.compile(bytes))
+    .then((module) => {
+      logTiming("phase=codec_compile", startedAt);
+      return module;
+    })
     .catch((error: unknown) => {
       compiled = undefined;
       throw error;
@@ -135,11 +141,14 @@ function answerOf(reply: Reply, body: Buffer): Answer {
 async function run(request: Request, file: Uint8Array): Promise<Answer> {
   const module = await codec();
   let outcome;
+  const startedAt = Date.now();
   try {
     outcome = runWasiCommand(module, ["measure-image", JSON.stringify(request), String(file.length)], file);
   } catch (error) {
     if (error instanceof Error && ALLOCATION_FAILED.test(error.message)) return { kind: "out_of_memory" };
     throw error;
+  } finally {
+    logTiming(`phase=codec_${Object.keys(request)[0]} bytes=${file.length}`, startedAt);
   }
   const { code, stdout, stderr } = outcome;
   const end = stdout.indexOf(0x0a);

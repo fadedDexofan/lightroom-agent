@@ -308,7 +308,9 @@ local function runBody(context, catalog, restore, body)
     end)
     if context.ledger:controllerWroteSince(mark) then DevelopSession.commitPendingEdits() end
     if view then
+        local restoringAt = LrDate.currentTime()
         local restored, problems = LrTasks.pcall(DevelopSession.restoreView, catalog, view, state, restore)
+        context:phaseSince("view_restore", restoringAt)
         DevelopSession.warnUnrestored(context, restored and problems or { tostring(problems) })
     end
     if not ok then error(result, 0) end
@@ -324,7 +326,7 @@ function DevelopSession.run(context, catalog, restore, body)
     return result
 end
 
-function DevelopSession.openPhoto(catalog, photo, state)
+local function openPhoto(catalog, photo, state)
     openDevelop()
     if not selectAlone(catalog, photo, state) then
         Reply.refuse("Could not open photo " .. tostring(photo.localIdentifier) .. " in Develop")
@@ -335,9 +337,13 @@ function DevelopSession.openPhoto(catalog, photo, state)
     end
 end
 
+function DevelopSession.openPhoto(context, catalog, photo, state)
+    context:timed("photo_open", "photo " .. tostring(photo.localIdentifier), openPhoto, catalog, photo, state)
+end
+
 function DevelopSession.withPhoto(context, catalog, photo, fn)
     return DevelopSession.run(context, catalog, DevelopSession.VIEW_RESTORE, function(state)
-        DevelopSession.openPhoto(catalog, photo, state)
+        DevelopSession.openPhoto(context, catalog, photo, state)
         return fn()
     end)
 end

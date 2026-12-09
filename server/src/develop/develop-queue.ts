@@ -1,3 +1,5 @@
+import { logTiming } from "../bridge/timing-log.js";
+
 export type QueueTurn<T> = { ran: true; value: T } | { ran: false; reason: string };
 
 export interface DevelopTurn {
@@ -37,6 +39,7 @@ export class DevelopQueue {
     ]);
     clearTimeout(timer);
     if (onAbort) signal?.removeEventListener("abort", onAbort);
+    logTiming(`tool=${name} phase=queue_wait`, startedAt);
 
     const remainingMs = budgetMs - (Date.now() - startedAt);
     if (waited !== "turn") {

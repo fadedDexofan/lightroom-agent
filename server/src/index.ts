@@ -24,6 +24,7 @@ import { serverIdentity } from "./bridge/server-identity.js";
 import { refusedResponse, unknownToolResponse } from "./tools/tool-result.js";
 import { isLocalTool, withLocalTools } from "./tools/local-tools.js";
 import { waitUntil } from "./bridge/wait-until.js";
+import { logTimingTo } from "./bridge/timing-log.js";
 import { diagnoseUnresponsive, UnresponsiveReporter } from "./bridge/port-owner.js";
 import {
   acquireInstanceLock,
@@ -175,6 +176,7 @@ async function main() {
     return;
   }
 
+  logTimingTo((line) => console.error(line));
   const server = createMcpServer(callTool, access);
   server.oninitialized = () => void bridge.start();
 

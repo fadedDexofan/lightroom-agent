@@ -1348,7 +1348,7 @@ function DevelopHandler.applyDenoise(args, context)
         restoreView = args.restore_selection ~= false,
         reserveSeconds = DENOISE_LAST_PHOTO_AND_RESTORE_SECONDS,
         each = function(photo, state)
-            DevelopSession.openPhoto(catalog, photo, state)
+            DevelopSession.openPhoto(context, catalog, photo, state)
             return denoisePhoto(context, catalog, photo, amount)
         end,
     })
@@ -1374,7 +1374,7 @@ local function refuseMaskedDowngrade(catalog, photo)
 end
 
 local function changeProcessVersion(context, catalog, photo, version, state)
-    DevelopSession.openPhoto(catalog, photo, state)
+    DevelopSession.openPhoto(context, catalog, photo, state)
     local previous = LrDevelopController.getProcessVersion()
     if not PROCESS_VERSION_RANKS[previous] then Reply.refuse("Lightroom returned an unknown process version") end
     if previous == version then return { status = "unchanged", previous_version = previous, new_version = previous } end
@@ -1438,7 +1438,7 @@ local function autoOperation(context, catalog, photo, name, keys, controllerFunc
     DevelopSession.commitPendingEdits()
     local previous, startedAt = before, LrDate.currentTime()
     local held = DevelopSession.heldFor(function(first, second) return sameAutoValues(first, second, keys) end)
-    local settled = waitFor(function()
+    local settled = context:timed("settle", name, waitFor, function()
         previous = DevelopSession.readBack(catalog, photo, autoValues, catalog, photo, keys)
         return held(previous) >= AUTO_STEADY_SECONDS
             and LrDate.currentTime() - startedAt >= AUTO_MINIMUM_WAIT_SECONDS
@@ -1496,7 +1496,7 @@ function DevelopHandler.applyAutoAdjustments(args, context)
         restoreView = true,
         reserveSeconds = AUTO_PHOTO_AND_RESTORE_SECONDS,
         each = function(photo, state)
-            DevelopSession.openPhoto(catalog, photo, state)
+            DevelopSession.openPhoto(context, catalog, photo, state)
             return autoPhoto(context, catalog, photo, args)
         end,
     })
@@ -1509,7 +1509,7 @@ local function resetPhoto(context, catalog, photo)
     local before = DevelopReadBack.savedIn(catalog, photo)
     CatalogWrite.develop(context, catalog, photo, "resetAllDevelopAdjustments")
     DevelopSession.commitPendingEdits()
-    LrTasks.sleep(RESET_LANDING_WAIT_SECONDS)
+    context:timed("settle", "reset", LrTasks.sleep, RESET_LANDING_WAIT_SECONDS)
     if #DevelopReadBack.changedEdits(before, DevelopReadBack.savedIn(catalog, photo)) == 0 then
         error(
             string.format(
@@ -1533,7 +1533,7 @@ function DevelopHandler.resetDevelopAdjustments(args, context)
         restoreView = true,
         reserveSeconds = RESET_PHOTO_AND_RESTORE_SECONDS,
         each = function(photo, state)
-            DevelopSession.openPhoto(catalog, photo, state)
+            DevelopSession.openPhoto(context, catalog, photo, state)
             return resetPhoto(context, catalog, photo)
         end,
     })

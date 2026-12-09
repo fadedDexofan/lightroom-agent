@@ -67,7 +67,7 @@ end
 function AIMaskCompute.settle(context, catalog, photo, settledNow)
     local compute = updateAISettings(context, catalog, photo)
     if not compute.entered then return compute end
-    compute.settled, compute.value = AIMaskCompute.waitFor(settledNow)
+    compute.settled, compute.value = context:timed("ai_compute", nil, AIMaskCompute.waitFor, settledNow)
     return compute
 end
 

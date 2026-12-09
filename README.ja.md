@@ -111,6 +111,8 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 
 サーバーは診断情報を stderr に出力し、MCP クライアントはそれをサーバーログに残します。**プラグインマネージャー（Plug-in Manager）** のサーバーの状態（または **Library → Plug-in Extras → Lightroom Agent — Show Status**）には、2 つのソケット、最後のイベント、処理したリクエスト数、プラグインログのパス（既定では `~/Documents/LrClassicLogs/LightroomAgent.log`）が表示されます。
 
+呼び出しがどこで時間を使うかを見るには、プラグインログを使います。各行にはミリ秒までの時刻が付き、呼び出しの各段階について、完了しても失敗しても、リクエストの id とミリ秒単位の所要時間を記した `Phase` 行が 1 行ずつ書かれます（`task_wait`、`commit`、`gate_wait`、`photo_open`、`thumbnail`、`thumbnail_retry_wait`、`render`、`settle`、`ai_compute`、`view_restore`、`handler`、`reply`）。MCP サーバーが stderr に書く `[timing]` 行は、ツール呼び出しごとに番号（`call=`）を付け、全体の時間（`tool`）、Develop キューの待ち時間（`queue_wait`、そのキューを通る呼び出しのみ）、送ったプラグインへの各リクエスト（`plugin`、プラグインログと同じリクエスト id）、画像コーデックの各実行を示します。Lightroom のツールの行は、別のサーバーから転送された呼び出しも含めて、リーダーの MCP サーバーの stderr に出ます。`measure_image` のように Lightroom を使わないツールは、呼び出しを受けたサーバーに出ます。ハートビートは記録されません。
+
 | 表示される内容 | 原因と対処 |
 | --- | --- |
 | ツールが "Lightroom plugin not connected" と返す | サーバーがプラグインのソケットの一方または両方に接続できていません。Lightroom はウィンドウが最前面に出るまでプラグインを起動しないので、バックグラウンドで起動した Lightroom ではまだ接続先がありません。Lightroom に切り替えるか、**Start Server** をクリックしてください。それ以外の場合は[うまく動かないときは](#something-not-working)の手順に従ってください。 |

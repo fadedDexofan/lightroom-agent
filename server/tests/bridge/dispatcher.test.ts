@@ -5,6 +5,7 @@ import {
   PluginNotSentError,
   PluginTimeoutError,
 } from '../../src/bridge/dispatcher.js';
+import { logTimingTo } from '../../src/bridge/timing-log.js';
 
 interface SentRequest {
   id: string;
@@ -70,6 +71,33 @@ describe('Dispatcher', () => {
       await expect(call).rejects.toBeInstanceOf(PluginTimeoutError);
       expect(parseSent(sent[1]).action).toBe('cancel');
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("logs_the_plugin_round_trip: names the request's id, action and time, answered or timed out, and no heartbeat", async () => {
+    vi.useFakeTimers();
+    const timings: string[] = [];
+    logTimingTo((line) => timings.push(line));
+    try {
+      const answered = dispatcher.call('list_collections', {}, 30_000);
+      const id = parseSent(sent[0]).id;
+      vi.advanceTimersByTime(1234);
+      dispatcher.handleResponseLine(JSON.stringify({ id, result: {} }));
+      await answered;
+      const lost = dispatcher.call('export_photos', {}, 2000);
+      const lostId = parseSent(sent[1]).id;
+      vi.advanceTimersByTime(2000);
+      await expect(lost).rejects.toBeInstanceOf(PluginTimeoutError);
+      const heartbeat = dispatcher.call('ping', {}, 5000);
+      dispatcher.handleResponseLine(JSON.stringify({ id: parseSent(sent[sent.length - 1]).id, result: {} }));
+      await heartbeat;
+      expect(timings).toEqual([
+        `[timing] id=${id} action=list_collections phase=plugin ms=1234`,
+        `[timing] id=${lostId} action=export_photos phase=plugin ms=2000`,
+      ]);
+    } finally {
+      logTimingTo(null);
       vi.useRealTimers();
     }
   });

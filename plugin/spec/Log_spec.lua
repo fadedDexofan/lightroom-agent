@@ -1,12 +1,14 @@
 local helper = require "spec_helper"
 
 describe("Log", function()
-    local documents, moves
+    local documents, moves, now
 
     local function load()
         documents = io.popen("mktemp -d"):read("*l")
         moves = {}
+        now = 0
         helper.installImport({
+            LrDate = { currentTime = function() return now end },
             LrPathUtils = {
                 child = function(a, b) return a .. "/" .. b end,
                 getStandardFilePath = function(name)
@@ -41,20 +43,28 @@ describe("Log", function()
 
     after_each(function() os.execute('rm -rf "' .. documents .. '"') end)
 
-    it("appends each line with its time and level to LrClassicLogs in Documents", function()
+    it("appends each line with its time to the millisecond and its level to LrClassicLogs in Documents", function()
         local Log = load()
+        local posix = 1765283696
 
+        now = posix - 978307200 + 0.25
         Log.info("started")
+        now = now + 0.5
         Log.warn(42)
+        now = now + 1.25
         Log.error("failed")
 
         local path = documents .. "/LrClassicLogs/LightroomAgent.log"
         assert.are.equal(path, Log.filePath())
         local lines = {}
         for line in read(path):gmatch("[^\n]+") do
-            lines[#lines + 1] = line:gsub("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d ", "")
+            lines[#lines + 1] = line
         end
-        assert.are.same({ "[info] started", "[warn] 42", "[error] failed" }, lines)
+        assert.are.same({
+            os.date("%Y-%m-%d %H:%M:%S", posix) .. ".250 [info] started",
+            os.date("%Y-%m-%d %H:%M:%S", posix) .. ".750 [warn] 42",
+            os.date("%Y-%m-%d %H:%M:%S", posix + 2) .. ".000 [error] failed",
+        }, lines)
     end)
 
     it("moves a log past 5 MiB aside to .1, replacing an earlier one, and starts afresh", function()

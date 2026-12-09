@@ -1,3 +1,4 @@
+import { logTiming } from "./timing-log.js";
 import type { PluginReply } from "../tools/tool-result.js";
 
 export const REQUEST_CANCELLED = "Request cancelled";
@@ -114,7 +115,8 @@ export class Dispatcher {
         this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
       }
     };
-    const expiresAtMs = Date.now() + timeoutMs;
+    const sentAt = Date.now();
+    const expiresAtMs = sentAt + timeoutMs;
     const responsePromise = new Promise<PluginResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         options?.signal?.removeEventListener("abort", cancel);
@@ -164,7 +166,8 @@ export class Dispatcher {
       throw new PluginNotSentError("Failed to send request to plugin (socket dropped)");
     }
 
-    return responsePromise;
+    if (action === "ping") return responsePromise;
+    return responsePromise.finally(() => logTiming(`id=${id} action=${action} phase=plugin`, sentAt));
   }
 
   private lingerFor(id: string): Promise<void> {

@@ -1,4 +1,5 @@
 import { PluginNotSentError, PluginTimeoutError, type Dispatcher, type CallOptions } from "../bridge/dispatcher.js";
+import { timedCall } from "../bridge/timing-log.js";
 import { DevelopQueue, type DevelopTurn } from "../develop/develop-queue.js";
 import { developUseOf } from "./tool-contracts.js";
 import { isReadOnlyContract, type ToolArgs } from "./contracts/contract.js";
@@ -35,7 +36,7 @@ const CONNECTION_CHANGED_MESSAGE =
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
   const queue = new DevelopQueue();
-  return async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
+  const handle = async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
     const checked = CHECKED_CONTRACTS.get(name);
     if (!checked) return unknownToolResponse(name);
     const { contract } = checked;
@@ -89,6 +90,8 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
       );
     }
   };
+  return (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> =>
+    timedCall(name, () => handle(name, args, options));
 }
 
 function failureText(name: string, readOnly: boolean, error: unknown): string {

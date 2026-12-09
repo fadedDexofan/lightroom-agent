@@ -202,7 +202,7 @@ local function contextFor(request)
     if request.reportProgress then
         sendProgress = function(progress) sendResponse({ progressFor = id, progress = progress }, 0) end
     end
-    return RequestContext.new(tostring(request.action), request.budget_ms, sendProgress, request.expires_at_ms)
+    return RequestContext.new(tostring(request.action), request.budget_ms, sendProgress, request.expires_at_ms, id)
 end
 
 local function dispatchAction(request)
@@ -231,6 +231,8 @@ local function dispatchAction(request)
     end
 
     local context = (id ~= nil and activeRequests[id]) or contextFor(request)
+    if not isHeartbeat then context:phaseSince("task_wait", context.receivedAt) end
+    local handlerStartedAt
     local execOk, resultOrErr = LrTasks.pcall(function()
         local start = tostring(action) .. " started"
         local cropClear, cropRefusal = true, nil
@@ -239,16 +241,20 @@ local function dispatchAction(request)
         end
         context:requireRunning(start)
         if not cropClear then error(cropRefusal, 0) end
-        if not WITHOUT_COMMIT[action] then DevelopSession.commitPendingEdits() end
+        if not WITHOUT_COMMIT[action] then context:timed("commit", nil, DevelopSession.commitPendingEdits) end
         context:requireRunning(start)
+        handlerStartedAt = LrDate.currentTime()
         return handler(params, context)
     end)
+    if handlerStartedAt and not isHeartbeat then context:phaseSince("handler", handlerStartedAt) end
     if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
     context:finish()
     if not execOk then addLog("Handler " .. action .. " error: " .. tostring(resultOrErr)) end
     local answer = Reply.outcome(execOk, resultOrErr, context)
     answer.id = id
+    local repliedAt = LrDate.currentTime()
     sendResponse(answer, context:timeLeft())
+    if not isHeartbeat then context:phaseSince("reply", repliedAt) end
     pluginState.inFlightRequests = math.max(0, pluginState.inFlightRequests - 1)
 end
 

@@ -107,7 +107,7 @@ local function installStubs(prefs, asyncTasks, opts)
         LrUUID = { generateUUID = function() return "0000-0000" end },
         LrPathUtils = {
             child = function(a, b) return a .. "/" .. b end,
-            getStandardFilePath = function() return "/home" end,
+            getStandardFilePath = function() return opts.documents or "/home" end,
             leafName = helper.leafName,
             removeExtension = helper.removeExtension,
         },
@@ -154,6 +154,9 @@ local function serving(opts, asyncTasks)
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/CatalogIdentity"] = nil
     package.loaded["bridge/RequestContext"] = nil
+    if stubOpts.documents then
+        package.loaded["shared/Log"] = dofile("plugin/LightroomAgent.lrplugin/shared/Log.lua")
+    end
     local mod = loadInfoProvider()
     mod.startServer()
     local state = _G.LightroomAgent_State
@@ -920,6 +923,98 @@ describe("PluginInfoProvider server task", function()
             local answer = call("list_spots", { photo_ids = { "2" } })
 
             assert.are.same({ ran = "list_spots" }, answer.result.data)
+        end)
+    end)
+
+    describe("phase timings", function()
+        local documents
+        after_each(function()
+            package.loaded["shared/Log"] = nil
+            os.execute('rm -rf "' .. documents .. '"')
+        end)
+
+        it("logs_each_phase_of_a_call: one millisecond-stamped line per phase with the call's id, in order", function()
+            documents = io.popen("mktemp -d"):read("*l")
+            local clock = { now = 0 }
+            local asyncTasks = {}
+            local binds = serving({
+                clock = clock,
+                documents = documents,
+                createDirectories = function(dir) os.execute('mkdir -p "' .. dir .. '"') end,
+                sleep = function(seconds)
+                    clock.now = clock.now + seconds
+                    _G.LightroomAgent_State.running = false
+                end,
+            }, asyncTasks)
+            local state = _G.LightroomAgent_State
+            local catalog = {
+                withWriteAccessDo = function(_, _, fn)
+                    clock.now = clock.now + 0.25
+                    fn()
+                    return "executed"
+                end,
+                withReadAccessDo = function(_, fn) fn() end,
+            }
+            local photo = { localIdentifier = 7, getDevelopSettings = function() return {} end }
+            package.loaded["develop/DevelopReadBack"] = nil
+            package.loaded["develop/DevelopCurves"] = nil
+            package.loaded["catalog/HandlerOrganization"] = {
+                setRatingAndFlag = function(_, context)
+                    require("catalog/CatalogWrite").run(context, catalog, "Set Rating", function() end)
+                    require("develop/DevelopReadBack").afterWrite(context, catalog, photo)
+                    return { ran = true }
+                end,
+            }
+            local JSON = require "shared/JSON"
+            local posix = 1765283696
+            clock.now = posix - 978307200 + 0.125
+
+            binds[1].onMessage(
+                nil,
+                JSON:encode({
+                    hello = state.token,
+                    id = "r1",
+                    action = "set_rating_and_flag",
+                    params = {},
+                    budget_ms = 30000,
+                    expires_at_ms = helper.FAR_EXPIRY_MS,
+                })
+            )
+            binds[1].onMessage(
+                nil,
+                JSON:encode({
+                    hello = state.token,
+                    id = "heartbeat",
+                    action = "ping",
+                    params = {},
+                    budget_ms = 30000,
+                    expires_at_ms = helper.FAR_EXPIRY_MS,
+                })
+            )
+            clock.now = clock.now + 0.1
+            while #asyncTasks > 0 do
+                table.remove(asyncTasks, 1)()
+            end
+
+            local lines = {}
+            for line in io.lines(documents .. "/LrClassicLogs/LightroomAgent.log") do
+                assert.is_nil(line:find("id=heartbeat", 1, true))
+                if line:find("id=r1", 1, true) then lines[#lines + 1] = line end
+            end
+            local function at(seconds)
+                return os.date("%Y-%m-%d %H:%M:%S", posix + math.floor(seconds))
+                    .. string.format(".%03d [info] ", (seconds % 1) * 1000)
+            end
+            local phase = "Phase id=r1 action=set_rating_and_flag phase="
+            assert.are.same({
+                at(0.225) .. "Request id=r1 action=set_rating_and_flag",
+                at(0.225) .. phase .. "task_wait ms=100",
+                at(0.225) .. phase .. "commit ms=0",
+                at(0.475) .. phase .. "gate_wait ms=250 (Set Rating)",
+                at(2.475) .. phase .. "settle ms=2000",
+                at(2.475) .. phase .. "handler ms=2250",
+                at(2.475) .. phase .. "reply ms=0",
+            }, lines)
         end)
     end)
 

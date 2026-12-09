@@ -61,19 +61,20 @@ local function declineOpenInDevelop(photo)
     )
 end
 
-local function thumbnailOf(photo, size, deadline)
+local function thumbnailOf(context, photo, size, deadline)
+    local detail = "photo " .. tostring(photo.localIdentifier)
     local answeredNoPixels = false
     local done, data, failure
     while true do
         declineOpenInDevelop(photo)
-        done, data, failure = requestThumbnail(photo, size, deadline)
+        done, data, failure = context:timed("thumbnail", detail, requestThumbnail, photo, size, deadline)
         if data then break end
         if not done and answeredNoPixels then error(stillNoPixels(photo), 0) end
         if not done then error("Preview not ready before the request's time ran out", 0) end
         if not isNoPixels(failure) then error("Preview failed: " .. tostring(failure or "no image data"), 0) end
         answeredNoPixels = true
         if LrDate.currentTime() + NO_PIXELS_RETRY_SECONDS >= deadline then error(stillNoPixels(photo), 0) end
-        LrTasks.sleep(NO_PIXELS_RETRY_SECONDS)
+        context:timed("thumbnail_retry_wait", detail, LrTasks.sleep, NO_PIXELS_RETRY_SECONDS)
     end
     return data
 end
@@ -90,16 +91,18 @@ local function previewOf(photo, data)
     }
 end
 
-local function preview(photo, args, deadline) return previewOf(photo, thumbnailOf(photo, args.size, deadline)) end
+local function preview(photo, args, deadline, context)
+    return previewOf(photo, thumbnailOf(context, photo, args.size, deadline))
+end
 
-local function duplicatePreview(photo, _, deadline)
+local function duplicatePreview(photo, _, deadline, context)
     local captureSeconds, captureTime
     LrApplication.activeCatalog():withReadAccessDo(function()
         captureSeconds = photo:getRawMetadata("dateTimeOriginal")
         captureTime = PhotoRecord.captureTimeOf(photo)
     end)
     if type(captureSeconds) ~= "number" then error("No raw capture time", 0) end
-    local result = previewOf(photo, thumbnailOf(photo, DUPLICATE_SIZE, deadline))
+    local result = previewOf(photo, thumbnailOf(context, photo, DUPLICATE_SIZE, deadline))
     result.capture_seconds = captureSeconds
     result.capture_time = captureTime
     return result
@@ -109,7 +112,7 @@ local function onePhoto(render, args, context)
     local input = args.photo_ids[1]
     local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), input)
     if not photo then return Reply.parts({ not_found = { input } }) end
-    local ok, value = LrTasks.pcall(render, photo, args, context.deadline - REPLY_RESERVE_SECONDS)
+    local ok, value = LrTasks.pcall(render, photo, args, context.deadline - REPLY_RESERVE_SECONDS, context)
     if ok then return Reply.parts({ data = value }) end
     return Reply.parts({
         failed = {

@@ -22,6 +22,29 @@ local function load(clock, scopes)
 end
 
 describe("RequestContext", function()
+    it("timed_logs_every_exit: a step's phase is logged when it returns and when it raises", function()
+        local phases, durations = helper.capturePhases(finally)
+        local clock = { now = 100 }
+        local RequestContext = load(clock, {})
+        local context = RequestContext.new("export_photos", 30000, nil, helper.FAR_EXPIRY_MS, "r1")
+        local refusal = { refused = "Develop module did not open" }
+
+        local first, second = context:timed("photo_open", "photo 1", function(a, b)
+            clock.now = clock.now + 0.25
+            return a, b, nil
+        end, "x", "y")
+        local ok, err = pcall(context.timed, context, "render", "photo 2", function()
+            clock.now = clock.now + 10
+            error(refusal, 0)
+        end)
+
+        assert.are.same({ "x", "y" }, { first, second })
+        assert.is_false(ok)
+        assert.are.equal(refusal, err)
+        assert.are.same({ "photo_open (photo 1)", "render (photo 2)" }, phases)
+        assert.are.same({ 250, 10000 }, durations)
+    end)
+
     it("derives its deadline from the budget the server sent", function()
         local clock = { now = 100 }
         local RequestContext = load(clock, {})
