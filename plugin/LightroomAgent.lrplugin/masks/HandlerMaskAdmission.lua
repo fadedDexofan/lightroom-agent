@@ -25,6 +25,7 @@ local function photoAdmission(catalog, photoId, status)
             admitted = spots.admitted,
             reason = spots.reason,
             file_format = formats.file_format,
+            dng_admission = formats.dng_admission,
             operations = formats.operations,
         },
     }

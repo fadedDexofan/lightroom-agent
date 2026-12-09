@@ -489,19 +489,39 @@ function FakeMaskStore.trackGates(state, catalog)
     end
 end
 
+local UNKNOWN_RAW_KEYS = { cameraMake = true, exposure = true }
+
+function FakeMaskStore.separateFormatted(photo, formatted)
+    local raw, shown = photo.getRawMetadata, photo.getFormattedMetadata
+    photo.getRawMetadata = function(self, key)
+        if UNKNOWN_RAW_KEYS[key] then error(string.format('Unknown key: "%s"', key), 2) end
+        if formatted[key] ~= nil then return nil end
+        return raw(self, key)
+    end
+    photo.getFormattedMetadata = function(self, key)
+        if formatted[key] ~= nil then return formatted[key] end
+        return shown(self, key)
+    end
+end
+
 function FakeMaskStore.guardedHandler(handlerName, modules, opts)
     local helper = require "spec_helper"
     opts = opts or {}
     local photos, stores, storeOf = {}, {}, {}
     local catalog
     for _, spec in ipairs(opts.photos or { { id = "1" } }) do
-        local photo = helper.fakePhoto({
+        local meta = {
             id = spec.id,
             path = "/" .. spec.id .. ".jpg",
             fileFormat = spec.fileFormat,
             orientation = spec.orientation or "AB",
             dimensions = not spec.noDimensions and (spec.dimensions or { width = 3000, height = 2000 }) or nil,
-        })
+        }
+        for key, value in pairs(spec.raw or {}) do
+            meta[key] = value
+        end
+        local photo = helper.fakePhoto(meta)
+        if spec.formatted then FakeMaskStore.separateFormatted(photo, spec.formatted) end
         stores[spec.id] = FakeMaskStore.attach(photo, spec)
         storeOf[photo] = stores[spec.id]
         photos[#photos + 1] = photo

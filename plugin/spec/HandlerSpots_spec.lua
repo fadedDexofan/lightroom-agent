@@ -820,6 +820,8 @@ local function spotSetup(opts)
             {
                 id = "1",
                 fileFormat = opts.fileFormat or "RAW",
+                raw = opts.raw,
+                formatted = opts.formatted,
                 orientation = "DA",
                 dimensions = { width = 2000, height = 3000 },
                 settings = Store.clone(opts.settings or TURNED_CROP),
@@ -1256,7 +1258,6 @@ describe("create_spot", function()
 
     for _, case in ipairs({
         { what = "a video", format = "VIDEO", args = HEAL, reason = "format VIDEO was not tested" },
-        { what = "a DNG", format = "DNG", args = HEAL, reason = "format DNG was not tested" },
         { what = "a TIFF", format = "TIFF", args = HEAL, reason = "format TIFF was not tested" },
         { what = "a Remove on a JPEG", format = "JPG", args = REMOVE, reason = "remove spot on a photo of format JPG" },
         {
@@ -1993,6 +1994,118 @@ describe("create_spot", function()
             assert.are.equal(1, #calls.develop.conversions)
         end
     )
+
+    local DNG_KINDS = {
+        {
+            what = "a Nikon LS-5000 colour scan",
+            raw = { bitDepth = 16 },
+            formatted = { cameraMake = "Nikon", cameraModel = "LS-5000" },
+        },
+        {
+            what = "a Plustek OpticFilm 8200i SilverFast scan",
+            raw = { bitDepth = 16 },
+            formatted = {
+                cameraMake = "Plustek",
+                cameraModel = "OpticFilm 8200i",
+                software = "SilverFast 8.8.0 r24 (Oct 29 2020)  30c8121 29.10.",
+            },
+        },
+        {
+            what = "a Plustek OpticFilm 8100 SilverFast scan",
+            raw = { bitDepth = 16 },
+            formatted = {
+                cameraMake = "Plustek",
+                cameraModel = "OpticFilm 8100",
+                software = "SilverFast 8.8.0 r15 (Feb 28 2019)  1fa95fd 28.02.",
+            },
+        },
+        {
+            what = "a Canon EOS R7 raw Lightroom exported as DNG",
+            raw = { bitDepth = 15 },
+            formatted = {
+                cameraMake = "Canon",
+                cameraModel = "Canon EOS R7",
+                isoSpeedRating = "ISO 2000",
+                exposure = "¹⁄₆₄₀ sec at ƒ / 8,0",
+                lens = "RF100-400mm F5.6-8 IS USM",
+                software = "Adobe Photoshop Lightroom Classic 16.0.1 (Macintosh)",
+            },
+            dropsDerivedRows = true,
+        },
+        {
+            what = "a Nikon D80 mosaic DNG",
+            raw = { bitDepth = 10 },
+            formatted = {
+                cameraMake = "Nikon",
+                cameraModel = "NIKON D80",
+                isoSpeedRating = "ISO 400",
+                exposure = "¹⁄₂₅₀ sec at ƒ / 8,0",
+                lens = "18.0-55.0 mm f/3.5-5.6",
+                software = "Adobe Photoshop Lightroom 3.4",
+            },
+        },
+        {
+            what = "a lossy Canon EOS 5D Mark III DNG Converter file",
+            raw = { bitDepth = 8 },
+            formatted = {
+                cameraMake = "Canon",
+                cameraModel = "Canon EOS 5D Mark III",
+                isoSpeedRating = "ISO 200",
+                exposure = "¹⁄₁₂₅ sec at ƒ / 2,8",
+                lens = "EF70-200mm f/2.8L IS II USM",
+                software = "Adobe DNG Converter 9.8 (Windows)",
+            },
+        },
+        {
+            what = "a DNG Lightroom made from a Nikon D3300 JPEG",
+            raw = { bitDepth = 8 },
+            formatted = {
+                cameraMake = "Nikon",
+                cameraModel = "NIKON D3300",
+                isoSpeedRating = "ISO 800",
+                exposure = "¹⁄₁₆₀ sec at ƒ / 6,3",
+                lens = "70.0-300.0 mm f/4.5-6.3",
+                software = "Adobe Photoshop Lightroom Classic 16.0.1 (Macintosh)",
+            },
+        },
+        { what = "a DNG without kind metadata", raw = {}, formatted = {} },
+    }
+
+    for _, kind in ipairs(DNG_KINDS) do
+        for _, operation in ipairs({ { name = "heal", args = HEAL }, { name = "remove", args = REMOVE } }) do
+            it("serves_spots_on_a_dng_as_on_raw: a " .. operation.name .. " on " .. kind.what, function()
+                local handler, store = spotSetup({ fileFormat = "DNG", raw = kind.raw, formatted = kind.formatted })
+
+                local class, reply = helper.outcomeOf(
+                    function(context) return handler.create(operation.args, context) end
+                )
+
+                assert.are.equal("answered", class, tostring(reply))
+                assert.are.equal(1, #store.spotWrites)
+                assert.are.equal(1, #store.settings.RetouchAreas)
+                assert.are.equal("SPOT-1", reply.data.params.Masks[1].MaskID)
+                assert.are.equal(1, reply.data.index)
+            end)
+        end
+
+        it("serves_spots_on_a_dng_as_on_raw: a generative remove on " .. kind.what, function()
+            local handler, store, calls = generativeSetup({
+                fileFormat = "DNG",
+                raw = kind.raw,
+                formatted = kind.formatted,
+                conversionChanges = kind.dropsDerivedRows
+                        and function(converted) converted.settings.RetouchInfo = nil end
+                    or nil,
+            })
+
+            local class, reply = helper.outcomeOf(function(context) return handler.create(GENERATIVE, context) end)
+
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({ converted = true }, reply.data.generative)
+            assert.are.equal("firefly", store.settings.RetouchAreas[3].fill_method)
+            assert.are.equal(1, #calls.develop.conversions)
+        end)
+    end
 
     it("generative_remove_converts_the_confirmed_spot: derived rows Lightroom drops on the conversion", function()
         local handler, store, calls = generativeSetup({

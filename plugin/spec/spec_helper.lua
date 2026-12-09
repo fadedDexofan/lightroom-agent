@@ -252,6 +252,7 @@ for _, key in ipairs({
     "fileName",
     "fileSize",
     "fileFormat",
+    "bitDepth",
     "path",
     "dimensions",
     "rating",
