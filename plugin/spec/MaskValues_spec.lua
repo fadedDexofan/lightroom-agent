@@ -71,7 +71,6 @@ local function setup(opts)
         LrApplication = { activeCatalog = function() return catalog end },
         LrSelection = {},
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/MaskValues",

@@ -148,7 +148,6 @@ local function setup(opts)
         LrSelection = opts.selection or { selectNone = function() end },
         LrStringUtils = opts.stringUtils or { lower = string.lower },
         LrTasks = opts.tasks or { sleep = function() end, pcall = pcall },
-        LrLogger = helper.defaultLrLogger(),
     })
     local Store = require "fake_mask_store"
     local function storedMasks(photo) return (photo:getDevelopSettings() or {}).MaskGroupBasedCorrections or {} end

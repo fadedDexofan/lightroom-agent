@@ -54,7 +54,7 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 ### Something not working?
 
 1. Bring Lightroom's window to the front once: Lightroom starts plug-ins only then.
-2. In **Plug-in Manager**, click **Show Status** for Lightroom Agent. If `Running` is `false`, close the dialog and click **Start Server**. Once your agent's server has connected, `Request socket connected` and `Response socket connected` both read `true`. The dialog shows the state at the moment you open it; open it again for a fresh reading. If either line stays `false`, check that your client started its lightroom-agent server and that its ports match the ones in Plug-in Manager.
+2. In **Plug-in Manager**, select Lightroom Agent and read its server status (also under **Library → Plug-in Extras → Lightroom Agent — Show Status**). If `Running` is `false`, click **Start Server**. Once your agent's server has connected, `Request socket connected` and `Response socket connected` both read `true`. The status shows the state at the moment you open it; open it again for a fresh reading. If either line stays `false`, check that your client started its lightroom-agent server and that its ports match the ones in Plug-in Manager.
 3. Look up the agent's error message in [Troubleshooting](#troubleshooting).
 
 ## What your agent can do
@@ -92,7 +92,7 @@ Starting the plug-in's server writes a random token to `~/.config/lightroom-agen
 
 ## Troubleshooting
 
-The server writes its diagnostics to stderr, which MCP clients keep in their server log. **Plug-in Manager → Show Status** shows both sockets, the last event, the number of requests processed and the path of the plug-in log (`~/Documents/LrClassicLogs/LightroomAgent.log` by default).
+The server writes its diagnostics to stderr, which MCP clients keep in their server log. The server status in **Plug-in Manager** (or **Library → Plug-in Extras → Lightroom Agent — Show Status**) shows both sockets, the last event, the number of requests processed and the path of the plug-in log (`~/Documents/LrClassicLogs/LightroomAgent.log` by default).
 
 | What you see | Cause and fix |
 | --- | --- |
@@ -107,7 +107,7 @@ The server writes its diagnostics to stderr, which MCP clients keep in their ser
 | "This server's build does not match its plug-in folder" | A checkout pulled or edited without a rebuild. Run `npm --prefix server run build` in the checkout, then restart your client. |
 | "This server's installation is damaged" | An npm or Claude Desktop installation whose plug-in no longer matches its server. Reinstall lightroom-agent, then restart your client. |
 | "This server has no bundled Lightroom plug-in" | The installation is incomplete. Reinstall lightroom-agent. |
-| A call times out | Lightroom did not answer in time. A write may have been applied or may still be running. A Lightroom dialog (an AI update prompt during export, for example) blocks until you dismiss it. Check **Last event** in Show Status and the plug-in log, and read the settings or files back before retrying a write. |
+| A call times out | Lightroom did not answer in time. A write may have been applied or may still be running. A Lightroom dialog (an AI update prompt during export, for example) blocks until you dismiss it. Check **Last event** in the server status and the plug-in log, and read the settings or files back before retrying a write. |
 
 ## How it differs from other Lightroom MCP servers
 

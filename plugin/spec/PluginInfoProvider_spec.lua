@@ -47,7 +47,6 @@ local function installStubs(prefs, asyncTasks, opts)
             currentTime = function() return opts.clock.now end,
             timeFromPosixDate = function(posix) return posix - 978307200 end,
         },
-        LrLogger = helper.defaultLrLogger(),
         LrApplicationView = {
             getCurrentModuleName = function() return opts.module or (opts.develop and "develop" or "library") end,
         },
@@ -417,6 +416,41 @@ describe("PluginInfoProvider server task", function()
         assert.are.same({ 50021, 50012 }, { binds[1].port, binds[2].port })
     end)
 
+    it("shows the same status in the Plug-in Manager panel and the Library menu item", function()
+        local shown = {}
+        installStubs({ requestPort = 50011, responsePort = 50012 }, nil, {
+            runTask = true,
+            stopLoopOnSleep = true,
+            cleanups = {},
+        })
+        local stubbed = _G.import
+        _G.import = function(name)
+            if name == "LrDialogs" then
+                return { message = function(title, text) shown[#shown + 1] = { title, text } end }
+            end
+            return stubbed(name)
+        end
+        local mod = loadInfoProvider()
+        mod.startServer()
+        local panelText
+        local factory = setmetatable({}, {
+            __index = function(_, kind)
+                return function(_, args)
+                    if kind == "static_text" and type(args.title) == "string" and args.title:find("^Running:") then
+                        panelText = args.title
+                    end
+                    return args
+                end
+            end,
+        })
+        mod.sectionsForTopOfDialog(factory, { addObserver = function() end })
+
+        dofile("plugin/LightroomAgent.lrplugin/MenuShowStatus.lua")
+
+        assert.truthy(panelText:find("Request port: 50011 (mode=receive)", 1, true))
+        assert.are.same({ { "Lightroom Agent Status", panelText } }, shown)
+    end)
+
     it("exports only what Lightroom and the plug-in's own scripts read", function()
         local entrypoints = { "resetForReload", "sectionsForTopOfDialog", "startServer" }
         local allowed = {}
@@ -575,7 +609,7 @@ describe("PluginInfoProvider server task", function()
             local state = _G.LightroomAgent_State
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
                     .. '","id":"'
                     .. action
@@ -711,7 +745,7 @@ describe("PluginInfoProvider server task", function()
         }) do
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
                     .. '","id":"'
                     .. action
@@ -739,7 +773,7 @@ describe("PluginInfoProvider server task", function()
 
         binds[1].onMessage(
             nil,
-            '{"budget_ms":30000,"hello":"'
+            '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                 .. state.token
                 .. '","id":"rotate","action":"rotate_photos","params":{"photo_ids":["1"],"direction":"left"}}'
         )
@@ -789,6 +823,7 @@ describe("PluginInfoProvider server task", function()
                         action = action,
                         params = params or {},
                         budget_ms = 30000,
+                        expires_at_ms = helper.FAR_EXPIRY_MS,
                     })
                 )
                 RequestContext.new = new
@@ -831,12 +866,27 @@ describe("PluginInfoProvider server task", function()
             }, { answer.error, answer.effect })
         end)
 
-        it("answers a cancelled call as cancelled without reading the tool", function()
-            local call = calling({})
+        it(
+            "answers a cancelled call as cancelled, not with the crop instruction, while the crop tool is open",
+            function()
+                local call = calling({ tool = "crop" })
+
+                local answer, events = call("list_spots", { photo_ids = { "2" } }, true)
+
+                assert.are.same({ "read tool" }, events)
+                assert.are.same(
+                    { "the call was cancelled before list_spots started", "none" },
+                    { answer.error, answer.effect }
+                )
+            end
+        )
+
+        it("answers a cancelled call as cancelled with neither a commit nor the handler", function()
+            local call = calling({ tool = "loupe" })
 
             local answer, events = call("list_spots", { photo_ids = { "2" } }, true)
 
-            assert.are.same({}, events)
+            assert.are.same({ "read tool" }, events)
             assert.are.same(
                 { "the call was cancelled before list_spots started", "none" },
                 { answer.error, answer.effect }
@@ -912,7 +962,7 @@ describe("PluginInfoProvider server task", function()
                         action = action,
                         params = {},
                         budget_ms = budgetMs,
-                        expires_at_ms = expiresAtMs,
+                        expires_at_ms = expiresAtMs or helper.FAR_EXPIRY_MS,
                     })
                 )
             end
@@ -1057,7 +1107,7 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
                     .. '","id":"p1","action":"search_photos","reportProgress":true}'
             )
@@ -1069,7 +1119,9 @@ describe("PluginInfoProvider server task", function()
 
     describe("undecodable requests", function()
         local function malformed(token)
-            return '{"budget_ms":30000,"hello":"' .. token .. '","id":"req_1","action":"ping","params":{"x":"\\q"}}'
+            return '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                .. token
+                .. '","id":"req_1","action":"ping","params":{"x":"\\q"}}'
         end
 
         it("answers an authenticated client instead of leaving it to time out", function()
@@ -1086,7 +1138,10 @@ describe("PluginInfoProvider server task", function()
         it("answers a well-formed request with a wrong token", function()
             local binds, sends = serving()
 
-            binds[1].onMessage(nil, '{"budget_ms":30000,"hello":"not-the-token","id":"req_1","action":"ping"}')
+            binds[1].onMessage(
+                nil,
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"not-the-token","id":"req_1","action":"ping"}'
+            )
 
             assert.is_not_nil(sends[1])
             assert.is_not_nil(sends[1]:find('"id":"req_1"', 1, true))
@@ -1104,7 +1159,10 @@ describe("PluginInfoProvider server task", function()
         it("stays silent when no id can be salvaged", function()
             local binds, sends, state = serving()
 
-            binds[1].onMessage(nil, '{"budget_ms":30000,"hello":"' .. state.token .. '","action":"ping"')
+            binds[1].onMessage(
+                nil,
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"' .. state.token .. '","action":"ping"'
+            )
 
             assert.is_nil(sends[1])
         end)
@@ -1118,7 +1176,9 @@ describe("PluginInfoProvider server task", function()
             }
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"e1","action":"search_photos"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"e1","action":"search_photos"}'
             )
             return require("shared/JSON"):decode(sends[1]).error
         end
@@ -1176,7 +1236,7 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
                     .. '","id":"r1","action":"get_develop_settings","params":{"photo_ids":["7"]}}'
             )
@@ -1199,7 +1259,7 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
                     .. '","id":"r1","action":"get_mask_write_admission","params":{"photo_id":"7"}}'
             )
@@ -1219,7 +1279,7 @@ describe("PluginInfoProvider server task", function()
                     seen.before = context:isCanceled()
                     binds[1].onMessage(
                         nil,
-                        '{"budget_ms":30000,"hello":"'
+                        '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                             .. state.token
                             .. '","action":"cancel","params":{"request_id":"c1"}}'
                     )
@@ -1230,7 +1290,9 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"c1","action":"search_photos"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"c1","action":"search_photos"}'
             )
 
             assert.are.same({ left = 30, before = false, after = true }, seen)
@@ -1261,7 +1323,9 @@ describe("PluginInfoProvider server task", function()
 
                 binds[1].onMessage(
                     nil,
-                    '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"s1","action":"search_photos"}'
+                    '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                        .. state.token
+                        .. '","id":"s1","action":"search_photos"}'
                 )
 
                 assert.are.same({ before = false, fresh = case.redraw, after = true }, seen)
@@ -1281,11 +1345,15 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"p1","action":"search_photos"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"p1","action":"search_photos"}'
             )
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"p2","action":"list_collections"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"p2","action":"list_collections"}'
             )
 
             local JSON = require "shared/JSON"
@@ -1310,11 +1378,15 @@ describe("PluginInfoProvider server task", function()
                 handlersFrom(require "shared/Reply", require "catalog/CatalogWrite")
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"r1","action":"set_rating_and_flag"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"r1","action":"set_rating_and_flag"}'
             )
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"r2","action":"set_color_label"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"r2","action":"set_color_label"}'
             )
             local JSON = require "shared/JSON"
             return JSON:decode(sends[1]), JSON:decode(sends[2])
@@ -1383,7 +1455,7 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
                     .. '","id":"n1","action":"list_masks","params":{"photo_id":404}}'
             )
@@ -1411,11 +1483,15 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"w1","action":"set_rating_and_flag"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"w1","action":"set_rating_and_flag"}'
             )
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"w2","action":"set_color_label"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"w2","action":"set_color_label"}'
             )
 
             local JSON = require "shared/JSON"
@@ -1439,7 +1515,9 @@ describe("PluginInfoProvider server task", function()
 
             binds[1].onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. state.token .. '","id":"e2","action":"search_photos"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. state.token
+                    .. '","id":"e2","action":"search_photos"}'
             )
 
             assert.are.equal(1, #sends)
@@ -2019,7 +2097,9 @@ describe("PluginInfoProvider server task", function()
             bound.send[2].listener.onConnected()
             bound.receive[1].listener.onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. _G.LightroomAgent_State.token .. '","id":"p1","action":"ping"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
+                    .. _G.LightroomAgent_State.token
+                    .. '","id":"p1","action":"ping"}'
             )
 
             wait = 0.4
@@ -2164,7 +2244,7 @@ describe("PluginInfoProvider server task", function()
             local token = _G.LightroomAgent_State.token
             bound.receive[1].listener.onMessage(
                 nil,
-                '{"budget_ms":30000,"hello":"' .. token .. '","id":"p1","action":"ping"}'
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"' .. token .. '","id":"p1","action":"ping"}'
             )
             spawn(asyncTasks[1])
             advance(0.2)
@@ -2375,7 +2455,12 @@ describe("stale-connection follow-up fixes (PR #151 re-review)", function()
                 end,
             }
 
-            binds[1].onMessage(nil, '{"budget_ms":30000,"id":1,"action":"ping","hello":"' .. state.token .. '"}')
+            binds[1].onMessage(
+                nil,
+                '{"budget_ms":30000,"expires_at_ms":9999999999999,"id":1,"action":"ping","hello":"'
+                    .. state.token
+                    .. '"}'
+            )
 
             assert.are.same({ 1 }, counted)
             assert.are.equal(0, state.inFlightRequests)
@@ -2468,7 +2553,10 @@ describe("heartbeat / stale-connection blast radius (PR #151 review)", function(
         local binds, sends, state = serving()
         local Contract = require("Contract")
 
-        binds[1].onMessage(nil, '{"budget_ms":30000,"id":"p","action":"ping","hello":"' .. state.token .. '"}')
+        binds[1].onMessage(
+            nil,
+            '{"budget_ms":30000,"expires_at_ms":9999999999999,"id":"p","action":"ping","hello":"' .. state.token .. '"}'
+        )
 
         assert.are.same(
             { pong = true, version = Contract.VERSION, build = Contract.BUILD },
@@ -2530,7 +2618,11 @@ describe("cooperative shutdown at Lightroom quit (issue 195)", function()
     end)
 
     local function requestFor(state, action)
-        return '{"budget_ms":30000,"id":1,"action":"' .. action .. '","hello":"' .. state.token .. '"}'
+        return '{"budget_ms":30000,"expires_at_ms":9999999999999,"id":1,"action":"'
+            .. action
+            .. '","hello":"'
+            .. state.token
+            .. '"}'
     end
 
     local function quit() return dofile("plugin/LightroomAgent.lrplugin/PluginShutdown.lua") end

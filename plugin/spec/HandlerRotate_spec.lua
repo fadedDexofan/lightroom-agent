@@ -156,7 +156,6 @@ describe("HandlerRotate", function()
                     if opts.onCommit then opts.onCommit() end
                 end,
             },
-            LrLogger = helper.defaultLrLogger(),
             LrSelection = { selectNone = function() end },
             LrTasks = { pcall = pcall, sleep = sleep },
         })

@@ -12,13 +12,6 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local OrganizationHandler = {}
 
--- Set while a setKeywords call runs; still set at the next call's start when
--- the last one failed part-way.
-local keywordCallFailed = false
-
--- Splits the requested keywords into plain names and hierarchy paths.
--- A string containing "|" is a parent-first path ("Places|Europe|Paris");
--- anything else is a plain name.
 local function parseKeywordList(keywords)
     local entries = {}
     local seen = {}
@@ -27,18 +20,11 @@ local function parseKeywordList(keywords)
         if KeywordTree.isPath(kw) then
             local parts = KeywordTree.split(kw)
             entry = { parts = parts, key = KeywordTree.join(parts) }
-            -- Lightroom matches paths case-insensitively, so "A|B" and "a|b"
-            -- address one keyword.
             dedupeKey = KeywordTree.fold(entry.key)
         else
-            -- Trimmed like a path level, so the keyword created for it is found
-            -- again by name.
             local name = KeywordTree.trim(kw)
             if name == "" then Reply.refuse("Invalid keyword (empty): '" .. kw .. "'") end
             entry = { name = name, key = name }
-            -- Exact: a plain-name remove matches exact case, so "Paris" and
-            -- "paris" are two removals. Case variants of an add are deduped
-            -- where they are created.
             dedupeKey = "=" .. name
         end
         if not seen[dedupeKey] then
@@ -49,10 +35,6 @@ local function parseKeywordList(keywords)
     return entries
 end
 
--- Creates every missing level of `pathsToEnsure` (lists of names). Lightroom
--- rejects a parent created earlier in the same write transaction ("bad
--- argument #2 to 'format'"), so each depth gets its own transaction, run after
--- the level above it is committed and visible to getChildren().
 local function createMissingLevels(context, catalog, pathsToEnsure)
     local function prefixOf(parts, depth)
         local prefix = {}
@@ -70,35 +52,27 @@ local function createMissingLevels(context, catalog, pathsToEnsure)
     for depth = 1, maxDepth do
         local missing = {}
         catalog:withReadAccessDo(function()
+            local resolve = KeywordTree.resolver(catalog)
             local seen = {}
-            -- One index per parent at this depth; the top level uses the
-            -- cached one.
-            local indexes = {}
             for _, parts in ipairs(pathsToEnsure) do
                 if #parts >= depth then
-                    local folded = KeywordTree.fold(KeywordTree.join(prefixOf(parts, depth)))
+                    local levelParts = prefixOf(parts, depth)
+                    local folded = KeywordTree.fold(KeywordTree.join(levelParts))
                     if not seen[folded] then
                         seen[folded] = true
                         local parent = nil
                         if depth > 1 then
                             local parentParts = prefixOf(parts, depth - 1)
-                            parent = KeywordTree.resolve(catalog, parentParts)
+                            parent = resolve(parentParts)
                             if not parent then
                                 error("Keyword level was not created: " .. KeywordTree.join(parentParts))
                             end
                         end
-                        local existing
-                        if parent then
-                            indexes[parent] = indexes[parent] or KeywordTree.childIndex(catalog, parent)
-                            existing = indexes[parent][KeywordTree.fold(parts[depth])]
-                        else
-                            existing = KeywordTree.findTopLevel(catalog, parts[depth])
-                        end
-                        if not existing then
+                        if not resolve(levelParts) then
                             table.insert(missing, {
                                 parent = parent,
                                 name = parts[depth],
-                                path = KeywordTree.join(prefixOf(parts, depth)),
+                                path = KeywordTree.join(levelParts),
                             })
                         end
                     end
@@ -112,22 +86,14 @@ local function createMissingLevels(context, catalog, pathsToEnsure)
                     CatalogWrite.call(context, catalog, "createKeyword", level.name, {}, true, level.parent, true)
                 end
             end)
-            -- The cached top-level index has not seen what was just created.
-            if depth == 1 then KeywordTree.forgetTopIndex() end
         end
     end
 end
 
 function OrganizationHandler.setKeywords(args, context)
-    -- Default true: a plain name that does not exist yet is created.
     local createMissing = args.create_missing ~= false
 
     local catalog = LrApplication.activeCatalog()
-
-    -- A call that failed part-way may have changed keywords behind the cached
-    -- top-level index.
-    if keywordCallFailed then KeywordTree.forgetTopIndex() end
-    keywordCallFailed = true
 
     local addEntries = parseKeywordList(args.add_keywords)
 
@@ -143,8 +109,6 @@ function OrganizationHandler.setKeywords(args, context)
         end
     end
 
-    -- Reject unknown or ambiguous keywords BEFORE resolving ids or opening the
-    -- write gate, so a strict call that cannot be honoured changes nothing.
     if not createMissing and #addEntries > 0 then
         local problems = {}
         catalog:withReadAccessDo(function()
@@ -159,12 +123,8 @@ function OrganizationHandler.setKeywords(args, context)
     end
 
     local entries, notFound = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
-    if #entries == 0 then
-        keywordCallFailed = false
-        return Reply.parts({ not_found = notFound })
-    end
+    if #entries == 0 then return Reply.parts({ not_found = notFound }) end
 
-    -- A plain name is created at the top level.
     if createMissing and #addEntries > 0 then
         local pathsToEnsure = {}
         for _, entry in ipairs(addEntries) do
@@ -176,24 +136,20 @@ function OrganizationHandler.setKeywords(args, context)
     CatalogWrite.run(context, catalog, "Set Keywords", function()
         local keywordObjs = {}
         local seenKeywords = {}
+        local resolve = KeywordTree.resolver(catalog)
         for _, entry in ipairs(addEntries) do
             local keyword
-            if entry.name and createMissing then
-                keyword = KeywordTree.findTopLevel(catalog, entry.name)
+            if entry.parts or createMissing then
+                keyword = resolve(entry.parts or { entry.name })
                 if not keyword then
-                    -- Changed in Lightroom since the index was built.
-                    KeywordTree.forgetTopIndex()
-                    keyword = KeywordTree.findTopLevel(catalog, entry.name)
+                    if entry.parts then Reply.refuse("Keyword not found: " .. entry.key) end
+                    error("Keyword not resolved: " .. entry.key)
                 end
-                if not keyword then error("Keyword not resolved: " .. entry.key) end
             else
-                -- Looked up again rather than carried across gates: the check
-                -- above only proved the keyword resolved then.
                 local problem
                 keyword, problem = KeywordTree.find(catalog, entry.key)
                 if not keyword then Reply.refuse(problem) end
             end
-            -- "Summer" and "summer" resolve to one keyword.
             if not seenKeywords[keyword] then
                 seenKeywords[keyword] = true
                 table.insert(keywordObjs, keyword)
@@ -210,8 +166,6 @@ function OrganizationHandler.setKeywords(args, context)
                 local existingKeywords = photo:getRawMetadata("keywords")
                 if existingKeywords then
                     for _, kw in ipairs(existingKeywords) do
-                        -- A plain name removes every keyword so named; a
-                        -- path removes only the keyword at that place.
                         local byPath = hasRemovePaths and removePaths[KeywordTree.fold(KeywordTree.pathOf(kw))]
                         if removeNames[kw:getName()] or byPath then
                             CatalogWrite.call(context, photo, "removeKeyword", kw)
@@ -222,7 +176,6 @@ function OrganizationHandler.setKeywords(args, context)
         end
     end)
 
-    keywordCallFailed = false
     Log.info(string.format("Updated keywords for %d photos", #entries))
 
     return Reply.parts({ data = { updated = #entries }, not_found = notFound })
@@ -241,7 +194,6 @@ function OrganizationHandler.removeKeywordSubtree(args, context)
 
     local photos, notFound = {}, {}
     if args.catalog_wide == true then
-        -- Keyword photo queries can yield: collect before opening either gate.
         local seen = {}
         for _, keyword in ipairs(keywords) do
             for _, photo in ipairs(keyword:getPhotos()) do
@@ -287,7 +239,6 @@ function OrganizationHandler.setRatingAndFlag(args, context)
     local hasFlag = args.flag ~= nil
     local pickStatus = hasFlag and PICK_STATUS[args.flag] or nil
 
-    -- LrSDK rejects literal 0 on the rating field; nil means "no rating".
     local ratingValue = args.rating
     if ratingValue == 0 then ratingValue = nil end
 

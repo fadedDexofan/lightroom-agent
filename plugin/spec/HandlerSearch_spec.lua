@@ -32,7 +32,6 @@ describe("HandlerSearch.searchPhotos", function()
 
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
         })
 
         package.loaded["catalog/HandlerSearch"] = nil
@@ -327,7 +326,6 @@ describe("HandlerSearch.searchPhotos pagination", function()
         catalog = helper.fakeCatalog({ photos = photos })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["catalog/HandlerSearch"] = nil
         Handler = require "catalog/HandlerSearch"
@@ -390,7 +388,6 @@ describe("HandlerSearch.photosByFileName", function()
         })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["catalog/HandlerSearch"] = nil
         Handler = require "catalog/HandlerSearch"

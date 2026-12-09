@@ -20,22 +20,13 @@ local NO_PIXELS_ANSWER = "error loading thumb"
 local NO_PIXELS_RETRY_SECONDS = 1
 local OPEN_IN_DEVELOP = "active_in_develop"
 
-local function deadlineOf(context)
-    if context and context.deadline then return context.deadline - REPLY_RESERVE_SECONDS end
-    return math.huge
-end
-
 local function requestThumbnail(photo, size, deadline)
-    -- requestJpegThumbnail is asynchronous and may call back before it
-    -- returns. The request object must stay referenced until the callback
-    -- fires, or Lightroom can cancel it.
     local done, data, failure = false, nil, nil
     local request = photo:requestJpegThumbnail(size, size, function(jpegData, errorMessage)
         if done then return end
         done, data, failure = true, jpegData, errorMessage
     end)
 
-    -- Reading `request` each pass is what keeps it alive while we wait.
     while request and not done and LrDate.currentTime() < deadline do
         LrTasks.sleep(POLL_SECONDS)
     end
@@ -118,7 +109,7 @@ local function onePhoto(render, args, context)
     local input = args.photo_ids[1]
     local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), input)
     if not photo then return Reply.parts({ not_found = { input } }) end
-    local ok, value = LrTasks.pcall(render, photo, args, deadlineOf(context))
+    local ok, value = LrTasks.pcall(render, photo, args, context.deadline - REPLY_RESERVE_SECONDS)
     if ok then return Reply.parts({ data = value }) end
     return Reply.parts({
         failed = {

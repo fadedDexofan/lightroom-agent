@@ -20,7 +20,6 @@ local function setup(opts)
     }, opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
         LrDate = opts.clock and { currentTime = opts.clock } or nil,
         LrFileUtils = {
             exists = exists,
@@ -169,7 +168,6 @@ describe("HandlerExport.exportPhotos", function()
             end
             helper.installImport({
                 LrApplication = { activeCatalog = function() return catalog end },
-                LrLogger = helper.defaultLrLogger(),
                 LrFileUtils = {
                     exists = function(path)
                         if path == "/out" or path == (args or {}).destination then return "directory" end
@@ -646,7 +644,6 @@ describe("HandlerExport.exportPhotos", function()
         })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
             LrFileUtils = { exists = exists },
             LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
             LrExportSession = exports.LrExportSession,
@@ -1545,7 +1542,6 @@ describe("HandlerExport.exportPhotoMetadata", function()
         local catalog = helper.fakeCatalog({ photos = opts.photos or {}, targetPhotos = opts.targetPhotos })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
             LrFileUtils = {
                 exists = function(path)
                     if opts.existingDir == path then return "directory" end
@@ -1934,7 +1930,6 @@ describe("HandlerExport.renderSource", function()
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
             LrDate = { currentTime = function() return opts.now or 0 end },
-            LrLogger = helper.defaultLrLogger(),
             LrFileUtils = {
                 exists = function(path)
                     if path == "/tmp" or folders[path] then return "directory" end

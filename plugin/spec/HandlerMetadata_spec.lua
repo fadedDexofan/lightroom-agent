@@ -7,7 +7,6 @@ local function setup(photos)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrTasks = { pcall = pcall },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["catalog/HandlerMetadata"] = nil
     return catalog, require "catalog/HandlerMetadata"
@@ -634,29 +633,6 @@ describe("HandlerMetadata.setLocation", function()
         end
     end)
 
-    it("leaves fields that are not given unchanged", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", city = "Sydney", country = "Australia" })
-        local _, Handler = setup({ p1 })
-
-        local r = Handler.setLocation({ photo_ids = { "1" }, sublocation = "Bondi Beach" })
-
-        assert.are.same({ "sublocation" }, r.data.fields)
-        assert.are.equal("Bondi Beach", p1:getRawMetadata("location"))
-        assert.are.equal("Sydney", p1:getRawMetadata("city"))
-        assert.are.equal("Australia", p1:getRawMetadata("country"))
-    end)
-
-    it("clears a field given as an empty string", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", location = "Old venue", city = "Berlin" })
-        local _, Handler = setup({ p1 })
-
-        Handler.setLocation({ photo_ids = { "1" }, sublocation = "" })
-
-        -- Not nil: Lightroom stores nil on these fields as the text "nil".
-        assert.are.equal("", p1:getRawMetadata("location"))
-        assert.are.equal("Berlin", p1:getRawMetadata("city"))
-    end)
-
     it("does not touch GPS", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", gps = { latitude = 1, longitude = 2 } })
         local _, Handler = setup({ p1 })
@@ -664,25 +640,6 @@ describe("HandlerMetadata.setLocation", function()
         Handler.setLocation({ photo_ids = { "1" }, city = "Rotorua" })
 
         assert.are.same({ latitude = 1, longitude = 2 }, p1:getRawMetadata("gps"))
-    end)
-
-    it("resolves photos OUTSIDE the write-access gate", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local catalog, Handler = setup({ p1 })
-
-        Handler.setLocation({ photo_ids = { "1" }, city = "Memphis" })
-
-        assert.is_false(catalog.getQueriedInsideWriteAccess())
-    end)
-
-    it("reports unknown photos instead of claiming a silent success", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local _, Handler = setup({ p1 })
-
-        local r = Handler.setLocation({ photo_ids = { "1", "missing" }, city = "Munich" })
-
-        assert.are.equal(1, r.data.updated)
-        assert.are.same({ "missing" }, r.not_found)
     end)
 end)
 
@@ -764,47 +721,36 @@ describe("HandlerMetadata.setMetadata", function()
             assert.are.equal("https://example.com", p:getRawMetadata("creatorUrl"))
         end
     end)
+end)
 
-    it("leaves fields that are not given unchanged", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", title = "Keep", copyright = "© 2024" })
-        local _, Handler = setup({ p1 })
+describe("HandlerMetadata text field writes", function()
+    for _, case in ipairs({
+        { handler = "setLocation", arg = "sublocation", key = "location", otherArg = "city", otherKey = "city" },
+        { handler = "setMetadata", arg = "caption", key = "caption", otherArg = "title", otherKey = "title" },
+    }) do
+        it(case.handler .. " writes the given field, clears one given empty and leaves the rest", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", [case.key] = "Old", [case.otherKey] = "Keep" })
+            local _, Handler = setup({ p1 })
 
-        Handler.setMetadata({ photo_ids = { "1" }, creator = "Matthew Pearon" })
+            local r = Handler[case.handler]({ photo_ids = { "1" }, [case.arg] = "New" })
+            assert.are.same({ case.arg }, r.data.fields)
+            assert.are.same({ "New", "Keep" }, { p1:getRawMetadata(case.key), p1:getRawMetadata(case.otherKey) })
 
-        assert.are.equal("Keep", p1:getRawMetadata("title"))
-        assert.are.equal("© 2024", p1:getRawMetadata("copyright"))
-        assert.are.equal("Matthew Pearon", p1:getRawMetadata("creator"))
-    end)
+            Handler[case.handler]({ photo_ids = { "1" }, [case.arg] = "" })
+            assert.are.same({ "", "Keep" }, { p1:getRawMetadata(case.key), p1:getRawMetadata(case.otherKey) })
+        end)
 
-    it("clears a field given as an empty string", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", caption = "Old caption", title = "Keep" })
-        local _, Handler = setup({ p1 })
+        it(case.handler .. " resolves photos outside the write gate and reports unknown photos", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local catalog, Handler = setup({ p1 })
 
-        Handler.setMetadata({ photo_ids = { "1" }, caption = "" })
+            local r = Handler[case.handler]({ photo_ids = { "1", "missing" }, [case.otherArg] = "T" })
 
-        -- Not nil: Lightroom stores nil on these fields as the text "nil".
-        assert.are.equal("", p1:getRawMetadata("caption"))
-        assert.are.equal("Keep", p1:getRawMetadata("title"))
-    end)
-
-    it("resolves photos OUTSIDE the write-access gate", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local catalog, Handler = setup({ p1 })
-
-        Handler.setMetadata({ photo_ids = { "1" }, title = "T" })
-
-        assert.is_false(catalog.getQueriedInsideWriteAccess())
-    end)
-
-    it("reports unknown photos instead of claiming a silent success", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local _, Handler = setup({ p1 })
-
-        local r = Handler.setMetadata({ photo_ids = { "1", "missing" }, title = "T" })
-
-        assert.are.equal(1, r.data.updated)
-        assert.are.same({ "missing" }, r.not_found)
-    end)
+            assert.are.equal(1, r.data.updated)
+            assert.are.same({ "missing" }, r.not_found)
+            assert.is_false(catalog.getQueriedInsideWriteAccess())
+        end)
+    end
 end)
 
 describe("HandlerMetadata writes when no photo_id is known", function()

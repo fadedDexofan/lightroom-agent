@@ -164,7 +164,6 @@ describe("HandlerEnhance.set", function()
                 end,
             },
             LrTasks = { pcall = pcall, sleep = sleep },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["develop/DevelopSession"] = nil
         package.loaded["develop/HandlerEnhance"] = nil

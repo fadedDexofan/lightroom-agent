@@ -110,9 +110,6 @@ end
 
 local function nameKey(name) return PathForms.isAscii(name) and name or PathForms.toNfd(name) end
 
--- The name the directory lists for `path`'s leaf: the exact bytes if present,
--- else the same name in another Unicode form (the volume ignores the form),
--- else one that differs in case too. Returns nil when the listing has none.
 local function leafSpelledOnDisk(path, entries)
     local leaf = LrPathUtils.leafName(path)
     local key = nameKey(leaf)
@@ -190,11 +187,6 @@ local function eachAncestor(directory)
     end
 end
 
--- Lightroom files a photo under an existing folder that differs only in case,
--- so on a case-sensitive volume a file in dir2 lands in Dir2 as a duplicate
--- record of its own path, and a later import of the folder never answers (#473).
--- Returns the folder spelled differently on disk from `directory`, or nil and
--- the folders of `directory` to remember once its file is in the catalog.
 local function caseVariantFolder(known, directory)
     local fresh = {}
     for folder in eachAncestor(directory) do
@@ -215,16 +207,6 @@ local function caseVariantFolder(known, directory)
     return nil, fresh
 end
 
--- findPhotoByPath ignores case even when asked not to, so on a case-sensitive
--- volume a.jpg beside the catalog's A.jpg found A.jpg and was counted as
--- already imported (#470). A hit whose path differs from the requested one is
--- the same file only when the parent folder lists a single spelling. When it
--- lists both they are two files, and Lightroom cannot hold both: its file
--- table ignores case, and addPhoto fails with "failed to import photo" (live
--- check on 15.6), so the second is refused here before addPhoto is called.
--- `beforeCopy` is for a copy_to target that does not exist yet: the catalog
--- file exists and the target does not, so the volume tells them apart.
--- Returns the photo already in the catalog, or nil and the path it clashes with.
 local function catalogPhotoAt(catalog, path, beforeCopy)
     local found = PhotoLookup.findByPath(catalog, path, false)
     if not found then return nil end
@@ -237,7 +219,6 @@ local function catalogPhotoAt(catalog, path, beforeCopy)
         separate = distinctOnDisk(foundPath, path)
     end
     if not separate then return found end
-    -- The catalog may hold this spelling too (imported before this check).
     local folder = catalog:getFolderByPath(LrPathUtils.parent(path))
     for _, photo in ipairs(folder and folder:getPhotos(false) or {}) do
         local candidate = photo:getRawMetadata("path")
@@ -276,15 +257,9 @@ local IMPORT_PHOTO_RESERVE_SECONDS = 60
 local function prepareImport(args, catalog)
     args.source_path = PathForms.absolute(args.source_path, "source_path")
     if args.copy_to then args.copy_to = PathForms.absolute(args.copy_to, "copy_to") end
-    -- LrFileUtils.exists returns 'file' / 'directory' / false. Use it for the
-    -- directory check too: LrFileUtils.isDirectory is absent on some Lightroom
-    -- Classic runtimes (nil there, e.g. 15.3.1 -- issue #129), whereas exists
-    -- is stable across supported versions.
     local sourceKind = LrFileUtils.exists(args.source_path)
     if not sourceKind then error("Source path does not exist: " .. args.source_path) end
 
-    -- Enumerate source files OUTSIDE any catalog lock; the filesystem walk
-    -- needs no catalog access.
     local photosToImport = {}
     local skippedByExtension = {}
     local skippedCount = 0
@@ -297,8 +272,6 @@ local function prepareImport(args, catalog)
         table.insert(companionsOf[stem], file)
     end
     if sourceKind == "directory" then
-        -- Import all photos from directory, including nested subfolders.
-        -- LrFileUtils.files lists only the immediate directory.
         for file in LrFileUtils.recursiveFiles(args.source_path) do
             local ext = lowerExtension(file)
             if insidePackage(file) then
@@ -320,7 +293,6 @@ local function prepareImport(args, catalog)
             end
         end
     else
-        -- Import single photo
         if not args.separate_jpegs and JPEG_EXTENSIONS[lowerExtension(args.source_path)] then
             local rawFile = rawFileBeside(args.source_path)
             if rawFile then
@@ -371,14 +343,6 @@ function ImportHandler.importPhotos(args, context)
     local requireTargetCollection = plan.requireTargetCollection
     local importedCount = 0
 
-    -- Add each photo in its OWN write transaction rather than holding the
-    -- exclusive catalog write lock across the whole batch. A large import
-    -- runs for minutes, and one batch-wide withWriteAccessDo would block
-    -- every other handler (reads included) for that entire span.
-    -- addPhoto cannot acquire its own isolated access the way
-    -- LrExportSession does, so a per-photo lock is the bounded-hold
-    -- equivalent: the lock is released between photos, letting queued
-    -- handlers interleave.
     local collectionPhotos = {}
     local failed, unknown = {}, {}
     local remaining = {}
@@ -464,7 +428,6 @@ function ImportHandler.importPhotos(args, context)
     end
     if processed > 0 then context:report(processed, #photosToImport, photosToImport[processed], "Importing photos") end
 
-    -- Add to collection if specified, in its own short write transaction.
     local addedToCollection = 0
     local problem
     if args.collection_name and #collectionPhotos > 0 then

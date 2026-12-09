@@ -39,7 +39,6 @@ local function setup(opts)
         LrDevelopController = {},
         LrSelection = {},
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/HandlerMaskBatch",

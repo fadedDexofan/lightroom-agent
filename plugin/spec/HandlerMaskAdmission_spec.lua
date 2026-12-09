@@ -45,7 +45,6 @@ local function setup(opts)
             getStandardFilePath = function() return HOME end,
         },
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/HandlerMaskAdmission",

@@ -119,7 +119,6 @@ local function setup(opts)
             end,
         },
         LrTasks = { pcall = pcall, sleep = function(seconds) now.t = now.t + seconds end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["catalog/PhotoSources"] = nil
     package.loaded["develop/DevelopSession"] = nil

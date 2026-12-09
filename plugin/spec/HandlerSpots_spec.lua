@@ -158,7 +158,6 @@ local function setup(options)
             end,
         },
         LrSelection = { selectNone = function() active = nil end },
-        LrLogger = helper.defaultLrLogger(),
         LrExportSession = function() error("listing, updating or deleting a spot exports nothing", 0) end,
     })
     package.loaded["spots/HandlerSpots"] = nil

@@ -12,6 +12,8 @@ local SearchHandler = PluginLoader.load "catalog/HandlerSearch"
 
 local CollectionsHandler = {}
 
+local SET_SEPARATOR = " / "
+
 local function contentsOf(parent, prefix)
     local contents = { collections = {}, sets = {} }
     local function add(node, nodePrefix)
@@ -25,7 +27,7 @@ local function contentsOf(parent, prefix)
         for _, set in ipairs(node:getChildCollectionSets()) do
             local path = nodePrefix .. set:getName()
             table.insert(contents.sets, { set = set, path = path })
-            add(set, path .. " / ")
+            add(set, path .. SET_SEPARATOR)
         end
     end
     add(parent, prefix)
@@ -58,16 +60,13 @@ function CollectionsHandler.listCollections(args)
     }
 end
 
--- Splits a collection set path on the " / " separator listCollections uses.
 local function splitSetPath(argument, path)
     local names = {}
     local rest = path
     while true do
-        local first, last = rest:find(" / ", 1, true)
+        local first, last = rest:find(SET_SEPARATOR, 1, true)
         local name = first and rest:sub(1, first - 1) or rest
         if name:match("^%s*$") then Reply.refuse(argument .. " contains an empty collection set name: " .. path) end
-        -- Edge spaces or slashes come from a malformed separator ("A /",
-        -- "A / /B"); the set would exist but its path could not be read back.
         if name:match("^[%s/]") or name:match("[%s/]$") then
             Reply.refuse(
                 string.format(
@@ -84,8 +83,6 @@ local function splitSetPath(argument, path)
     end
 end
 
--- Lightroom compares sibling names ignoring case, and collections and
--- collection sets under one parent share those names.
 local function findNamed(items, name)
     local wanted = LrStringUtils.lower(name)
     for _, item in ipairs(items) do
@@ -118,27 +115,19 @@ local function createCollection(args, context, searchDesc)
     local setNames = args.parent and splitSetPath("parent", args.parent) or {}
     local existing = {}
 
-    -- Existing sets are reused under their stored names: asking Lightroom to
-    -- create "trips" beside "Trips" fails with "name is not unique".
     if setNames[1] then
         catalog:withReadAccessDo(function() existing = existingSets(catalog, "parent", setNames) end)
     end
     local existingLevels = #existing
     local parentSet = existing[existingLevels]
 
-    local parentPath = table.concat(setNames, " / ")
-    local path = setNames[1] and (parentPath .. " / " .. collectionName) or collectionName
+    local parentPath = table.concat(setNames, SET_SEPARATOR)
+    local path = setNames[1] and (parentPath .. SET_SEPARATOR .. collectionName) or collectionName
 
-    -- Lightroom refuses to read a collection set in the withWriteAccessDo that
-    -- created it ("Can't get collection information after creating collection
-    -- inside the same withWriteAccessDo function"), so the collection goes in
-    -- a second gate, where the new set can be read.
     if existingLevels < #setNames then
         CatalogWrite.run(context, catalog, "Create Collection Sets", function()
             for i = existingLevels + 1, #setNames do
                 local set = CatalogWrite.call(context, catalog, "createCollectionSet", setNames[i], parentSet, true)
-                -- A name clash returns nil instead of raising; the failed gate
-                -- rolls back the sets created before it.
                 if not set then Reply.refuse("Lightroom did not create collection set: " .. setNames[i]) end
                 parentSet = set
             end
@@ -146,9 +135,6 @@ local function createCollection(args, context, searchDesc)
     end
 
     CatalogWrite.run(context, catalog, "Create Collection", function()
-        -- Checked inside the gate that creates, so a concurrent create cannot
-        -- slip in between. A same-named collection would also make
-        -- add_to_collection's bare-name lookup ambiguous.
         local collections = parentSet and parentSet:getChildCollections() or catalog:getChildCollections()
         local sets = parentSet and parentSet:getChildCollectionSets() or catalog:getChildCollectionSets()
         if findNamed(collections, collectionName) then Reply.refuse("Collection already exists: " .. path) end
@@ -190,40 +176,20 @@ function CollectionsHandler.createSmartCollection(args, context)
     return createCollection(args, context, SearchHandler.buildSearchDesc(args))
 end
 
--- Match the paths returned by listCollections, then bare names of nested
--- collections. A listed path wins: a top-level "City" beside "Trips / City"
--- has no other name to be addressed by.
 local function findAllCollections(catalog, name)
     local byPath = {}
     local byName = {}
-    for _, collection in ipairs(catalog:getChildCollections()) do
-        if collection:getName() == name then table.insert(byPath, collection) end
-    end
-
-    local function findInSet(collSet, prefix)
-        for _, coll in ipairs(collSet:getChildCollections()) do
-            if prefix .. coll:getName() == name then
-                table.insert(byPath, coll)
-            elseif coll:getName() == name then
-                table.insert(byName, coll)
-            end
-        end
-        for _, childSet in ipairs(collSet:getChildCollectionSets()) do
-            findInSet(childSet, prefix .. childSet:getName() .. " / ")
+    for _, row in ipairs(contentsOf(catalog, "").collections) do
+        if row.name == name then
+            table.insert(byPath, row.collection)
+        elseif row.collection:getName() == name then
+            table.insert(byName, row.collection)
         end
     end
-
-    for _, set in ipairs(catalog:getChildCollectionSets()) do
-        findInSet(set, set:getName() .. " / ")
-    end
-
     if byPath[1] then return byPath end
     return byName
 end
 
--- Resolves a bare name or listed path to exactly one collection. A bare name
--- shared by several collections is rejected rather than resolved to whichever
--- enumerates first.
 local function findOneCollection(catalog, name)
     local matches = findAllCollections(catalog, name)
     if #matches == 0 then Reply.refuse("Collection not found: " .. name) end
@@ -243,109 +209,66 @@ end
 
 CollectionsHandler.findOneRegularCollection = findOneRegularCollection
 
+local function changeMembership(args, context, change)
+    local catalog = LrApplication.activeCatalog()
+
+    catalog:withReadAccessDo(function() findOneRegularCollection(catalog, args.collection_name) end)
+
+    local entries, notFound = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
+    if #entries == 0 then return Reply.parts({ not_found = notFound }) end
+    local changed = {}
+    local skipped = {}
+
+    CatalogWrite.run(context, catalog, change.title, function()
+        local targetCollection = findOneRegularCollection(catalog, args.collection_name)
+        local members = {}
+        for _, photo in ipairs(targetCollection:getPhotos()) do
+            members[photo] = true
+        end
+        for _, entry in ipairs(entries) do
+            if (members[entry.photo] == true) == change.members then
+                changed[#changed + 1] = entry.photo
+            else
+                skipped[#skipped + 1] = tostring(entry.photo.localIdentifier)
+            end
+        end
+        if #changed > 0 then CatalogWrite.call(context, targetCollection, change.method, changed) end
+    end)
+
+    Log.info(string.format("%s: %d photos, collection %s", change.title, #changed, args.collection_name))
+
+    return Reply.parts({
+        data = { [change.changed] = #changed, [change.skipped] = skipped },
+        not_found = notFound,
+    })
+end
+
 function CollectionsHandler.addToCollection(args, context)
-    local catalog = LrApplication.activeCatalog()
-
-    -- Reject an unknown collection BEFORE resolving ids. Resolution scans the
-    -- whole catalog and costs tens of seconds on a large library; spending that
-    -- only to discover a typo'd name pushed the request past the server's
-    -- timeout, so the caller got no answer at all instead of "Collection not
-    -- found".
-    catalog:withReadAccessDo(function() findOneRegularCollection(catalog, args.collection_name) end)
-
-    local entries, notFound = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
-    if #entries == 0 then return Reply.parts({ not_found = notFound }) end
-    local addedCount = 0
-    local alreadyInCollection = {}
-
-    CatalogWrite.run(context, catalog, "Add Photos to Collection", function()
-        -- Looked up again rather than carried across gates: the check above
-        -- only proved the name resolved then, and the write gate is what makes
-        -- the result safe to act on.
-        local targetCollection = findOneRegularCollection(catalog, args.collection_name)
-        local members = {}
-        for _, photo in ipairs(targetCollection:getPhotos()) do
-            members[photo] = true
-        end
-        local photosToAdd = {}
-        for _, entry in ipairs(entries) do
-            if members[entry.photo] then
-                alreadyInCollection[#alreadyInCollection + 1] = tostring(entry.photo.localIdentifier)
-            else
-                photosToAdd[#photosToAdd + 1] = entry.photo
-            end
-        end
-        if #photosToAdd > 0 then
-            CatalogWrite.call(context, targetCollection, "addPhotos", photosToAdd)
-            addedCount = #photosToAdd
-        end
-    end)
-
-    Log.info(string.format("Added %d photos to collection: %s", addedCount, args.collection_name))
-
-    return Reply.parts({
-        data = { added = addedCount, already_in_collection = alreadyInCollection },
-        not_found = notFound,
+    return changeMembership(args, context, {
+        title = "Add Photos to Collection",
+        method = "addPhotos",
+        members = false,
+        changed = "added",
+        skipped = "already_in_collection",
     })
 end
 
--- Removes photos from a collection only; they stay in the catalog.
 function CollectionsHandler.removeFromCollection(args, context)
-    local catalog = LrApplication.activeCatalog()
-    local removedCount = 0
-    local notInCollection = {}
-
-    -- Checked before resolving ids, as add_to_collection does: resolution scans
-    -- the catalog, too slow to spend on a typo'd name.
-    catalog:withReadAccessDo(function() findOneRegularCollection(catalog, args.collection_name) end)
-
-    local entries, notFound = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
-    if #entries == 0 then return Reply.parts({ not_found = notFound }) end
-
-    CatalogWrite.run(context, catalog, "Remove Photos from Collection", function()
-        local targetCollection = findOneRegularCollection(catalog, args.collection_name)
-
-        local members = {}
-        for _, photo in ipairs(targetCollection:getPhotos()) do
-            members[photo] = true
-        end
-
-        -- Only members count as removed, so `removed` says what changed rather
-        -- than echoing how many ids were sent.
-        local photosToRemove = {}
-        for _, entry in ipairs(entries) do
-            if members[entry.photo] then
-                photosToRemove[#photosToRemove + 1] = entry.photo
-            else
-                notInCollection[#notInCollection + 1] = tostring(entry.photo.localIdentifier)
-            end
-        end
-
-        if #photosToRemove > 0 then
-            CatalogWrite.call(context, targetCollection, "removePhotos", photosToRemove)
-            removedCount = #photosToRemove
-        end
-    end)
-
-    Log.info(string.format("Removed %d photos from collection: %s", removedCount, args.collection_name))
-
-    return Reply.parts({
-        data = { removed = removedCount, not_in_collection = notInCollection },
-        not_found = notFound,
+    return changeMembership(args, context, {
+        title = "Remove Photos from Collection",
+        method = "removePhotos",
+        members = true,
+        changed = "removed",
+        skipped = "not_in_collection",
     })
 end
 
--- Returns a page of a collection's photos, regular or smart, in the shape
--- search_photos uses.
 function CollectionsHandler.getCollectionPhotos(args)
     local catalog = LrApplication.activeCatalog()
 
     local collection
     catalog:withReadAccessDo(function() collection = findOneCollection(catalog, args.collection_name) end)
 
-    -- OUTSIDE withReadAccessDo: a smart collection's getPhotos() runs a
-    -- catalog search, and a query that yields inside the read gate deadlocks
-    -- on Windows (#134/#124), as getTargetPhotos and findPhotos do.
     local page = Paging.page(collection:getPhotos() or {}, args)
     local results = PhotoSummary.rows(catalog, page.items, args.include_path == true)
 
@@ -358,7 +281,6 @@ function CollectionsHandler.getCollectionPhotos(args)
     }
 end
 
--- Deletes the collection itself; its photos stay in the catalog.
 function CollectionsHandler.deleteCollection(args, context)
     local catalog = LrApplication.activeCatalog()
     local found
@@ -400,7 +322,7 @@ local function requireEmpty(set, path)
 end
 
 local function inventoryOf(set, path)
-    local contents = contentsOf(set, path .. " / ")
+    local contents = contentsOf(set, path .. SET_SEPARATOR)
     local members = {}
     local function add(kind, object, memberPath)
         if object.localIdentifier == nil then
@@ -425,8 +347,8 @@ local function inventoryOf(set, path)
 end
 
 local function sameMembers(listed, now)
-    for id, path in pairs(listed) do
-        if now[id] ~= path then return false end
+    for id, memberPath in pairs(listed) do
+        if now[id] ~= memberPath then return false end
     end
     for id in pairs(now) do
         if listed[id] == nil then return false end
@@ -440,7 +362,7 @@ function CollectionsHandler.deleteCollectionSet(args, context)
     local path, contents, members
     catalog:withReadAccessDo(function()
         local set = findOneSet(catalog, setNames, args.path)
-        path = table.concat(setNames, " / ")
+        path = table.concat(setNames, SET_SEPARATOR)
         if not args.with_contents then requireEmpty(set, path) end
         contents, members = inventoryOf(set, path)
     end)
@@ -448,7 +370,7 @@ function CollectionsHandler.deleteCollectionSet(args, context)
 
     CatalogWrite.run(context, catalog, "Delete Collection Set", function()
         local set = findOneSet(catalog, setNames, args.path)
-        local pathNow = table.concat(setNames, " / ")
+        local pathNow = table.concat(setNames, SET_SEPARATOR)
         if not args.with_contents then requireEmpty(set, pathNow) end
         local _, now = inventoryOf(set, pathNow)
         if not sameMembers(members, now) then

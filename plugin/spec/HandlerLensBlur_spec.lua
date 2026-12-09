@@ -153,7 +153,6 @@ local function setup(opts)
                 end
             end,
         },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/PhotoLookup"] = nil

@@ -11,7 +11,6 @@ local function setup(imports)
         LrDevelopController = {},
         LrSelection = { selectNone = function() end },
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     }
     for name, module in pairs(imports or {}) do
         installed[name] = module

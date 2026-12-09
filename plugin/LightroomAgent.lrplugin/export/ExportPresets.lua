@@ -1,7 +1,6 @@
 local LrApplication = import "LrApplication"
 local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
-local LrStringUtils = import "LrStringUtils"
 
 local PluginLoader = require "PluginLoader"
 local CatalogIdentity = PluginLoader.load "catalog/CatalogIdentity"
@@ -9,20 +8,10 @@ local Contract = PluginLoader.load "Contract"
 local DecimalText = PluginLoader.load "shared/DecimalText"
 local PathForms = PluginLoader.load "shared/PathForms"
 
--- Lightroom Classic export presets (.lrtemplate files).
---
--- The SDK has no API to list or load export presets, so they are read from
--- disk. Each file is Lua source assigning `s = { title=..., type="Export",
--- value = { ... } }`, where `value` holds LrExportSession settings without
--- their `LR_` prefix (format -> LR_format).
 local ExportPresets = {}
 
--- Only Hard Drive presets can run over the bridge. Other services (DxO,
--- Nik, publish services) hand the files to another application.
 ExportPresets.FILE_SERVICE = "com.adobe.ag.export.file"
 
--- Destination types that name a folder without asking. chooseLater opens a
--- folder dialog and tempFolder is a service-private scratch folder.
 local FIXED_DESTINATION_TYPES = {
     specificFolder = true,
     sourceFolder = true,
@@ -32,19 +21,12 @@ local FIXED_DESTINATION_TYPES = {
     pictures = true,
 }
 
--- LOC "$$$/Key=Default text" -> "Default text"; third-party presets use it
--- for their titles.
 local function loc(text)
     if type(text) ~= "string" then return text end
     return text:match("^%$%$%$[^=]*=(.*)$") or text
 end
 
--- Preset files are parsed, never run: Lightroom's plug-in environment does
--- not load Lua source, and a file dropped into a preset folder must not be
--- able to execute code. The grammar is what Lightroom writes: `s = { ... }`
--- holding strings, numbers, booleans, nested tables and LOC "..." calls.
 local MAX_DEPTH = 32
--- Marks a parse error, as opposed to a bug in the parser.
 local PARSE_ERROR = "export preset parse error: "
 
 local ESCAPES = {
@@ -117,7 +99,6 @@ local function parsePreset(source)
                     parts[#parts + 1] = string.char(code)
                     pos = pos + 1 + #digits
                 elseif nextChar == "\r" then
-                    -- A line continuation in a file saved with Windows line ends.
                     parts[#parts + 1] = "\n"
                     pos = pos + (source:sub(pos + 2, pos + 2) == "\n" and 3 or 2)
                 elseif ESCAPES[nextChar] then
@@ -217,8 +198,6 @@ local function parsePreset(source)
             end
             return loc(text)
         end
-        -- A bare name is a global, which is nil when Lightroom runs the file
-        -- (the Nik presets write tiff_compressionMethod = compressionMethod_none).
         if word then
             pos = pos + #word
             return nil
@@ -262,15 +241,12 @@ local function presetRoots()
     local roots = {}
     local ok, appData = pcall(LrPathUtils.getStandardFilePath, "appData")
     if ok and type(appData) == "string" and appData ~= "" then
-        -- appData may already be Lightroom's own folder rather than the
-        -- system application-data folder; accept either.
         local lightroomDir = appData
         if LrPathUtils.leafName(appData) ~= "Lightroom" then
             lightroomDir = LrPathUtils.child(LrPathUtils.child(appData, "Adobe"), "Lightroom")
         end
         table.insert(roots, { scope = "user", path = LrPathUtils.child(lightroomDir, "Export Presets") })
     end
-    -- "Store presets with this catalog" keeps them beside the catalog file.
     local catalogOk, identity = pcall(function() return CatalogIdentity.of(LrApplication.activeCatalog()) end)
     if catalogOk and identity then
         local settingsDir = LrPathUtils.child(LrPathUtils.parent(identity.path), "Lightroom Settings")
@@ -305,14 +281,16 @@ local function sizeSummary(value)
     return summary
 end
 
--- The folder a specificFolder preset writes to, including its subfolder.
 local function specificFolderPath(prefix, useSubfolder, suffix)
     if prefix and useSubfolder and suffix and suffix ~= "" then return LrPathUtils.child(prefix, suffix) end
     return prefix
 end
 
--- Lightroom hangs the export, with no error or dialog, on a setting of the wrong
--- type, so such a preset is refused before it reaches an export session.
+local CONTRACT_TYPES = {}
+for _, domain in ipairs(Contract.EXPORT_SETTINGS) do
+    CONTRACT_TYPES[domain.name] = domain.type
+end
+
 local TYPED_SETTINGS = {
     {
         type = "number",
@@ -325,17 +303,14 @@ local TYPED_SETTINGS = {
             "size_percentage",
             "size_resolution",
             "initialSequenceNumber",
-            "export_bitDepth",
         },
     },
     {
         type = "string",
         keys = {
             "format",
-            "tokens",
             "size_resizeType",
             "size_units",
-            "export_colorSpace",
             "export_destinationType",
         },
     },
@@ -346,10 +321,17 @@ local TYPED_SETTINGS = {
             "size_userWantsConstrain",
             "size_doNotEnlarge",
             "jpeg_useLimitSize",
-            "renamingTokensOn",
             "export_useSubfolder",
-            "outputSharpeningOn",
             "useWatermark",
+        },
+    },
+    {
+        keys = {
+            "export_bitDepth",
+            "tokens",
+            "export_colorSpace",
+            "renamingTokensOn",
+            "outputSharpeningOn",
             "enableHDRDisplay",
             "maximumCompatibility",
         },
@@ -395,7 +377,7 @@ end
 local function invalidSetting(value)
     for _, typed in ipairs(TYPED_SETTINGS) do
         for _, key in ipairs(typed.keys) do
-            local problem = value[key] ~= nil and typeProblem(value[key], typed.type)
+            local problem = value[key] ~= nil and typeProblem(value[key], typed.type or CONTRACT_TYPES[key])
             if problem then return key .. " " .. problem end
         end
     end
@@ -459,7 +441,6 @@ local function loadEntry(root, folder, file)
     end
     entry.has_fixed_destination = FIXED_DESTINATION_TYPES[value.export_destinationType] == true
 
-    -- An unset provider is the built-in Hard Drive service.
     if entry.service ~= nil and entry.service ~= ExportPresets.FILE_SERVICE then
         entry.unusable_reason = "exports through "
             .. tostring(entry.service_title or entry.service)
@@ -476,7 +457,6 @@ local function loadEntry(root, folder, file)
     return entry
 end
 
--- Every .lrtemplate in <root>/<folder>/, user presets before catalog presets.
 local function allEntries()
     local entries = {}
     for _, root in ipairs(presetRoots()) do
@@ -529,6 +509,16 @@ function ExportPresets.list(folder)
     return result
 end
 
+function ExportPresets.layered(...)
+    local settings = {}
+    for _, layer in ipairs({ ... }) do
+        for key, value in pairs(layer) do
+            settings[key] = value
+        end
+    end
+    return settings
+end
+
 function ExportPresets.sessionSettings(value)
     local settings = {}
     for key, setting in pairs(value) do
@@ -536,10 +526,6 @@ function ExportPresets.sessionSettings(value)
     end
     return settings
 end
-
--- string.lower leaves non-ASCII letters alone, and macOS can hand back a file
--- name in a different Unicode form than the one a caller types.
-local function folded(text) return LrStringUtils.lower(PathForms.toNfc(text)) end
 
 local function matchesName(entry, name, fold)
     local candidates = {
@@ -551,7 +537,7 @@ local function matchesName(entry, name, fold)
         LrPathUtils.leafName(entry.file),
     }
     for _, candidate in pairs(candidates) do
-        if candidate == name or (fold and folded(candidate) == folded(name)) then return true end
+        if candidate == name or (fold and PathForms.folded(candidate) == PathForms.folded(name)) then return true end
     end
     return false
 end
@@ -566,10 +552,6 @@ local function findMatches(entries, name, folder, fold)
     return matches
 end
 
--- Finds one export preset by name (title, internal name, file name, id or path),
--- optionally within one folder. An exact match wins over a case-insensitive
--- one. Returns the entry with `settings`: the LrExportSession settings
--- table, LR_-prefixed and safe to modify.
 function ExportPresets.resolve(name, folder)
     local entries = allEntries()
     local matches = findMatches(entries, name, folder, false)

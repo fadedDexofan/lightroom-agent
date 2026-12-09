@@ -10,7 +10,6 @@ local function setup(keywords, opts)
     tasks.pcallCount = 0
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
         LrTasks = {
             pcall = function(fn, ...)
                 tasks.pcallCount = tasks.pcallCount + 1
@@ -145,7 +144,6 @@ describe("HandlerKeywords.listKeywords", function()
         local catalog = helper.fakeCatalog({ keywords = { helper.fakeKeyword("Zürich"), helper.fakeKeyword("Bern") } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
             LrTasks = { pcall = pcall },
             -- Stand-in for Lightroom's Unicode-aware lower.
             LrStringUtils = { lower = function(s) return (s:lower():gsub("Ü", "ü")) end },

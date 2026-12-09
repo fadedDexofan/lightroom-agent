@@ -58,7 +58,6 @@ local function setup(settingsById)
     catalog = helper.fakeCatalog({ photos = photos })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["develop/HandlerRawDevelopSettings"] = nil
     package.loaded["shared/JSON"] = nil

@@ -15,7 +15,6 @@ local function setup(settingsById)
     catalog = helper.fakeCatalog({ photos = photos })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["develop/HandlerLensProfile"] = nil
     return catalog, require "develop/HandlerLensProfile", inside

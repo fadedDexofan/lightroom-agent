@@ -1,6 +1,5 @@
 local LrTasks = import "LrTasks"
 local LrDate = import "LrDate"
-local LrDialogs = import "LrDialogs"
 local LrFunctionContext = import "LrFunctionContext"
 local LrSocket = import "LrSocket"
 local LrPrefs = import "LrPrefs"
@@ -17,6 +16,7 @@ local Reply = PluginLoader.load "shared/Reply"
 local RequestContext = PluginLoader.load "bridge/RequestContext"
 local Log = PluginLoader.load "shared/Log"
 local HandlerLoads = PluginLoader.load "bridge/HandlerLoads"
+local ServerStatus = PluginLoader.load "bridge/ServerStatus"
 local PluginServerPolicy = PluginLoader.load "bridge/PluginServerPolicy"
 
 local function validPort(n) return type(n) == "number" and n == math.floor(n) and n >= 1 and n <= 65535 end
@@ -30,16 +30,6 @@ local function readPortPrefs()
     return req, res
 end
 
--- State on _G so it survives across re-execution of this module body
--- within the same Lua state. This body runs BOTH when PluginInit requires
--- it AND every time Lightroom loads it as the InfoProvider to render the
--- Plug-in Manager panel. A render must NOT disturb a running server, so we
--- only ever CREATE state here (when absent) — never tear it down. Teardown
--- of a stale prior instance on Reload Plug-in is handled by resetForReload,
--- which PluginInit calls (PluginInit's LrInitPlugin runs on load/reload but
--- NOT on a plain panel render). Tearing down from this body — as earlier
--- versions did when running == true — killed the live server every time the
--- Plug-in Manager was opened (issues #121, #137).
 if not _G.LightroomAgent_State then
     _G.LightroomAgent_State = {
         running = false,
@@ -66,12 +56,6 @@ local activeRequests = pluginState.activeRequests
 
 local function shutdownRequested() return pluginState.shuttingDown == true end
 
--- "failed to open" is what LrSocket reports when something else already
--- listens on the port: another process, or a pre-reload instance of this
--- plugin that Reload Plug-in left running. A persistent one must be
--- visible: otherwise the bridge connects to that listener, requests or
--- responses vanish, and the log shows nothing (issue #225). Both instances
--- share the log file, so each line carries its instance's load time.
 local LOADED_AT = os.date("%H:%M:%S")
 
 local function isBindFailure(errStr) return errStr:find("failed to open", 1, true) ~= nil end
@@ -102,7 +86,6 @@ local function logBindFailure(listener, reason)
 end
 
 local function generateToken()
-    -- Two UUIDs (32 hex chars each after stripping dashes) → 256 bits of entropy.
     local u1 = LrUUID.generateUUID():gsub("-", "")
     local u2 = LrUUID.generateUUID():gsub("-", "")
     return (u1 .. u2):lower()
@@ -118,10 +101,6 @@ local function writeTokenFile(token)
     end
     fh:write(token)
     fh:close()
-    -- Lightroom's Lua sandbox has no os.execute, so chmod is impossible here.
-    -- On macOS single-user installs ~/.config/ inherits home-dir privacy (700).
-    -- See README "Security" section. Token gates localhost only; threat is
-    -- local-user access on the same machine.
     return true
 end
 
@@ -166,17 +145,7 @@ local function handlerFor(action)
     return HandlerLoads.resolve(target[1])[target[2]]
 end
 
--- Generous wait so the very first response after handshake doesn't get
--- dropped while LrSocket is still settling sendConnected on the response
--- side. A request's own time left caps it, so a real send-side outage still
--- surfaces as a server-side timeout, not silent success.
 local SEND_WAIT_SECONDS = 25
--- After this many seconds of waiting for sendConnected, request a fresh
--- response-side rebind. Recovers from states where the response listener
--- ended up bound-but-clientless without responseNeedsRebind being set —
--- observed on Windows in issue #110, where the post-rebind onConnected
--- fires but sendConnected is later false by the time sendResponse runs
--- and no event sets the rebind flag again.
 local SEND_REBIND_TRIGGER_SECONDS = 5
 
 local TOKEN_MISMATCH_MESSAGE = "The Lightroom Agent token does not match the running plug-in. "
@@ -248,17 +217,9 @@ local function dispatchAction(request)
         return
     end
 
-    -- Heartbeat pings arrive every 30s and are pure liveness noise once the
-    -- connection is healthy; skip them here so they don't dominate the
-    -- 100-line ring buffer used by the status panel and drown out real
-    -- request activity.
     local isHeartbeat = (action == "ping")
     if not isHeartbeat then addLog("Request id=" .. tostring(id) .. " action=" .. tostring(action)) end
 
-    -- Tracked so the stale-connection monitor can defer a restart while a
-    -- real request is in flight. Held through sendResponse (not just the
-    -- handler call) so the monitor can't yank the socket while a response
-    -- is still queued waiting on sendConnected (see STALE_RESTART_HARD_CAP_SECONDS).
     pluginState.inFlightRequests = (pluginState.inFlightRequests or 0) + 1
 
     local found, handler = LrTasks.pcall(handlerFor, action)
@@ -269,16 +230,15 @@ local function dispatchAction(request)
         return
     end
 
-    -- xpcall, debug.traceback, and os.getenv aren't reliably exposed by
-    -- Lightroom's Lua sandbox: using them in the dispatcher's error path
-    -- turns a handler error into a silent nil-call that never reaches the
-    -- client. Stick to LrTasks.pcall.
     local context = (id ~= nil and activeRequests[id]) or contextFor(request)
     local execOk, resultOrErr = LrTasks.pcall(function()
         local start = tostring(action) .. " started"
+        local cropClear, cropRefusal = true, nil
+        if refusedWhileCropping(action, params) then
+            cropClear, cropRefusal = LrTasks.pcall(DevelopSession.refuseWhileCropping)
+        end
         context:requireRunning(start)
-        if refusedWhileCropping(action, params) then DevelopSession.refuseWhileCropping() end
-        context:requireRunning(start)
+        if not cropClear then error(cropRefusal, 0) end
         if not WITHOUT_COMMIT[action] then DevelopSession.commitPendingEdits() end
         context:requireRunning(start)
         return handler(params, context)
@@ -292,23 +252,13 @@ local function dispatchAction(request)
     pluginState.inFlightRequests = math.max(0, pluginState.inFlightRequests - 1)
 end
 
--- Runs SYNCHRONOUSLY in onMessage. Every request must carry the current
--- token in `hello`; we authenticate per-message so connection-state
--- races (reload, dual-instance, reconnect) can't desync auth from the
--- live token.
 local function consumeMessage(message)
     pluginState.lastEvent = os.date("%H:%M:%S")
-    pluginState.lastRequestTime = os.time() -- track for stale connection detection; a
-    -- heartbeat ping counts as activity same as
-    -- any other message.
+    pluginState.lastRequestTime = os.time()
 
     local parsedOk, request = pcall(function() return JSON:decode(message) end)
     if not parsedOk or type(request) ~= "table" then
         addLog("JSON decode failed: " .. tostring(message))
-        -- A client that cannot be decoded still deserves an answer, or it sits
-        -- there until its own 30s timeout with no clue why. Salvage id+token by
-        -- pattern: only an authenticated caller gets the error back, so
-        -- unauthenticated garbage stays silent.
         local salvagedToken = message:match('"hello"%s*:%s*"([^"]*)"')
         local salvagedId = message:match('"id"%s*:%s*"([^"]*)"')
         if salvagedId and pluginState.token and salvagedToken == pluginState.token then
@@ -318,7 +268,6 @@ local function consumeMessage(message)
     end
 
     if not pluginState.token or request.hello ~= pluginState.token then
-        -- sendResponse uses LrTasks.sleep and onMessage cannot yield.
         addLog("Auth failed (token mismatch) id=" .. tostring(request.id))
         if request.id then
             LrTasks.startAsyncTask(
@@ -337,12 +286,6 @@ local function consumeMessage(message)
     return request
 end
 
--- Each start and each rebind takes a generation, and they keep counting
--- across starts. onConnected, onClosed and onError compare their captured
--- gen to the live one and ignore themselves if stale. Without this, an
--- onError/onClosed from the just-closed listener can flag rebind AGAIN
--- immediately after we just finished rebinding, looping us out of the new
--- client.
 local function takeGeneration(listener)
     pluginState[listener.gen] = (pluginState[listener.gen] or 0) + 1
     pluginState[listener.connected] = false
@@ -371,27 +314,11 @@ local function startServer()
         needsReconnect = "requestNeedsReconnect",
         onConnected = function()
             pluginState.lastConnectedTime = os.time()
-            -- A stale lastRequestTime from a prior session (e.g. user
-            -- Stop/Start after the connection sat idle >90s) must not
-            -- leak into this connection's idle clock, or the monitor
-            -- loop sees a huge idle value on the very first tick and
-            -- restarts immediately. Idle now starts from
-            -- lastConnectedTime until the first real message arrives.
             pluginState.lastRequestTime = nil
             if pluginState.freshRestart then
-                -- Sockets were fully closed and rebound by the stale-detection
-                -- restart (issue #134 Windows workaround). The response listener
-                -- belongs to the new run too, so there is no stale send-side
-                -- connection to flush. Skipping the rebind prevents the
-                -- request->response->request cycling that delays the first
-                -- post-restart response past the 30 s MCP timeout.
                 pluginState.freshRestart = false
                 addLog("REQUEST socket connected (post-restart)")
             else
-                -- New request client on a live server = new MCP session. Force
-                -- a response-side rebind: LrSocket send-mode does not reliably
-                -- notice client disconnect on Windows, so sendConnected can stay
-                -- true pointing at a dead socket and :send() writes to the void.
                 pluginState.sendConnected = false
                 pluginState.responseNeedsRebind = true
                 addLog("REQUEST socket connected")
@@ -420,20 +347,7 @@ local function startServer()
         onConnected = function() addLog("RESPONSE socket connected") end,
     }
 
-    -- Set running after the guard with nothing in between that can yield,
-    -- so check-and-set is atomic. generateToken/writeTokenFile below can
-    -- yield the cooperative LrTasks scheduler (token file I/O), and a second
-    -- caller waking in that window would otherwise pass the guard too and
-    -- bind a second pair of LrSocket listeners on the same ports.
     pluginState.running = true
-    -- Tag this invocation. resetForReload reuses the same _G state table in
-    -- place, so a prior instance's async context-cleanup handler (registered
-    -- below) and this fresh start share one table. If that old cleanup fires
-    -- AFTER we rebind here it would close the new sockets and wipe the new
-    -- token, leaving a dead-but-running server (issues #121, #137). The
-    -- handler captures this id and skips teardown once superseded (mirrors
-    -- responseGen). Bumped together with running, before the token file I/O
-    -- can yield, so the old instance never takes this start for its own.
     pluginState.instanceId = (pluginState.instanceId or 0) + 1
     local instanceId = pluginState.instanceId
     local requestGen, responseGen = takeGeneration(requestListener), takeGeneration(responseListener)
@@ -454,9 +368,6 @@ local function startServer()
     LrFunctionContext.postAsyncTaskWithContext("LightroomAgentServer", function(context)
         context:addCleanupHandler(function()
             if pluginState.instanceId ~= instanceId then
-                -- A newer startServer superseded this instance; its sockets
-                -- and token now own the shared state table. Tearing them down
-                -- here would kill the live server, so leave them be.
                 addLog("Stale cleanup skipped (instance " .. instanceId .. " superseded)")
                 return
             end
@@ -474,10 +385,6 @@ local function startServer()
         local function bindListener(listener, myGen, done)
             local retrying = listener.bindFailedAt ~= nil
             local function isLive() return pluginState[listener.gen] == myGen end
-            -- Clear loop-control flags so a reused state table (in-place
-            -- resetForReload, or a panel Stop->Start) doesn't enter the monitor
-            -- loop with a stale reconnect/rebind pending and churn the sockets we
-            -- just bound on the first tick.
             pluginState[listener.needsRebind] = false
             pluginState[listener.needsReconnect] = false
             listener.bindFailedAt = nil
@@ -532,24 +439,13 @@ local function startServer()
         end
 
         local function rebind(listener)
-            -- Take the generation BEFORE close so an onConnected, onClosed
-            -- or onError the old listener fires during close() sees
-            -- isLive()==false and ignores itself (issue #110).
             local myGen = takeGeneration(listener)
             if pluginState[listener.socket] then pcall(function() pluginState[listener.socket]:close() end) end
-            -- Brief yield so any kernel cleanup of the just-closed
-            -- listener completes before we try to bind the same port
-            -- again. The actual server-side reconnect takes ~1s, so
-            -- 100ms here doesn't meaningfully delay recovery.
             LrTasks.sleep(0.1)
             if not ownsState() then return end
             bindListener(listener, myGen, "rebound")
         end
 
-        -- A listener has two recovery paths:
-        -- - rebind: full close+rebind, at once for a lost connection or a
-        --   new session, after a wait for a failed bind
-        -- - reconnect: cheap reconnect for listen-side timeouts
         local function recover(listener)
             if pluginState[listener.needsRebind] or listener.bindFailedAt then
                 if PluginServerPolicy.rebindDue(listener.bindFailedAt, LrDate.currentTime()) then rebind(listener) end
@@ -567,8 +463,6 @@ local function startServer()
         bindListener(requestListener, requestGen, "bound")
         bindListener(responseListener, responseGen, "bound")
 
-        -- Without our own token on disk the file still holds a predecessor's,
-        -- which would read as "superseded" and stop this live server.
         local myToken = tokenWritten and pluginState.token or nil
         local ticks = 0
         while ownsState() do
@@ -585,29 +479,16 @@ local function startServer()
             if not ownsState() then break end
             recover(responseListener)
             if not ownsState() then break end
-            -- Full restart requested by stale detection
             if pluginState.needsFullRestart then
                 pluginState.needsFullRestart = false
                 LrTasks.startAsyncTask(function()
                     if not ownsState() then return end
                     addLog("Restarting server (stale connection recovery)")
-                    -- stopServer() is declared after startServer() in this file
-                    -- and is not an upvalue here; inline its effect directly.
                     pluginState.running = false
                     LrTasks.sleep(0.5)
                     startServer()
                 end)
             end
-            -- Stale connection detection: Windows LrSocket does not reliably
-            -- fire onClosed when the remote MCP server process exits (issue #134).
-            -- The MCP server pings every HEARTBEAT_INTERVAL_SECONDS, so as long as
-            -- the connection is genuinely alive, lastRequestTime keeps advancing
-            -- even with no real tool calls in flight. If receiveConnected is true
-            -- but nothing (including a heartbeat) has arrived for
-            -- STALE_RECONNECT_SECONDS, the peer is actually gone, not just idle.
-            -- Defer past that soft threshold while a real request is in flight,
-            -- up to STALE_RESTART_HARD_CAP_SECONDS, so we don't yank the socket
-            -- out from under a response that's about to be sent.
             if pluginState.receiveConnected then
                 local ref = pluginState.lastRequestTime or pluginState.lastConnectedTime
                 if ref then
@@ -626,7 +507,6 @@ local function startServer()
         end
 
         addLog("Server loop exiting")
-        -- Socket cleanup runs in context:addCleanupHandler above.
     end)
 end
 
@@ -647,14 +527,6 @@ local function stopServer()
     end
 end
 
--- Called by PluginInit on plugin load/reload (never on a Plug-in Manager
--- render). Reload re-runs PluginInit while a prior instance's state may
--- still live on _G in the same Lua state, with `running` stale-true and
--- its task context already cancelled by Lightroom. Clear the flag so the
--- subsequent startServer() isn't blocked by its "Already running" guard,
--- and signal any surviving monitor loop to exit. Reset IN PLACE (not a new
--- table) so this module's pluginState and the old loop's closure keep
--- pointing at the same table — flipping running here is what stops it.
 local function resetForReload()
     pluginState.shuttingDown = false
     if not pluginState.running then return end
@@ -667,12 +539,6 @@ local function resetForReload()
     pluginState.sendConnected = false
     pluginState.receiveConnected = false
     pluginState.token = nil
-    -- Return the rest of the transient runtime state to fresh-state defaults
-    -- so the Plug-in Manager reports honest status after a reload (no
-    -- carried-over lastEvent / counters / ports) and the next startServer
-    -- can't inherit a stale reconnect/rebind request. instanceId is
-    -- deliberately NOT reset -- it must keep advancing so a superseded
-    -- instance's cleanup handler stays a no-op (see startServer).
     pluginState.requestNeedsReconnect = false
     pluginState.requestNeedsRebind = false
     pluginState.responseNeedsRebind = false
@@ -713,30 +579,12 @@ function PluginInfoProvider.sectionsForTopOfDialog(f, propertyTable)
         if validPort(n) then prefs.responsePort = n end
     end)
 
-    local activeRequest = pluginState.requestPort or cfgRequestPort
-    local activeResponse = pluginState.responsePort or cfgResponsePort
-
-    local statusText = "=== Lightroom Agent Status ===\n\n"
-    statusText = statusText .. "Running: " .. tostring(pluginState.running) .. "\n"
-    statusText = statusText .. "Request socket connected: " .. tostring(pluginState.receiveConnected) .. "\n"
-    statusText = statusText .. "Response socket connected: " .. tostring(pluginState.sendConnected) .. "\n"
-    statusText = statusText .. "Last event: " .. (pluginState.lastEvent or "Never") .. "\n"
-    statusText = statusText .. "Requests processed: " .. pluginState.requestsProcessed .. "\n"
-    statusText = statusText .. "Request port: " .. activeRequest .. " (mode=receive)\n"
-    statusText = statusText .. "Response port: " .. activeResponse .. " (mode=send)\n"
-    statusText = statusText .. "Log file: " .. (Log.filePath() or "(unavailable)") .. "\n"
-    statusText = statusText .. "\nRecent logs:\n"
-    local startIdx = math.max(1, #pluginState.log - 15)
-    for i = startIdx, #pluginState.log do
-        statusText = statusText .. "  " .. pluginState.log[i] .. "\n"
-    end
-
     return {
         {
             title = "Lightroom Agent Server Status",
             bind_to_object = propertyTable,
             f:static_text {
-                title = statusText,
+                title = ServerStatus.text(pluginState),
                 fill_horizontal = 1,
                 width_in_chars = 70,
                 height_in_lines = 25,
@@ -774,12 +622,6 @@ function PluginInfoProvider.sectionsForTopOfDialog(f, propertyTable)
                 height_in_lines = 2,
             },
             f:row {
-                -- Two buttons rather than one toggle. The toggle's title was
-                -- computed once at render, so after Stop it still read "Stop
-                -- Server" and clicking it only logged "Not running" -- there was
-                -- no way to start again without closing and reopening the
-                -- dialog. A bound title does not work here: Lightroom ignores a
-                -- binding on a push_button title.
                 f:push_button {
                     title = "Start Server",
                     action = function()
@@ -793,26 +635,6 @@ function PluginInfoProvider.sectionsForTopOfDialog(f, propertyTable)
                 f:push_button {
                     title = "Stop Server",
                     action = function() stopServer() end,
-                },
-                f:push_button {
-                    title = "Show Status",
-                    action = function()
-                        local lines = {
-                            "Running: " .. tostring(pluginState.running),
-                            "Request socket connected: " .. tostring(pluginState.receiveConnected),
-                            "Response socket connected: " .. tostring(pluginState.sendConnected),
-                            "Last event: " .. (pluginState.lastEvent or "Never"),
-                            "Requests processed: " .. pluginState.requestsProcessed,
-                            "Log file: " .. (Log.filePath() or "(unavailable)"),
-                            "",
-                            "Recent logs:",
-                        }
-                        local logStart = math.max(1, #pluginState.log - 30)
-                        for i = logStart, #pluginState.log do
-                            table.insert(lines, "  " .. pluginState.log[i])
-                        end
-                        LrDialogs.message("Lightroom Agent Status", table.concat(lines, "\n"), "info")
-                    end,
                 },
             },
         },

@@ -62,7 +62,7 @@ Codex、Claude Desktop などのクライアントでの使い方や、アップ
 ### うまく動かないときは
 
 1. Lightroom のウィンドウを一度最前面に出してください。Lightroom がプラグインを起動するのはそのときだけです。
-2. **プラグインマネージャー**（**Plug-in Manager**）で、Lightroom Agent の **Show Status** をクリックします。`Running` が `false` なら、ダイアログを閉じて **Start Server** をクリックします。エージェントのサーバーが接続すると、`Request socket connected` と `Response socket connected` がどちらも `true` になります。ダイアログに表示されるのは開いた時点の状態なので、最新の状態を見るには開き直してください。どちらかが `false` のままなら、クライアントが lightroom-agent サーバーを起動しているか、そのポートがプラグインマネージャーの設定と一致しているかを確認してください。
+2. **プラグインマネージャー**（**Plug-in Manager**）で Lightroom Agent を選び、サーバーの状態を確認します（**Library → Plug-in Extras → Lightroom Agent — Show Status** でも表示できます）。`Running` が `false` なら、**Start Server** をクリックします。エージェントのサーバーが接続すると、`Request socket connected` と `Response socket connected` がどちらも `true` になります。表示されるのは開いた時点の状態なので、最新の状態を見るには開き直してください。どちらかが `false` のままなら、クライアントが lightroom-agent サーバーを起動しているか、そのポートがプラグインマネージャーの設定と一致しているかを確認してください。
 3. エージェントのエラーメッセージを[トラブルシューティング](#troubleshooting)で探してください。
 
 <a id="what-your-agent-can-do"></a>
@@ -108,7 +108,7 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 
 ## トラブルシューティング
 
-サーバーは診断情報を stderr に出力し、MCP クライアントはそれをサーバーログに残します。**プラグインマネージャー（Plug-in Manager）→ Show Status** には、2 つのソケット、最後のイベント、処理したリクエスト数、プラグインログのパス（既定では `~/Documents/LrClassicLogs/LightroomAgent.log`）が表示されます。
+サーバーは診断情報を stderr に出力し、MCP クライアントはそれをサーバーログに残します。**プラグインマネージャー（Plug-in Manager）** のサーバーの状態（または **Library → Plug-in Extras → Lightroom Agent — Show Status**）には、2 つのソケット、最後のイベント、処理したリクエスト数、プラグインログのパス（既定では `~/Documents/LrClassicLogs/LightroomAgent.log`）が表示されます。
 
 | 表示される内容 | 原因と対処 |
 | --- | --- |
@@ -123,7 +123,7 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 | "This server's build does not match its plug-in folder" | チェックアウトを pull または編集した後、ビルドし直していません。チェックアウトで `npm --prefix server run build` を実行し、クライアントを再起動してください。 |
 | "This server's installation is damaged" | npm または Claude Desktop でインストールしたもので、プラグインがサーバーと一致しなくなっています。lightroom-agent をインストールし直し、クライアントを再起動してください。 |
 | "This server has no bundled Lightroom plug-in" | インストールが不完全です。lightroom-agent をインストールし直してください。 |
-| 呼び出しがタイムアウトする | Lightroom が時間内に応答しませんでした。書き込みはすでに適用されたかもしれませんし、まだ実行中かもしれません。Lightroom のダイアログ（たとえば書き出し時の AI 更新の確認）は、閉じるまで処理を止めます。Show Status の **Last event** とプラグインログを確認し、書き込みを再試行する前に、設定値を取得し直すか、対象のファイルを確認してください。 |
+| 呼び出しがタイムアウトする | Lightroom が時間内に応答しませんでした。書き込みはすでに適用されたかもしれませんし、まだ実行中かもしれません。Lightroom のダイアログ（たとえば書き出し時の AI 更新の確認）は、閉じるまで処理を止めます。サーバーの状態の **Last event** とプラグインログを確認し、書き込みを再試行する前に、設定値を取得し直すか、対象のファイルを確認してください。 |
 
 ## ほかの Lightroom 用 MCP サーバーとの違い
 

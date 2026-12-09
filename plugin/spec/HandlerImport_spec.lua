@@ -98,7 +98,6 @@ local function setup(opts)
     })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
         LrTasks = { pcall = pcall, sleep = function() end },
         LrFileUtils = fakeFileUtils(opts.fs or {}),
         LrPathUtils = fakePathUtils(),

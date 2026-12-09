@@ -43,9 +43,6 @@ local function loadInit(opts)
         },
     })
 
-    -- PluginInit now routes logging through the Log module so the auto-start
-    -- failure lands in the OS-resolved file sink, not the unreliable LrLogger
-    -- channel (issue #128). Stub Log to observe what it would log.
     package.loaded["shared/Log"] = {
         info = function(msg) observed.loggedInfo = msg end,
         warn = function() end,

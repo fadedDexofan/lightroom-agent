@@ -204,7 +204,6 @@ local function setup(opts)
         LrDevelopController = forbiddenModule("LrDevelopController"),
         LrSelection = forbiddenModule("LrSelection"),
         LrTasks = { pcall = pcall, sleep = forbidden("LrTasks.sleep") },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["masks/HandlerMasks"] = nil
     return require "masks/HandlerMasks", catalog

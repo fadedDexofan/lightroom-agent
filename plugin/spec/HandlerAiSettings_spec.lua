@@ -45,7 +45,6 @@ local function setup(specs, opts)
             pcall = pcall,
             sleep = function(seconds) slept = slept + seconds end,
         },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/HandlerAiSettings",

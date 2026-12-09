@@ -56,7 +56,6 @@ local function setup(opts)
             pcall = pcall,
             sleep = function() state.sleeps = state.sleeps + 1 end,
         },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/GuardedMaskWrite",

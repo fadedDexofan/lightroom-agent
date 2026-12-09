@@ -92,17 +92,7 @@ function SearchHandler.searchPhotos(args, context)
     local searchDesc = buildSearchDesc(args)
     local hasFilters = #searchDesc > 0
 
-    -- Run the catalog query OUTSIDE withReadAccessDo. findPhotos() runs an
-    -- async catalog search that yields; called from inside the read gate on
-    -- Windows it deadlocks -- the task never returns and never releases the
-    -- gate, wedging the whole bridge until the 30s server timeout (issue #124,
-    -- same root cause as #134's getTargetPhotos).
-    Log.info(string.format("searchPhotos: querying (hasFilters=%s)", tostring(hasFilters)))
-    -- Unrated photos have nil rating; rating>=0 excludes them, so getAllPhotos()
-    -- must be used when no filters are specified.
     local matches = (hasFilters and catalog:findPhotos { searchDesc = searchDesc } or catalog:getAllPhotos()) or {}
-
-    Log.info(string.format("searchPhotos: query returned %d", #matches))
 
     local page = Paging.page(matches, args)
     local results = PhotoSummary.rows(catalog, page.items, args.include_path == true)

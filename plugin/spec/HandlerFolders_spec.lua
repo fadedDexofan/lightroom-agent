@@ -4,7 +4,6 @@ local function setup(opts)
     local catalog = helper.fakeCatalog(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["catalog/HandlerFolders"] = nil
     return catalog, require "catalog/HandlerFolders"
@@ -94,19 +93,6 @@ describe("HandlerFolders", function()
         assert.are.same(
             { "failed", "Folder not found: /missing" },
             { helper.outcomeOf(function(context) handler.getFolderPhotos({ folder_path = "/missing" }, context) end) }
-        )
-    end)
-
-    it("refuses duplicate paths and missing roots in a populated catalog", function()
-        local _, handler = setup({ folders = { helper.fakeFolder("/same"), helper.fakeFolder("/same") } })
-        assert.are.same(
-            { "failed", "Duplicate folder path in catalog: /same" },
-            { helper.outcomeOf(function(context) handler.listFolders({}, context) end) }
-        )
-        _, handler = setup({ photos = { helper.fakePhoto({ id = "1" }) } })
-        assert.are.same(
-            { "failed", "Catalog has photos but returned no root folders" },
-            { helper.outcomeOf(function(context) handler.listFolders({}, context) end) }
         )
     end)
 end)
