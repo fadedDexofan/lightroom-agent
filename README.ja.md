@@ -87,7 +87,7 @@ Codex、Claude Desktop などのクライアントでの使い方や、アップ
 - **Lightroom（クラウド版のアプリ）や 15.0 より前の Lightroom Classic。** このプラグインを実行できるのは Lightroom Classic 15.0 以降だけです。
 - **Windows での動作の実証が必要な場合。** サーバーは Windows でもビルドでき CI も通りますが、Windows 上の Lightroom と組み合わせて実際に動かした人はまだいません。
 - **Mac なしでのマスク作成。** マスク作成に必要な動作確認（certification）には、macOS 上で Lightroom を使うテストキットが必要です。
-- **変更してはならないカタログ。** ツールは開いているカタログに書き込むので、接続する前に Lightroom でカタログのコピーを開いてください。`LIGHTROOM_AGENT_READ_ONLY=true` にすると閲覧用に書き込みツールがオフになります。ただし、プレビューと `get_catalog_info` を除くすべての呼び出しは、読み取りも含めて、「現像」モジュールで確定していないスライダーの変更を確定させます。
+- **変更してはならないカタログ。** ツールは開いているカタログに書き込むので、接続する前に Lightroom でカタログのコピーを開いてください。`LIGHTROOM_AGENT_READ_ONLY=true` にすると閲覧用に書き込みツールがオフになります。ただし、読み取りでも「現像」モジュールで確定していないスライダーの変更は確定されます（[確定させない呼び出し](docs/reference.md#read-only-mode)）。
 
 <a id="the-bundled-skill"></a>
 
@@ -130,7 +130,7 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 
 ## ほかの Lightroom 用 MCP サーバーとの違い
 
-ほかの Lightroom Classic 用サーバーには、Remove、Heal、Generative Remove のスポットの追加、不要な人物や反射の除去、「Raw ディテール」と「スーパー解像度」の実行ができるものはありません。lightroom-agent はこれらをすべて行い、書き込みごとに Lightroom が保存した内容に基づいて結果を `done`、`partial`、`failed`、`unknown` のいずれかで報告します。`failed` は何も変わっていないことを意味します。
+下の表で比較したサーバーのうち、Remove、Heal、Generative Remove のスポットの追加、不要な人物や反射の除去、「Raw ディテール」と「スーパー解像度」の実行ができるのは lightroom-agent だけです。lightroom-agent はこれらをすべて行い、書き込みごとに Lightroom が保存した内容に基づいて結果を `done`、`partial`、`failed`、`unknown` のいずれかで報告します。`failed` は何も変わっていないことを意味します。
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
@@ -163,4 +163,4 @@ Claude Code と Codex のプラグインはこのスキルを読み込み、サ�
 
 ## ライセンス
 
-MIT。lightroom-agent は TypeScript 製の MCP サーバーで、Lightroom 内の Lua プラグインとローカルのソケットで通信します。Adobe との提携関係はなく、Adobe の承認も受けていません。オプションの[ピント判定コンポーネント](docs/installation.ja.md#the-focus-component)は、構成要素ごとのライセンスに基づいて別途配布されます。ワーカーは LGPL-2.1 の rawler とリンクしており、モデルのライセンスは AGPL-3.0 です。
+MIT。lightroom-agent は TypeScript 製の MCP サーバーで、Lightroom 内の Lua プラグインとローカルのソケットで通信します。Adobe との提携関係はなく、Adobe の承認も受けていません。オプションの[ピント判定コンポーネント](docs/installation.ja.md#the-focus-component)は、構成要素ごとのライセンスに基づいて別途配布されます。ワーカーは LGPL-2.1 の rawler とリンクしており、モデルのライセンスは AGPL-3.0 です。サーバーの画像コーデック（`dist/measure-image.wasm`）は、`dist/measure-image-licenses.txt` にライセンスとともに記載されたクレートからビルドされています。その JPEG エンコーダーである jpeg-encoder の一部は、Independent JPEG Group の成果に基づいています。

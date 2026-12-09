@@ -87,7 +87,7 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 - **Lightroom (облачное приложение) или Lightroom Classic ниже 15.0.** Плагин Lightroom запускается только в Lightroom Classic 15.0 и новее.
 - **Windows, если нужна проверенная работа.** Сервер собирается и проходит CI на Windows, но с Lightroom там его никто не запускал.
 - **Построение масок без Mac.** Сертификация запускает тесты на живом Lightroom, а им нужна macOS.
-- **Каталог, который должен остаться без изменений.** Инструменты пишут в открытый каталог, поэтому перед подключением откройте в Lightroom его копию. `LIGHTROOM_AGENT_READ_ONLY=true` отключает инструменты записи для просмотра, но каждый вызов, включая чтение (кроме превью и `get_catalog_info`), сохраняет правку ползунка, которую вы не завершили в модуле «Обработка».
+- **Каталог, который должен остаться без изменений.** Инструменты пишут в открытый каталог, поэтому перед подключением откройте в Lightroom его копию. `LIGHTROOM_AGENT_READ_ONLY=true` отключает инструменты записи для просмотра, но и чтение сохраняет правку ползунка, которую вы не завершили в модуле «Обработка» ([какие вызовы этого не делают](docs/reference.md#read-only-mode)).
 
 <a id="the-bundled-skill"></a>
 
@@ -126,11 +126,11 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 | "This server's build does not match its plug-in folder" | Рабочую копию обновили через `git pull` или изменили без пересборки. Выполните `npm --prefix server run build` в рабочей копии, затем перезапустите клиент. |
 | "This server's installation is damaged" | Установка через npm или Claude Desktop, в которой плагин Lightroom больше не соответствует серверу. Переустановите lightroom-agent, затем перезапустите клиент. |
 | "This server has no bundled Lightroom plug-in" | Установка неполная. Переустановите lightroom-agent. |
-| Вызов завершается по тайм-ауту | Lightroom не ответил вовремя. Запись могла уже примениться или ещё выполняться. Диалог в Lightroom (например, предложение обновить ИИ-модели во время экспорта) блокирует работу, пока его не закрыть. Проверьте **Last event** в состоянии сервера и журнал плагина Lightroom, а перед повтором записи прочитайте настройки или файлы заново. |
+| Вызов завершается по тайм-ауту | Lightroom не ответил вовремя. Запись могла уже примениться или ещё выполняться. Диалог в Lightroom (например, предложение обновить ИИ-настройки фотографии (AI Updates Recommended) во время экспорта) блокирует работу, пока его не закрыть. Проверьте **Last event** в состоянии сервера и журнал плагина Lightroom, а перед повтором записи прочитайте настройки или файлы заново. |
 
 ## Чем отличается от других MCP-серверов для Lightroom
 
-Ни один другой сервер для Lightroom Classic не добавляет пятна Remove, Heal или Generative Remove, не убирает отвлекающих людей и отражения и не запускает Raw Details и Super Resolution. lightroom-agent делает всё это и сообщает о каждой записи по тому, что сохранил Lightroom: `done`, `partial`, `failed` или `unknown`, где `failed` означает, что ничего не изменилось.
+Из серверов в таблице ниже только lightroom-agent добавляет пятна Remove, Heal или Generative Remove, убирает отвлекающих людей и отражения и запускает Raw Details и Super Resolution. lightroom-agent делает всё это и сообщает о каждой записи по тому, что сохранил Lightroom: `done`, `partial`, `failed` или `unknown`, где `failed` означает, что ничего не изменилось.
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
@@ -163,4 +163,4 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 
 ## Лицензия
 
-MIT. lightroom-agent — это сервер MCP на TypeScript, который общается через локальные сокеты с плагином на Lua внутри Lightroom. Проект не связан с Adobe и не одобрен ею. Необязательный [компонент фокуса](docs/installation.ru.md#the-focus-component) выпускается отдельно под собственными лицензиями: его исполняемый файл компонуется с rawler по LGPL-2.1, а модели распространяются по AGPL-3.0.
+MIT. lightroom-agent — это сервер MCP на TypeScript, который общается через локальные сокеты с плагином на Lua внутри Lightroom. Проект не связан с Adobe и не одобрен ею. Необязательный [компонент фокуса](docs/installation.ru.md#the-focus-component) выпускается отдельно под собственными лицензиями: его исполняемый файл компонуется с rawler по LGPL-2.1, а модели распространяются по AGPL-3.0. Кодек изображений сервера (`dist/measure-image.wasm`) собран из крейтов, перечисленных вместе с их лицензиями в `dist/measure-image-licenses.txt`; его JPEG-кодировщик, jpeg-encoder, частично основан на работе Independent JPEG Group.

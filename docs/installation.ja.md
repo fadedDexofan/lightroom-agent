@@ -70,7 +70,7 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 
 ## ソースからインストールする
 
-ビルドには Node.js と [rustup](https://rustup.rs/) が必要です。rustup は最初のビルドで、`measure_image` のデコーダー用に固定版の Rust ツールチェーンと `wasm32-wasip1` ターゲットをインストールします。
+ビルドには Node.js と [rustup](https://rustup.rs/) が必要です。rustup は最初のビルドで、サーバーの画像コーデック用に固定版の Rust ツールチェーンと `wasm32-wasip1` ターゲットをインストールします。このコーデックは画像を測定し、サーバーが送信する JPEG の縮小、切り抜き、再圧縮を行います。すでにサイズに収まっているプレビューは、そのまま渡されます。
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
@@ -101,7 +101,7 @@ codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/
 
 ## ピント判定コンポーネント
 
-`assess_focus` は、フォーカスワーカー（focus worker）と 2 つのモデルを使って、鳥の写真を瞳のぼけ具合で順位付けします。これは MIT パッケージに含まれないオプションのコンポーネントです。インストールしていないと、`assess_focus` はエラーを返し、そのメッセージにインストール用コマンドが表示されますが、ほかのツールはすべてこれまでどおり動作します。`npx -y lightroom-agent@<version> install-focus`（チェックアウトでは `node server/dist/index.js install-focus`）は、サーバー自身と同じバージョンの GitHub リリースから、このコンピューター用にビルドされたワーカー（Apple シリコンの macOS または Windows x64）、2 つのモデル、それらのライセンス文、ソースに関する説明ファイルをダウンロードし、各ファイルのチェックサムをリリースの `focus-SHA256SUMS` と照合します。すべて一致した場合に限り、`~/.config/lightroom-agent/focus` の内容をダウンロードしたファイルに置き換えます。新しいコンポーネントが配置されるまで以前のものは残り、中断されたインストールは次回のインストールで修復されます。出力の最後の行にはライセンスが示されます。ワーカー本体のコードは MIT ライセンスで、LGPL-2.1 の rawler とリンクしています。モデルのライセンスは AGPL-3.0 です。ワーカーはサーバーと同じバージョンでなければならないので、lightroom-agent をアップデートした後はこのコマンドをもう一度実行してください。リリースとリリースの間のチェックアウトには、ダウンロード元となる同じバージョンのリリースがありません。
+`assess_focus` は、フォーカスワーカー（focus worker）と 2 つのモデルを使って、鳥の写真を瞳のぼけ具合で順位付けします。これは MIT パッケージに含まれないオプションのコンポーネントです。インストールしていないと、`assess_focus` はエラーを返し、そのメッセージにインストール用コマンドが表示されますが、ほかのツールはこのコンポーネントなしで動作します。`npx -y lightroom-agent@<version> install-focus`（チェックアウトでは `node server/dist/index.js install-focus`）は、サーバー自身と同じバージョンの GitHub リリースから、このコンピューター用にビルドされたワーカー（Apple シリコンの macOS または Windows x64）、2 つのモデル、それらのライセンス文、ソースに関する説明ファイルをダウンロードし、各ファイルのチェックサムをリリースの `focus-SHA256SUMS` と照合します。すべて一致した場合に限り、`~/.config/lightroom-agent/focus` の内容をダウンロードしたファイルに置き換えます。新しいコンポーネントが配置されるまで以前のものは残り、中断されたインストールは次回のインストールで修復されます。出力の最後の行にはライセンスが示されます。ワーカー本体のコードは MIT ライセンスで、LGPL-2.1 の rawler とリンクしています。モデルのライセンスは AGPL-3.0 です。ワーカーはサーバーと同じバージョンでなければならないので、lightroom-agent をアップデートした後はこのコマンドをもう一度実行してください。リリースとリリースの間のチェックアウトには、ダウンロード元となる同じバージョンのリリースがありません。
 
 <a id="install-plugin"></a>
 

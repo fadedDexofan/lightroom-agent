@@ -15,7 +15,7 @@ Use a mask when a global change cannot do the job: a subject that needs light th
 Value edits construct nothing and need no certification; the server instructions give their read-back rules.
 
 - **A value write turns the mask on**, as Lightroom's own sliders do: check before writing to a mask the person switched off.
-- Point Color: `add` needs `SrcHue`, `SrcSat`, `SrcLum`; like Lightroom's own add it stores the source rounded to two decimals and gives the other fields Lightroom's defaults. A mask holds at most eight swatches, with no repeated source colour; `delete` moves later swatches up. Each range's edges must be ordered (LowerNone ≤ LowerFull ≤ UpperFull ≤ UpperNone), because Lightroom drops every swatch of the mask otherwise.
+- Point Color: `add` needs `SrcHue`, `SrcSat`, `SrcLum`; like Lightroom's own add it stores the source rounded to two decimals and gives the other fields Lightroom's defaults. A mask holds at most eight swatches, with no repeated source colour; `delete` moves later swatches up. Each range's edges must be ordered (`LowerNone ≤ LowerFull ≤ UpperFull ≤ UpperNone`), because Lightroom drops every swatch of the mask otherwise.
 - `delete_masks` removes masks or top-level components from the saved settings in one history step; `delete_empty_masks` removes masks with no tools over many photos, and keeps every mask that has a component, adjusted or not.
 
 ## Constructing writes need admission
