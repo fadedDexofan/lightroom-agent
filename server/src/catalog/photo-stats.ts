@@ -1,59 +1,44 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { batchReply, reasonOf } from "../tools/input-batch.js";
 import { jpegOf, previewBatch } from "../export/preview-item.js";
-import { areaAverage, decodeJpeg } from "../export/rendered-image.js";
+import { decodeJpeg, type NormalizedRegion, pixelBox } from "../export/rendered-image.js";
 import type { Input, PluginReply } from "../tools/tool-result.js";
+import { measuredImage, measures, sharpness } from "./image-measures.js";
 
-const BINS = 64;
 const STATS_PREVIEW_SIZE = 512;
-const LONG_EDGE = 512;
-const rounded = (value: number) => Math.round(value * 1e6) / 1e6;
+export const MAX_STATS_REGIONS = 8;
 
-export function photoStats(encoded: Buffer) {
-  const { width, height, data } = decodeJpeg(encoded);
-  const luma = new Float64Array(width * height);
-  const histogram = Array<number>(BINS).fill(0);
-  let shadows = 0,
-    highlights = 0,
-    sum = 0;
-  for (let i = 0; i < luma.length; i++) {
-    const value = 0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2];
-    luma[i] = value;
-    histogram[(value / 4) | 0]++;
-    if (value <= 1) shadows++;
-    if (value >= 254) highlights++;
-    sum += value;
-  }
-  const scale = LONG_EDGE / Math.max(width, height);
-  const targetWidth = Math.max(3, Math.round(width * scale));
-  const targetHeight = Math.max(3, Math.round(height * scale));
-  const resized = areaAverage(width, height, targetWidth, targetHeight, (pixel) => luma[pixel]);
-  let laplacianSum = 0,
-    squares = 0,
-    count = 0;
-  for (let y = 1; y < targetHeight - 1; y++) {
-    for (let x = 1; x < targetWidth - 1; x++) {
-      const i = y * targetWidth + x;
-      const value =
-        resized[i - 1] + resized[i + 1] + resized[i - targetWidth] + resized[i + targetWidth] - 4 * resized[i];
-      laplacianSum += value;
-      squares += value * value;
-      count++;
-    }
-  }
+export interface NamedRegion extends NormalizedRegion {
+  name: string;
+}
+
+export function photoStats(encoded: Buffer, regions: readonly NamedRegion[] = []) {
+  const preview = decodeJpeg(encoded);
+  const image = measuredImage(preview);
+  const { histogram, mean_luminance, shadow_fraction, highlight_fraction, channels, cast } = measures(image);
   return {
-    width,
-    height,
-    histogram: histogram.map((value) => rounded(value / luma.length)),
-    mean_luminance: rounded(sum / luma.length),
-    shadow_fraction: rounded(shadows / luma.length),
-    highlight_fraction: rounded(highlights / luma.length),
-    sharpness: rounded(Math.max(0, squares / count - (laplacianSum / count) ** 2)),
+    width: preview.width,
+    height: preview.height,
+    histogram,
+    mean_luminance,
+    shadow_fraction,
+    highlight_fraction,
+    sharpness: sharpness(image),
+    channels,
+    cast,
+    ...(regions.length
+      ? {
+          regions: regions.map(({ name, ...region }) => ({
+            name,
+            ...measures(image, pixelBox(region, image.width, image.height)),
+          })),
+        }
+      : {}),
   };
 }
 
 export async function getPhotoStats(
-  { photo_ids: photoIds }: { photo_ids: Input[] },
+  { photo_ids: photoIds, regions }: { photo_ids: Input[]; regions?: NamedRegion[] },
   dispatcher: Pick<Dispatcher, "call">,
   budgetMs: number,
   options?: CallOptions,
@@ -66,7 +51,7 @@ export async function getPhotoStats(
     options,
     (preview, fail) => {
       try {
-        results.push({ photo_id: preview.photo_id, ...photoStats(jpegOf(preview)) });
+        results.push({ photo_id: preview.photo_id, ...photoStats(jpegOf(preview), regions) });
       } catch (error) {
         fail({ photo_id: preview.photo_id, reason: reasonOf(error) });
       }

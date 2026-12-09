@@ -109,8 +109,8 @@ function snapped(value: number): number {
 }
 
 export function pixelBox(region: NormalizedRegion, width: number, height: number): PixelBox {
-  const left = Math.floor(snapped(region.x * width));
-  const top = Math.floor(snapped(region.y * height));
+  const left = Math.min(width - 1, Math.floor(snapped(region.x * width)));
+  const top = Math.min(height - 1, Math.floor(snapped(region.y * height)));
   const right = Math.min(width, Math.max(left + 1, Math.ceil(snapped((region.x + region.width) * width))));
   const bottom = Math.min(height, Math.max(top + 1, Math.ceil(snapped((region.y + region.height) * height))));
   return { x: left, y: top, width: right - left, height: bottom - top };
