@@ -706,7 +706,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within 20 s as remaining. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction <=1, highlight_fraction >=254. sharpness: four-neighbor Laplacian variance after area resampling to 512px long edge (enlarges small previews); higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. The photo open in Develop gets no thumbnail, since Lightroom's thumbnail there can be stale or an enlarged low-resolution copy: it fails at once, naming render_photo; for that photo take one look before editing and one after, not one per step. Catalog unchanged.",
+      "description": "Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within 20 s as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to a 512px long edge (small previews are enlarged), not of raw data or full resolution. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction luma <=1, highlight_fraction >=254. channels: red, green and blue, each a 64-bin histogram and fraction_at_0/fraction_at_255, the share of pixels at that level, so a channel clipping on a saturated subject shows while luma looks fine. cast: {a, b, pixels}, the mean CIELAB a*/b* (D65; a<0 green, a>0 magenta, b<0 blue, b>0 yellow) over near-neutral pixels (L* 20-90, chroma below 10), pixels their share; below 1% of pixels (an all-black or all-white frame, a clipped rectangle, a cast so strong only its fringe qualifies) a and b are null: too few near-neutral pixels to judge, not neutral. regions (one photo only): up to 8 named rectangles, each answered by name with the same luma, channel and cast measures. sharpness: four-neighbor Laplacian variance of the resampled luma; higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. The photo open in Develop gets no thumbnail, since Lightroom's thumbnail there can be stale or an enlarged low-resolution copy: it fails at once, naming render_photo; for that photo take one look before editing and one after, not one per step. Catalog unchanged. Rules: regions name places in one picture, so they need a single photo in photo_ids; every region must fit within the frame (x + width and y + height at most 1); region names must be unique.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -725,6 +725,50 @@
             "minItems": 1,
             "maxItems": 20,
             "description": "Between 1 and 20 photo IDs or file paths, in result order"
+          },
+          "regions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "description": "Rectangles to measure, with a single photo only: normalized like get_photo_preview's region in the displayed frame after develop crop and rotation, pixel bounds round outward on the 512px image; each named, such as subject or background, and answered by that name in input order",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "exclusiveMaximum": 1
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "exclusiveMaximum": 1
+                },
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                },
+                "height": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "name",
+                "x",
+                "y",
+                "width",
+                "height"
+              ]
+            }
           }
         },
         "required": [
@@ -732,7 +776,12 @@
         ]
       },
       "toolset": "core",
-      "run": "server"
+      "run": "server",
+      "rules": [
+        "regions name places in one picture, so they need a single photo in photo_ids",
+        "every region must fit within the frame (x + width and y + height at most 1)",
+        "region names must be unique"
+      ]
     },
     {
       "name": "set_gps",
