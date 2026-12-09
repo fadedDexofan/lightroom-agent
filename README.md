@@ -61,11 +61,12 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 
 | | With these tools | Ask, for example |
 | --- | --- | --- |
-| **Cull** | Search the catalog, rank each burst of bird photos by how blurred the eye is (an optional component, [installed separately](docs/installation.md#the-focus-component)), compare frames on previews, and judge sharpness on 1:1 crops of a full-resolution render | *Cull yesterday's bird photos. Reject what is soft at 1080 px wide and tell me why.* |
-| **Develop** | Set sliders, edit in HDR and set how its SDR version looks, set how strongly a lens profile corrects distortion and vignetting, crop, rotate, straighten perspective along guide lines, remove or heal spots, remove distracting people and reflections, shift one colour family across the whole photo with global Point Color, add detail and resolution with Raw Details and Super Resolution, choose among the profiles Lightroom offers a photo, apply and save presets (masks included), match one photo's look on others; keep the old edit in snapshots and virtual copies | *Develop DSC_0412 for a quiet, warm look, but snapshot the current edit first.* |
-| **Mask** | Make AI, gradient, brush and range masks, each with its own sliders, curves and Point Color ([setup needed](docs/reference.md#mask-construction-and-certification)) | *Darken the sky on the selected photos with a Sky mask and show me before and after.* |
+| **Cull** | Search the catalog, rank each burst of bird photos by how blurred the eye is (an optional component, [installed separately](docs/installation.md#the-focus-component)), compare frames on previews, measure clipping in each colour channel, the colour cast and named regions such as the subject, and judge sharpness on 1:1 crops of a full-resolution render | *Cull yesterday's bird photos. Reject what is soft at 1080 px wide and tell me why.* |
+| **Develop** | Set sliders, edit in HDR and set how its SDR version looks, set how strongly a lens profile corrects distortion and vignetting, crop, rotate, straighten perspective along guide lines, add Remove and Heal spots, film scans in DNG included, and change or delete a spot by its id, remove distracting people and reflections, shift one colour family across the whole photo with global Point Color, add detail and resolution with Raw Details and Super Resolution, choose among the profiles Lightroom offers a photo, apply and save presets (masks included), match one photo's look on others, bring a photo towards a reference picture outside the catalog by measuring both; keep the old edit in snapshots and virtual copies | *Develop DSC_0412 for a quiet, warm look, but snapshot the current edit first.* |
+| **Mask** | Make AI, gradient, brush and range masks, each with its own sliders, curves and Point Color, and invert a whole mask ([setup needed](docs/reference.md#mask-construction-and-certification)) | *Darken the sky on the selected photos with a Sky mask and show me before and after.* |
 | **Organise** | Set ratings, flags, labels, keywords, collections, metadata and GPS, plus a private score and reason per photo | *Give my Iceland photos place keywords and put the five-star ones in a collection.* |
 | **Export** | Export to a folder or through a preset, with sharpening, colour space, metadata and file names set per call, or as HDR JPEG, AVIF and JPEG XL files for screens that show HDR | *Prepare my five-star photos from this week for an Instagram feed at 4:5.* |
+| **Show** | Open a Lightroom module or Library's People view, and play a slideshow of chosen photos on your screen | *Show me today's five-star photos as a slideshow.* |
 
 [What the tools do](docs/reference.md#what-the-tools-do) has the details and limits.
 
@@ -115,15 +116,15 @@ None of the other Lightroom Classic servers adds Remove, Heal or Generative Remo
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
-| Spots | Add Remove (also Generative Remove) and Heal spots, change a Heal's opacity, delete | List, change a Heal's opacity, delete; no adding | None | None |
+| Spots | Add Remove (also Generative Remove) and Heal spots, change a Heal's opacity and delete a spot by its id | List, change a Heal's opacity, delete; no adding | None | None |
 | Distracting People, Reflection Removal | Both | Neither | Neither | Neither |
 | Denoise, Raw Details, Super Resolution | All three | Denoise | Denoise | None |
 | Mask construction | AI, gradient, brush and range masks, allowed once the live test suite has passed on this machine for the Lightroom build and the photo's process version | AI, gradient, brush and range masks on Lightroom 15.6 and 16.0 only | AI, gradient, brush and range masks; two-part masks only in combinations checked in Lightroom | Subject, Sky and Background through Lightroom's own call; other masks through XMP, on masters you authorise |
 | Mask edits | By mask id in the photo's saved settings, read back | Select the mask in Develop and adjust the selection | Select the mask in Develop, selecting it again if another mask takes the selection | In the saved settings, refused if they changed since the agent's last read |
 | Result of a write | One envelope: `done`, `partial`, `failed`, `unknown`, decided by what was written; `failed` means nothing changed | Error text; a failed write and one with an unknown result look alike | Named error codes; `WRITE_NOT_TAKEN` when a key reads back otherwise | Per-photo before, after and read-back records |
 | Develop sliders | Out-of-range values refused before the write; returns the stored values, read back | `set_develop_settings` returns `success` and the photo id, with no read-back | In a session of passes: each pass read back, slider moves capped, clipping kept within limits measured on a fresh render | Written to a virtual copy by default; read back, with mismatches named |
-| Checking the result | Previews, whole-frame renders, 1:1 crops of a full-resolution render, optional ranking of bird bursts by eye blur | Previews up to 2048 px with region crops, preview statistics | A fresh render and its measurements before each pass | Full-resolution renders, numeric measurement and comparison of renders |
-| Limits on writes | Read-only mode; writes only on the catalogs you list | Read-only mode | A snapshot before each session, restored on Abort; optional approval of each pass | A safe mode bound to one registered catalog; Develop work on virtual copies |
+| Checking the result | Previews, whole-frame renders, 1:1 crops of a full-resolution render, per-channel clipping, colour cast and region measures of a preview or a reference picture, optional ranking of bird bursts by eye blur | Previews up to 2048 px with region crops, preview statistics | A fresh render and its measurements before each pass | Full-resolution renders, numeric measurement and comparison of renders |
+| Limits on writes | Read-only mode | Read-only mode | A snapshot before each session, restored on Abort; optional approval of each pass | A safe mode bound to one registered catalog; Develop work on virtual copies |
 | Tested against Lightroom on | macOS | macOS (its live kit); Windows is listed as supported | Windows 11 only | macOS; Windows partly |
 | Licence | MIT | MIT | MIT | AGPL-3.0 |
 
@@ -134,8 +135,6 @@ Compared at lightroom-mcp `01b22d3`, LrC-AVG `9ce6a4f` and ToneRelay `9713a98`. 
 Next on the list, each tracked in its issue:
 
 - [Publishing through Lightroom's publish services](https://github.com/fadedDexofan/lightroom-agent/issues/83)
-- [Switching Lightroom's module and view](https://github.com/fadedDexofan/lightroom-agent/issues/84)
-- Masks and spots edited without Develop's selection ([#11](https://github.com/fadedDexofan/lightroom-agent/issues/11), [#12](https://github.com/fadedDexofan/lightroom-agent/issues/12))
 - [Windows tested live](https://github.com/fadedDexofan/lightroom-agent/issues/23)
 
 The [coverage tracker](https://github.com/fadedDexofan/lightroom-agent/issues/81) lists what each release covers and every known gap; the [milestones](https://github.com/fadedDexofan/lightroom-agent/milestones) group the planned work.

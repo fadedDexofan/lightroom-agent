@@ -23,7 +23,7 @@ export const VIEW_TOOLS: readonly ToolContract[] = [
       },
     ],
     description:
-      "Show a Lightroom module, or Library's People view, on the user's screen. The module is confirmed by reading back the module Lightroom shows; asking for the module already showing switches nothing (switched false). view people opens Library's People view: Lightroom offers no read of the view, so the reply confirms the library module and reports view_confirmed false; the People view clears the selection, which is not restored, and a warning says so. Returns module, switched, and view and view_confirmed for the People view. Catalog unchanged.",
+      "Show a Lightroom module, or Library's People view, on the user's screen. The module is confirmed by reading back the module Lightroom shows; asking for the module already showing switches nothing (switched false). view people opens Library's People view: Lightroom offers no read of the view, so the reply confirms the library module and reports view_confirmed false; the People view can clear the selection, which is not restored, and a warning says so. Returns module, switched, and view and view_confirmed for the People view. Catalog unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
