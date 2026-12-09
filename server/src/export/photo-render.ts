@@ -1,7 +1,7 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { withRenderedFile } from "./photo-detail.js";
 import { MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
-import { decodeJpeg } from "./rendered-image.js";
+import { decodeJpeg, readJpegHeader } from "./rendered-image.js";
 import type { OnePhoto, PluginReply } from "../tools/tool-result.js";
 
 export interface RenderPhotoArgs {
@@ -31,7 +31,8 @@ export async function renderPhoto(
         `Lightroom's rendition is ${file.length} bytes, over the ${MAX_IMAGE_BYTES / 1024 / 1024} MiB image limit; ask for a smaller size`,
       );
     }
-    const { width, height } = decodeJpeg(file);
+    const header = readJpegHeader(file);
+    const { width, height } = header.whole && header.frame ? header.frame : decodeJpeg(file);
     return {
       photo_id: String(source.photo_id),
       width,

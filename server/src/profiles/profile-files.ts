@@ -283,14 +283,37 @@ function profileRoots(): { root: string; bundled: boolean }[] {
   ];
 }
 
+interface ParsedFile {
+  size: bigint;
+  mtimeNs: bigint;
+  read: ReadProfile | null;
+}
+
+const parsedFiles = new Map<string, ParsedFile>();
+
 export function readProfiles(): ReadProfile[] {
   const roots = profileRoots();
-  return [
+  const seen = new Set<string>();
+  const parsedOnce = (file: string, parse: () => ReadProfile | null): ReadProfile[] => {
+    const { size, mtimeNs } = fs.statSync(file, { bigint: true });
+    seen.add(file);
+    let parsed = parsedFiles.get(file);
+    if (parsed?.size !== size || parsed.mtimeNs !== mtimeNs) {
+      parsed = { size, mtimeNs, read: parse() };
+      parsedFiles.set(file, parsed);
+    }
+    return parsed.read ? [parsed.read] : [];
+  };
+  const profiles = [
     ...roots
       .flatMap(({ root }) => filesUnder(path.join(root, "Settings"), ".xmp"))
-      .flatMap((file) => parseLook(fs.readFileSync(file, "utf8")) ?? []),
+      .flatMap((file) => parsedOnce(file, () => parseLook(fs.readFileSync(file, "utf8")))),
     ...roots.flatMap(({ root, bundled }) =>
-      filesUnder(path.join(root, "CameraProfiles"), ".dcp").flatMap((file) => parseCameraProfile(file, bundled) ?? []),
+      filesUnder(path.join(root, "CameraProfiles"), ".dcp").flatMap((file) =>
+        parsedOnce(file, () => parseCameraProfile(file, bundled)),
+      ),
     ),
   ];
+  for (const file of parsedFiles.keys()) if (!seen.has(file)) parsedFiles.delete(file);
+  return profiles;
 }

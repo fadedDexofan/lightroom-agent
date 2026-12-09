@@ -87,6 +87,32 @@ describe('get_photo_preview', () => {
     });
   });
 
+  it('takes the size of a preview that fits from its JPEG header without decoding it', async () => {
+    const source = halves(32, 16);
+    const decode = vi.spyOn(jpeg, 'decode');
+    try {
+      const single = await makeHandler(rendered(source)).handler('get_photo_preview', { photo_ids: [914], size: 1024 });
+      const batch = await makeHandler(rendered(source)).handler('get_photo_previews', { photo_ids: [914], size: 1024 });
+      expect(decode).not.toHaveBeenCalled();
+      const described = {
+        photo_id: '914',
+        requested_size: 1024,
+        width: 32,
+        height: 16,
+        bytes: Buffer.from(source, 'base64').length,
+        scaled_by_server: false,
+      };
+      expect(dataOf(single)).toEqual(described);
+      expect(dataOf(batch)).toEqual({ previews: [{ ...described, image_index: 1 }] });
+      expect([single.content[1], batch.content[1]]).toMatchObject([
+        { type: 'image', data: source },
+        { type: 'image', data: source },
+      ]);
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
   it('scales a preview larger than the requested edge down to that edge', async () => {
     const { handler } = makeHandler(rendered(halves(128, 64)));
     const result = await handler('get_photo_preview', { photo_ids: [914], size: 64 });
@@ -152,6 +178,32 @@ describe('get_photo_preview', () => {
       outcome: 'failed',
       failed: [{ photo_id: '914', reason: 'Preview failed: file is offline' }],
     });
+  });
+});
+
+describe('a damaged preview', () => {
+  it.each([
+    ['cut inside its image data', (whole: Buffer) => whole.subarray(0, whole.length - 30), 'marker was not found'],
+    ['missing its end marker', (whole: Buffer) => whole.subarray(0, whole.length - 1), 'unknown JPEG marker 0'],
+  ])('answers a preview %s failed for that photo, as its decoder does', async (_case, damage, reason) => {
+    const damaged = damage(Buffer.from(halves(32, 16), 'base64')).toString('base64');
+    const result = await makeHandler(rendered(damaged)).handler('get_photo_preview', { photo_ids: [914], size: 1024 });
+    expect(envelopeOf(result)).toMatchObject({ outcome: 'failed', failed: [{ photo_id: '914', reason }] });
+  });
+
+  it('takes the size of a whole preview followed by zero padding from its header', async () => {
+    const padded = Buffer.concat([Buffer.from(halves(32, 16), 'base64'), Buffer.alloc(5)]);
+    const decode = vi.spyOn(jpeg, 'decode');
+    try {
+      const result = await makeHandler(rendered(padded.toString('base64'))).handler('get_photo_preview', {
+        photo_ids: [914],
+        size: 1024,
+      });
+      expect(decode).not.toHaveBeenCalled();
+      expect(dataOf(result)).toMatchObject({ width: 32, height: 16, bytes: padded.length });
+    } finally {
+      decode.mockRestore();
+    }
   });
 });
 

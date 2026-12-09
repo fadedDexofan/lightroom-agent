@@ -3,7 +3,15 @@ import { REQUEST_CANCELLED, type CallOptions, type Dispatcher } from "../bridge/
 import { MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
 import { batchReply, inputBatch, oncePerPhoto, reasonOf, type InputBatch } from "../tools/input-batch.js";
 import { jpegOf, previewBatch, previewItem, type PreviewItem, type RenderedPreview } from "./preview-item.js";
-import { cutPixels, decodeJpeg, encodeWithin, pixelBox, scaleToEdge, type NormalizedRegion } from "./rendered-image.js";
+import {
+  cutPixels,
+  decodeJpeg,
+  encodeWithin,
+  pixelBox,
+  readJpegHeader,
+  scaleToEdge,
+  type NormalizedRegion,
+} from "./rendered-image.js";
 import type { Input, ItemFailure, OnePhoto, PluginReply } from "../tools/tool-result.js";
 
 export interface PreviewArgs {
@@ -65,11 +73,13 @@ function inline({ encoded, ...preview }: FittedPreview) {
 
 function fitPreview(preview: RenderedPreview, edge: number): FittedPreview {
   const source = jpegOf(preview);
-  const image = decodeJpeg(source);
+  const header = readJpegHeader(source);
+  const size = header.whole && header.frame ? header.frame : decodeJpeg(source);
   const target = Math.min(edge, MAX_EDGE);
-  if (Math.max(image.width, image.height) <= target && source.length <= MAX_IMAGE_BYTES) {
-    return fitted(preview, edge, image, source, false);
+  if (Math.max(size.width, size.height) <= target && source.length <= MAX_IMAGE_BYTES) {
+    return fitted(preview, edge, size, source, false);
   }
+  const image = "data" in size ? size : decodeJpeg(source);
   const scaled = Math.max(image.width, image.height) > target ? scaleToEdge(image, target) : image;
   const encoded = encodeWithin(scaled, MAX_IMAGE_BYTES);
   if (!encoded) throw new Error("Preview exceeds the 3.5 MiB byte limit even at JPEG quality 30");

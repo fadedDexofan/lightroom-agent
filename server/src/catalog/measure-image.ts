@@ -3,9 +3,9 @@ import { open, stat } from "node:fs/promises";
 import {
   decodeJpeg,
   JPEG_DECODE_BUDGET_MIB,
-  type JpegFrame,
   jpegDecodeBytes,
   pixelBox,
+  readJpegHeader,
   type RgbaImage,
 } from "../export/rendered-image.js";
 import { reasonOf } from "../tools/input-batch.js";
@@ -28,7 +28,6 @@ const SMALLER = "export the reference smaller, since it is measured at 512 px";
 const TIFF_SIGNATURES = [Buffer.from("II*\0", "latin1"), Buffer.from("MM\0*", "latin1")];
 const EXIF_HEADER = "Exif\0\0";
 const ICC_HEADER = "ICC_PROFILE\0";
-const FRAME_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 
 interface Source extends ColourSource {
   width: number;
@@ -41,34 +40,13 @@ function jpegOf(file: Buffer): Source {
   const chunks: Buffer[] = [];
   let chunkCount = 0;
   let exif: Buffer | undefined;
-  let frame: JpegFrame | undefined;
-  let at = 2;
-  while (at + 4 <= file.length && file[at] === 0xff) {
-    const marker = file[at + 1];
-    if (marker === 0xff) {
-      at++;
-      continue;
-    }
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
-      at += 2;
-      continue;
-    }
-    if (marker === 0xda || marker === 0xd9) break;
-    const length = file.readUInt16BE(at + 2);
-    const body = file.subarray(at + 4, at + 2 + length);
+  const { frame, segments } = readJpegHeader(file);
+  for (const { marker, body } of segments) {
     if (marker === 0xe1 && !exif && body.toString("latin1", 0, 6) === EXIF_HEADER) exif = body.subarray(6);
     if (marker === 0xe2 && body.toString("latin1", 0, 12) === ICC_HEADER && body[12] >= 1) {
       chunks[body[12] - 1] = body.subarray(14);
       chunkCount = body[13];
     }
-    if (FRAME_MARKERS.has(marker) && !frame && body.length >= 6 && body.length >= 6 + body[5] * 3) {
-      frame = {
-        height: body.readUInt16BE(1),
-        width: body.readUInt16BE(3),
-        sampling: Array.from({ length: body[5] }, (_, i) => ({ h: body[7 + i * 3] >> 4, v: body[7 + i * 3] & 15 })),
-      };
-    }
-    at += 2 + length;
   }
   if (!frame) throw new Error("The JPEG has no frame header before its image data.");
   const parts = Array.from({ length: chunkCount }, (_, index) => chunks[index]);
