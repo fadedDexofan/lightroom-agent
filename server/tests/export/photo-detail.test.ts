@@ -266,6 +266,66 @@ describe('get_photo_detail', () => {
     expect(calls.map(({ action }) => action)).toEqual(['get_crop']);
   });
 
+  it('fit clamp leaves a region whose box is exactly max_edge as it is and shrinks only the axis over it', async () => {
+    const path = renderedFile(render(256, 256));
+    const { handler } = handlerFor(
+      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
+      cropOf(256, 256),
+    );
+
+    const envelope = envelopeOf(
+      await handler('get_photo_detail', {
+        photo_ids: [7],
+        max_edge: 128,
+        fit: 'clamp',
+        regions: [
+          { x: 0.25, y: 0.25, width: 0.5, height: 0.25 },
+          { x: 0, y: 0.25, width: 1, height: 0.5 },
+        ],
+      }),
+    );
+
+    expect(envelope.outcome).toBe('done');
+    const regions = (envelope.data as { regions: { box: unknown; clamped_region?: Record<string, number> }[] }).regions;
+    expect(regions[0]).not.toHaveProperty('clamped_region');
+    expect(regions[0].box).toEqual({ x: 64, y: 64, width: 128, height: 64 });
+    expect(regions[1].clamped_region).toEqual({ x: (1 - 127 / 256) / 2, y: 0.25, width: 127 / 256, height: 0.5 });
+  });
+
+  it('fit clamp shrinks a region over max_edge to the largest allowed size around its centre', async () => {
+    const path = renderedFile(render(300, 200));
+    const { handler, calls } = handlerFor(
+      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
+      cropOf(300, 200),
+    );
+
+    const envelope = envelopeOf(
+      await handler('get_photo_detail', {
+        photo_ids: [7],
+        max_edge: 128,
+        fit: 'clamp',
+        regions: [
+          { x: 0, y: 0, width: 0.2, height: 0.2 },
+          { x: 0, y: 0, width: 1, height: 0.5 },
+        ],
+      }),
+    );
+
+    expect(envelope.outcome).toBe('done');
+    expect(calls.map(({ action }) => action)).toEqual(['get_crop', 'render_source']);
+    const regions = (envelope.data as { regions: { box: unknown; clamped_region?: Record<string, number> }[] }).regions;
+    expect(regions.map((region) => region.box)).toEqual([
+      { x: 0, y: 0, width: 60, height: 40 },
+      { x: 86, y: 0, width: 128, height: 100 },
+    ]);
+    expect(regions[0].clamped_region).toBeUndefined();
+    const clamped = regions[1].clamped_region ?? {};
+    expect(clamped.width).toBeCloseTo(127 / 300, 10);
+    expect(clamped.height).toBe(0.5);
+    expect(clamped.x + clamped.width / 2).toBeCloseTo(0.5, 10);
+    expect(clamped.y).toBe(0);
+  });
+
   it.each<[string, () => Promise<PluginResponse>, string]>([
     [
       'an error answer',

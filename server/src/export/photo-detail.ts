@@ -11,6 +11,7 @@ export interface DetailArgs {
   photo_ids: OnePhoto;
   regions: NormalizedRegion[];
   max_edge?: number;
+  fit?: "clamp";
 }
 
 interface RenderSource {
@@ -38,6 +39,19 @@ function overLimit(regions: NormalizedRegion[], width: number, height: number, l
   );
 }
 
+function clamped(region: NormalizedRegion, width: number, height: number, limit: number): NormalizedRegion {
+  const box = pixelBox(region, width, height);
+  const fitWidth = box.width > limit ? (limit - 1) / width : region.width;
+  const fitHeight = box.height > limit ? (limit - 1) / height : region.height;
+  if (fitWidth === region.width && fitHeight === region.height) return region;
+  return {
+    x: region.x + (region.width - fitWidth) / 2,
+    y: region.y + (region.height - fitHeight) / 2,
+    width: fitWidth,
+    height: fitHeight,
+  };
+}
+
 export async function getPhotoDetail(
   args: DetailArgs,
   dispatcher: Pick<Dispatcher, "call">,
@@ -49,7 +63,9 @@ export async function getPhotoDetail(
   const crop = await beforeWrite(dispatcher.call("get_crop", { photo_ids: args.photo_ids }, budgetMs, options));
   const frame = (crop.result?.data as { size?: { width: number; height: number } } | undefined)?.size;
   if (crop.error !== undefined || !frame) return crop;
-  const predicted = overLimit(args.regions, frame.width, frame.height, limit);
+  const fitted = (width: number, height: number) =>
+    args.fit === "clamp" ? args.regions.map((region) => clamped(region, width, height, limit)) : args.regions;
+  const predicted = overLimit(fitted(frame.width, frame.height), frame.width, frame.height, limit);
   if (predicted) {
     return {
       error: `${predicted} (cropped frame ${frame.width}x${frame.height}); nothing was rendered`,
@@ -64,11 +80,13 @@ export async function getPhotoDetail(
   );
   return withRenderedFile(reply, (file, source) => {
     const image = decodeJpeg(file);
-    const rendered = overLimit(args.regions, image.width, image.height, limit);
+    const cut = fitted(image.width, image.height);
+    const rendered = overLimit(cut, image.width, image.height, limit);
     if (rendered) throw new Error(`${rendered} (render ${image.width}x${image.height})`);
-    const boxes = args.regions.map((region) => pixelBox(region, image.width, image.height));
-    const regions = boxes.map((box) => ({
+    const boxes = cut.map((region) => pixelBox(region, image.width, image.height));
+    const regions = boxes.map((box, index) => ({
       box,
+      ...(cut[index] === args.regions[index] ? {} : { clamped_region: cut[index] }),
       image: {
         mime_type: "image/jpeg",
         data: jpeg

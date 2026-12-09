@@ -8,6 +8,15 @@ const otherId = requireFixtureId(marker, "orient_6");
 const prefix = `lragent-snapshots-${Date.now()}`;
 const created = new Set();
 const tool = async (name, args) => (await session.toolOrThrow(name, args)).data;
+const createSnapshot = async (args) => {
+  const data = await tool("create_develop_snapshot", { photo_ids: [photo_id], ...args });
+  const row = data.results?.find((result) => result.photo_id === String(photo_id));
+  if (row?.snapshot?.id !== undefined) created.add(row.snapshot.id);
+  assert.ok(row, `create_develop_snapshot returned no row for photo ${photo_id}`);
+  assert.equal(typeof row.snapshot.id, "string");
+  assert.equal(row.snapshot.name, args.name);
+  return row.snapshot;
+};
 const exposureOf = async () => (await session.developSettings(photo_id, ["Exposure2012"])).settings.Exposure2012;
 const initial = await exposureOf();
 const before = await tool("list_develop_snapshots", { photo_ids: [photo_id] });
@@ -15,11 +24,8 @@ const metadata = await session.photoMetadata(photo_id);
 let failure;
 try {
   await tool("set_develop_settings", { photo_ids: [photo_id], settings: { Exposure2012: 1 } });
-  const first = (await tool("create_develop_snapshot", { photo_ids: [photo_id], name: `${prefix}-a` })).snapshot;
-  created.add(first.id);
-  assert.equal(typeof first.id, "string");
-  const second = (await tool("create_develop_snapshot", { photo_ids: [photo_id], name: `${prefix}-b` })).snapshot;
-  created.add(second.id);
+  const first = await createSnapshot({ name: `${prefix}-a` });
+  const second = await createSnapshot({ name: `${prefix}-b` });
   await tool("set_develop_settings", { photo_ids: [photo_id], settings: { Exposure2012: -1 } });
   assert.equal(
     (await session.tool("create_develop_snapshot", { photo_ids: [photo_id], name: first.name })).isError,
@@ -32,12 +38,8 @@ try {
     assert.deepEqual(restored[key], metadata[key], `snapshot changed ${key}`);
   }
   await tool("set_develop_settings", { photo_ids: [photo_id], settings: { Exposure2012: -1 } });
-  const replacement = (
-    await tool("create_develop_snapshot", { photo_ids: [photo_id], name: second.name, replace: true })
-  ).snapshot;
-  created.delete(second.id);
-  created.add(replacement.id);
-  assert.equal(replacement.name, second.name);
+  const replacement = await createSnapshot({ name: second.name, replace: true });
+  if (replacement.id !== second.id) created.delete(second.id);
   await tool("apply_develop_snapshot", { photo_ids: [photo_id], snapshot_id: replacement.id });
   assert.equal(await exposureOf(), -1);
   for (const action of ["apply", "delete"]) {

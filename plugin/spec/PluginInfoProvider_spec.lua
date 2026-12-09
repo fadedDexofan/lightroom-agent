@@ -543,8 +543,8 @@ describe("PluginInfoProvider server task", function()
 
         assert.are.same({
             photoBatchReports = 2,
-            calls = { PhotoBatch = 6, DevelopBatch = 9 },
-            references = { PhotoBatch = 6, DevelopBatch = 9 },
+            calls = { PhotoBatch = 8, DevelopBatch = 9 },
+            references = { PhotoBatch = 8, DevelopBatch = 9 },
             untitled = { "develop/HandlerRawDevelopSettings.lua DevelopSettingsRead.get" },
             problems = {},
         }, {

@@ -2,7 +2,9 @@ local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
+local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
+local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -51,12 +53,49 @@ function Handler.createVerified(context, catalog, photo, name, replace)
     error("Created snapshot could not be read back")
 end
 
+local CREATE_RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS + DevelopReadBack.REPLY_SECONDS
+
+local function sharedMasters(catalog, entries)
+    local photos = {}
+    for index, entry in ipairs(entries) do
+        photos[index] = entry.photo
+    end
+    local masters = catalog:batchGetRawMetadata(photos, { "masterPhoto" }) or {}
+    local first, held = {}, {}
+    for _, photo in ipairs(photos) do
+        local master = (masters[photo] or {}).masterPhoto or photo
+        local key = master.localIdentifier
+        if first[key] then
+            held[photo] = string.format(
+                "shares its snapshots with photo %s, listed earlier: both are photo %s or its virtual copies,"
+                    .. " and snapshots are stored per master",
+                tostring(first[key].localIdentifier),
+                tostring(master.localIdentifier)
+            )
+        else
+            first[key] = photo
+        end
+    end
+    return held
+end
+
 function Handler.create(args, context)
-    local catalog, photo, photoId = resolve(args)
-    return {
-        photo_id = photoId,
-        snapshot = Handler.createVerified(context, catalog, photo, args.name, args.replace == true),
-    }
+    local catalog = LrApplication.activeCatalog()
+    local held = {}
+    local batch = PhotoBatch.run(context, catalog, {
+        inputs = args.photo_ids,
+        progress = "Creating develop snapshots",
+        reserveSeconds = CREATE_RESERVE_SECONDS,
+        around = function(loop, entries)
+            held = sharedMasters(catalog, entries)
+            loop()
+        end,
+        held = function(entry) return held[entry.photo] and { reason = held[entry.photo] } end,
+        each = function(photo)
+            return { snapshot = Handler.createVerified(context, catalog, photo, args.name, args.replace == true) }
+        end,
+    })
+    return PhotoBatch.reply(batch, function(results) return { results = results } end)
 end
 
 function Handler.apply(args, context)

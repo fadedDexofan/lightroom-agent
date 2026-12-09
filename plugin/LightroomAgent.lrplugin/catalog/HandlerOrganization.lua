@@ -3,6 +3,7 @@ local LrApplication = import "LrApplication"
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
+local HandlerAiMetadata = PluginLoader.load "catalog/HandlerAiMetadata"
 local KeywordTree = PluginLoader.load "catalog/KeywordTree"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoWrites = PluginLoader.load "catalog/PhotoWrites"
@@ -296,6 +297,7 @@ function OrganizationHandler.setRatingAndFlag(args, context)
         write = function(call)
             if hasRating then call("setRawMetadata", "rating", ratingValue) end
             if hasFlag then call("setRawMetadata", "pickStatus", pickStatus) end
+            if args.reason ~= nil then HandlerAiMetadata.writeReason(call, args.reason) end
         end,
     })
 end
