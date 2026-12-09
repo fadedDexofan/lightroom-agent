@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+export function safeFileName(label) {
+  return label.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+}
+
 export function createReport(proof, argv = process.argv, now = () => new Date()) {
   const checks = [];
   const started = now();
@@ -26,7 +30,7 @@ export function createReport(proof, argv = process.argv, now = () => new Date())
       previews += 1;
       const file = path.join(
         path.basename(previewsDirectory),
-        `${String(previews).padStart(2, "0")}-${name.replace(/[^a-z0-9]+/gi, "-")}.jpg`,
+        `${String(previews).padStart(2, "0")}-${safeFileName(name)}.jpg`,
       );
       fs.writeFileSync(path.join(path.dirname(evidenceFile), file), bytes);
       return { file, sha256: createHash("sha256").update(bytes).digest("hex") };

@@ -11,6 +11,7 @@ export interface PluginAction {
   name: string;
   plugin: string;
   develop?: DevelopUse;
+  closesCropTool?: true;
 }
 
 export interface ToolContract {
@@ -26,6 +27,7 @@ export interface ToolContract {
   run: { plugin: string } | { server: ServerTool } | { local: LocalTool };
   duration?: "long";
   develop?: DevelopUse;
+  closesCropTool?: true;
   inputSchema: InputSchema;
   rules?: readonly ArgumentRule[];
   alwaysLoad?: true;

@@ -78,6 +78,11 @@ function dispatchMap(): Record<string, readonly [string, string]> {
 function contractTable(): { readonly [key: string]: LuaValue } {
   return {
     DISPATCH: dispatchMap(),
+    REFUSED_WHILE_CROPPING: DISPATCHED_ACTIONS.filter(
+      ({ develop, closesCropTool }) => develop === "drives" && !closesCropTool,
+    )
+      .map(({ name }) => name)
+      .sort(),
     DEVELOP_KEYS: DEVELOP_KEYS.map((key): LuaValue => ({
       name: key.name,
       ...(transfersStyle(key) ? { style: true } : {}),

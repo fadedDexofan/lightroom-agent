@@ -21,6 +21,7 @@ RemoveTool.AFTER_COMMAND_SECONDS = DevelopReadBack.REPLY_SECONDS
 function RemoveTool.current() return MaskSelection.selectableTool(LrDevelopController.getSelectedTool()) end
 
 function RemoveTool.open(panel)
+    DevelopSession.requireCropToolClosed()
     if panel then
         LrDevelopController.goToRemove(nil, panel)
     else

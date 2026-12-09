@@ -186,6 +186,33 @@ describe("Remove spots", function()
         assert.are.equal(0, calls.opens)
     end)
 
+    it("refuses to open Remove while Develop's crop tool is selected, writing nothing", function()
+        local handler, calls, spots = setup({ tool = "crop" })
+        local before = clone(spots())
+
+        local class, message = helper.outcomeOf(
+            function(context)
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end
+        )
+
+        assert.are.same(
+            { "failed", "Develop's crop tool is open: close it, then call again", 0, 0 },
+            { class, message, calls.opens, calls.writes }
+        )
+        assert.are.same(before, spots())
+    end)
+
+    it("create drives Develop only for a generative spot", function()
+        local handler = setup()
+
+        assert.are.same({ true, false, false }, {
+            handler.drivesDevelop.create({ type = "remove", generative = true }),
+            handler.drivesDevelop.create({ type = "remove" }),
+            handler.drivesDevelop.create({ type = "heal" }),
+        })
+    end)
+
     it("passes spot parameters of unexpected shape through in the marked form", function()
         local handler = setup({
             spots = { { SpotType = "heal", Opacity = 1, Masks = { { MaskID = "a" }, nil, { MaskID = "c" } } } },

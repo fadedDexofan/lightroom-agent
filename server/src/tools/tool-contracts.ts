@@ -53,8 +53,8 @@ export const TOOL_CONTRACTS: ToolContract[] = [
 ];
 
 export const DISPATCHED_ACTIONS: readonly PluginAction[] = [
-  ...TOOL_CONTRACTS.flatMap(({ name, run, develop }) =>
-    "plugin" in run ? [{ name, plugin: run.plugin, develop }] : [],
+  ...TOOL_CONTRACTS.flatMap(({ name, run, develop, closesCropTool }) =>
+    "plugin" in run ? [{ name, plugin: run.plugin, develop, closesCropTool }] : [],
   ),
   ...PLUGIN_ACTIONS,
 ];

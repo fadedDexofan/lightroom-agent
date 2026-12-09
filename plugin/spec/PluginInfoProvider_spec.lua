@@ -48,10 +48,18 @@ local function installStubs(prefs, asyncTasks, opts)
             timeFromPosixDate = function(posix) return posix - 978307200 end,
         },
         LrLogger = helper.defaultLrLogger(),
-        LrApplicationView = { getCurrentModuleName = function() return opts.develop and "develop" or "library" end },
+        LrApplicationView = {
+            getCurrentModuleName = function() return opts.module or (opts.develop and "develop" or "library") end,
+        },
         LrDevelopController = {
             stopTracking = function(committed)
                 if opts.develop then table.insert(opts.develop, "commit " .. tostring(committed)) end
+            end,
+            getSelectedTool = function()
+                if opts.develop then table.insert(opts.develop, "read tool") end
+                if opts.onToolRead then opts.onToolRead() end
+                if opts.tool == "unreadable" then error("no tool", 0) end
+                return opts.tool
             end,
         },
         LrApplication = {
@@ -738,6 +746,134 @@ describe("PluginInfoProvider server task", function()
         )
 
         assert.are.same({ "rotate" }, events)
+    end)
+
+    describe("while Develop shows the crop tool", function()
+        local CROPPING = "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again"
+
+        local function calling(opts)
+            local events = {}
+            local binds, sends, state = serving({
+                develop = events,
+                tool = opts.tool or "crop",
+                module = opts.module,
+                clock = opts.clock,
+                onToolRead = opts.onToolRead,
+            })
+            local function handler(name)
+                return function()
+                    events[#events + 1] = name
+                    return { ran = name }
+                end
+            end
+            package.loaded["spots/HandlerSpots"] = {
+                create = handler("create_spot"),
+                list = handler("list_spots"),
+                drivesDevelop = { create = function(args) return args.generative == true end },
+            }
+            package.loaded["develop/HandlerDevelop"] = { applyDenoise = handler("apply_denoise") }
+            package.loaded["catalog/HandlerOrganization"] = { setRatingAndFlag = handler("set_rating_and_flag") }
+            local JSON = require "shared/JSON"
+            return function(action, params, cancelled)
+                local RequestContext = require "bridge/RequestContext"
+                local new = RequestContext.new
+                RequestContext.new = function(...)
+                    local context = new(...)
+                    context.cancelled = cancelled
+                    return context
+                end
+                binds[1].onMessage(
+                    nil,
+                    JSON:encode({
+                        hello = state.token,
+                        id = "c1",
+                        action = action,
+                        params = params or {},
+                        budget_ms = 30000,
+                    })
+                )
+                RequestContext.new = new
+                return JSON:decode(sends[#sends]), events
+            end
+        end
+
+        for _, case in ipairs({
+            {
+                what = "a call that opens Remove",
+                action = "create_spot",
+                params = { type = "remove", generative = true },
+            },
+            { what = "a read that switches Develop's photo", action = "list_spots", params = { photo_ids = { "2" } } },
+            {
+                what = "a write that switches Develop's photo",
+                action = "apply_denoise",
+                params = { photo_ids = { "2" } },
+            },
+        }) do
+            it("refuses " .. case.what .. ", failed with nothing committed", function()
+                local call = calling({})
+
+                local answer, events = call(case.action, case.params)
+
+                assert.are.same({ "read tool" }, events)
+                assert.are.same({ CROPPING, "none" }, { answer.error, answer.effect })
+            end)
+        end
+
+        it("counts a Develop tool it cannot read as the crop tool", function()
+            local call = calling({ tool = "unreadable" })
+
+            local answer, events = call("list_spots", { photo_ids = { "2" } })
+
+            assert.are.same({ "read tool" }, events)
+            assert.are.same({ CROPPING, "none" }, { answer.error, answer.effect })
+        end)
+
+        it("answers a cancelled call as cancelled without reading the tool", function()
+            local call = calling({})
+
+            local answer, events = call("list_spots", { photo_ids = { "2" } }, true)
+
+            assert.are.same({}, events)
+            assert.are.same(
+                { "the call was cancelled before list_spots started", "none" },
+                { answer.error, answer.effect }
+            )
+        end)
+
+        it("runs a call that switches no photo in Develop: a plain spot and a catalog write", function()
+            local call = calling({})
+
+            local spot = call("create_spot", { type = "heal" })
+            local rating, events = call("set_rating_and_flag", {})
+
+            assert.are.same(
+                { { ran = "create_spot" }, { ran = "set_rating_and_flag" } },
+                { spot.result.data, rating.result.data }
+            )
+            assert.are.same({ "commit true", "create_spot", "commit true", "set_rating_and_flag" }, events)
+        end)
+
+        it("runs neither the commit nor the handler when the time runs out during the tool read", function()
+            local clock = { now = 0 }
+            local call = calling({ tool = "loupe", clock = clock, onToolRead = function() clock.now = 31 end })
+
+            local answer, events = call("list_spots", { photo_ids = { "2" } })
+
+            assert.are.same({ "read tool" }, events)
+            assert.are.same(
+                { "the call's time ran out before list_spots started", "none" },
+                { answer.error, answer.effect }
+            )
+        end)
+
+        it("refuses nothing outside Develop", function()
+            local call = calling({ module = "library" })
+
+            local answer = call("list_spots", { photo_ids = { "2" } })
+
+            assert.are.same({ ran = "list_spots" }, answer.result.data)
+        end)
     end)
 
     describe("allowed catalogs", function()
