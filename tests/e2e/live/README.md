@@ -47,7 +47,7 @@ node tests/e2e/live/smoke.mjs
 
 After the generator gains a fixture, run `mise run live:fixtures`, then `node tests/e2e/live/setup-catalog.mjs --add-missing` with the throwaway catalog open. It imports the fixtures the marker lacks or whose photo the catalog no longer holds.
 
-If the New Catalog dialog proposes another folder, or Accessibility fails, create an empty catalog by hand, leave it open and run `node tests/e2e/live/setup-catalog.mjs --adopt-open-catalog`. It refuses a catalog under `~/Pictures/Lightroom` and any catalog that already holds photos.
+If the New Catalog dialog proposes another folder, or Accessibility fails, create an empty catalog by hand, leave it open and run `node tests/e2e/live/setup-catalog.mjs --adopt-open-catalog`. It refuses a catalog under `~/Pictures/Lightroom` and any catalog that already holds photos, and stops without writing the marker or importing when another catalog is open once the plug-in answers or once that check returns.
 
 ## Certifying mask writes
 

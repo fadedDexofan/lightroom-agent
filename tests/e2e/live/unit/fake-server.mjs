@@ -7,6 +7,12 @@ const fs = require("node:fs");
 const behaviour = process.env.FAKE_SERVER_BEHAVIOUR;
 const answered = process.env.FAKE_SERVER_ANSWERED;
 const calls = process.env.FAKE_SERVER_CALLS;
+const replies = JSON.parse(process.env.FAKE_SERVER_REPLIES ?? "{}");
+const replyData = (name) => {
+  const queued = replies[name];
+  if (!Array.isArray(queued)) return { collections: [] };
+  return queued.length > 1 ? queued.shift() : queued[0];
+};
 if (calls) fs.appendFileSync(calls, "started\\n");
 if (behaviour === "dies") {
   process.stderr.write("first line\\nError: Cannot find module dist/index.js\\n");
@@ -30,7 +36,7 @@ process.stdin.on("data", (chunk) => {
     if (message.method === "tools/call") {
       if (calls) fs.appendFileSync(calls, message.params.name + "\\n");
       result = answers
-        ? { content: [{ type: "text", text: JSON.stringify({ outcome: "done", data: { collections: [] } }) }] }
+        ? { content: [{ type: "text", text: JSON.stringify({ outcome: "done", data: replyData(message.params.name) }) }] }
         : { isError: true, content: [{ type: "text", text: "Lightroom plug-in not connected" }] };
       if (answers && answered) fs.writeFileSync(answered, "yes");
     }

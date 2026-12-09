@@ -164,8 +164,9 @@ describe('the profile cache', () => {
       expect(reads).toEqual([]);
       expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
 
-      const sameSize = fs.readFileSync(warm, 'utf8').replace('Warm &#x42;ase', 'Warm Base Edit');
-      expect(Buffer.byteLength(sameSize)).toBe(fs.statSync(warm).size);
+      const original = fs.readFileSync(warm, 'utf8');
+      const sameSize = original.replace('Warm &#x42;ase', 'Warm Base Edit');
+      expect(Buffer.byteLength(sameSize)).toBe(Buffer.byteLength(original));
       fs.writeFileSync(warm, sameSize);
       fs.utimesSync(warm, new Date(Date.UTC(2030, 0, 1)), new Date(Date.UTC(2030, 0, 1)));
       fs.writeFileSync(artistic, fs.readFileSync(artistic, 'utf8').replaceAll('Artistic 01', 'Artistic 01 Renamed'));

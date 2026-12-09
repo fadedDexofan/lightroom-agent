@@ -26,8 +26,12 @@ const TIFF_SIGNATURES = [Buffer.from("II*\0", "latin1"), Buffer.from("MM\0*", "l
 
 async function readReference(filePath: string): Promise<Buffer> {
   const notRegular = "The path is not a regular file; give the path of a JPEG or PNG.";
-  if (!(await stat(filePath)).isFile()) throw new Error(notRegular);
-  const handle = await open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const handle = await open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(
+    async (error: unknown) => {
+      const found = await stat(filePath).catch(() => null);
+      throw found && !found.isFile() ? new Error(notRegular) : error;
+    },
+  );
   try {
     const opened = await handle.stat();
     if (!opened.isFile()) throw new Error(notRegular);

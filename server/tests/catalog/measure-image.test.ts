@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { constants as zlib, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -358,7 +359,7 @@ describe('measure_image', () => {
       name: profileName,
       space,
       assumed: false,
-      conversion: expect.stringMatching(new RegExp(`${space.replace(/[()]/g, '\\$&')} to sRGB`)) as unknown,
+      conversion: expect.stringContaining(`${space} to sRGB`) as unknown,
     });
   });
 
@@ -495,6 +496,26 @@ describe('measure_image', () => {
     execFileSync('mkfifo', [fifo]);
 
     expect(await refusal({ path: fifo })).toMatch(/not a regular file/);
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a Unix socket as not a regular file', async () => {
+    const socketPath = path.join(folder, 'socket.png');
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    try {
+      expect(await refusal({ path: socketPath })).toMatch(/not a regular file/);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a link to a named pipe without waiting for a writer', async () => {
+    const fifo = path.join(folder, 'linked-pipe');
+    execFileSync('mkfifo', [fifo]);
+    const link = path.join(folder, 'link-to-pipe.png');
+    await symlink(fifo, link);
+
+    expect(await refusal({ path: link })).toMatch(/not a regular file/);
   });
 
   const PIXEL_CAP = 110_000_000;
