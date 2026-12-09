@@ -14,6 +14,15 @@ if not package.path:find(pluginRoot, 1, true) then package.path = package.path .
 package.preload.PluginLoader = function()
     return { load = function(path) return require(path) end }
 end
+package.preload["shared/Log"] = function()
+    local function discard() end
+    return {
+        filePath = function() return "/Users/me/Documents/LrClassicLogs/LightroomAgent.log" end,
+        info = discard,
+        warn = discard,
+        error = discard,
+    }
+end
 
 function M.pluginLuaFiles()
     local files = {}
@@ -27,10 +36,14 @@ end
 -- Install a mock `import` global. Subsequent `import 'X'` calls return the mock for X.
 -- Pure helper namespaces every spec gets unless it installs its own. lower is
 -- ASCII-only here; Lightroom's folds Unicode.
+local function cocoaOfPosix(posix) return posix - 978307200 end
+
+M.FAR_EXPIRY_MS = 9999999999999
+
 local defaultImports = {
     LrStringUtils = { lower = string.lower },
     LrTasks = { pcall = pcall },
-    LrDate = { currentTime = function() return M.clock end },
+    LrDate = { currentTime = function() return M.clock end, timeFromPosixDate = cocoaOfPosix },
     LrApplicationView = { getCurrentModuleName = function() return "library" end },
     LrDevelopController = {},
     LrSelection = {},
@@ -97,6 +110,9 @@ function M.installImport(modules)
     package.loaded["export/ExportNames"] = nil
     M.clock = 0
     local tasks = clockedTasks(modules.LrTasks)
+    if modules.LrDate and modules.LrDate.timeFromPosixDate == nil then
+        modules.LrDate.timeFromPosixDate = cocoaOfPosix
+    end
     _G.import = function(name)
         local m = name == "LrTasks" and tasks or modules[name]
         if m == nil then m = defaultImports[name] end
@@ -196,7 +212,7 @@ end
 function M.requestContext(budgetSeconds, overrides)
     package.loaded["bridge/RequestContext"] = nil
     local RequestContext = require "bridge/RequestContext"
-    local context = RequestContext.new("test", (budgetSeconds or 3600) * 1000, nil)
+    local context = RequestContext.new("test", (budgetSeconds or 3600) * 1000, nil, M.FAR_EXPIRY_MS)
     contexts[context] = true
     context.report = function() end
     for key, value in pairs(overrides or {}) do
@@ -226,22 +242,6 @@ function M.functionAt(source, position)
     end
     return name
 end
-
--- Default LrLogger stub used by every handler.
-function M.defaultLrLogger()
-    return setmetatable({}, {
-        __call = function()
-            return {
-                info = function() end,
-                warn = function() end,
-                error = function() end,
-                enable = function() end,
-            }
-        end,
-    })
-end
-
-defaultImports.LrLogger = M.defaultLrLogger()
 
 local uuidCount = 0
 defaultImports.LrUUID = {

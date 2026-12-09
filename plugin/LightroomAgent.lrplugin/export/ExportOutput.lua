@@ -1,5 +1,6 @@
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
+local ExportPresets = PluginLoader.load "export/ExportPresets"
 
 local ExportOutput = {}
 
@@ -54,10 +55,7 @@ end
 local function completedHdr(settings)
     local outputs = outputsOf(settings.LR_format)
     if #outputs == 0 then return nil, mismatch(settings) end
-    local completed = {}
-    for key, value in pairs(settings) do
-        completed[key] = value
-    end
+    local completed = ExportPresets.layered(settings)
     if completed.LR_export_colorSpace == nil then completed.LR_export_colorSpace = outputs[1].colorSpace end
     local output
     for _, candidate in ipairs(outputs) do

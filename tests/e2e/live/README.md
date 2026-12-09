@@ -219,7 +219,7 @@ node tests/e2e/mcp-runner.mjs list-tools
 Checks by hand:
 
 - **Selection.** Select three photos by hand in Lightroom's filmstrip. `get_selected_photos` must then return those three. With nothing selected, `get_selected_photos` returns the whole filmstrip, not an empty list.
-- **Reload and restart.** After Reload Plug-in in Plug-in Manager, `mcp-runner.mjs read` must work again; if it reports `failed to open localhost:58763`, quit and reopen Lightroom. Stopping the runner mid-run and starting it again must reconnect within about a second, and Plug-in Manager → Show Status must show both sockets connected.
+- **Reload and restart.** After Reload Plug-in in Plug-in Manager, `mcp-runner.mjs read` must work again; if it reports `failed to open localhost:58763`, quit and reopen Lightroom. Stopping the runner mid-run and starting it again must reconnect within about a second, and the server status in Plug-in Manager must show both sockets connected.
 - **Preset import.** Import a preset exported with `export_develop_preset` through Lightroom's Presets panel before relying on the exported file in Lightroom.
 
 ## Manual checks

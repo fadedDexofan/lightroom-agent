@@ -587,7 +587,6 @@ function FakeMaskStore.guardedHandler(handlerName, modules, opts)
         LrDevelopController = controller,
         LrSelection = { selectNone = function() active = nil end },
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs(modules) do
         package.loaded[name] = nil

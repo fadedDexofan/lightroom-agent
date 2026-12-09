@@ -33,18 +33,6 @@ local function localIdOf(id)
     return nil
 end
 
--- Resolve a list of photo identifiers to photo objects.
--- Each id is a canonical local identifier (integer, or a string of digits
--- without a leading zero) or an absolute file path; the server's schema admits
--- nothing else. Returns a parallel array:
---   results[i] = { id = inputId, photo = photoOrNil }
---
--- findPhotoByPath is a catalog query, so like findPhotos it must not run inside
--- withReadAccessDo or withWriteAccessDo; callers resolve first.
---
--- Paths are not unique: a virtual copy reports its master's source path, so a
--- path names a master and all its virtual copies. A path always resolves to
--- the master; a virtual copy is addressed by its local id.
 function PhotoLookup.resolveMany(catalog, photoIds)
     local results = {}
     local byLocalId, byPath = {}, {}

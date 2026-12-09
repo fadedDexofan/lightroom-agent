@@ -27,7 +27,6 @@ local function setup()
         },
         LrSelection = { selectNone = function() end },
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/CatalogWrite"] = nil
@@ -368,7 +367,6 @@ describe("DevelopSession source steps", function()
             LrPathUtils = { parent = function(path) return path:match("^(.+)/[^/]+$") end },
             LrSelection = { selectNone = function() end },
             LrTasks = { pcall = pcall, sleep = function(seconds) now.t = now.t + seconds end },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["catalog/PhotoSources"] = nil
         package.loaded["develop/DevelopSession"] = nil
@@ -521,7 +519,6 @@ describe("DevelopSession.waitFor", function()
                 pcall = pcall,
                 sleep = function(seconds) clock.t = clock.t + seconds * (opts.wakeLate or 1) end,
             },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["develop/DevelopSession"] = nil
         local DevelopSession = require "develop/DevelopSession"
@@ -558,7 +555,6 @@ describe("DevelopSession.waitFor", function()
                 pcall = pcall,
                 sleep = function(seconds) clock.t = clock.t + seconds * (opts.wakeLate or 1) end,
             },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["develop/DevelopSession"] = nil
         local DevelopSession = require "develop/DevelopSession"

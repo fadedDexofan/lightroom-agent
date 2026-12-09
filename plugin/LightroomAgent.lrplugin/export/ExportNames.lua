@@ -2,6 +2,7 @@ local LrExportSession = import "LrExportSession"
 local LrPathUtils = import "LrPathUtils"
 
 local PluginLoader = require "PluginLoader"
+local ExportPresets = PluginLoader.load "export/ExportPresets"
 local PathForms = PluginLoader.load "shared/PathForms"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
@@ -15,20 +16,10 @@ local SEPARATOR = "_"
 
 function ExportNames.new() return setmetatable({ claimed = {} }, ExportNames) end
 
-local function with(settings, changes)
-    local changed = {}
-    for _, layer in ipairs({ settings, changes }) do
-        for key, value in pairs(layer) do
-            changed[key] = value
-        end
-    end
-    return changed
-end
-
 local function candidateOf(photo, settings)
     local session = LrExportSession {
         photosToExport = { photo },
-        exportSettings = with(settings, { LR_collisionHandling = "overwrite" }),
+        exportSettings = ExportPresets.layered(settings, { LR_collisionHandling = "overwrite" }),
     }
     local paths, count = {}, 0
     for _, rendition in session:renditions() do
@@ -61,7 +52,8 @@ function ExportNames:settle(photo, settings)
     if claim(self.claimed, own) then return settings end
     local template = settings.LR_renamingTokensOn and settings.LR_tokens or FILE_NAME
     for _, suffix in ipairs(suffixesOf(photo)) do
-        local suffixed = with(settings, { LR_renamingTokensOn = true, LR_tokens = template .. SEPARATOR .. suffix })
+        local suffixed =
+            ExportPresets.layered(settings, { LR_renamingTokensOn = true, LR_tokens = template .. SEPARATOR .. suffix })
         local path = candidateOf(photo, suffixed)
         if folderKey(path) ~= folderKey(own) then
             Reply.refuse("A suffix would move this photo's file to another folder, so it was not exported")

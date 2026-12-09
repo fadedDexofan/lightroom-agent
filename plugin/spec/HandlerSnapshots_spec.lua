@@ -168,7 +168,6 @@ describe("create_develop_snapshot on several photos", function()
         local catalog = helper.fakeCatalog({ photos = photos })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["develop/HandlerSnapshots"] = nil
         return require "develop/HandlerSnapshots", photos, stores

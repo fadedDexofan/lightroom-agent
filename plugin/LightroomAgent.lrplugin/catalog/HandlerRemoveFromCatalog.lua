@@ -12,8 +12,6 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local Handler = {}
 
--- Lightroom drops a selection set while a huge source such as All Photographs is
--- still loading, so the call is repeated until it sticks (#462).
 local SELECT_TIMEOUT_SECONDS = 30
 local RESELECT_SECONDS = 2
 

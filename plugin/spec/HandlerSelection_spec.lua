@@ -10,7 +10,6 @@ describe("HandlerSelection.getSelectedPhotos", function()
         lastCatalog = catalog
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
         })
         package.loaded["catalog/HandlerSelection"] = nil
         Handler = require "catalog/HandlerSelection"

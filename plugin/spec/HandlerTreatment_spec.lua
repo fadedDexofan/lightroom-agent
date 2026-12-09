@@ -47,7 +47,6 @@ describe("HandlerTreatment", function()
                 switchToModule = function() end,
             },
             LrDevelopController = { stopTracking = function() opts.onCommit() end },
-            LrLogger = helper.defaultLrLogger(),
             LrProgressScope = function()
                 return {
                     setCancelable = function() end,

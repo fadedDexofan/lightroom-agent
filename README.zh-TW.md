@@ -60,7 +60,7 @@ Codex、Claude Desktop 與其他用戶端的安裝方式，以及更新與解除
 ### 無法正常運作？
 
 1. 將 Lightroom 的視窗切到前景一次：Lightroom 只在這時啟動增效模組。
-2. 在 **增效模組管理員**（**Plug-in Manager**）中，按一下 Lightroom Agent 的 **Show Status**。如果 `Running` 為 `false`，請關閉對話方塊，再按一下 **Start Server**。代理程式的伺服器連上後，`Request socket connected` 與 `Response socket connected` 都會顯示 `true`。對話方塊顯示的是開啟當下的狀態，要查看最新狀態請重新開啟。如果任一行一直顯示 `false`，請確認用戶端已啟動它的 lightroom-agent 伺服器，且連接埠與增效模組管理員中的設定相同。
+2. 在 **增效模組管理員**（**Plug-in Manager**）中選取 Lightroom Agent，查看其伺服器狀態（也可從 **Library → Plug-in Extras → Lightroom Agent — Show Status** 查看）。如果 `Running` 為 `false`，請按一下 **Start Server**。代理程式的伺服器連上後，`Request socket connected` 與 `Response socket connected` 都會顯示 `true`。狀態顯示的是開啟當下的情形，要查看最新狀態請重新開啟。如果任一行一直顯示 `false`，請確認用戶端已啟動它的 lightroom-agent 伺服器，且連接埠與增效模組管理員中的設定相同。
 3. 在[疑難排解](#troubleshooting)中查詢代理程式的錯誤訊息。
 
 <a id="what-your-agent-can-do"></a>
@@ -106,7 +106,7 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 ## 疑難排解
 
-伺服器將診斷訊息寫到 stderr，MCP 用戶端會把它保留在伺服器記錄中。**增效模組管理員（Plug-in Manager）→ Show Status** 會顯示兩個 socket、最後一個事件、已處理的請求數，以及增效模組記錄檔的路徑（預設為 `~/Documents/LrClassicLogs/LightroomAgent.log`）。
+伺服器將診斷訊息寫到 stderr，MCP 用戶端會把它保留在伺服器記錄中。**增效模組管理員（Plug-in Manager）** 中的伺服器狀態（或 **Library → Plug-in Extras → Lightroom Agent — Show Status**）會顯示兩個 socket、最後一個事件、已處理的請求數，以及增效模組記錄檔的路徑（預設為 `~/Documents/LrClassicLogs/LightroomAgent.log`）。
 
 | 你看到的情況 | 原因與解決方式 |
 | --- | --- |
@@ -121,7 +121,7 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 | "This server's build does not match its plug-in folder" | 拉取或修改本機原始碼後，尚未重新建置。請在該工作目錄中執行 `npm --prefix server run build`，然後重新啟動你的用戶端。 |
 | "This server's installation is damaged" | 透過 npm 或 Claude Desktop 安裝的版本中，增效模組已與伺服器不相符。請重新安裝 lightroom-agent，然後重新啟動你的用戶端。 |
 | "This server has no bundled Lightroom plug-in" | 安裝不完整。請重新安裝 lightroom-agent。 |
-| 呼叫逾時 | Lightroom 沒有及時回應。寫入可能已經套用，也可能仍在執行。若 Lightroom 出現對話方塊（例如轉存時的 AI 更新提示），就必須先關閉對話方塊，處理作業才會繼續。請查看 Show Status 中的 **Last event** 與增效模組的記錄檔；重試寫入前，請先重新讀取相關設定或檔案。 |
+| 呼叫逾時 | Lightroom 沒有及時回應。寫入可能已經套用，也可能仍在執行。若 Lightroom 出現對話方塊（例如轉存時的 AI 更新提示），就必須先關閉對話方塊，處理作業才會繼續。請查看伺服器狀態中的 **Last event** 與增效模組的記錄檔；重試寫入前，請先重新讀取相關設定或檔案。 |
 
 ## 與其他 Lightroom MCP 伺服器的差異
 

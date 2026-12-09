@@ -164,7 +164,6 @@ function FakeExportPresets.setup(opts)
     })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
         LrFileUtils = LrFileUtils,
         LrPathUtils = LrPathUtils,
         LrExportSession = exports.LrExportSession,

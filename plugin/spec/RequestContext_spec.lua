@@ -25,7 +25,7 @@ describe("RequestContext", function()
     it("derives its deadline from the budget the server sent", function()
         local clock = { now = 100 }
         local RequestContext = load(clock, {})
-        local context = RequestContext.new("export_photos", 30000)
+        local context = RequestContext.new("export_photos", 30000, nil, helper.FAR_EXPIRY_MS)
         assert.are.equal(30, context:timeLeft())
         clock.now = 125
         assert.are.equal(5, context:timeLeft())
@@ -40,44 +40,24 @@ describe("RequestContext", function()
 
         local delivered = RequestContext.new("set_rating_and_flag", 30000, nil, posixMs(120))
         local early = RequestContext.new("set_rating_and_flag", 30000, nil, posixMs(140))
-        local unbounded = RequestContext.new("set_rating_and_flag", 30000)
 
-        assert.are.same({ 20, 30, 30 }, { delivered:timeLeft(), early:timeLeft(), unbounded:timeLeft() })
+        assert.are.same({ 20, 30 }, { delivered:timeLeft(), early:timeLeft() })
     end)
-
-    for _, case in ipairs({
-        { what = "raises", convert = function() error("no such date", 0) end },
-        { what = "returns nothing", convert = function() return nil end },
-        { what = "returns text", convert = function() return "soon" end },
-    }) do
-        it("keeps its own budget when converting the server's expiry " .. case.what, function()
-            helper.installImport({
-                LrDate = { currentTime = function() return 100 end, timeFromPosixDate = case.convert },
-                LrProgressScope = function() end,
-            })
-            package.loaded["bridge/RequestContext"] = nil
-            local RequestContext = require "bridge/RequestContext"
-
-            local context = RequestContext.new("set_rating_and_flag", 30000, nil, 978307300000)
-
-            assert.are.equal(30, context:timeLeft())
-        end)
-    end
 
     it("stops when cancelled by the server or from the progress scope", function()
         local scopes = {}
         local RequestContext = load({ now = 0 }, scopes)
-        local byServer = RequestContext.new("a", 30000)
+        local byServer = RequestContext.new("a", 30000, nil, helper.FAR_EXPIRY_MS)
         byServer.cancelled = true
         assert.is_true(byServer:stopping(0))
-        local byScope = RequestContext.new("b", 30000)
+        local byScope = RequestContext.new("b", 30000, nil, helper.FAR_EXPIRY_MS)
         byScope:report(0, 2, "first")
         scopes[1].cancelled = true
         assert.is_true(byScope:isCanceled())
     end)
 
     it("keeps a ledger whose live entries are the writes not confirmed undone, each named once", function()
-        local ledger = load({ now = 0 }, {}).new("copy", 30000).ledger
+        local ledger = load({ now = 0 }, {}).new("copy", 30000, nil, helper.FAR_EXPIRY_MS).ledger
         ledger:record("Set Rating")
         local beforeMasks = ledger:mark()
         ledger:record("Set Mask", false)
@@ -100,7 +80,8 @@ describe("RequestContext", function()
         local context = load({ now = 0 }, scopes).new(
             "apply_denoise",
             30000,
-            function(progress) sent[#sent + 1] = progress.progress end
+            function(progress) sent[#sent + 1] = progress.progress end,
+            helper.FAR_EXPIRY_MS
         )
         context:finish()
         assert.are.equal(0, #scopes)

@@ -1,5 +1,6 @@
 local PluginLoader = require "PluginLoader"
 local DecimalText = PluginLoader.load "shared/DecimalText"
+local JsonValue = PluginLoader.load "shared/JsonValue"
 
 local JSON = {}
 
@@ -81,33 +82,22 @@ function JSON:encode(obj)
         elseif t == "boolean" then
             return tostring(v)
         elseif t == "table" then
-            local count, highest, positional = 0, 0, 0
-            for k in pairs(v) do
-                count = count + 1
-                if type(k) == "number" and k >= 1 and k == math.floor(k) then
-                    positional = positional + 1
-                    if k > highest then highest = k end
-                end
+            local shape, count = JsonValue.shapeOf(v)
+            if shape == "mixed" then
+                error("JSON cannot encode a table that is neither an array nor an object with named fields", 0)
             end
-            if positional > 0 and positional < count then
-                error("JSON cannot encode a table that mixes array items and named fields", 0)
-            end
-            if positional > 0 and highest ~= positional then
-                error("JSON cannot encode an array with a gap", 0)
-            end
-            if count == 0 or positional == count then
-                local values = {}
-                for i = 1, highest do
-                    values[i] = encode_value(v[i])
-                end
-                return "[" .. table.concat(values, ",") .. "]"
-            else
+            if shape == "object" then
                 local key_value_pairs = {}
                 for k, val in pairs(v) do
-                    table.insert(key_value_pairs, encode_value(tostring(k)) .. ":" .. encode_value(val))
+                    table.insert(key_value_pairs, encode_value(k) .. ":" .. encode_value(val))
                 end
                 return "{" .. table.concat(key_value_pairs, ",") .. "}"
             end
+            local values = {}
+            for i = 1, count do
+                values[i] = encode_value(v[i])
+            end
+            return "[" .. table.concat(values, ",") .. "]"
         elseif t == "nil" then
             return "null"
         else

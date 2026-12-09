@@ -103,7 +103,6 @@ local function setup(opts)
                 end
             end,
         },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/HandlerMaskCreate",

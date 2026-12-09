@@ -92,7 +92,6 @@ local function setup(opts)
         LrApplicationView = { getCurrentModuleName = function() return "library" end },
         LrDevelopController = {},
         LrTasks = { pcall = pcall, sleep = function(seconds) clock.now = clock.now + seconds end },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({ "develop/HandlerPointColors", "develop/GuardedSettingsWrite", "develop/PointColor" }) do
         package.loaded[name] = nil

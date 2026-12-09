@@ -23,7 +23,6 @@ local function setup(photos, onSleep, view)
         LrApplicationView = { getCurrentModuleName = function() return view.module or "library" end },
         LrExportSession = function() error("a thumbnail preview must not export", 0) end,
         LrDate = { currentTime = function() return sleeps.now end },
-        LrLogger = helper.defaultLrLogger(),
         LrStringUtils = { encodeBase64 = function(s) return "b64(" .. s .. ")" end },
         LrTasks = {
             pcall = pcall,
@@ -46,12 +45,12 @@ describe("HandlerPreview.renderPreview", function()
         photo.getFormattedMetadata = function() error("formatted capture time must not be read") end
         local catalog, Handler = setup({ photo })
         catalog.withWriteAccessDo = function() error("duplicate grouping must not write") end
-        local first = Handler.renderDuplicatePreview({ photo_ids = { "1" } }).data
+        local first = Handler.renderDuplicatePreview({ photo_ids = { "1" } }, helper.requestContext()).data
         photo.getRawMetadata = function(_, key)
             if key == "dateTimeOriginal" then return 12346 end
             if key == "uuid" then return "uuid-1" end
         end
-        local second = Handler.renderDuplicatePreview({ photo_ids = { "1" } }).data
+        local second = Handler.renderDuplicatePreview({ photo_ids = { "1" } }, helper.requestContext()).data
         assert.are.equal("2016-03-13T15:03:39", first.capture_time)
         assert.are.equal(1, second.capture_seconds - first.capture_seconds)
         assert.are.same({ 64, 64 }, meta.__requested)
@@ -66,10 +65,13 @@ describe("HandlerPreview.renderPreview", function()
             )
             local _, Handler = setup({ photo })
 
-            assert.are.same({ "9" }, Handler.renderDuplicatePreview({ photo_ids = { "9" } }).not_found)
+            assert.are.same(
+                { "9" },
+                Handler.renderDuplicatePreview({ photo_ids = { "9" } }, helper.requestContext()).not_found
+            )
             assert.are.same(
                 { { photo_id = "7", reason = "No raw capture time" } },
-                Handler.renderDuplicatePreview({ photo_ids = { 7 } }).failed
+                Handler.renderDuplicatePreview({ photo_ids = { 7 } }, helper.requestContext()).failed
             )
         end
     )
@@ -79,7 +81,7 @@ describe("HandlerPreview.renderPreview", function()
         local photo = previewPhoto(meta, function(_, _, _, cb) cb("JPEGDATA") end)
         local _, Handler, sleeps = setup({ photo })
 
-        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 700 })
+        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 700 }, helper.requestContext())
 
         assert.are.same({ photo_id = "1", image = { mime_type = "image/jpeg", data = "b64(JPEGDATA)" } }, reply.data)
         assert.are.same({ 700, 700 }, meta.__requested)
@@ -95,7 +97,7 @@ describe("HandlerPreview.renderPreview", function()
         end)
         local _, Handler = setup({ photo })
 
-        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 64 })
+        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 64 }, helper.requestContext())
 
         assert.are.equal("b64(" .. big .. ")", reply.data.image.data)
         assert.are.same({ 64 }, edges)
@@ -108,7 +110,7 @@ describe("HandlerPreview.renderPreview", function()
             if n == 3 then pending("LATE") end
         end)
 
-        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 512 })
+        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 512 }, helper.requestContext())
 
         assert.are.equal("b64(LATE)", reply.data.image.data)
         assert.are.equal(3, sleeps.count)
@@ -121,7 +123,10 @@ describe("HandlerPreview.renderPreview", function()
         end)
         local _, Handler = setup({ photo })
 
-        assert.are.equal("b64(FIRST)", Handler.renderPreview({ photo_ids = { "1" }, size = 512 }).data.image.data)
+        assert.are.equal(
+            "b64(FIRST)",
+            Handler.renderPreview({ photo_ids = { "1" }, size = 512 }, helper.requestContext()).data.image.data
+        )
     end)
 
     it("reports any other renderer error as failed at once, instead of an empty image", function()
@@ -312,7 +317,7 @@ describe("HandlerPreview.renderPreview", function()
     it("answers an unknown photo with not_found", function()
         local _, Handler = setup({})
 
-        local reply = Handler.renderPreview({ photo_ids = { "missing" }, size = 512 })
+        local reply = Handler.renderPreview({ photo_ids = { "missing" }, size = 512 }, helper.requestContext())
 
         assert.is_nil(reply.data)
         assert.are.same({ "missing" }, reply.not_found)
@@ -322,6 +327,9 @@ describe("HandlerPreview.renderPreview", function()
         local photo = previewPhoto({ localIdentifier = 7, path = "/a.nef" }, function(_, _, _, cb) cb("JPEGDATA") end)
         local _, Handler = setup({ photo })
 
-        assert.are.equal("7", Handler.renderPreview({ photo_ids = { "/a.nef" }, size = 512 }).data.photo_id)
+        assert.are.equal(
+            "7",
+            Handler.renderPreview({ photo_ids = { "/a.nef" }, size = 512 }, helper.requestContext()).data.photo_id
+        )
     end)
 end)

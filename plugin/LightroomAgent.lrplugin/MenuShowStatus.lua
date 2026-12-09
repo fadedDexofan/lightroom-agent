@@ -1,22 +1,6 @@
 local LrDialogs = import "LrDialogs"
 
-local state = _G.LightroomAgent_State or {}
+local PluginLoader = require "PluginLoader"
+local ServerStatus = PluginLoader.load "bridge/ServerStatus"
 
-local lines = {
-    "Running: " .. tostring(state.running),
-    "Request socket connected: " .. tostring(state.receiveConnected),
-    "Response socket connected: " .. tostring(state.sendConnected),
-    "Last event: " .. tostring(state.lastEvent or "Never"),
-    "Requests processed: " .. tostring(state.requestsProcessed or 0),
-    "",
-    "Recent logs:",
-}
-
-if state.log then
-    local startIdx = math.max(1, #state.log - 30)
-    for i = startIdx, #state.log do
-        table.insert(lines, "  " .. state.log[i])
-    end
-end
-
-LrDialogs.message("Lightroom Agent Status", table.concat(lines, "\n"), "info")
+LrDialogs.message("Lightroom Agent Status", ServerStatus.text(_G.LightroomAgent_State or {}), "info")

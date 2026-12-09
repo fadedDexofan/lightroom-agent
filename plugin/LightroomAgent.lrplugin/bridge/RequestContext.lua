@@ -9,11 +9,7 @@ local RequestContext = {}
 RequestContext.__index = RequestContext
 
 function RequestContext.new(title, budgetMs, sendProgress, expiresAtMs)
-    local deadline = LrDate.currentTime() + budgetMs / 1000
-    if expiresAtMs ~= nil then
-        local converted, expiry = pcall(function() return LrDate.timeFromPosixDate(expiresAtMs / 1000) end)
-        if converted and type(expiry) == "number" then deadline = math.min(deadline, expiry) end
-    end
+    local deadline = math.min(LrDate.currentTime() + budgetMs / 1000, LrDate.timeFromPosixDate(expiresAtMs / 1000))
     return setmetatable({
         title = title,
         cancelled = false,

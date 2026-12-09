@@ -23,19 +23,8 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local ExportHandler = {}
 
--- Lightroom's default collision handling is "ask", which opens a modal
--- ("The following files already exist") and blocks the export task until a
--- human clicks. Over the bridge that hangs the request until the server
--- timeout and queues every later request behind it, so re-exporting the same
--- photo to the same folder wedged the plugin. Never prompt.
-local COLLISION_HANDLING = {
-    rename = "rename",
-    overwrite = "overwrite",
-    skip = "skip",
-}
 local DEFAULT_COLLISION_HANDLING = "rename"
 local DEFAULT_JPEG_QUALITY = 90
--- Lightroom's largest exported edge; leaves an edge nobody limited unconstrained.
 local MAX_EXPORT_EDGE = 65000
 
 local STANDARD_FOLDER_DESTINATIONS = { desktop = true, home = true, documents = true, pictures = true }
@@ -81,10 +70,8 @@ local function refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings
     end
 end
 
--- Lightroom's jpeg_quality is 0-1; the tool's quality is 0-100.
 local function jpegQuality(quality) return quality / 100 end
 
--- Export settings when no preset is given: the tool's own defaults.
 local function defaultSettings(args)
     local format = ExportOutput.session(args.format)
     local settings = { LR_format = format }
@@ -101,23 +88,16 @@ local function fillDefaultColorSpace(settings)
     end
 end
 
--- Export settings from a saved preset, with only the arguments the caller
--- passed layered on top: the preset's sharpening, renaming, metadata and
--- watermark settings survive a quality or size override.
 local function presetSettings(preset, args)
     local settings = preset.settings
     if args.format ~= nil then settings.LR_format = ExportOutput.session(args.format) end
     if args.quality ~= nil then
         settings.LR_jpeg_quality = jpegQuality(args.quality)
-        -- Lightroom ignores the quality while a file size limit is on.
         settings.LR_jpeg_useLimitSize = false
     end
     return settings
 end
 
--- width and height limit each edge in pixels. 'wh' is the only resize type that
--- reads them that way: 'longEdge' ignores width and treats height as the long
--- edge. A preset's other edge survives only if it already means the same thing.
 local function applySizeLimit(settings, args)
     if not args.width and not args.height then return end
     local keepsOtherEdge = settings.LR_size_doConstrain
@@ -131,9 +111,6 @@ local function applySizeLimit(settings, args)
     settings.LR_size_doNotEnlarge = true
 end
 
--- Lightroom's export session ignores size_percentage and truncates
--- size_megapixels to a whole number (0.5 writes no file), so these sizes are
--- turned into a long edge for each photo.
 local function scaleForPhoto(settings, dimensions)
     if settings.LR_size_resizeType == "percentage" then return settings.LR_size_percentage / 100 end
     return math.sqrt(settings.LR_size_megapixels * 1000000 / (dimensions.width * dimensions.height))
@@ -146,14 +123,8 @@ local function needsProportionalSize(settings)
         or (settings.LR_size_resizeType == "megapixels" and megapixels ~= math.floor(megapixels))
 end
 
--- Each photo gets its own session so a batch can be cancelled between photos,
--- so what Lightroom would count across one session is set for each photo here.
--- Returns nil and a reason when the photo's size cannot be worked out.
 local function settingsForPhoto(baseSettings, photo, index, total)
-    local settings = {}
-    for key, value in pairs(baseSettings) do
-        settings[key] = value
-    end
+    local settings = ExportPresets.layered(baseSettings)
     settings.LR_initialSequenceNumber = (settings.LR_initialSequenceNumber or 1) + index - 1
     if type(settings.LR_tokens) == "string" then
         settings.LR_tokens = settings.LR_tokens:gsub(
@@ -201,14 +172,9 @@ local function prepareExport(args)
         end
     end
 
-    -- Every argument is checked before the folder is created, so a rejected
-    -- call leaves nothing behind.
     local collisionHandling = args.on_existing or DEFAULT_COLLISION_HANDLING
 
-    local supplied = {}
-    for key, value in pairs(preset and preset.settings or {}) do
-        supplied[key] = value
-    end
+    local supplied = ExportPresets.layered(preset and preset.settings or {})
     local exportSettings = preset and presetSettings(preset, args) or defaultSettings(args)
     applySizeLimit(exportSettings, args)
     for key, value in pairs(ExportPresets.sessionSettings(args.settings or {})) do
@@ -217,8 +183,7 @@ local function prepareExport(args)
     if not preset then fillDefaultColorSpace(exportSettings) end
     local problem = ExportOutput.complete(exportSettings, args, supplied)
     if problem then error(problem, 0) end
-    exportSettings.LR_collisionHandling = COLLISION_HANDLING[collisionHandling]
-    -- Opening another application would leave it waiting for a user.
+    exportSettings.LR_collisionHandling = collisionHandling
     exportSettings.LR_export_postProcessing = "doNothing"
     exportSettings.LR_reimportExportedPhoto = false
 
@@ -253,8 +218,6 @@ local function prepareDestination(context, catalog, plan, entries)
         refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings, exportFolder)
     end
     if exportFolder then
-        -- Lightroom refuses a missing folder with its own error, in the UI
-        -- language; create it as export_photo_metadata and export_develop_preset do.
         local existing = LrFileUtils.exists(exportFolder)
         if existing == false then
             CatalogWrite.createFolder(context, exportFolder)
@@ -266,10 +229,6 @@ local function prepareDestination(context, catalog, plan, entries)
         end
     end
 
-    -- destinationType=specificFolder makes LR honour
-    -- LR_export_destinationPathPrefix; sourceFolder ignores it and
-    -- writes next to the original. Without a destination argument the
-    -- preset's own destination (type, folder, subfolder) is kept.
     if destination then
         exportSettings.LR_export_destinationType = "specificFolder"
         exportSettings.LR_export_destinationPathPrefix = destination
@@ -374,11 +333,6 @@ end
 local function runExport(args, plan, context, run)
     local catalog = LrApplication.activeCatalog()
 
-    -- Never hold read access across the export: doExportOnCurrentTask() can
-    -- run for minutes on a large batch, and holding it for that span blocks
-    -- every other handler (list_collections, get_selected_photos, ...) and on
-    -- macOS wedged the bridge until a manual restart (issue #128).
-    -- LrExportSession acquires its own catalog access during rendering.
     local files, skipped, started, total, holds = {}, {}, 0, 0, {}
     local destinationProblem, heldRows = nil, { failed = {}, remaining = {} }
     local batch = PhotoBatch.run(context, catalog, {
@@ -467,10 +421,7 @@ local function runExport(args, plan, context, run)
     })
 end
 
--- Parallel export sessions wrote no file at all (6 calls, empty folder, LrC 15.6).
 local currentRun = nil
--- An export session can hang without an error and never return. Without a limit
--- that one call would refuse every later export until the plug-in reloads.
 local STALE_PHOTO_SECONDS = 300
 
 local function refuseWhileRunning(now)
@@ -617,9 +568,6 @@ function ExportHandler.renderSource(args, context)
     end)
 end
 
--- Lists the export presets saved on disk, including ones that cannot run over
--- the bridge (other export services) with the reason, so a failed lookup in
--- export_photos can be explained.
 function ExportHandler.listExportPresets(args)
     local presets = ExportPresets.list(args.folder)
     return {
@@ -630,9 +578,6 @@ end
 
 local function prepareMetadataExport(args, catalog)
     local destination = PathForms.absolute(args.destination, "destination")
-    -- Refuse to replace a file unless asked, like export_photos: the path can
-    -- come from text an attacker controls (a caption), and any .json the
-    -- Lightroom process can write would otherwise be clobbered.
     local function checkDestination()
         local existing = LrFileUtils.exists(destination)
         if existing == "directory" then error("destination is a directory: " .. destination) end
@@ -643,8 +588,6 @@ local function prepareMetadataExport(args, catalog)
     end
     checkDestination()
 
-    -- Both lookups run OUTSIDE the read gate: getTargetPhotos() yields to the
-    -- UI thread and deadlocks inside it on Windows (#124/#134).
     local photos = {}
     local missingIds = {}
     if args.photo_ids then
@@ -655,9 +598,6 @@ local function prepareMetadataExport(args, catalog)
         end
     else
         photos = catalog:getTargetPhotos() or {}
-        -- Same cap as an explicit photo_ids list. The selection has none of its own:
-        -- with nothing selected getTargetPhotos() is the whole filmstrip, which can
-        -- outlast the server timeout and hold the read gate throughout.
         if #photos > Contract.MAX_BULK_PHOTO_IDS then
             error(
                 string.format(
@@ -684,8 +624,6 @@ function ExportHandler.exportPhotoMetadata(args, context)
 
     local records = PhotoRecord.rows(catalog, photos)
 
-    -- Encoded before the file is opened, so an encoding error leaves nothing
-    -- behind, and checked again: a file may have appeared while photos were read.
     local text = JSON:encode({ version = 3, count = #records, photos = records })
     local checked, existedBefore = LrTasks.pcall(checkDestination)
     if not checked then Reply.refuse(Reply.messageOf(existedBefore)) end
@@ -701,8 +639,6 @@ function ExportHandler.exportPhotoMetadata(args, context)
     local written, writeError = file:write(text)
     local closed, closeError = file:close()
     if not written or not closed then
-        -- A partial file this call created would make every retry fail with
-        -- "already exists"; one it replaced was given up by overwrite: true.
         if not existedBefore then
             LrFileUtils.delete(destination)
             if not LrFileUtils.exists(destination) then context.ledger:undone(beforeFile) end

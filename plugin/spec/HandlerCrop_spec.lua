@@ -12,7 +12,6 @@ describe("HandlerCrop", function()
         local catalog = helper.fakeCatalog({ photos = { photo } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
-            LrLogger = helper.defaultLrLogger(),
         })
         for _, name in ipairs({ "develop/HandlerCrop", "develop/ImageFrame", "catalog/PhotoLookup", "shared/Log" }) do
             package.loaded[name] = nil

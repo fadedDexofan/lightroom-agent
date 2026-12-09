@@ -102,7 +102,6 @@ local function setup(opts)
         LrSelection = selection,
         LrDevelopController = {},
         LrTasks = { pcall = pcall, sleep = advance },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["shared/Log"] = {
         info = function() end,

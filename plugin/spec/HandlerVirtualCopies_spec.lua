@@ -73,7 +73,6 @@ describe("HandlerVirtualCopies", function()
                     isCanceled = function() return false end,
                 }
             end,
-            LrLogger = helper.defaultLrLogger(),
             LrSelection = {
                 selectNone = function()
                     state.active, state.selected = nil, {}

@@ -102,7 +102,9 @@ const responseConnected = new Promise((resolve) => {
   signalConnected = resolve;
 });
 
+let expiresAtMs;
 const responsePromise = new Promise((resolve, reject) => {
+  expiresAtMs = Date.now() + TIMEOUT_MS;
   const timer = setTimeout(() => reject(new Error("timeout waiting for response")), TIMEOUT_MS);
   let settled = false;
 
@@ -146,7 +148,14 @@ const responsePromise = new Promise((resolve, reject) => {
 
 await responseConnected;
 
-const payload = JSON.stringify({ hello: token, id, action, params, budget_ms: TIMEOUT_MS });
+const payload = JSON.stringify({
+  hello: token,
+  id,
+  action,
+  params,
+  budget_ms: TIMEOUT_MS,
+  expires_at_ms: expiresAtMs,
+});
 console.log(`>>> ${payload}`);
 reqSock.write(payload + "\n");
 

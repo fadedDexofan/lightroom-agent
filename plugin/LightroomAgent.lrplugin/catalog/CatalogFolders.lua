@@ -16,16 +16,24 @@ function CatalogFolders.remember(known, path)
     table.insert(known[key], path)
 end
 
-function CatalogFolders.of(catalog)
-    local known = {}
+function CatalogFolders.inTreeOrder(catalog)
+    local all = {}
     local function visit(folder)
-        CatalogFolders.remember(known, folder:getPath())
+        table.insert(all, folder)
         for _, child in ipairs(folder:getChildren() or {}) do
             visit(child)
         end
     end
     for _, folder in ipairs(catalog:getFolders() or {}) do
         visit(folder)
+    end
+    return all
+end
+
+function CatalogFolders.of(catalog)
+    local known = {}
+    for _, folder in ipairs(CatalogFolders.inTreeOrder(catalog)) do
+        CatalogFolders.remember(known, folder:getPath())
     end
     return known
 end

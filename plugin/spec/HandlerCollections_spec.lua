@@ -5,7 +5,6 @@ local function setup(opts)
     local catalog = helper.fakeCatalog(opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["catalog/HandlerCollections"] = nil
     return catalog, require "catalog/HandlerCollections"
@@ -427,151 +426,122 @@ describe("HandlerCollections.createSmartCollection", function()
     end)
 end)
 
-describe("HandlerCollections.addToCollection", function()
-    it("refuses a smart collection before resolving or adding photos", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local smart = helper.fakeCollection("Five Stars", {}, { smart = true })
-        local catalog, Handler = setup({ photos = { p1 }, collections = { smart } })
+describe("HandlerCollections membership writes", function()
+    for _, case in ipairs({
+        {
+            handler = "addToCollection",
+            changing = function() return {} end,
+            skipping = function(photo) return { photo } end,
+            changedIn = function(collection) return collection.getAddedPhotos() end,
+            changed = "added",
+            skipped = "already_in_collection",
+        },
+        {
+            handler = "removeFromCollection",
+            changing = function(photo) return { photo } end,
+            skipping = function() return {} end,
+            changedIn = function(collection) return collection.getRemovedPhotos() end,
+            changed = "removed",
+            skipped = "not_in_collection",
+        },
+    }) do
+        local function call(Handler, name, ids)
+            return Handler[case.handler]({ collection_name = name, photo_ids = ids })
+        end
 
-        assert.are.equal(
-            "Cannot add or remove photos in a smart collection: Five Stars",
-            helper.failedOf(
-                function() Handler.addToCollection({ collection_name = "Five Stars", photo_ids = { "1" } }) end
+        it(case.handler .. " resolves photos outside the write gate and changes only what it must", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
+            local members = case.changing(p1)
+            for _, photo in ipairs(case.skipping(p2)) do
+                table.insert(members, photo)
+            end
+            local target = helper.fakeCollection("Target", members)
+            local catalog, Handler = setup({ photos = { p1, p2 }, collections = { target } })
+
+            local r = call(Handler, "Target", { 1, "/b.jpg", "/a.jpg", "ghost" })
+
+            assert.are.same({ [case.changed] = 1, [case.skipped] = { "2" } }, r.data)
+            assert.are.same({ "ghost" }, r.not_found)
+            assert.are.same({ p1 }, case.changedIn(target))
+            assert.is_false(catalog.getQueriedInsideWriteAccess())
+        end)
+
+        it(case.handler .. " refuses an unknown or smart collection without scanning the catalog", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local smart = helper.fakeCollection("Five Stars", case.changing(p1), { smart = true })
+            local catalog, Handler = setup({ photos = { p1 }, collections = { smart } })
+
+            assert.are.equal(
+                "Collection not found: Nope",
+                helper.failedOf(function() call(Handler, "Nope", { "/missing.raw" }) end)
             )
-        )
-        assert.are.equal(0, catalog.getQueryCount())
-        assert.are.same({}, smart.getAddedPhotos())
-    end)
-
-    it("resolves photos OUTSIDE the write-access gate", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local target = helper.fakeCollection("Target", {})
-        local catalog, Handler = setup({ photos = { p1 }, collections = { target } })
-
-        Handler.addToCollection({ collection_name = "Target", photo_ids = { "1" } })
-
-        assert.is_false(catalog.getQueriedInsideWriteAccess())
-    end)
-
-    it("adds matching photos to the named collection", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
-        local target = helper.fakeCollection("Target", {})
-        local _, Handler = setup({ photos = { p1, p2 }, collections = { target } })
-
-        local r = Handler.addToCollection({
-            collection_name = "Target",
-            photo_ids = { "1", "2" },
-        })
-
-        assert.are.equal(2, r.data.added)
-        assert.are.equal(2, #target.getAddedPhotos())
-    end)
-
-    it("counts only photos that were not members as added and lists the members it skipped", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
-        local target = helper.fakeCollection("Target", { p1 })
-        local _, Handler = setup({ photos = { p1, p2 }, collections = { target } })
-
-        local r = Handler.addToCollection({ collection_name = "Target", photo_ids = { "1", "2" } })
-
-        assert.are.same({ added = 1, already_in_collection = { "1" } }, r.data)
-        assert.are.same({ p2 }, target.getAddedPhotos())
-    end)
-
-    -- Resolving ids scans the whole catalog, which on a large library outruns
-    -- the server's request timeout. Paying that before noticing a typo'd
-    -- collection name turns a clear "Collection not found" into no answer.
-    it("rejects an unknown collection without scanning the catalog", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local catalog, Handler = setup({ photos = { p1 } })
-
-        assert.are.equal(
-            "Collection not found: Nope",
-            helper.failedOf(
-                function() Handler.addToCollection({ collection_name = "Nope", photo_ids = { "/missing.raw" } }) end
+            assert.are.equal(
+                "Cannot add or remove photos in a smart collection: Five Stars",
+                helper.failedOf(function() call(Handler, "Five Stars", { "1" }) end)
             )
-        )
+            assert.are.equal(0, catalog.getQueryCount())
+            assert.are.same({}, case.changedIn(smart))
+        end)
 
-        assert.are.equal(0, catalog.getQueryCount())
-    end)
+        it(case.handler .. " addresses a nested collection by its listed path or its bare name", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local top = helper.fakeCollection("Shared", case.changing(p1))
+            local nested = helper.fakeCollection("Shared", case.changing(p1))
+            local inside = helper.fakeCollection("Inside", case.changing(p1))
+            local outer = helper.fakeCollectionSet("Outer", { collections = { nested, inside } })
+            local _, Handler = setup({ photos = { p1 }, collections = { top }, collectionSets = { outer } })
+            local listed = Handler.listCollections({})
 
-    it("reports ids that matched no photo", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local target = helper.fakeCollection("Target", {})
-        local _, Handler = setup({ photos = { p1 }, collections = { target } })
+            assert.are.equal(1, call(Handler, listed.collections[2].name, { "1" }).data[case.changed])
+            assert.are.equal(1, call(Handler, "Inside", { "1" }).data[case.changed])
 
-        local r = Handler.addToCollection({
-            collection_name = "Target",
-            photo_ids = { "1", "ghost" },
-        })
+            assert.are.same({ p1 }, case.changedIn(nested))
+            assert.are.same({ p1 }, case.changedIn(inside))
+            assert.are.same({}, case.changedIn(top))
+        end)
 
-        assert.are.equal(1, r.data.added)
-        assert.are.same({ "ghost" }, r.not_found)
-    end)
+        it(case.handler .. " takes a top-level collection by name beside a nested namesake", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local top = helper.fakeCollection("Shared", case.changing(p1))
+            local nested = helper.fakeCollection("Shared", case.changing(p1))
+            local outer = helper.fakeCollectionSet("Outer", { collections = { nested } })
+            local _, Handler = setup({ photos = { p1 }, collections = { top }, collectionSets = { outer } })
 
-    it("adds to a nested collection addressed by its listed path", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local top = helper.fakeCollection("Shared", {})
-        local nested = helper.fakeCollection("Shared", {})
-        local outer = helper.fakeCollectionSet("Outer", { collections = { nested } })
-        local _, Handler = setup({ photos = { p1 }, collections = { top }, collectionSets = { outer } })
+            assert.are.equal(1, call(Handler, "Shared", { "1" }).data[case.changed])
 
-        local r = Handler.addToCollection({ collection_name = "Outer / Shared", photo_ids = { "1" } })
+            assert.are.same({ p1 }, case.changedIn(top))
+            assert.are.same({}, case.changedIn(nested))
+        end)
 
-        assert.are.equal(1, r.data.added)
-        assert.are.same({ p1 }, nested.getAddedPhotos())
-        assert.are.same({}, top.getAddedPhotos())
-    end)
+        it(case.handler .. " refuses an ambiguous name without changing either collection", function()
+            local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
+            local first = helper.fakeCollection("Shared", case.changing(p1))
+            local second = helper.fakeCollection("Shared", case.changing(p1))
+            local a = helper.fakeCollectionSet("A", { collections = { first } })
+            local b = helper.fakeCollectionSet("B", { collections = { second } })
+            local catalog, Handler = setup({ photos = { p1 }, collectionSets = { a, b } })
 
-    it("rejects an ambiguous name without adding to either collection", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local first = helper.fakeCollection("Shared", {})
-        local second = helper.fakeCollection("Shared", {})
-        local a = helper.fakeCollectionSet("A", { collections = { first } })
-        local b = helper.fakeCollectionSet("B", { collections = { second } })
-        local catalog, Handler = setup({ photos = { p1 }, collectionSets = { a, b } })
+            assert.are.equal(
+                "2 collections are named 'Shared'; use a collection path",
+                helper.failedOf(function() call(Handler, "Shared", { "1" }) end)
+            )
+            assert.are.same({}, case.changedIn(first))
+            assert.are.same({}, case.changedIn(second))
+            assert.are.equal(0, catalog.getQueryCount())
+        end)
 
-        assert.are.equal(
-            "2 collections are named 'Shared'; use a collection path",
-            helper.failedOf(function() Handler.addToCollection({ collection_name = "Shared", photo_ids = { "1" } }) end)
-        )
+        it(case.handler .. " answers with not_found and no data when no photo_id is known, writing nothing", function()
+            local target = helper.fakeCollection("Target", {})
+            local catalog, Handler = setup({ photos = {}, collections = { target } })
+            local reply = call(Handler, "Target", { "404" })
+            assert.is_nil(reply.data)
+            assert.are.same({ "404" }, reply.not_found)
+            assert.are.equal(0, catalog.getWriteAccessCount())
+        end)
+    end
 
-        assert.are.same({}, first.getAddedPhotos())
-        assert.are.same({}, second.getAddedPhotos())
-        assert.are.equal(0, catalog.getQueryCount())
-    end)
-
-    -- A top-level collection's listed path is its bare name, so it must win
-    -- over nested namesakes or no name would reach it.
-    it("adds to a top-level collection by name beside a nested namesake", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local top = helper.fakeCollection("Shared", {})
-        local nested = helper.fakeCollection("Shared", {})
-        local outer = helper.fakeCollectionSet("Outer", { collections = { nested } })
-        local _, Handler = setup({ photos = { p1 }, collections = { top }, collectionSets = { outer } })
-
-        local r = Handler.addToCollection({ collection_name = "Shared", photo_ids = { "1" } })
-
-        assert.are.equal(1, r.data.added)
-        assert.are.same({ p1 }, top.getAddedPhotos())
-        assert.are.same({}, nested.getAddedPhotos())
-    end)
-end)
-
-describe("HandlerCollections.removeFromCollection", function()
-    it("resolves photos OUTSIDE the write-access gate", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local target = helper.fakeCollection("Target", { p1 })
-        local catalog, Handler = setup({ photos = { p1 }, collections = { target } })
-
-        Handler.removeFromCollection({ collection_name = "Target", photo_ids = { "1" } })
-
-        assert.is_false(catalog.getQueriedInsideWriteAccess())
-    end)
-
-    it("removes member photos and leaves the rest of the collection", function()
+    it("removeFromCollection leaves the rest of the collection", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
         local p3 = helper.fakePhoto({ id = "3", path = "/c.jpg" })
@@ -582,137 +552,6 @@ describe("HandlerCollections.removeFromCollection", function()
 
         assert.are.equal(2, r.data.removed)
         assert.are.same({ p2 }, target.getPhotos())
-    end)
-
-    it("names photos that were not in the collection instead of claiming them removed", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
-        local target = helper.fakeCollection("Target", { p1 })
-        local _, Handler = setup({ photos = { p1, p2 }, collections = { target } })
-
-        local r = Handler.removeFromCollection({ collection_name = "Target", photo_ids = { "1", "2" } })
-
-        assert.are.equal(1, r.data.removed)
-        assert.are.same({ "2" }, r.data.not_in_collection)
-        assert.are.same({ p1 }, target.getRemovedPhotos())
-    end)
-
-    it("counts a photo once when its id and path are repeated", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
-        local target = helper.fakeCollection("Target", { p1, p2 })
-        local _, Handler = setup({ photos = { p1, p2 }, collections = { target } })
-
-        local r = Handler.removeFromCollection({
-            collection_name = "Target",
-            photo_ids = { "1", "/a.jpg", "1" },
-        })
-
-        assert.are.equal(1, r.data.removed)
-        assert.are.same({}, r.data.not_in_collection)
-        assert.are.same({ p2 }, target.getPhotos())
-    end)
-
-    it("finds a collection inside a collection set", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local nested = helper.fakeCollection("Inside", { p1 })
-        local outerSet = {
-            getName = function() return "Outer" end,
-            getChildCollections = function() return { nested } end,
-            getChildCollectionSets = function() return {} end,
-        }
-        local _, Handler = setup({ photos = { p1 }, collectionSets = { outerSet } })
-
-        local r = Handler.removeFromCollection({ collection_name = "Inside", photo_ids = { "1" } })
-
-        assert.are.equal(1, r.data.removed)
-    end)
-
-    it("accepts a nested collection path returned by listing", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local nested = helper.fakeCollection("Inside", { p1 })
-        local outerSet = {
-            getName = function() return "Outer" end,
-            getChildCollections = function() return { nested } end,
-            getChildCollectionSets = function() return {} end,
-        }
-        local _, Handler = setup({ photos = { p1 }, collectionSets = { outerSet } })
-        local listed = Handler.listCollections({})
-
-        local r = Handler.removeFromCollection({
-            collection_name = listed.collections[1].name,
-            photo_ids = { "1" },
-        })
-
-        assert.are.equal(1, r.data.removed)
-        assert.are.same({}, nested.getPhotos())
-    end)
-
-    it("rejects an ambiguous name without changing either collection", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local first = helper.fakeCollection("Shared", { p1 })
-        local second = helper.fakeCollection("Shared", { p1 })
-        local a = helper.fakeCollectionSet("A", { collections = { first } })
-        local b = helper.fakeCollectionSet("B", { collections = { second } })
-        local catalog, Handler = setup({ photos = { p1 }, collectionSets = { a, b } })
-
-        assert.are.equal(
-            "2 collections are named 'Shared'; use a collection path",
-            helper.failedOf(
-                function() Handler.removeFromCollection({ collection_name = "Shared", photo_ids = { "1" } }) end
-            )
-        )
-
-        assert.are.same({ p1 }, first.getPhotos())
-        assert.are.same({ p1 }, second.getPhotos())
-        assert.are.equal(0, catalog.getQueryCount())
-    end)
-
-    it("removes from a top-level collection by name beside a nested namesake", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local top = helper.fakeCollection("Shared", { p1 })
-        local nested = helper.fakeCollection("Shared", { p1 })
-        local outer = helper.fakeCollectionSet("Outer", { collections = { nested } })
-        local _, Handler = setup({ photos = { p1 }, collections = { top }, collectionSets = { outer } })
-
-        local r = Handler.removeFromCollection({ collection_name = "Shared", photo_ids = { "1" } })
-
-        assert.are.equal(1, r.data.removed)
-        assert.are.same({}, top.getPhotos())
-        assert.are.same({ p1 }, nested.getPhotos())
-    end)
-
-    it("reports ids that matched no photo", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local target = helper.fakeCollection("Target", { p1 })
-        local _, Handler = setup({ photos = { p1 }, collections = { target } })
-
-        local r = Handler.removeFromCollection({ collection_name = "Target", photo_ids = { "1", "ghost" } })
-
-        assert.are.equal(1, r.data.removed)
-        assert.are.same({ "ghost" }, r.not_found)
-    end)
-
-    it("rejects an unknown or smart collection without scanning the catalog", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local smart = helper.fakeCollection("Five Stars", { p1 }, { smart = true })
-        local catalog, Handler = setup({ photos = { p1 }, collections = { smart } })
-
-        assert.are.equal(
-            "Collection not found: Nope",
-            helper.failedOf(
-                function() Handler.removeFromCollection({ collection_name = "Nope", photo_ids = { "1" } }) end
-            )
-        )
-        assert.are.equal(
-            "Cannot add or remove photos in a smart collection: Five Stars",
-            helper.failedOf(
-                function() Handler.removeFromCollection({ collection_name = "Five Stars", photo_ids = { "1" } }) end
-            )
-        )
-
-        assert.are.equal(0, catalog.getQueryCount())
-        assert.are.same({}, smart.getRemovedPhotos())
     end)
 end)
 
@@ -1063,7 +902,6 @@ describe("HandlerCollections.deleteCollectionSet", function()
             local catalog = helper.fakeCatalog({ collectionSets = { zurich } })
             helper.installImport({
                 LrApplication = { activeCatalog = function() return catalog end },
-                LrLogger = helper.defaultLrLogger(),
                 LrStringUtils = { lower = function(s) return (s:lower():gsub("Ü", "ü")) end },
             })
             package.loaded["catalog/HandlerCollections"] = nil
@@ -1201,27 +1039,5 @@ describe("HandlerCollections.getCollectionPhotos", function()
             "Collection not found: Nope",
             helper.failedOf(function() Handler.getCollectionPhotos({ collection_name = "Nope" }) end)
         )
-    end)
-end)
-
-describe("HandlerCollections membership writes when no photo_id is known", function()
-    for _, name in ipairs({ "addToCollection", "removeFromCollection" }) do
-        it(name .. " answers with not_found and no data, writing nothing", function()
-            local target = helper.fakeCollection("Target", {})
-            local catalog, Handler = setup({ photos = {}, collections = { target } })
-            local reply = Handler[name]({ collection_name = "Target", photo_ids = { "404" } })
-            assert.is_nil(reply.data)
-            assert.are.same({ "404" }, reply.not_found)
-            assert.are.equal(0, catalog.getWriteAccessCount())
-        end)
-    end
-
-    it("names photos that were not members by their string ids", function()
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-        local p2 = helper.fakePhoto({ id = "2", path = "/b.jpg" })
-        local target = helper.fakeCollection("Target", { p1 })
-        local _, Handler = setup({ photos = { p1, p2 }, collections = { target } })
-        local reply = Handler.removeFromCollection({ collection_name = "Target", photo_ids = { 1, "/b.jpg" } })
-        assert.are.same({ removed = 1, not_in_collection = { "2" } }, reply.data)
     end)
 end)

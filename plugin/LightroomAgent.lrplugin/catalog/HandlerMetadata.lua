@@ -93,8 +93,6 @@ function MetadataHandler.getFocusSources(args)
     })
 end
 
--- Writes a GPS position (decimal degrees) to photos, replacing any position
--- they already have. Altitude is only touched when given or cleared.
 function MetadataHandler.setGps(args, context)
     local clearAltitude = args.clear_altitude == true
 
@@ -112,7 +110,6 @@ function MetadataHandler.setGps(args, context)
     })
 end
 
--- "Sublocation" is the SDK `location` field.
 local LOCATION_FIELDS = {
     { arg = "sublocation", key = "location" },
     { arg = "city", key = "city" },
@@ -121,47 +118,12 @@ local LOCATION_FIELDS = {
     { arg = "iso_country_code", key = "isoCountryCode" },
 }
 
--- Writes the IPTC location fields of photos. Fields left out are unchanged;
--- an empty string clears a field. GPS is set_gps's job and is not touched.
-function MetadataHandler.setLocation(args, context)
-    local changes = {}
-    for _, field in ipairs(LOCATION_FIELDS) do
-        local value = args[field.arg]
-        if value ~= nil then
-            -- An empty string is passed through: it is what clears the
-            -- field. Lightroom stores nil on these fields as the text "nil".
-            changes[#changes + 1] = { arg = field.arg, key = field.key, value = value }
-        end
-    end
-    local fields = {}
-    for i, change in ipairs(changes) do
-        fields[i] = change.arg
-    end
-
-    return PhotoWrites.each(context, LrApplication.activeCatalog(), {
-        photo_ids = args.photo_ids,
-        title = "Set Location",
-        data = { fields = fields },
-        write = function(call)
-            for _, change in ipairs(changes) do
-                call("setRawMetadata", change.key, change.value)
-            end
-        end,
-    })
-end
-
--- Writes IPTC description and rights fields of photos. Fields left out are
--- unchanged; an empty string clears a field. Copyright status is left out on
--- purpose: Lightroom accepted "copyrighted" for copyrightState but rolled the
--- whole write back for "unknown" and "public domain", after reporting success.
-function MetadataHandler.setMetadata(args, context)
+local function writeFields(args, context, title, fieldsTable)
     local changes = {}
     local fields = {}
-    for _, field in ipairs(TEXT_FIELDS) do
+    for _, field in ipairs(fieldsTable) do
         local value = args[field.arg]
         if value ~= nil then
-            -- An empty string is passed through: it is what clears the
-            -- field. Lightroom stores nil on these fields as the text "nil".
             changes[#changes + 1] = { key = field.key, value = value }
             fields[#fields + 1] = field.arg
         end
@@ -169,7 +131,7 @@ function MetadataHandler.setMetadata(args, context)
 
     return PhotoWrites.each(context, LrApplication.activeCatalog(), {
         photo_ids = args.photo_ids,
-        title = "Set Metadata",
+        title = title,
         data = { fields = fields },
         write = function(call)
             for _, change in ipairs(changes) do
@@ -178,5 +140,9 @@ function MetadataHandler.setMetadata(args, context)
         end,
     })
 end
+
+function MetadataHandler.setLocation(args, context) return writeFields(args, context, "Set Location", LOCATION_FIELDS) end
+
+function MetadataHandler.setMetadata(args, context) return writeFields(args, context, "Set Metadata", TEXT_FIELDS) end
 
 return MetadataHandler

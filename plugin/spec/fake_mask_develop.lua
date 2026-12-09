@@ -114,7 +114,6 @@ function M.build(opts)
                 if opts.onSleep then opts.onSleep(ctx, seconds) end
             end,
         },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs(opts.modules) do
         package.loaded[name] = nil

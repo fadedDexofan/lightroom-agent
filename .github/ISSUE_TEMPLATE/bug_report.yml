@@ -47,5 +47,5 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: The relevant lines of the plug-in log (Plug-in Manager → Show Status shows its path) and of the server's stderr in your client's MCP log.
+      description: The relevant lines of the plug-in log (the server status in Plug-in Manager shows its path) and of the server's stderr in your client's MCP log.
       render: text

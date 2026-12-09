@@ -75,7 +75,6 @@ local function setup(opts)
         },
         LrSelection = {},
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     package.loaded["masks/HandlerMaskDelete"] = nil
     package.loaded["masks/GuardedMaskWrite"] = nil
@@ -113,7 +112,6 @@ local function savedSetup(opts)
         LrDevelopController = {},
         LrSelection = {},
         LrTasks = { pcall = pcall, sleep = function() end },
-        LrLogger = helper.defaultLrLogger(),
     })
     for _, name in ipairs({
         "masks/HandlerMaskDelete",

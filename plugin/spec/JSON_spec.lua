@@ -126,15 +126,11 @@ describe("JSON", function()
             end
         end)
 
-        it("refuses an array with a gap instead of dropping what follows it", function()
-            assert.truthy(encodeError({ list = { 1, nil, 3 } }):find("gap", 1, true))
-            assert.truthy(encodeError({ [2] = "b" }):find("gap", 1, true))
+        it("refuses an array with a gap or a table mixing array items and named fields, dropping nothing", function()
+            for _, value in ipairs({ { list = { 1, nil, 3 } }, { [2] = "b" }, { 1, 2, count = 2 } }) do
+                assert.truthy(encodeError(value):find("neither an array nor an object", 1, true))
+            end
         end)
-
-        it(
-            "refuses a table mixing array items and named fields instead of dropping the fields",
-            function() assert.truthy(encodeError({ 1, 2, count = 2 }):find("mixes", 1, true)) end
-        )
     end)
 
     describe("numbers under a comma-decimal locale", function()
