@@ -51,7 +51,7 @@ If the New Catalog dialog proposes another folder, or Accessibility fails, creat
 
 ## Certifying mask writes
 
-The plug-in allows guarded mask writes (gradient, brush, range and AI masks, `combine_mask`, full copies when the source or the target has masks, and applying a plug-in preset that carries masks) outside the throwaway catalog only after a certification run has passed for the running Lightroom version and build and the photo's process version. After a Lightroom update, run in the throwaway catalog:
+The plug-in allows guarded mask writes (gradient, brush, range and AI masks, `combine_mask`, `invert_mask`'s copy, full copies when the source or the target has masks, and applying a plug-in preset that carries masks) outside the throwaway catalog only after a certification run has passed for the running Lightroom version and build and the photo's process version. After a Lightroom update, run in the throwaway catalog:
 
 ```sh
 node tests/e2e/live/certify-mask-writes.mjs
@@ -59,7 +59,7 @@ node tests/e2e/live/certify-mask-writes.mjs
 
 It resets the develop settings of `wide_plain`, `ramp256`, `chart80`, `orient_1`, `pano`, `arw_14bit`, `arw_12bit`, `flat_gray`, `people_photo` (required) and `depth_heic` (when present). A fixture the reset does not answer as `reset` (an unedited fixture answers `unknown`: nothing changed) is read back and must be in the certified fixture state, `fixtureStateProblems` in `lib/certification.mjs`: no masks, spots or Enhance filters, an uncropped frame, colour, no Transform, the global tone, presence and HSL sliders at 0 and white balance As Shot; otherwise, or when the read does not return the fixture, nothing is certified and the fixture and its keys are named. Then it runs these steps:
 
-- linear and radial gradient create and update, a brush with an erase stroke, a luminance range, and a single-sample colour range on `chart80` at the l, a, b Lightroom sampled from its red patch;
+- linear and radial gradient create and update, an inverted copy of a linear gradient on a fresh `wide_plain` copy (the region beyond the gradient must brighten, the full-strength region stay, the source mask stay unchanged), a brush with an erase stroke, a luminance range, and a single-sample colour range on `chart80` at the l, a, b Lightroom sampled from its red patch;
 - a depth range (nearest 0 to 0.3, Exposure −1) on `depth_heic`, which must darken the near table edge and leave the far background unchanged;
 - a copy of develop settings with masks;
 - a guarded write next to a computed Sky (below);

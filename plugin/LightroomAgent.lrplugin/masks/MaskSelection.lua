@@ -12,11 +12,10 @@ local MASK_LIST_TIMEOUT_SECONDS = 5
 local MASK_SELECT_TIMEOUT_SECONDS = 8
 local MASK_SELECT_SETTLE_SECONDS = 0.3
 
-local TOOL_SWITCH_TIMEOUT_SECONDS = 5
 local MASKING_TOOL = "masking"
 local MASKING_TOOL_NAMES = { masking = true, local_point_color = true }
 
-function MaskSelection.findMask(masks, maskId)
+local function findMask(masks, maskId)
     for _, mask in ipairs(masks or {}) do
         if mask.ID == maskId then return mask end
     end
@@ -27,7 +26,7 @@ local function savedMaskCount(catalog, photo) return #GuardedMaskWrite.readEntri
 
 local function holdsSavedMasks(catalog, photo, masks) return #masks >= savedMaskCount(catalog, photo) end
 
-function MaskSelection.readMasks(catalog, photo)
+local function readMasks(catalog, photo)
     local photoId = tostring(photo.localIdentifier)
     local masks, lastError
     local ready = DevelopSession.waitFor(function()
@@ -58,58 +57,8 @@ function MaskSelection.readMasks(catalog, photo)
     )
 end
 
-local function readMasksOrNil()
-    local ok, result = LrTasks.pcall(LrDevelopController.getAllMasks)
-    if not ok then return nil end
-    return result or {}
-end
-
-function MaskSelection.readMasksBack(catalog, photo) return DevelopSession.readBack(catalog, photo, readMasksOrNil) end
-
-function MaskSelection.idSet(masks)
-    local ids = {}
-    for _, mask in ipairs(masks) do
-        ids[mask.ID] = true
-    end
-    return ids
-end
-
-function MaskSelection.masksNotIn(masks, knownIds)
-    local fresh = {}
-    for _, mask in ipairs(masks) do
-        if not knownIds[mask.ID] then fresh[#fresh + 1] = mask end
-    end
-    return fresh
-end
-
-local function listsAll(masks, ids)
-    local listed = MaskSelection.idSet(masks)
-    for id in pairs(ids) do
-        if not listed[id] then return false end
-    end
-    return true
-end
-
-local function savedMaskIds(catalog, photo)
-    local ids = {}
-    for _, entry in ipairs(GuardedMaskWrite.readEntries(catalog, photo)) do
-        if entry.CorrectionID then ids[entry.CorrectionID] = true end
-    end
-    return ids
-end
-
-function MaskSelection.readMasksAndCompleteness(catalog, photo, knownIds)
-    local complete = false
-    local masks = DevelopSession.readBack(catalog, photo, function()
-        local listed = readMasksOrNil()
-        complete = listed ~= nil and listsAll(listed, knownIds) and listsAll(listed, savedMaskIds(catalog, photo))
-        return listed
-    end)
-    return masks, complete
-end
-
-function MaskSelection.requireMask(masks, maskId, photoId)
-    local mask = MaskSelection.findMask(masks, maskId)
+local function requireMask(masks, maskId, photoId)
+    local mask = findMask(masks, maskId)
     if mask then return mask end
     local ids = {}
     for _, listed in ipairs(masks) do
@@ -138,34 +87,6 @@ function MaskSelection.selectableTool(tool)
     return tool
 end
 
-local function selectedTool()
-    local ok, tool = LrTasks.pcall(LrDevelopController.getSelectedTool)
-    if ok and type(tool) == "string" then return MaskSelection.selectableTool(tool) end
-    return nil
-end
-
-function MaskSelection.openMaskingTool()
-    local previousTool = selectedTool()
-    if previousTool == MASKING_TOOL then return previousTool end
-    LrDevelopController.selectTool(MASKING_TOOL)
-    if previousTool ~= nil then
-        local opened = DevelopSession.waitFor(
-            function() return selectedTool() == MASKING_TOOL end,
-            TOOL_SWITCH_TIMEOUT_SECONDS
-        )
-        if not opened then
-            LrTasks.pcall(LrDevelopController.selectTool, previousTool)
-            Reply.refuse("Lightroom did not open the masking tool")
-        end
-    end
-    return previousTool
-end
-
-function MaskSelection.restoreTool(previousTool)
-    if previousTool == nil or previousTool == MASKING_TOOL then return end
-    LrTasks.pcall(LrDevelopController.selectTool, previousTool)
-end
-
 local function openMaskingPanel() LrTasks.pcall(LrDevelopController.goToMasking) end
 
 local function selectMaskAndWait(maskId)
@@ -176,7 +97,7 @@ local function selectMaskAndWait(maskId)
     )
 end
 
-function MaskSelection.keepingSelection(body)
+local function keepingSelection(body)
     local previousMask = readSelectedMask()
     local ok, result = LrTasks.pcall(body)
     if previousMask and readSelectedMask() ~= previousMask then
@@ -188,10 +109,10 @@ end
 
 function MaskSelection.withMaskSelected(catalog, photo, maskId, body)
     local photoId = tostring(photo.localIdentifier)
-    local masks = MaskSelection.readMasks(catalog, photo)
-    MaskSelection.requireMask(masks, maskId, photoId)
+    local masks = readMasks(catalog, photo)
+    requireMask(masks, maskId, photoId)
     openMaskingPanel()
-    return MaskSelection.keepingSelection(function()
+    return keepingSelection(function()
         if not selectMaskAndWait(maskId) then
             Reply.refuse("Could not select mask " .. maskId .. " on photo " .. photoId .. " in Develop")
         end

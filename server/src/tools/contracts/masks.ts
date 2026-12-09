@@ -249,8 +249,6 @@ const maskCurveRule: ArgumentRule = {
   holds: (args) => Object.values((args.curves ?? {}) as Record<string, unknown>).every(isPointCurve),
 };
 
-export const NEW_MASK_SAVE_WAIT_SECONDS = 8;
-
 export const MASK_TOOLS: readonly ToolContract[] = [
   {
     name: "list_masks",
@@ -687,10 +685,10 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     toolset: "masks",
     title: "Invert mask",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-    develop: "drives",
+    develop: "settings",
     run: { plugin: "masks/HandlerMaskInvert.invertMask" },
     description:
-      "Invert by mask_id from list_masks. in_place flips only one component of a multi-component mask; result lists every tool/inverted flag. copy keeps the source, makes Lightroom's inverted duplicate and, once the copy is in the photo's saved settings, writes every value of the source onto it by id (sliders, curves, Point Color, amount) with the shared mask slider rules; it writes them only while a complete mask list shows the copy and no mask list of the call has shown another new mask, otherwise nothing more is written or deleted and the call is unknown, naming the new mask or masks; if the copy is not saved in time, no values are written; then, or if writing its values fails, the copy is removed through Develop only while that still holds and is reported removed only when a complete list then shows no new mask, and the call is unknown, naming the duplicate and any removal, the copy when it may still be on the photo, and any source change found; a warning says when Lightroom changed the source during the copy. The masking tool and the selected mask are restored. Returns mask_id and source_mask_id. Use returned mask_id: develop writes can regenerate ids. Unknown ids fail unchanged. Shared Develop restoration rules apply.",
+      "Invert mask_id from list_masks as a whole: what it selected is deselected and the rest selected. Written by id in the photo's saved settings, without opening Develop or selecting the mask, as Lightroom's own Duplicate and Invert stores it: the first tool's Invert check flips, every later active tool swaps add and subtract (an intersect becomes an inverted add) and an inactive tool stays as it is. in_place rewrites the same mask and reads the whole mask list back exactly; on a mismatch the masks are put back and the call fails. copy keeps the source and appends one mask named \"<name> Inverted\" with new ids, the source's sliders, curves, Point Color and amount, and each AI tool's computed result as the source holds it, so nothing is recomputed; a source tool without a sync id gets one it shares with its copy, as Lightroom's duplicate shares it; the copy is read back, its tools' blend, strength, inversion, sync ids and AI results included, with the source exactly as written, and on a mismatch the masks are put back and the call fails; it needs mask-write admission (shared guarded-write rules apply). Only the shapes whose inversion Lightroom was seen to store are written: one gradient, radial gradient, brush, luminance or color range, Subject, Sky, Background, People part or Landscape category, or two of them where the second is an active add, subtract or intersect or an inactive add, each tool with or without its Invert check, so inverting in place twice gives the mask back; any other shape, an empty mask, a blend other than add or subtract and a depth range included, fails with the reason and nothing written. Returns mask_id (the copy's, with source_mask_id, for copy) and mask {id, name, tools with id, operation and inverted}. Unknown mask ids fail unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -704,7 +702,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
         mode: {
           type: "string",
           enum: ["in_place", "copy"],
-          description: "in_place inverts the mask; copy keeps it and creates an inverted copy",
+          description: "in_place inverts the mask itself; copy keeps it and adds its inverted copy",
         },
       },
       required: ["photo_ids", "mask_id", "mode"],

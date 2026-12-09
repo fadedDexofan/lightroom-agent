@@ -9,6 +9,7 @@ import {
   evaluateStep,
   FIXTURE_STATE_KEYS,
   fixturesNotProvenReset,
+  INVERTED_COPY_STEP,
   judgeRun,
   observeCall,
   PRESET_STEP,
@@ -326,6 +327,33 @@ await check({
     tool_id: linear?.tool_id ?? "missing",
     end: { x: 0.7, y: 0.4 },
   }),
+});
+const LINEAR_HALVES = [
+  { name: "full", x0: 0, y0: 0, x1: 0.15, y1: 1 },
+  { name: "beyond", x0: 0.7, y0: 0, x1: 1, y1: 1 },
+];
+const inverted = await cleanCopy(ids.wide, "inverted copy");
+let invertedSource = "missing";
+await check({
+  name: INVERTED_COPY_STEP,
+  photoId: inverted,
+  added: 1,
+  prepare: async () => {
+    invertedSource = String(
+      (
+        await toolData("create_gradient_mask", {
+          photo_ids: [inverted],
+          shape: "linear",
+          start: { x: 0.2, y: 0.3 },
+          end: { x: 0.6, y: 0.3 },
+          adjustments: { local_Exposure: 1 },
+        })
+      ).mask_id,
+    );
+  },
+  unchangedEntry: () => invertedSource,
+  call: () => session.tool("invert_mask", { photo_ids: [inverted], mask_id: invertedSource, mode: "copy" }),
+  render: regionsChange(LINEAR_HALVES, "beyond", "full"),
 });
 const brush = await check({
   name: "brush create",

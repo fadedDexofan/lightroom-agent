@@ -80,13 +80,6 @@ function DevelopSession.rethrowSwitch(err)
     if DevelopSession.isSwitch(err) then error(err, 0) end
 end
 
-function DevelopSession.untilSwitch(fn, ...)
-    local ok, value = LrTasks.pcall(fn, ...)
-    if ok then return value end
-    if not DevelopSession.isSwitch(value) then error(value, 0) end
-    return nil
-end
-
 function DevelopSession.selectionMatches(catalog, photo, selection)
     if not isActive(catalog, photo) then return false end
     local expected = {}

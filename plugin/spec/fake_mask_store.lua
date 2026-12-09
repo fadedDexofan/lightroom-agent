@@ -11,6 +11,15 @@ end
 
 local clone = FakeMaskStore.clone
 
+function FakeMaskStore.removePath(value, path)
+    local parent, key = value, nil
+    for part in path:gmatch("[^.]+") do
+        if key ~= nil then parent = type(parent) == "table" and parent[key] or nil end
+        key = part
+    end
+    if type(parent) == "table" then parent[key] = nil end
+end
+
 local function merge(base, overrides)
     for key, value in pairs(overrides or {}) do
         base[key] = value

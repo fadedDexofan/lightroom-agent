@@ -134,6 +134,8 @@ const LOCAL_SCALES_NOT_EXERCISED =
   "local slider stored scales (written and checked through the plug-in's own LOCAL_KEYS formula, so not observed independently)";
 const NO_DEPTH_MAP_READ = ["depth range (Lightroom found no depth map in the supplied depth photo)"];
 const NO_PRESET_STEP = "applying a plug-in preset that carries masks (the run has no preset with masks step)";
+export const INVERTED_COPY_STEP = "inverted copy";
+const NO_INVERTED_COPY_STEP = "inverted copies (the run has no inverted copy step)";
 
 function depthCoverage(step, answer) {
   if (answer?.outcome === "failed" && /found no depth map/.test(errorOf(answer)))
@@ -492,6 +494,8 @@ export function judgeRun(evidence, thresholds = THRESHOLDS) {
     if (depth.step) steps.push(depth.step);
   }
   if (!evidence.some((entry) => entry.name === PRESET_STEP)) notExercised = [...notExercised, NO_PRESET_STEP];
+  if (!evidence.some((entry) => entry.name === INVERTED_COPY_STEP))
+    notExercised = [...notExercised, NO_INVERTED_COPY_STEP];
   return { steps, notExercised };
 }
 
