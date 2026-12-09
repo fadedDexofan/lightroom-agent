@@ -88,6 +88,8 @@ globals:
     property: read-only
   LrShell:
     property: read-only
+  LrSlideshow:
+    property: read-only
   LrSocket:
     property: read-only
   LrStringUtils:

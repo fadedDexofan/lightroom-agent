@@ -27,6 +27,36 @@ function PhotoSources.foldersOf(catalog, photos)
     return ok and folders or nil
 end
 
+local function keyOf(source)
+    if type(source) ~= "table" then return tostring(source) end
+    if type(source.getPath) == "function" then return "folder " .. tostring(source:getPath()) end
+    if source.localIdentifier ~= nil then return "id " .. tostring(source.localIdentifier) end
+    return tostring(source)
+end
+
+local function keysOf(sources)
+    local keys = {}
+    for _, source in ipairs(sources) do
+        keys[keyOf(source)] = true
+    end
+    return keys
+end
+
+local function sameSources(shown, sources)
+    if #shown ~= #sources then return false end
+    local wanted = keysOf(sources)
+    for key in pairs(keysOf(shown)) do
+        if not wanted[key] then return false end
+        wanted[key] = nil
+    end
+    return next(wanted) == nil
+end
+
+function PhotoSources.showing(catalog, sources)
+    local ok, shown = LrTasks.pcall(function() return catalog:getActiveSources() end)
+    return ok and type(shown) == "table" and sameSources(shown, sources)
+end
+
 function PhotoSources.show(catalog, sources)
     local ok, changed = LrTasks.pcall(function() return catalog:setActiveSources(sources) end)
     return ok and changed ~= false

@@ -1,5 +1,5 @@
 import type { ToolContract, ArgumentRule } from "./contract.js";
-import { normalizedPoint, singlePhotoIds, AI_MASK_COMPUTE_WAIT_SECONDS } from "./shared.js";
+import { normalizedPoint, singlePhotoIds, AI_MASK_COMPUTE_WAIT_SECONDS, OPENS_PHOTO_IN_DEVELOP } from "./shared.js";
 
 const SPOT_ID = {
   type: ["string", "null"],
@@ -41,8 +41,7 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "drives",
     run: { plugin: "spots/HandlerSpots.list" },
-    description:
-      "List the photo's Remove, Heal and other spots, in Lightroom's order, object-aware Remove areas included: count, and for each spot its spot_id (the MaskID Lightroom gave it, which update_spot and delete_spot take; null for a spot Lightroom has not processed yet, which opening the photo in Develop processes) and complete SDK params including nested fields, read from Develop's own spot list (getAllSpots) without opening Remove.",
+    description: `List the photo's Remove, Heal and other spots, in Lightroom's order, object-aware Remove areas included: count, and for each spot its spot_id (the MaskID Lightroom gave it, which update_spot and delete_spot take; null for a spot Lightroom has not processed yet, which opening the photo in Develop processes) and complete SDK params including nested fields, read from Develop's own spot list (getAllSpots) without opening Remove. ${OPENS_PHOTO_IN_DEVELOP}`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

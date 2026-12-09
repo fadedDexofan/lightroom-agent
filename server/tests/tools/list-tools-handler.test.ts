@@ -478,7 +478,7 @@ describe('Remove spot contracts', () => {
 });
 
 describe('Develop-driving reads', () => {
-  it('say in their published description that they drive Develop and may commit a pending slider change', () => {
+  it('say in their published description that they run one at a time with Develop calls and may commit a pending slider change', () => {
     const reads = TOOL_CONTRACTS.filter(
       (contract) => contract.develop === 'drives' && contract.annotations.readOnlyHint,
     );
@@ -486,11 +486,21 @@ describe('Develop-driving reads', () => {
       'describe_develop_keys',
       'get_lens_blur',
       'list_spots',
+      'show_module',
+      'start_slideshow',
+      'stop_slideshow',
     ]);
+    const described = (name: string) => TOOL_DEFINITIONS.find((tool) => tool.name === name)!.description;
     for (const contract of reads) {
-      const description = TOOL_DEFINITIONS.find((tool) => tool.name === contract.name)!.description;
-      expect(description).toContain('Opens the photo in Develop');
-      expect(description).toContain('commits any slider change');
+      expect(described(contract.name)).toContain('Runs one at a time with other Develop calls');
+      expect(described(contract.name)).toContain('commits any slider change');
+    }
+    for (const name of ['describe_develop_keys', 'get_lens_blur', 'list_spots']) {
+      expect(described(name)).toContain('Opens the photo in Develop, then restores module, source and selection');
+    }
+    for (const name of ['show_module', 'start_slideshow', 'stop_slideshow']) {
+      expect(described(name)).not.toContain('Opens the photo in Develop');
+      expect(described(name)).not.toContain('restores module, source and selection');
     }
   });
 

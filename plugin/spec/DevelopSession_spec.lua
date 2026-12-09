@@ -328,6 +328,7 @@ describe("DevelopSession source steps", function()
             end
             if opts.allFails and list[1].all then return false end
             if opts.restoreFails and list[1] == folders["/A"] then return false end
+            if opts.restoreIgnored and list[1] == folders["/A"] then return true end
             if list[1].all then allShownAt = now.t end
             sources = list
             pollsSinceSwitch = 0
@@ -435,6 +436,15 @@ describe("DevelopSession source steps", function()
 
         open({ photos.b })
 
+        assert.matches("the previous source was not reopened", context.warnings[1], 1, true)
+    end)
+
+    it("reports the source not reopened when Lightroom accepts the switch but shows another source", function()
+        local photos, open, _, current, context = sourceSetup({ restoreIgnored = true })
+
+        open({ photos.b })
+
+        assert.are.equal("/B", current()[1].path)
         assert.matches("the previous source was not reopened", context.warnings[1], 1, true)
     end)
 
