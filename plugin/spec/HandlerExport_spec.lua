@@ -427,7 +427,9 @@ describe("HandlerExport.exportPhotos", function()
         it("answers " .. case.what, function()
             local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
             local _, Handler, calls, createdDirs = setup({ photos = { p }, paths = { ["/out/new"] = false } })
-            local context = helper.requestContext(nil, { isCanceled = function() return case.canceled end })
+            local context = helper.requestContext(nil, {
+                isCanceled = function() return case.canceled and #createdDirs > 0 end,
+            })
 
             local class, result = helper.outcomeOf(
                 function(ctx) return Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out/new" }, ctx) end,

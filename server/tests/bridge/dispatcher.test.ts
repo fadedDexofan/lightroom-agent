@@ -45,6 +45,24 @@ describe('Dispatcher', () => {
     expect(budgets).toEqual([1000, 300_000]);
   });
 
+  it('sends the epoch time its timer expires with every request', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_800_000_000_000);
+    try {
+      const call = dispatcher.call('set_rating_and_flag', {}, 30_000);
+      const expiry = (JSON.parse(sent[0]) as { expires_at_ms: number }).expires_at_ms;
+      expect(expiry).toBe(1_800_000_030_000);
+      vi.setSystemTime(expiry - 1);
+      vi.advanceTimersByTime(29_999);
+      expect(sent).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      await expect(call).rejects.toBeInstanceOf(PluginTimeoutError);
+      expect(parseSent(sent[1]).action).toBe('cancel');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['null', '3', '"text"', '[]'])('ignores the non-object JSON line %s', (line) => {
     expect(() => dispatcher.handleResponseLine(line)).not.toThrow();
     expect(logs.at(-1)).toContain('Non-object JSON');

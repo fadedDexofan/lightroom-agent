@@ -224,6 +224,129 @@ describe("CatalogWrite.run", function()
         assert.are.equal(helper.catalogBusy("Set Rating"), message)
         assert.are.same({}, context.ledger:live())
     end)
+
+    local function stoppedRun(stop, earlier)
+        local CatalogWrite, context = load()
+        local opened, ran = 0, false
+        local catalog = {
+            withWriteAccessDo = function(_, _, fn)
+                opened = opened + 1
+                if stop.waiting then stop.waiting(context) end
+                fn()
+                return "executed"
+            end,
+        }
+        if stop.before then stop.before(context) end
+        if earlier then context.ledger:record(earlier) end
+        local class, message = helper.outcomeOf(function()
+            CatalogWrite.run(context, catalog, "Set Rating", function() ran = true end)
+        end, context)
+        return { class = class, message = message, opened = opened, ran = ran, live = context.ledger:live() }
+    end
+
+    for _, case in ipairs({
+        {
+            what = "the time is spent when the handler reaches it",
+            stop = { before = function() helper.clock = helper.clock + 3600 end },
+            opened = 0,
+            reason = "the call's time ran out before writing Set Rating",
+        },
+        {
+            what = "the call was cancelled before it",
+            stop = { before = function(context) context.cancelled = true end },
+            opened = 0,
+            reason = "the call was cancelled before writing Set Rating",
+        },
+        {
+            what = "the time runs out while it waits for the gate",
+            stop = { waiting = function() helper.clock = helper.clock + 3600 end },
+            opened = 1,
+            reason = "the call's time ran out before writing Set Rating",
+        },
+        {
+            what = "the call is cancelled while it waits for the gate",
+            stop = { waiting = function(context) context.cancelled = true end },
+            opened = 1,
+            reason = "the call was cancelled before writing Set Rating",
+        },
+    }) do
+        it("run_refuses_a_stopped_call: runs no write and records nothing when " .. case.what, function()
+            local run = stoppedRun(case.stop)
+
+            assert.are.same(
+                { class = "failed", message = case.reason, opened = case.opened, ran = false, live = {} },
+                run
+            )
+        end)
+
+        it("run_refuses_a_stopped_call: answers unknown, naming an earlier gate, when " .. case.what, function()
+            local run = stoppedRun(case.stop, "Create Keywords")
+
+            assert.are.same({
+                class = "unknown",
+                message = case.reason .. "; written before this stopped: Create Keywords",
+                opened = case.opened,
+                ran = false,
+                live = { "Create Keywords" },
+            }, run)
+        end)
+    end
+
+    for name, restore in pairs({ restoreSettings = "restoreSettings", restoreNativeSettings = "restoreNativeSettings" }) do
+        it("restore_runs_after_a_stop: " .. name .. " still writes the previous settings once cancelled", function()
+            local CatalogWrite, context = load()
+            local catalog = catalogAnswering("executed")
+            local written = {}
+            local photo = { applyDevelopSettings = function(_, settings) written[#written + 1] = settings end }
+            context.cancelled = true
+
+            CatalogWrite[restore](context, catalog, photo, "Restore masks", function() return { Exposure2012 = 0 } end)
+
+            assert.are.same({ { Exposure2012 = 0 } }, written)
+            assert.are.same({ "Restore masks" }, context.ledger:live())
+        end)
+    end
+
+    it("run_stops_at_the_server_expiry: a gate granted after it, within the local budget, runs no write", function()
+        local clock = { now = 1000 }
+        local CatalogWrite = load({
+            LrDate = {
+                currentTime = function() return clock.now end,
+                timeFromPosixDate = function(posix) return posix - 978307200 end,
+            },
+        })
+        package.loaded["bridge/RequestContext"] = nil
+        local RequestContext = require "bridge/RequestContext"
+        local expiresAtMs = (1000 + 30 + 978307200) * 1000
+        clock.now = 1002
+        local context = RequestContext.new("set_rating_and_flag", 30000, nil, expiresAtMs)
+        local ran = false
+        local catalog = {
+            withWriteAccessDo = function(_, _, fn)
+                clock.now = 1030.25
+                fn()
+                return "executed"
+            end,
+        }
+
+        local class, message = helper.outcomeOf(function()
+            CatalogWrite.run(context, catalog, "Set Rating", function() ran = true end)
+        end, context)
+
+        assert.are.same(
+            { "failed", "the call's time ran out before writing Set Rating", false },
+            { class, message, ran }
+        )
+    end)
+
+    it("run_completes_a_running_write: records the gate when the time runs out inside it", function()
+        local CatalogWrite, context = load()
+        local catalog = catalogAnswering("executed")
+
+        CatalogWrite.run(context, catalog, "Set Rating", function() helper.clock = helper.clock + 3600 end)
+
+        assert.are.same({ "Set Rating" }, context.ledger:live())
+    end)
 end)
 
 describe("CatalogWrite.call", function()
@@ -425,6 +548,87 @@ describe("CatalogWrite.invoke and CatalogWrite.develop", function()
             assert.are.equal("photo 7 was no longer the only one selected before command", message)
         end)
     end
+
+    local function stoppingEntries(stopDuringCommit)
+        local photo, calls = { localIdentifier = 7 }, 0
+        local context
+        local CatalogWrite
+        CatalogWrite, context = load({
+            LrApplicationView = { getCurrentModuleName = function() return "develop" end },
+            LrDevelopController = {
+                stopTracking = function()
+                    if stopDuringCommit then stopDuringCommit(context) end
+                end,
+                setValue = function() calls = calls + 1 end,
+            },
+        })
+        local catalog =
+            { getTargetPhoto = function() return photo end, getTargetPhotos = function() return { photo } end }
+        local entries = {
+            invoke = function()
+                CatalogWrite.invoke(context, "command", function() calls = calls + 1 end)
+            end,
+            invokeAlone = function()
+                CatalogWrite.invokeAlone(context, catalog, photo, "command", function() calls = calls + 1 end)
+            end,
+            develop = function() CatalogWrite.develop(context, catalog, photo, "setValue", "Exposure", 1) end,
+            restoreDevelop = function() CatalogWrite.restoreDevelop(context, catalog, photo, "setValue", "Exposure", 0) end,
+        }
+        return entries, context, function() return calls end
+    end
+
+    local STOPS = {
+        cancelled = { stop = function(context) context.cancelled = true end, reason = "the call was cancelled" },
+        ["out of time"] = {
+            stop = function() helper.clock = helper.clock + 3600 end,
+            reason = "the call's time ran out",
+        },
+    }
+
+    for _, entry in ipairs({ "invoke", "invokeAlone", "develop" }) do
+        for stopName, stop in pairs(STOPS) do
+            it("stopped_call_starts_no_write: " .. entry .. " sends and records nothing when " .. stopName, function()
+                local entries, context, calls = stoppingEntries()
+                stop.stop(context)
+
+                local class, message = helper.outcomeOf(entries[entry], context)
+
+                local what = entry == "develop" and "setValue" or "command"
+                assert.are.same(
+                    { "failed", stop.reason .. " before writing " .. what, 0, {} },
+                    { class, message, calls(), context.ledger:live() }
+                )
+            end)
+        end
+    end
+
+    for _, entry in ipairs({ "invoke", "invokeAlone" }) do
+        for stopName, stop in pairs(STOPS) do
+            it(
+                "stopped_call_starts_no_write: " .. entry .. " sends nothing when " .. stopName .. " during the commit",
+                function()
+                    local entries, context, calls = stoppingEntries(stop.stop)
+
+                    local class, message = helper.outcomeOf(entries[entry], context)
+
+                    assert.are.same(
+                        { "failed", stop.reason .. " before writing command", 0, {} },
+                        { class, message, calls(), context.ledger:live() }
+                    )
+                end
+            )
+        end
+    end
+
+    it("restore_runs_after_a_stop: restoreDevelop still records and sends a controller write once cancelled", function()
+        local entries, context, calls = stoppingEntries()
+        context.cancelled = true
+
+        entries.restoreDevelop()
+
+        assert.are.same({ 1, { "setValue" } }, { calls(), context.ledger:live() })
+        assert.is_true(context.ledger:controllerWroteSince(0))
+    end)
 end)
 
 describe("CatalogWrite.createFolder", function()

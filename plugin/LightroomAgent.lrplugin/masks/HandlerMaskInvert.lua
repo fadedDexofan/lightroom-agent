@@ -126,7 +126,8 @@ end
 
 local function removeCopy(context, catalog, photo, photoId, maskId, newMasks, copyId)
     requireCopyAlone(catalog, photo, photoId, maskId, newMasks, copyId)
-    local deleted, deletionError = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "deleteMask", copyId)
+    local deleted, deletionError =
+        LrTasks.pcall(CatalogWrite.restoreDevelop, context, catalog, photo, "deleteMask", copyId)
     DevelopSession.rethrowSwitch(deletionError)
     local confirmed, problem = LrTasks.pcall(requireNoNewMasks, catalog, photo, newMasks)
     if confirmed then return end

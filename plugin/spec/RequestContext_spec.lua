@@ -2,7 +2,10 @@ local helper = require "spec_helper"
 
 local function load(clock, scopes)
     helper.installImport({
-        LrDate = { currentTime = function() return clock.now end },
+        LrDate = {
+            currentTime = function() return clock.now end,
+            timeFromPosixDate = function(posix) return posix - 978307200 end,
+        },
         LrProgressScope = function(options)
             local scope = { options = options, portions = {}, cancelled = false, finished = false }
             function scope.setCancelable() end
@@ -29,6 +32,37 @@ describe("RequestContext", function()
         assert.is_false(context:stopping(5))
         assert.is_true(context:stopping(6))
     end)
+
+    it("stops at the server's expiry when it comes before the budget's end", function()
+        local clock = { now = 100 }
+        local RequestContext = load(clock, {})
+        local function posixMs(cocoa) return (cocoa + 978307200) * 1000 end
+
+        local delivered = RequestContext.new("set_rating_and_flag", 30000, nil, posixMs(120))
+        local early = RequestContext.new("set_rating_and_flag", 30000, nil, posixMs(140))
+        local unbounded = RequestContext.new("set_rating_and_flag", 30000)
+
+        assert.are.same({ 20, 30, 30 }, { delivered:timeLeft(), early:timeLeft(), unbounded:timeLeft() })
+    end)
+
+    for _, case in ipairs({
+        { what = "raises", convert = function() error("no such date", 0) end },
+        { what = "returns nothing", convert = function() return nil end },
+        { what = "returns text", convert = function() return "soon" end },
+    }) do
+        it("keeps its own budget when converting the server's expiry " .. case.what, function()
+            helper.installImport({
+                LrDate = { currentTime = function() return 100 end, timeFromPosixDate = case.convert },
+                LrProgressScope = function() end,
+            })
+            package.loaded["bridge/RequestContext"] = nil
+            local RequestContext = require "bridge/RequestContext"
+
+            local context = RequestContext.new("set_rating_and_flag", 30000, nil, 978307300000)
+
+            assert.are.equal(30, context:timeLeft())
+        end)
+    end
 
     it("stops when cancelled by the server or from the progress scope", function()
         local scopes = {}

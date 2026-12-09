@@ -1096,7 +1096,7 @@ describe("HandlerImport.importPhotos", function()
                 },
             })
             local context = helper.requestContext(nil, {
-                isCanceled = function() return #catalog:getAllPhotos() >= 1 end,
+                timeLeft = function() return #catalog:getAllPhotos() >= 1 and 30 or 3600 end,
             })
 
             local r = Handler.importPhotos({ source_path = "/dir", collection_name = "Shoot" }, context)
@@ -1105,6 +1105,36 @@ describe("HandlerImport.importPhotos", function()
             assert.are.equal(1, #added)
             assert.are.equal("/dir/a.cr3", added[1]:getRawMetadata("path"))
             assert.are.equal(2, r.data.skipped_sidecar_jpegs)
+        end)
+
+        it("adds nothing to the collection once the call is cancelled, and says so", function()
+            local added = {}
+            local collection = {
+                getName = function() return "Shoot" end,
+                isSmartCollection = function() return false end,
+                addPhotos = function(_, photos) added = photos end,
+            }
+            local catalog, Handler = setup({
+                collections = { collection },
+                fs = {
+                    directories = { ["/dir"] = true },
+                    dirContents = { "/dir/a.cr3", "/dir/b.cr3" },
+                },
+            })
+            local context = helper.requestContext(nil, {
+                isCanceled = function() return #catalog:getAllPhotos() >= 1 end,
+            })
+
+            local r = Handler.importPhotos({ source_path = "/dir", collection_name = "Shoot" }, context)
+
+            assert.are.same({ "/dir/b.cr3" }, r.remaining)
+            assert.are.same({}, added)
+            assert.are.equal(0, r.data.added_to_collection)
+            assert.are.equal(
+                "the photos were not added to collection Shoot: "
+                    .. "the call was cancelled before writing Add Imported Photos to Collection",
+                r.problem
+            )
         end)
 
         for _, volume in ipairs({
