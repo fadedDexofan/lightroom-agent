@@ -716,13 +716,33 @@ describe("HandlerGuidedUpright.apply", function()
         end)
     end
 
-    it("guided_upright_finishes_after_cancel: goes on once the guides are written", function()
-        local world = setup({ apply1 = function(w) w.context.cancelled = true end })
+    it(
+        "guided_upright_restores_after_cancel: a cancel once the guides are written sends no mode and restores them",
+        function()
+            local world = setup({ apply1 = function(w) w.context.cancelled = true end })
 
-        local class = world.call()
+            local class, problem = world.call()
 
-        assert.are.equal("answered", class)
-    end)
+            assert.are.equal("unknown", class)
+            contains(problem, "the call was cancelled before writing setValue")
+            contains(problem, "the previous geometry was restored")
+        end
+    )
+
+    it(
+        "guided_upright_keeps_guides_at_the_deadline: no mode and no restore once the time ends after the guides",
+        function()
+            local world = setup({ apply1 = function(w) w.now = w.now + 300 end })
+
+            local class, problem = world.call()
+
+            assert.are.equal("unknown", class)
+            contains(problem, "the call's time ran out before writing setValue")
+            contains(problem, "too little time is left to restore it (restore writes made: none)")
+            assert.are.equal(2, world.settings.UprightFourSegmentsCount)
+            assert.are.equal(1, #geometryEvents(world))
+        end
+    )
 
     it("guided_upright_names_a_kept_folder: warns when a rendition's folder cannot be removed", function()
         local world = setup({ deleteFails = true })

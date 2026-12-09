@@ -88,6 +88,7 @@ function HandlerSpots.update(args, context)
             end
             local desired = copy(original)
             desired.Opacity = params.Opacity
+            local beforeWrite = context.ledger:mark()
             local ok, err = LrTasks.pcall(function()
                 CatalogWrite.develop(context, catalog, photo, "setSelectedSpotParams", desired)
                 if not DevelopSession.waitFor(function() return showsOpacity(readSelected()) end, 5) then
@@ -111,13 +112,14 @@ function HandlerSpots.update(args, context)
                 if #problems > 0 then error(table.concat(problems, "; ") .. "; list_spots to inspect", 0) end
                 return { index = args.index, changed = true, params = JsonValue.of(last) }
             end
+            if not context.ledger:controllerWroteSince(beforeWrite) then error(err, 0) end
             DevelopSession.rethrowSwitch(err)
             local problem
             local rolledBack, confirmed = LrTasks.pcall(function()
                 if LrDevelopController.setSelectedSpotIndex(args.index) ~= true then
                     error("Original spot is no longer selectable")
                 end
-                CatalogWrite.develop(context, catalog, photo, "setSelectedSpotParams", original)
+                CatalogWrite.restoreDevelop(context, catalog, photo, "setSelectedSpotParams", original)
                 if not DevelopSession.waitFor(function() return JsonValue.equal(readSelected(), original) end, 5) then
                     return false
                 end

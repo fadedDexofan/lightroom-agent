@@ -40,7 +40,13 @@ local RAISE_INSIDE_GATE = {
     },
 }
 
-function CatalogWrite.run(context, catalog, title, fn)
+local function unlessStopped(context, what)
+    local before = "writing " .. what
+    context:requireRunning(before)
+    return function() context:requireRunning(before) end
+end
+
+local function throughGate(context, catalog, title, fn)
     DevelopSession.commitPendingEdits()
     local returned
     local outcome = catalog:withWriteAccessDo(
@@ -59,13 +65,25 @@ function CatalogWrite.run(context, catalog, title, fn)
     if returned ~= CatalogWrite.NOTHING then context.ledger:record(title) end
 end
 
-function CatalogWrite.developSettings(context, catalog, photo, title, settingsFor)
-    CatalogWrite.run(context, catalog, title, function()
+function CatalogWrite.run(context, catalog, title, fn)
+    local again = unlessStopped(context, title)
+    throughGate(context, catalog, title, function()
+        again()
+        return fn()
+    end)
+end
+
+local function settingsWrite(gate, context, catalog, photo, title, settingsFor)
+    gate(context, catalog, title, function()
         local settings = settingsFor()
         if settings == nil then return CatalogWrite.NOTHING end
         CatalogWrite.call(context, photo, "applyDevelopSettings", settings, title)
     end)
 end
+
+function CatalogWrite.developSettings(...) settingsWrite(CatalogWrite.run, ...) end
+
+function CatalogWrite.restoreSettings(...) settingsWrite(throughGate, ...) end
 
 function CatalogWrite.call(context, object, method, ...)
     local raised = RAISE_INSIDE_GATE[method]
@@ -78,24 +96,32 @@ local function recordAndCall(context, what, fn, ...)
     return fn(...)
 end
 
-function CatalogWrite.nativeDevelopSettings(context, catalog, photo, title, settingsFor)
-    CatalogWrite.run(context, catalog, title, function()
+local function nativeSettingsWrite(gate, context, catalog, photo, title, settingsFor)
+    gate(context, catalog, title, function()
         local settings = settingsFor()
         if settings == nil then return CatalogWrite.NOTHING end
         recordAndCall(context, title, photo.applyDevelopSettings, photo, settings, title, false, true)
     end)
 end
 
+function CatalogWrite.nativeDevelopSettings(...) nativeSettingsWrite(CatalogWrite.run, ...) end
+
+function CatalogWrite.restoreNativeSettings(...) nativeSettingsWrite(throughGate, ...) end
+
 function CatalogWrite.invoke(context, what, fn, ...)
+    local again = unlessStopped(context, what)
     DevelopSession.commitPendingEdits()
+    again()
     return recordAndCall(context, what, fn, ...)
 end
 
 function CatalogWrite.recordPending(context, what) context.ledger:record(what) end
 
 function CatalogWrite.invokeAlone(context, catalog, photo, what, fn, ...)
+    local again = unlessStopped(context, what)
     DevelopSession.commitPendingEdits()
     DevelopSession.requireSelectedAlone(catalog, photo, what)
+    again()
     return recordAndCall(context, what, fn, ...)
 end
 
@@ -119,12 +145,21 @@ function CatalogWrite.copyFile(context, source, target)
     error("could not copy " .. source .. " to " .. target .. (problem and ": " .. tostring(problem) or ""), 0)
 end
 
-function CatalogWrite.develop(context, catalog, photo, name, ...)
+local function controllerWrite(again, context, catalog, photo, name, ...)
     DevelopSession.requireFunctions(context.title, "LrDevelopController", LrDevelopController, { name })
     DevelopSession.requireActive(catalog, photo, name)
     DevelopSession.requireSelectedAlone(catalog, photo, name)
+    again()
     context.ledger:record(name, true)
     return LrDevelopController[name](...)
 end
+
+function CatalogWrite.develop(context, catalog, photo, name, ...)
+    return controllerWrite(unlessStopped(context, name), context, catalog, photo, name, ...)
+end
+
+local function unchecked() end
+
+function CatalogWrite.restoreDevelop(...) return controllerWrite(unchecked, ...) end
 
 return CatalogWrite

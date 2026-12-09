@@ -43,7 +43,10 @@ local function installStubs(prefs, asyncTasks, opts)
                 end,
             pcall = pcall,
         },
-        LrDate = opts.clock and { currentTime = function() return opts.clock.now end },
+        LrDate = opts.clock and {
+            currentTime = function() return opts.clock.now end,
+            timeFromPosixDate = function(posix) return posix - 978307200 end,
+        },
         LrLogger = helper.defaultLrLogger(),
         LrApplicationView = { getCurrentModuleName = function() return opts.develop and "develop" or "library" end },
         LrDevelopController = {
@@ -144,6 +147,7 @@ local function serving(opts, asyncTasks)
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/CatalogIdentity"] = nil
     package.loaded["bridge/AllowedCatalogs"] = nil
+    package.loaded["bridge/RequestContext"] = nil
     local mod = loadInfoProvider()
     mod.startServer()
     local state = _G.LightroomAgent_State
@@ -851,6 +855,164 @@ describe("PluginInfoProvider server task", function()
 
             local _, uncommitted = dispatch("render_preview", { MAIN })
             assert.are.same({ "catalog read", "handler" }, uncommitted)
+        end)
+    end)
+
+    describe("a stopped request", function()
+        local function dispatching(budgetMs, duringCommit, expiresAtMs)
+            local events = {}
+            local clock = { now = 0 }
+            local asyncTasks = {}
+            local binds, sends, state = serving({ develop = events, clock = clock }, asyncTasks)
+            package.loaded["catalog/HandlerOrganization"] = {
+                setRatingAndFlag = function()
+                    events[#events + 1] = "handler"
+                    return { ran = true }
+                end,
+            }
+            package.loaded["export/HandlerPreview"] = {
+                renderPreview = function()
+                    events[#events + 1] = "handler"
+                    return { ran = true }
+                end,
+            }
+            local DevelopSession = require "develop/DevelopSession"
+            local commit = DevelopSession.commitPendingEdits
+            DevelopSession.commitPendingEdits = function()
+                commit()
+                if duringCommit then duringCommit(state.activeRequests.r1, clock, binds, state) end
+            end
+            local JSON = require "shared/JSON"
+            local function request(action)
+                binds[1].onMessage(
+                    nil,
+                    JSON:encode({
+                        hello = state.token,
+                        id = "r1",
+                        action = action,
+                        params = {},
+                        budget_ms = budgetMs,
+                        expires_at_ms = expiresAtMs,
+                    })
+                )
+            end
+            local function run()
+                while #asyncTasks > 0 do
+                    table.remove(asyncTasks, 1)()
+                end
+                return JSON:decode(sends[#sends]), events
+            end
+            local function cancel()
+                binds[1].onMessage(
+                    nil,
+                    JSON:encode({ hello = state.token, action = "cancel", params = { request_id = "r1" } })
+                )
+            end
+            return request, run, cancel
+        end
+
+        for _, case in ipairs({
+            {
+                what = "was cancelled while queued",
+                budget = 30000,
+                cancelled = true,
+                reason = "the call was cancelled",
+            },
+            { what = "has spent its budget", budget = 0, cancelled = false, reason = "the call's time ran out" },
+        }) do
+            for _, action in ipairs({ "set_rating_and_flag", "render_preview" }) do
+                it(
+                    "dispatch_refuses_a_stopped_request: runs no commit and no handler when "
+                        .. action
+                        .. " "
+                        .. case.what,
+                    function()
+                        local request, run, cancel = dispatching(case.budget)
+
+                        request(action)
+                        if case.cancelled then cancel() end
+                        local answer, events = run()
+
+                        assert.are.same({}, events)
+                        assert.are.equal("none", answer.effect)
+                        assert.is_nil(answer.result)
+                        assert.are.equal(case.reason .. " before " .. action .. " started", answer.error)
+                    end
+                )
+            end
+        end
+
+        for _, case in ipairs({
+            {
+                what = "is cancelled during the commit",
+                stop = function(_, _, binds, state)
+                    binds[1].onMessage(
+                        nil,
+                        '{"hello":"' .. state.token .. '","action":"cancel","params":{"request_id":"r1"}}'
+                    )
+                end,
+                reason = "the call was cancelled before set_rating_and_flag started",
+            },
+            {
+                what = "runs out of time during the commit",
+                stop = function(_, clock) clock.now = clock.now + 31 end,
+                reason = "the call's time ran out before set_rating_and_flag started",
+            },
+        }) do
+            it(
+                "dispatch_refuses_after_the_commit: runs no handler, failed with nothing written, when it " .. case.what,
+                function()
+                    local request, run = dispatching(30000, case.stop)
+
+                    request("set_rating_and_flag")
+                    local answer, events = run()
+
+                    assert.are.same({ "commit true" }, events)
+                    assert.are.same({ case.reason, "none" }, { answer.error, answer.effect })
+                end
+            )
+
+            it(
+                "dispatch_refuses_after_the_commit: answers unknown, naming a live entry, when it " .. case.what,
+                function()
+                    local request, run = dispatching(30000, function(context, ...)
+                        context.ledger:record("the crop of photo 1")
+                        case.stop(context, ...)
+                    end)
+
+                    request("set_rating_and_flag")
+                    local answer, events = run()
+
+                    assert.are.same({ "commit true" }, events)
+                    assert.are.same(
+                        { case.reason .. "; written before this stopped: the crop of photo 1", "unknown" },
+                        { answer.error, answer.effect }
+                    )
+                end
+            )
+        end
+
+        it("dispatch_refuses_a_stopped_request: runs nothing when it arrives after the server's expiry", function()
+            local request, run = dispatching(30000, nil, 978307200 * 1000 - 1)
+
+            request("set_rating_and_flag")
+            local answer, events = run()
+
+            assert.are.same({}, events)
+            assert.are.same(
+                { "the call's time ran out before set_rating_and_flag started", "none" },
+                { answer.error, answer.effect }
+            )
+        end)
+
+        it("dispatch_runs_a_request_with_time_left: commits, then runs the handler", function()
+            local request, run = dispatching(30000, function(_, clock) clock.now = clock.now + 29 end)
+
+            request("set_rating_and_flag")
+            local answer, events = run()
+
+            assert.are.same({ "commit true", "handler" }, events)
+            assert.are.same({ ran = true }, answer.result.data)
         end)
     end)
 

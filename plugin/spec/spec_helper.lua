@@ -162,13 +162,7 @@ end
 
 function M.catalogBusy(title)
     local aborting = { withWriteAccessDo = function() return "aborted" end }
-    local _, err = pcall(
-        require("catalog/CatalogWrite").run,
-        { ledger = require("shared/Ledger").new() },
-        aborting,
-        title,
-        function() end
-    )
+    local _, err = pcall(require("catalog/CatalogWrite").run, M.requestContext(), aborting, title, function() end)
     return require("shared/Reply").messageOf(err)
 end
 

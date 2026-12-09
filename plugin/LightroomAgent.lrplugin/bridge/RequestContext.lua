@@ -3,15 +3,21 @@ local LrProgressScope = import "LrProgressScope"
 
 local PluginLoader = require "PluginLoader"
 local Ledger = PluginLoader.load "shared/Ledger"
+local Reply = PluginLoader.load "shared/Reply"
 
 local RequestContext = {}
 RequestContext.__index = RequestContext
 
-function RequestContext.new(title, budgetMs, sendProgress)
+function RequestContext.new(title, budgetMs, sendProgress, expiresAtMs)
+    local deadline = LrDate.currentTime() + budgetMs / 1000
+    if expiresAtMs ~= nil then
+        local converted, expiry = pcall(function() return LrDate.timeFromPosixDate(expiresAtMs / 1000) end)
+        if converted and type(expiry) == "number" then deadline = math.min(deadline, expiry) end
+    end
     return setmetatable({
         title = title,
         cancelled = false,
-        deadline = LrDate.currentTime() + budgetMs / 1000,
+        deadline = deadline,
         lastProgress = -1,
         sendProgress = sendProgress,
         warnings = {},
@@ -24,6 +30,11 @@ function RequestContext:isCanceled() return self.cancelled or (self.scope ~= nil
 function RequestContext:timeLeft() return self.deadline - LrDate.currentTime() end
 
 function RequestContext:stopping(reserveSeconds) return self:isCanceled() or self:timeLeft() < reserveSeconds end
+
+function RequestContext:requireRunning(before)
+    if self:isCanceled() then Reply.refuse("the call was cancelled before " .. before) end
+    if self:timeLeft() <= 0 then Reply.refuse("the call's time ran out before " .. before) end
+end
 
 function RequestContext:report(progress, total, message, title)
     if not self.scope then

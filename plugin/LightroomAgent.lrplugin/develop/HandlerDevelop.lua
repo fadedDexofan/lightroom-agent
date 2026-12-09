@@ -1289,7 +1289,8 @@ end
 
 local function revertAmount(context, catalog, photo, amount)
     local problems = {}
-    local called, problem = LrTasks.pcall(CatalogWrite.develop, context, catalog, photo, "changeDenoiseAmount", amount)
+    local called, problem =
+        LrTasks.pcall(CatalogWrite.restoreDevelop, context, catalog, photo, "changeDenoiseAmount", amount)
     if not called then problems[#problems + 1] = "changing the amount back reported: " .. Reply.messageOf(problem) end
     local read, shown = LrTasks.pcall(
         waitForPanel,

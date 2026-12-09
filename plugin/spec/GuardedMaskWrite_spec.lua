@@ -437,6 +437,43 @@ describe("GuardedMaskWrite.apply beside entries the call leaves alone", function
             assert.are.same({ held }, state.entries)
         end)
     end
+
+    it("restores the photo when the call is cancelled after a write that comes back changed", function()
+        local context
+        local Guard, catalog, photo, state = setup({
+            entries = {
+                correction(
+                    "Old",
+                    { radialComponent({ MaskID = "OLDT1", MaskSyncID = "SOLDT1" }) },
+                    { CorrectionID = "OLD" }
+                ),
+            },
+            transformWrite = function(stored, writeNumber)
+                if writeNumber == 1 then
+                    context.cancelled = true
+                    stored[1].CorrectionMasks[1].MaskSyncID = "OTHER"
+                end
+                return stored
+            end,
+        })
+        local held = Store.clone(state.entries[1])
+        context = helper.requestContext()
+
+        local message = helper.failedOf(
+            function()
+                Guard.apply(
+                    context,
+                    catalog,
+                    photo,
+                    { description = "Create gradient mask", build = appendGradient(linearComponent()) }
+                )
+            end
+        )
+
+        assert.is_truthy(message:find("previous masks were restored", 1, true), message)
+        assert.are.equal(2, #state.writes)
+        assert.are.same({ held }, state.entries)
+    end)
 end)
 
 describe("GuardedMaskWrite.apply", function()

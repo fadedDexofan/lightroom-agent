@@ -55,6 +55,7 @@ local function setup(options)
         getSelectedSpotIndex = function() return selected end,
         getSelectedSpotParams = function()
             if options.widenSelectionOnce and calls.widened == nil then calls.widened = true end
+            if options.onRead then options.onRead() end
             if calls.writes == 1 then calls.readsAfterWrite = calls.readsAfterWrite + 1 end
             if options.lastReadRaises and calls.readsAfterWrite == 2 then error(options.lastReadMessage, 0) end
             return clone(shownSpots()[selected])
@@ -187,6 +188,24 @@ describe("Remove spots", function()
         local handler, calls = setup()
         assert.is_false(handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 1 } }).changed)
         assert.are.equal(0, calls.writes)
+    end)
+
+    it("update_refuses_a_cancelled_call_before_its_write: sends nothing and restores nothing", function()
+        local context
+        local handler, calls, spots = setup({ onRead = function() context.cancelled = true end })
+        local before = clone(spots())
+        context = helper.requestContext()
+
+        local class, message = helper.outcomeOf(
+            function() return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context) end,
+            context
+        )
+
+        assert.are.same(
+            { "failed", "the call was cancelled before writing setSelectedSpotParams", 0, {} },
+            { class, message, calls.writes, context.ledger:live() }
+        )
+        assert.are.same(before, spots())
     end)
 
     it("deletes only the selected spot and returns shifted indices", function()
@@ -1115,6 +1134,28 @@ describe("create_spot", function()
         assert.is_nil(store.settings.RetouchAreas)
         assert.is_nil(store.settings.RetouchInfo)
     end)
+
+    it(
+        "restores_spots_after_a_mismatched_read_back: still restores once the call is cancelled after its write",
+        function()
+            local context
+            local cancelAfterWrite = changeNew("Opacity", 0.5)
+            local handler, store = spotSetup({
+                transformSpots = function(stored, write)
+                    context.cancelled = true
+                    return cancelAfterWrite(stored, write)
+                end,
+            })
+            context = helper.requestContext()
+
+            local class, message = helper.outcomeOf(function() return handler.create(HEAL, context) end, context)
+
+            assertRestoredToNoSpots(class, message)
+            assert.are.equal(2, #store.spotWrites)
+            assert.is_nil(store.settings.RetouchAreas)
+            assert.is_nil(store.settings.RetouchInfo)
+        end
+    )
 
     it("restores_spots_after_a_mismatched_read_back: a Remove read back unlike its write gets no compute", function()
         local handler, store, calls =

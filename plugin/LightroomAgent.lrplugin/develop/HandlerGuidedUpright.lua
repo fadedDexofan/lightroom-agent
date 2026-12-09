@@ -162,8 +162,8 @@ local function requireComputed(settings, guides)
     end
 end
 
-local function setMode(context, catalog, photo, mode)
-    CatalogWrite.develop(context, catalog, photo, "setValue", MODE, mode)
+local function setMode(write, context, catalog, photo, mode)
+    write(context, catalog, photo, "setValue", MODE, mode)
     DevelopSession.commitPendingEdits()
 end
 
@@ -191,10 +191,10 @@ end
 
 local function restoreGeometry(context, catalog, photo, previous)
     if context:timeLeft() < RESTORE_SECONDS then error("too little time is left to restore it", 0) end
-    setMode(context, catalog, photo, previous[MODE] or UprightMode.OFF)
+    setMode(CatalogWrite.restoreDevelop, context, catalog, photo, previous[MODE] or UprightMode.OFF)
     readBack(context, catalog, photo)
     DevelopSession.requireActive(catalog, photo, "the previous geometry was written")
-    CatalogWrite.developSettings(
+    CatalogWrite.restoreSettings(
         context,
         catalog,
         photo,
@@ -293,7 +293,7 @@ local function applyGuides(context, catalog, photo, run, requested, guides)
     end)
     if warning then context:warn(warning) end
     LrTasks.sleep(GUIDES_SETTLE_SECONDS)
-    local set, result = LrTasks.pcall(setMode, context, catalog, photo, UprightMode.GUIDED)
+    local set, result = LrTasks.pcall(setMode, CatalogWrite.develop, context, catalog, photo, UprightMode.GUIDED)
     if not set and DevelopSession.isSwitch(result) then
         error(Reply.messageOf(result) .. "; the guides stay stored and the Upright mode is unchanged" .. READ_FIRST, 0)
     end

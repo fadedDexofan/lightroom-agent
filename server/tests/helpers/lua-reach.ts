@@ -32,7 +32,7 @@ const DEVELOP_WRITES = new Set([
   'pasteSettings',
 ]);
 const SESSION = 'develop/DevelopSession.run';
-const CONTROLLER_WRITE = 'catalog/CatalogWrite.develop';
+const CONTROLLER_WRITES = new Set(['catalog/CatalogWrite.develop', 'catalog/CatalogWrite.restoreDevelop']);
 
 function tokenize(source: string): Token[] {
   const tokens: Token[] = [];
@@ -180,7 +180,7 @@ function graphOf(modules: Module[]): Graph {
         if (target === null || target === node) return;
         addTo(edges, node, target);
         if (target === SESSION) addTo(access, node, 'session');
-        if (target === CONTROLLER_WRITE) addTo(access, node, 'writes');
+        if (CONTROLLER_WRITES.has(target)) addTo(access, node, 'writes');
       });
     }
   }

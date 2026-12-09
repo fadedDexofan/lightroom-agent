@@ -222,7 +222,7 @@ local function contextFor(request)
     if request.reportProgress then
         sendProgress = function(progress) sendResponse({ progressFor = id, progress = progress }, 0) end
     end
-    return RequestContext.new(tostring(request.action), request.budget_ms, sendProgress)
+    return RequestContext.new(tostring(request.action), request.budget_ms, sendProgress, request.expires_at_ms)
 end
 
 local function dispatchAction(request)
@@ -264,8 +264,11 @@ local function dispatchAction(request)
     -- client. Stick to LrTasks.pcall.
     local context = (id ~= nil and activeRequests[id]) or contextFor(request)
     local execOk, resultOrErr = LrTasks.pcall(function()
+        local start = tostring(action) .. " started"
+        context:requireRunning(start)
         if request.allowed_catalogs ~= nil then AllowedCatalogs.requireOpenCatalogIn(request.allowed_catalogs) end
         if not WITHOUT_COMMIT[action] then DevelopSession.commitPendingEdits() end
+        context:requireRunning(start)
         return handler(params, context)
     end)
     if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end

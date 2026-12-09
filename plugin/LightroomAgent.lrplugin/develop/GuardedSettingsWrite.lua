@@ -72,8 +72,8 @@ end
 
 function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
     local mark = context.ledger:mark()
-    local write = part.restoresNatively and part.restoresNatively(previous) and CatalogWrite.nativeDevelopSettings
-        or CatalogWrite.developSettings
+    local write = part.restoresNatively and part.restoresNatively(previous) and CatalogWrite.restoreNativeSettings
+        or CatalogWrite.restoreSettings
     local wrote, writeError = LrTasks.pcall(
         write,
         context,

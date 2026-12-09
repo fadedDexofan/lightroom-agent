@@ -125,6 +125,7 @@ export class Dispatcher {
         this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
       }
     };
+    const expiresAtMs = Date.now() + timeoutMs;
     const responsePromise = new Promise<PluginResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         options?.signal?.removeEventListener("abort", cancel);
@@ -160,6 +161,7 @@ export class Dispatcher {
         params,
         reportProgress: Boolean(options?.onProgress),
         budget_ms: timeoutMs,
+        expires_at_ms: expiresAtMs,
         allowed_catalogs: options?.allowedCatalogs,
       });
     } catch (err) {

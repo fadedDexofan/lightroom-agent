@@ -7396,18 +7396,13 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
     end)
 
     it("stops at the next photo when the request is cancelled", function()
-        local Handler, calls = denoiseSetup({ photos = { { id = "1" }, { id = "2" }, { id = "3" } } })
-        local cancelled = false
-        local reply = Handler.applyAutoAdjustments(
-            { photo_ids = { "1", "2", "3" }, tone = true },
-            helper.requestContext(nil, {
-                isCanceled = function()
-                    local now = cancelled
-                    cancelled = true
-                    return now
-                end,
-            })
-        )
+        local context
+        local Handler, calls = denoiseSetup({
+            photos = { { id = "1" }, { id = "2" }, { id = "3" } },
+            onAuto = function() context.cancelled = true end,
+        })
+        context = helper.requestContext()
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1", "2", "3" }, tone = true }, context)
         assert.are.same({ "1:applied" }, statuses(reply))
         assert.are.same({ "2", "3" }, reply.remaining)
         assert.are.equal(1, calls.autoTone)
