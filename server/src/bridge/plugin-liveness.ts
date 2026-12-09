@@ -38,19 +38,6 @@ export interface LivenessOptions {
 
 type PingAnswer = { answered: false } | { answered: true; identity: BuildIdentity };
 
-const INSTALL_FIX =
-  "Lightroom has loaded a different plug-in build. If the intended build was installed or repaired, " +
-  "restart Lightroom to load it. Otherwise quit the connected clients, run this build's install-plugin, check its result, " +
-  "restart Lightroom, and reconnect.";
-
-function pluginMismatch(plugin: BuildIdentity, expected: PluginIdentity): string {
-  const loaded =
-    plugin.version === null
-      ? "an older build that reports no version"
-      : `version ${plugin.version}, build ${plugin.build ?? "unknown"}`;
-  return `${INSTALL_FIX} Loaded: ${loaded}; this server's: version ${expected.version}, build ${expected.build}.`;
-}
-
 export class PluginLiveness {
   private state: PluginLivenessState = "unknown";
   private plugin: BuildIdentity = { version: null, build: null };
@@ -104,9 +91,8 @@ export class PluginLiveness {
     return this.generation;
   }
 
-  incompatibility(): string | null {
-    if (this.state !== "incompatible") return null;
-    return pluginMismatch(this.plugin, this.opts.plugin);
+  incompatibility(): BuildIdentity | null {
+    return this.state === "incompatible" ? this.plugin : null;
   }
 
   private settle(token: number, answer: PingAnswer): void {

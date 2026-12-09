@@ -7,6 +7,7 @@ import {
   describeInstall,
   installPlugin,
   lightroomModulesDir,
+  loadedBuildRefusal,
   lightroomPluginsDir,
 } from '../../src/install/install-plugin.js';
 import { expectedIdentity, renderContractLua } from '../../src/bridge/contract-lua.js';
@@ -482,13 +483,13 @@ describe('admitLeader', () => {
       'another build of the same version',
       { version: VERSION, build: 'b0' },
       (own: Paired['plugin']) =>
-        `Lightroom's installed plug-in is another build (installed: version ${VERSION}, build b0; this server's: version ${own.version}, build ${own.build}), so this server leaves it alone and does not connect to Lightroom. To use this build, quit the other clients, run this build's install-plugin, restart Lightroom, then start the clients again.`,
+        `Lightroom's installed plug-in is another build (installed: version ${VERSION}, build b0; this server's: version ${own.version}, build ${own.build}), so this server leaves it alone and does not connect to Lightroom. To use this server's build, quit the lightroom-agent clients, run this build's install-plugin, restart Lightroom, then start the clients again.`,
     ],
     [
       'no readable contract',
       { version: null },
       (own: Paired['plugin']) =>
-        `Lightroom's installed plug-in is another build (installed: version unknown, build unknown; this server's: version ${own.version}, build ${own.build}), so this server leaves it alone and does not connect to Lightroom. To use this build, quit the other clients, run this build's install-plugin, restart Lightroom, then start the clients again.`,
+        `Lightroom's installed plug-in is another build (installed: version unknown, build unknown; this server's: version ${own.version}, build ${own.build}), so this server leaves it alone and does not connect to Lightroom. To use this server's build, quit the lightroom-agent clients, run this build's install-plugin, restart Lightroom, then start the clients again.`,
     ],
   ] as const)(
     'refuses to lead over an installed bundle of %s, installing or checking alike, and leaves it alone',
@@ -569,4 +570,90 @@ describe('admitLeader', () => {
     admitLeader(pairing, true, log);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('failed: disk full'));
   });
+});
+
+describe('loadedBuildRefusal', () => {
+  let home: string;
+  let tmp: string;
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-home-'));
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-refusal-'));
+    setPlatform('darwin');
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+  });
+
+  afterEach(() => {
+    restoreEnv();
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const destination = () => path.join(lightroomModulesDir(), 'LightroomAgent.lrplugin');
+  const stale = () => `${destination()}.installing-${process.pid}-1`;
+  const LOADED = { version: VERSION, build: '1111111111111111' };
+  const INSTALL =
+    "Quit the lightroom-agent clients, run this build's install-plugin, check its result, restart Lightroom, then start the clients again.";
+
+  it.each([
+    [
+      'same-build',
+      (pairing: Paired): void => {
+        installPlugin(pairing);
+      },
+      LOADED,
+      "This server's build is the installed one: restart Lightroom to load it.",
+    ],
+    [
+      'newer',
+      () => placeBundle(destination(), { version: '9.0.0' }),
+      LOADED,
+      'The installed plug-in, version 9.0.0, is newer than this server. Update lightroom-agent in this client, or remove an outdated server entry, then restart the client.',
+    ],
+    ['older', () => placeBundle(destination(), { version: '0.1.0' }), LOADED, INSTALL],
+    [
+      'absent',
+      () => {
+        fs.mkdirSync(stale(), { recursive: true });
+        fs.writeFileSync(path.join(stale(), 'Info.lua'), 'return {}');
+      },
+      LOADED,
+      INSTALL,
+    ],
+    ['absent, loaded build reporting no version', () => {}, { version: null, build: null }, INSTALL],
+    ['foreign', () => placeBundle(destination(), { id: 'io.other.plugin' }), LOADED, INSTALL],
+    [
+      'conflict',
+      () => {
+        fs.mkdirSync(path.join(lightroomModulesDir(), 'LightroomMCP.lrplugin'), { recursive: true });
+        fs.writeFileSync(path.join(lightroomModulesDir(), 'LightroomMCP.lrplugin', 'Info.lua'), 'return {}');
+      },
+      LOADED,
+      INSTALL,
+    ],
+    [
+      'unordered',
+      () => placeBundle(destination(), { version: VERSION, build: 'b0' }),
+      LOADED,
+      `The installed plug-in is another build of version ${VERSION} (build b0). To use this server's build, quit the lightroom-agent clients, run this build's install-plugin, restart Lightroom, then start the clients again.`,
+    ],
+  ] as [string, (pairing: Paired) => void, { version: string | null; build: string | null }, string][])(
+    'names the loaded build, the server build and the action an installed copy of standing %s calls for',
+    (_standing, install, loaded, action) => {
+      const pairing = bundled(tmp);
+      install(pairing);
+      const before = fs.existsSync(destination()) ? fs.readdirSync(destination()) : null;
+      const leftover = fs.existsSync(stale()) ? fs.readdirSync(stale()) : null;
+      const named =
+        loaded.version === null
+          ? 'an older build that reports no version'
+          : `version ${loaded.version}, build ${loaded.build}`;
+
+      expect(loadedBuildRefusal(pairing, loaded)).toBe(
+        `Lightroom has loaded a different plug-in build (loaded: ${named}; this server's: version ${pairing.plugin.version}, build ${pairing.plugin.build}). ${action}`,
+      );
+      expect(fs.existsSync(destination()) ? fs.readdirSync(destination()) : null).toEqual(before);
+      expect(fs.existsSync(stale()) ? fs.readdirSync(stale()) : null).toEqual(leftover);
+    },
+  );
 });

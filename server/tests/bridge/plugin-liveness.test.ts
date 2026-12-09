@@ -7,9 +7,6 @@ import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 
 type Ping = { timeoutMs: number; answer: (version?: string | null, build?: string) => void; fail: () => void };
 
-const INSTALL_FIX =
-  "Lightroom has loaded a different plug-in build. If the intended build was installed or repaired, restart Lightroom to load it. Otherwise quit the connected clients, run this build's install-plugin, check its result, restart Lightroom, and reconnect.";
-
 const SERVER_VERSION = '1.2.3';
 const SERVER_BUILD = '0123456789abcdef';
 
@@ -191,32 +188,22 @@ describe('PluginLiveness', () => {
   });
 
   it.each([
-    ['1.2.2', 'version 1.2.2, build 0123456789abcdef'],
-    [null, 'an older build that reports no version'],
-  ])('refuses a plug-in that answers with version %o, naming both and the fix', async (version, loaded) => {
-    const { liveness, pings, reporter } = setup();
-    liveness.check();
-    pings[0].answer(version);
-    await flush();
+    ['1.2.2', SERVER_BUILD, { version: '1.2.2', build: SERVER_BUILD }],
+    [null, SERVER_BUILD, { version: null, build: null }],
+    [SERVER_VERSION, 'fedcba9876543210', { version: SERVER_VERSION, build: 'fedcba9876543210' }],
+  ] as const)(
+    'refuses a plug-in that answers with version %o and build %s, returning the loaded identity',
+    async (version, build, loaded) => {
+      const { liveness, pings, reporter } = setup();
+      liveness.check();
+      pings[0].answer(version, build);
+      await flush();
 
-    expect(liveness.admitted()).toBeNull();
-    expect(liveness.incompatibility()).toBe(
-      `${INSTALL_FIX} Loaded: ${loaded}; this server's: version 1.2.3, build 0123456789abcdef.`,
-    );
-    expect(reporter.report).not.toHaveBeenCalled();
-  });
-
-  it('refuses a plug-in of the same version but another build, naming both builds and the fix', async () => {
-    const { liveness, pings } = setup();
-    liveness.check();
-    pings[0].answer(SERVER_VERSION, 'fedcba9876543210');
-    await flush();
-
-    expect(liveness.admitted()).toBeNull();
-    expect(liveness.incompatibility()).toBe(
-      `${INSTALL_FIX} Loaded: version 1.2.3, build fedcba9876543210; this server's: version 1.2.3, build 0123456789abcdef.`,
-    );
-  });
+      expect(liveness.admitted()).toBeNull();
+      expect(liveness.incompatibility()).toEqual(loaded);
+      expect(reporter.report).not.toHaveBeenCalled();
+    },
+  );
 
   it('becomes usable once a later ping answers with the server version', async () => {
     const { liveness, pings } = setup();
@@ -224,12 +211,14 @@ describe('PluginLiveness', () => {
     liveness.check();
     pings[0].answer('1.2.2');
     await flush();
+    expect(liveness.incompatibility()).toEqual({ version: '1.2.2', build: SERVER_BUILD });
 
     vi.advanceTimersByTime(30_000);
     pings[1].answer();
     await flush();
 
     expect(liveness.admitted()).not.toBeNull();
+    expect(liveness.incompatibility()).toBeNull();
     liveness.stop();
   });
 

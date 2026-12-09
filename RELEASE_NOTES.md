@@ -1,3 +1,9 @@
+# lightroom-agent 0.7.0
+
+## Fixes
+
+- While Lightroom has loaded a plug-in build other than the server's, each refused call names the loaded build, the server's build and one action chosen by the plug-in installed on disk: restart Lightroom when it is the server's build, update the client when it is newer, otherwise run the server's `install-plugin`. The admission refusal for another installed build of the same version uses the same action (#126).
+
 # lightroom-agent 0.6.0
 
 This release measures each colour channel, the colour cast and named rectangles in `get_photo_stats`, and a new tool, `measure_image`, takes the same measures of a JPEG or PNG reference outside the catalog. Spots are addressed by `spot_id` and edited in the photo's saved settings, `invert_mask` writes the complement of the whole mask in the saved settings, and `create_spot` serves DNG photos, film scans included. `show_module`, `start_slideshow` and `stop_slideshow` show a Lightroom module or a slideshow of chosen photos on the person's screen. Every JPEG the server decodes or encodes now goes through one codec that matches libjpeg-turbo. The release has 103 tools.
