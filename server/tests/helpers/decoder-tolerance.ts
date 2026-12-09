@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect } from 'vitest';
-import type { measures } from '../../src/catalog/image-measures.js';
+import type { fullResolutionMeasures, measures } from '../../src/catalog/image-measures.js';
 import { readJpegHeader } from '../../src/export/rendered-image.js';
 
 type Measures = ReturnType<typeof measures>;
+type FullResolution = ReturnType<typeof fullResolutionMeasures>;
 
 export const F11 = { luma: 0.04, channel: 0.06, clipping: 0.001, cast: 0.1 };
 export const BLOWN_SATURATED_420_CLIPPING = 0.003;
@@ -15,7 +16,7 @@ export const decodeFixture = (name: string) =>
 export const LIBJPEG_TURBO = JSON.parse(readFileSync(decodeFixture('references.json'), 'utf8')) as {
   decoder: string;
   command: string;
-  fixtures: Record<string, Measures>;
+  fixtures: Record<string, Measures & { full_resolution: FullResolution }>;
 };
 
 const l1 = (got: number[], want: number[]) => got.reduce((total, share, bin) => total + Math.abs(share - want[bin]), 0);
@@ -58,4 +59,20 @@ export function expectFixtureWithinDecoderTolerance(name: string, actual: Measur
     reference,
     blownSaturated420(bytes, reference) ? BLOWN_SATURATED_420_CLIPPING : F11.clipping,
   );
+}
+
+export const LIGHTNESS_BIN = 0.1;
+export const NATIVE_CLIPPING = 0.003;
+
+export function expectFullResolutionWithinDecoderTolerance(name: string, actual: FullResolution) {
+  const reference = LIBJPEG_TURBO.fixtures[name];
+  const { lightness_percentiles: percentiles, ...fractions } = reference.full_resolution;
+  for (const [key, want] of Object.entries(fractions)) {
+    expect(Math.abs(actual[key as keyof typeof fractions] - want), key).toBeLessThanOrEqual(NATIVE_CLIPPING);
+  }
+  for (const [key, want] of Object.entries(percentiles)) {
+    expect(Math.abs(actual.lightness_percentiles[key as keyof typeof percentiles] - want), key).toBeLessThanOrEqual(
+      LIGHTNESS_BIN + 1e-9,
+    );
+  }
 }

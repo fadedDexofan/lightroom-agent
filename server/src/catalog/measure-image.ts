@@ -3,8 +3,8 @@ import { open, stat } from "node:fs/promises";
 import { pixelBox } from "../export/rendered-image.js";
 import { reasonOf } from "../tools/input-batch.js";
 import type { PluginReply } from "../tools/tool-result.js";
-import { MEASURE_EDGE, measures, type NamedRegion, regionMeasures } from "./image-measures.js";
-import { decodeReference, type Remedy } from "./image-codec.js";
+import { fullResolutionMeasures, MEASURE_EDGE, measures, type NamedRegion, regionMeasures } from "./image-measures.js";
+import { decodeReference, type GridSize, type Remedy } from "./image-codec.js";
 
 const BANDS = {
   top_third: { x: 0, y: 0, width: 1, height: 1 / 3 },
@@ -15,7 +15,7 @@ export const MAX_MEGAPIXELS = 110;
 const WIDEST_PNG_PIXEL_BYTES = 8;
 const PNG_OVERHEAD = 1.01;
 export const MAX_FILE_MIB = Math.ceil((MAX_MEGAPIXELS * 1e6 * WIDEST_PNG_PIXEL_BYTES * PNG_OVERHEAD) / 1024 / 1024);
-const SMALLER = `export the reference smaller, since it is measured at ${MEASURE_EDGE} px`;
+const SMALLER = "export the reference smaller";
 const REFERENCE_REMEDIES: Record<Remedy, string> = {
   srgb: "export the reference as sRGB and measure that file.",
   srgb_jpeg_or_png: "export the reference as an sRGB JPEG or PNG and measure that file.",
@@ -67,21 +67,28 @@ export async function measureImage({
   regions?: NamedRegion[];
 }): Promise<PluginReply> {
   try {
-    const decoded = await decodeReference(await readReference(filePath), MAX_MEGAPIXELS * 1e6, MEASURE_EDGE);
-    if (decoded.kind === "too_many_pixels") {
-      const { width, height } = decoded;
-      throw new Error(
-        `The image is ${width}×${height} (${((width * height) / 1e6).toFixed(1)} megapixels); measure_image reads images up to ${MAX_MEGAPIXELS} megapixels: ${SMALLER}.`,
-      );
-    }
-    if (decoded.kind === "out_of_memory") {
-      throw new Error(`Decoding this image needs more memory than measure_image's decoder may use: ${SMALLER}.`);
-    }
-    if (decoded.kind === "unmeasurable") {
-      const { reason, remedy } = decoded;
-      throw new Error(remedy ? `${reason.replace(/\.$/, "")}; ${REFERENCE_REMEDIES[remedy]}` : reason);
-    }
-    const { width, height, profile, grid } = decoded;
+    const file = await readReference(filePath);
+    const decode = async (size: GridSize) => {
+      const decoded = await decodeReference(file, MAX_MEGAPIXELS * 1e6, size);
+      if (decoded.kind === "too_many_pixels") {
+        const { width, height } = decoded;
+        throw new Error(
+          `The image is ${width}×${height} (${((width * height) / 1e6).toFixed(1)} megapixels); measure_image reads images up to ${MAX_MEGAPIXELS} megapixels: ${SMALLER}.`,
+        );
+      }
+      if (decoded.kind === "out_of_memory") {
+        throw new Error(`Decoding this image needs more memory than measure_image's decoder may use: ${SMALLER}.`);
+      }
+      if (decoded.kind === "unmeasurable") {
+        const { reason, remedy } = decoded;
+        throw new Error(remedy ? `${reason.replace(/\.$/, "")}; ${REFERENCE_REMEDIES[remedy]}` : reason);
+      }
+      return decoded;
+    };
+    const { width, height, profile, grid } = await decode({ edge: MEASURE_EDGE });
+    const { grid: native } = await decode({ cells: { width, height } });
+    const nativeMeasures = (region: NamedRegion) =>
+      fullResolutionMeasures(native, pixelBox(region, native.width, native.height));
     const band = (region: (typeof BANDS)[keyof typeof BANDS]) =>
       measures(grid, pixelBox(region, grid.width, grid.height));
     return {
@@ -92,8 +99,16 @@ export async function measureImage({
           height,
           profile,
           ...measures(grid),
+          full_resolution: fullResolutionMeasures(native),
           bands: { top_third: band(BANDS.top_third), bottom_third: band(BANDS.bottom_third) },
-          ...(regions.length ? { regions: regionMeasures(grid, regions) } : {}),
+          ...(regions.length
+            ? {
+                regions: regionMeasures(grid, regions).map((region, index) => ({
+                  ...region,
+                  full_resolution: nativeMeasures(regions[index]),
+                })),
+              }
+            : {}),
         },
       },
     };

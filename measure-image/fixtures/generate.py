@@ -73,6 +73,7 @@ def main(folder: Path) -> None:
     save(stored, folder / "rotated-6.jpg", subsampling=2, restart_marker_rows=1, exif=exif_orientation(6))
     blown = scene(WIDTH, HEIGHT, blown=True)
     save(blown, folder / "saturated.jpg", subsampling=2, restart_marker_rows=1)
+    save(blown, folder / "saturated-444.jpg", subsampling=0, restart_marker_rows=1)
     save(blown, folder / "saturated-no-restart.jpg", subsampling=2)
     save(blown, folder / "saturated-progressive.jpg", subsampling=2, progressive=True)
     save(upright.resize((64, 48)).convert("CMYK"), folder / "cmyk.jpg")
@@ -86,6 +87,7 @@ def main(folder: Path) -> None:
         )
     save(scene(2048, 2, blown=False), folder / "two-rows.jpg", subsampling=2)
     save(lines(1024, 768), folder / "lines.jpg", quality=60, subsampling=2, restart_marker_rows=1)
+    save(lines(1024, 768), folder / "lines-444.jpg", quality=60, subsampling=0, restart_marker_rows=1)
 
 
 if __name__ == "__main__":
