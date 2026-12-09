@@ -26,6 +26,14 @@ local function setup(opts)
         clock = now,
     }
     local function settle()
+        if ui.reselectReads then
+            ui.reselectReads = ui.reselectReads - 1
+            if ui.reselectReads == 0 then
+                ui.reselectReads = nil
+                ui.active, ui.selected = photos.b, { photos.b }
+                if opts.blocksAfterReselect then ui.selectBlocked = true end
+            end
+        end
         if ui.late and now.t >= ui.late then
             ui.late = nil
             ui.active, ui.selected = photos.b, { photos.b }
@@ -63,11 +71,16 @@ local function setup(opts)
     end
     catalog.setSelectedPhotos = function(_, photo, selection)
         if opts.selectRaisesIn == ui.sources[1]:getPath() then error("AgLibrarySelection assertion", 0) end
+        if ui.selectRaises then error("AgLibrarySelection assertion", 0) end
         if ui.selectBlocked then return end
         for _, each in ipairs(selection) do
             if not shows(each) then return end
         end
         ui.active, ui.selected = photo, selection
+        if ui.reselects and ui.reselects > 0 then
+            ui.reselects = ui.reselects - 1
+            ui.reselectReads = 3
+        end
     end
     local function selectedIds()
         local ids = {}
@@ -102,6 +115,7 @@ local function setup(opts)
                 ui.module = "library"
                 ui.active, ui.selected = photos.c, { photos.c }
                 if opts.lateSelect then ui.late = now.t + opts.lateSelect end
+                ui.reselects = opts.reselectsAfterRestore
                 if opts.raiseReadAfter then ui.raiseAt = now.t + opts.raiseReadAfter end
             end,
         },
@@ -193,6 +207,110 @@ describe("start_slideshow and stop_slideshow", function()
         assert.are.equal(photos.a, ui.active)
         assert.are.same({ photos.a, photos.a2 }, ui.selected)
         assert.are.equal("develop", ui.module)
+    end)
+
+    it(
+        "restores a single Develop selection when Lightroom reselects the slideshow photo right after the restore",
+        function()
+            local Handler, ui, photos = setup({ module = "develop", reselectsAfterRestore = 1 })
+            ui.selected = { photos.a }
+            answered(function(context) return Handler.startSlideshow({ photo_ids = { "3", "4" } }, context) end)
+
+            local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+            assert.are.same({ stop_sent = true, restored = true }, stopped.data)
+            assert.is_nil(stopped.warnings)
+            assert.are.equal(photos.a, ui.active)
+            assert.are.same({ photos.a }, ui.selected)
+            assert.are.equal("develop", ui.module)
+        end
+    )
+
+    it("names the captured and the showing selection when Lightroom keeps reselecting the slideshow photo", function()
+        local Handler, ui, photos = setup({ module = "develop", reselectsAfterRestore = 2 })
+        ui.selected = { photos.a }
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "3", "4" } }, context) end)
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.are.same({ stop_sent = true, restored = false }, stopped.data)
+        assert.matches(
+            "the previous selection is not showing: it had photo 1 active with 1 selected,"
+                .. " and Lightroom shows photo 3 active with 3 selected after the view changed following the restore",
+            stopped.warnings[1],
+            1,
+            true
+        )
+        assert.are.equal(photos.b, ui.active)
+    end)
+
+    it("names what Lightroom shows when the restored selection does not take before the deadline", function()
+        local Handler, ui, photos = setup({ module = "develop" })
+        ui.selected = { photos.a }
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "3", "4" } }, context) end)
+        ui.selectBlocked = true
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.are.same({ stop_sent = true, restored = false }, stopped.data)
+        assert.matches(
+            "the previous selection was not restored: it asked for photo 1 active with 1 selected,"
+                .. " and the last read showed photo 5 active with 5 selected;"
+                .. " the requested selection was not confirmed within 10 s",
+            stopped.warnings[1],
+            1,
+            true
+        )
+    end)
+
+    it("names Lightroom's error when selecting the previous photo raises", function()
+        local Handler, ui, photos = setup({ module = "develop" })
+        ui.selected = { photos.a }
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "3", "4" } }, context) end)
+        ui.selectRaises = true
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.are.same({ stop_sent = true, restored = false }, stopped.data)
+        assert.matches(
+            "restoring the previous selection raised: AgLibrarySelection assertion",
+            stopped.warnings[1],
+            1,
+            true
+        )
+    end)
+
+    it("keeps the change the watch saw first when the second restore fails", function()
+        local Handler, ui, photos = setup({ module = "develop", reselectsAfterRestore = 1, blocksAfterReselect = true })
+        ui.selected = { photos.a }
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "3", "4" } }, context) end)
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.are.same({ stop_sent = true, restored = false }, stopped.data)
+        assert.matches(
+            "could not restore the view: the previous selection is not showing: it had photo 1 active with 1 selected,"
+                .. " and Lightroom shows photo 3 active with 3 selected after the view changed following the restore;"
+                .. " the previous selection was not restored: it asked for photo 1 active with 1 selected,"
+                .. " and the last read showed photo 3 active with 3 selected;"
+                .. " the requested selection was not confirmed within 10 s",
+            stopped.warnings[1],
+            1,
+            true
+        )
+    end)
+
+    it("restores a single Library selection", function()
+        local Handler, ui, photos = setup()
+        ui.selected = { photos.a }
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "3", "4" } }, context) end)
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.are.same({ stop_sent = true, restored = true }, stopped.data)
+        assert.are.equal(photos.a, ui.active)
+        assert.are.same({ photos.a }, ui.selected)
+        assert.are.equal("library", ui.module)
     end)
 
     it("plays photos the source already shows without changing it", function()
@@ -384,8 +502,10 @@ describe("start_slideshow and stop_slideshow", function()
             local Handler, ui = setup(opts)
             ui.active, ui.selected = nil, {}
             answered(function(context) return Handler.startSlideshow({ photo_ids = { "1", "2" } }, context) end)
+            local interferences = 2
             opts.onSelectNone = function(state, folders)
-                opts.onSelectNone = nil
+                interferences = interferences - 1
+                if interferences == 0 then opts.onSelectNone = nil end
                 state.sources = { folders["/C"] }
             end
 
@@ -407,8 +527,10 @@ describe("start_slideshow and stop_slideshow", function()
             local Handler, ui = setup(opts)
             ui.active, ui.selected = nil, {}
             answered(function(context) return Handler.startSlideshow({ photo_ids = { "1", "2" } }, context) end)
+            local interferences = 2
             opts.onSelectNone = function(state)
-                opts.onSelectNone = nil
+                interferences = interferences - 1
+                if interferences == 0 then opts.onSelectNone = nil end
                 state.module = "print"
             end
 
