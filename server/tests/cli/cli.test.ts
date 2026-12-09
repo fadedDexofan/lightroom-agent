@@ -17,6 +17,7 @@ import { expectedIdentity, renderContractLua } from '../../src/bridge/contract-l
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { ToolResponse } from '../../src/tools/tool-result.js';
+import { png } from '../helpers/reference-files.js';
 
 let BUILD = '';
 
@@ -407,6 +408,51 @@ describe('CLI process', () => {
       expect(result.code).toBe(2);
       expect(result.stdout).toBe('');
       expect(result.stderr).toContain('JSON object');
+    },
+    CLI_TEST_MS,
+  );
+
+  const outcomeOf = (response: ToolResponse) => (JSON.parse(response.content[0].text) as { outcome: string }).outcome;
+
+  function referenceImage(): string {
+    const image = path.join(fs.mkdtempSync(path.join(directory, 'reference-')), 'reference.png');
+    fs.writeFileSync(
+      image,
+      png(8, 8, () => [10, 200, 30]),
+    );
+    return image;
+  }
+
+  it(
+    'measures a local image with no Lightroom, no ports and no pairing, taking no lock',
+    async () => {
+      const result = await run(['call', 'measure_image', JSON.stringify({ path: referenceImage() })], {}, undefined, {
+        dist: checkout(STALE_LUA),
+      });
+
+      expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
+      expect(outcomeOf(JSON.parse(result.stdout) as ToolResponse)).toBe('done');
+      expect(fs.readdirSync(result.testHome)).toEqual([]);
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'measures a local image over stdio from a server unpaired from its plug-in, refusing the Lightroom tools',
+    async () => {
+      const server = await stdio(checkout(STALE_LUA), newState(), {
+        LIGHTROOM_AGENT_REQUEST_PORT: '58993',
+        LIGHTROOM_AGENT_RESPONSE_PORT: '58994',
+      });
+
+      const measured = (await server.client.callTool({
+        name: 'measure_image',
+        arguments: { path: referenceImage() },
+      })) as ToolResponse;
+      const listed = await server.call('list_collections');
+
+      expect(outcomeOf(measured)).toBe('done');
+      expect(listed.content[0].text).toContain('rebuild it');
     },
     CLI_TEST_MS,
   );

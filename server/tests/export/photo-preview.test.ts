@@ -8,7 +8,8 @@ import jpeg from 'jpeg-js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
-import { areaAverage, encodeWithin } from '../../src/export/rendered-image.js';
+import { areaAverage, encodeWithin, scaleToEdge } from '../../src/export/rendered-image.js';
+import { measures } from '../../src/catalog/image-measures.js';
 import { paddedJpeg } from '../helpers/jpeg.js';
 
 const MAX_BYTES = 3.5 * 1024 * 1024;
@@ -809,5 +810,50 @@ describe('area-weighted downsample', () => {
     const averages = Array.from(areaAverage(width, height, targetWidth, targetHeight, valueAt));
     expect(averages).toHaveLength(expected.length);
     averages.forEach((value, index) => expect(value).toBeCloseTo(expected[index], 10));
+  });
+});
+
+describe('scale to edge', () => {
+  function grey(width: number, height: number, level: (x: number, y: number) => number) {
+    const data = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) data.set([level(x, y), level(x, y), level(x, y), 255], (y * width + x) * 4);
+    }
+    return { width, height, data };
+  }
+
+  const reds = (image: { data: Uint8Array }) => image.data.filter((_, i) => i % 4 === 0);
+
+  it('rounds an exact half-level up: alternating 254 and 255 columns halved read 255 everywhere', () => {
+    const scaled = scaleToEdge(
+      grey(1024, 683, (x) => 254 + (x % 2)),
+      512,
+    );
+
+    expect([scaled.width, scaled.height]).toEqual([512, 342]);
+    expect(reds(scaled).every((level) => level === 255)).toBe(true);
+    expect(measures(scaled).channels.red.fraction_at_255).toBe(1);
+  });
+
+  it('averages a halved gradient exactly, rounding each half-level up', () => {
+    const level = (x: number) => Math.round((255 * x) / 1023);
+    const expected = Array.from({ length: 512 }, (_, x) => Math.floor((level(2 * x) + level(2 * x + 1) + 1) / 2));
+
+    const scaled = scaleToEdge(grey(1024, 683, level), 512);
+
+    const rows = Array.from({ length: 342 }, (_, y) => Array.from(reds(scaled).subarray(y * 512, (y + 1) * 512)));
+    rows.forEach((row) => expect(row).toEqual(expected));
+    const clipped = expected.filter((value) => value === 255).length / 512;
+    expect(measures(scaled).channels.red.fraction_at_255).toBe(Math.round(clipped * 1e6) / 1e6);
+  });
+
+  it('weights a cell by the integer overlap of a 3-to-2 reduction', () => {
+    const level = (x: number) => [10, 200, 31][x % 3];
+    const expected = [Math.floor((2 * (2 * 10 + 200) + 3) / 6), Math.floor((2 * (200 + 2 * 31) + 3) / 6)];
+
+    const scaled = scaleToEdge(grey(768, 3, level), 512);
+
+    expect([scaled.width, scaled.height]).toEqual([512, 2]);
+    expect(Array.from(reds(scaled).subarray(0, 4))).toEqual([...expected, ...expected]);
   });
 });

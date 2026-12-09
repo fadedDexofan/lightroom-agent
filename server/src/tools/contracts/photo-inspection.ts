@@ -1,7 +1,10 @@
+import path from "node:path";
 import { findDuplicateGroups } from "../../catalog/duplicate-groups.js";
-import { CAST_CHROMA_BOUND, CAST_LIGHTNESS, CAST_MIN_FRACTION } from "../../catalog/image-measures.js";
-import { getPhotoStats, MAX_STATS_REGIONS } from "../../catalog/photo-stats.js";
+import { CAST_CHROMA_BOUND, CAST_LIGHTNESS, CAST_MIN_FRACTION, MAX_REGIONS } from "../../catalog/image-measures.js";
+import { MAX_FILE_MIB, MAX_MEGAPIXELS, measureImage } from "../../catalog/measure-image.js";
+import { getPhotoStats } from "../../catalog/photo-stats.js";
 import { DEFAULT_DETAIL_EDGE, getPhotoDetail, MAX_DETAIL_EDGE } from "../../export/photo-detail.js";
+import { JPEG_DECODE_BUDGET_MIB } from "../../export/rendered-image.js";
 import { getPhotoPreviewFiles, getPhotoPreviews, renderPreview } from "../../export/photo-preview.js";
 import { RENDITION_JPEG_QUALITY, renderPhoto } from "../../export/photo-render.js";
 import { batchStartLimitMs } from "../input-batch.js";
@@ -17,7 +20,7 @@ import {
 } from "../../focus/assess-focus.js";
 import { installedFocusWorker } from "../../focus/focus-component.js";
 import { INSTALL_FOCUS_COMMAND } from "../../focus/focus-worker.js";
-import { type ToolContract, serverTool } from "./contract.js";
+import { type ArgumentRule, localTool, type ToolContract, serverTool } from "./contract.js";
 import {
   MAX_BULK_PHOTO_IDS,
   MAX_METADATA_PHOTO_IDS,
@@ -42,6 +45,28 @@ const NORMALIZED_REGION_PROPERTIES = {
 
 const fitsFrame = (region: { x: number; y: number; width: number; height: number }) =>
   region.x + region.width <= 1 && region.y + region.height <= 1;
+
+const NAMED_REGION = {
+  type: "object",
+  additionalProperties: false,
+  properties: { name: { type: "string", minLength: 1, maxLength: 64 }, ...NORMALIZED_REGION_PROPERTIES },
+  required: ["name", "x", "y", "width", "height"],
+};
+
+const REGIONS_FIT_FRAME: ArgumentRule = {
+  text: "every region must fit within the frame (x + width and y + height at most 1)",
+  holds: (args) => ((args.regions ?? []) as { x: number; y: number; width: number; height: number }[]).every(fitsFrame),
+};
+
+const REGION_NAMES_UNIQUE: ArgumentRule = {
+  text: "region names must be unique",
+  holds: (args) => {
+    const names = ((args.regions ?? []) as { name: string }[]).map((region) => region.name);
+    return new Set(names).size === names.length;
+  },
+};
+
+const MEASURES_TEXT = `histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction luma <=1, highlight_fraction >=254. channels: red, green and blue, each a 64-bin histogram and fraction_at_0/fraction_at_255, the share of pixels at that level, so a channel clipping on a saturated subject shows while luma looks fine. cast: {a, b, pixels}, the mean CIELAB a*/b* (D65; a<0 green, a>0 magenta, b<0 blue, b>0 yellow) over near-neutral pixels (L* ${CAST_LIGHTNESS.min}-${CAST_LIGHTNESS.max}, chroma below ${CAST_CHROMA_BOUND}), pixels their share; below ${CAST_MIN_FRACTION * 100}% of pixels (an all-black or all-white frame, a clipped rectangle, a cast so strong only its fringe qualifies) a and b are null: too few near-neutral pixels to judge, not neutral.`;
 
 const NO_THUMBNAIL_IN_DEVELOP =
   "The photo open in Develop gets no thumbnail, since Lightroom's thumbnail there can be stale or an enlarged low-resolution copy: it fails at once, naming render_photo; for that photo take one look before editing and one after, not one per step.";
@@ -285,24 +310,14 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get photo statistics",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoStats) },
-    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to a 512px long edge (small previews are enlarged), not of raw data or full resolution. histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction luma <=1, highlight_fraction >=254. channels: red, green and blue, each a 64-bin histogram and fraction_at_0/fraction_at_255, the share of pixels at that level, so a channel clipping on a saturated subject shows while luma looks fine. cast: {a, b, pixels}, the mean CIELAB a*/b* (D65; a<0 green, a>0 magenta, b<0 blue, b>0 yellow) over near-neutral pixels (L* ${CAST_LIGHTNESS.min}-${CAST_LIGHTNESS.max}, chroma below ${CAST_CHROMA_BOUND}), pixels their share; below ${CAST_MIN_FRACTION * 100}% of pixels (an all-black or all-white frame, a clipped rectangle, a cast so strong only its fringe qualifies) a and b are null: too few near-neutral pixels to judge, not neutral. regions (one photo only): up to ${MAX_STATS_REGIONS} named rectangles, each answered by name with the same luma, channel and cast measures. sharpness: four-neighbor Laplacian variance of the resampled luma; higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
+    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to a 512px long edge (small previews are enlarged), not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same luma, channel and cast measures. sharpness: four-neighbor Laplacian variance of the resampled luma; higher=sharper. These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
     rules: [
       {
         text: "regions name places in one picture, so they need a single photo in photo_ids",
         holds: (args) => args.regions === undefined || (args.photo_ids as unknown[]).length === 1,
       },
-      {
-        text: "every region must fit within the frame (x + width and y + height at most 1)",
-        holds: (args) =>
-          ((args.regions ?? []) as { x: number; y: number; width: number; height: number }[]).every(fitsFrame),
-      },
-      {
-        text: "region names must be unique",
-        holds: (args) => {
-          const names = ((args.regions ?? []) as { name: string }[]).map((region) => region.name);
-          return new Set(names).size === names.length;
-        },
-      },
+      REGIONS_FIT_FRAME,
+      REGION_NAMES_UNIQUE,
     ],
     inputSchema: {
       type: "object",
@@ -318,18 +333,42 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
         regions: {
           type: "array",
           minItems: 1,
-          maxItems: MAX_STATS_REGIONS,
+          maxItems: MAX_REGIONS,
           description:
             "Rectangles to measure, with a single photo only: normalized like get_photo_preview's region in the displayed frame after develop crop and rotation, pixel bounds round outward on the 512px image; each named, such as subject or background, and answered by that name in input order",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            properties: { name: { type: "string", minLength: 1, maxLength: 64 }, ...NORMALIZED_REGION_PROPERTIES },
-            required: ["name", "x", "y", "width", "height"],
-          },
+          items: NAMED_REGION,
         },
       },
       required: ["photo_ids"],
+    },
+  },
+  {
+    name: "measure_image",
+    toolset: "core",
+    title: "Measure an image file",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: { local: localTool(measureImage) },
+    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation, converted to sRGB and area-resampled to a 512px long edge before every measure; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. A very large full-chroma (4:4:4) JPEG can fail below that size, when decoding it would need more than ${JPEG_DECODE_BUDGET_MIB} MiB: export it smaller or with subsampled colour. ${MEASURES_TEXT} bands: top_third and bottom_third, measured the same way, standing for sky and ground. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures. These measure an sRGB image at 512px, as get_photo_stats measures Lightroom's preview; compare them, then edit the photo and measure again.`,
+    rules: [
+      { text: "path must be an absolute path", holds: (args) => path.isAbsolute(args.path as string) },
+      REGIONS_FIT_FRAME,
+      REGION_NAMES_UNIQUE,
+    ],
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        path: { type: "string", minLength: 1, description: "Absolute path of the JPEG or PNG file" },
+        regions: {
+          type: "array",
+          minItems: 1,
+          maxItems: MAX_REGIONS,
+          description:
+            "Rectangles to measure, normalized 0..1 in the upright frame, pixel bounds round outward on the 512px image; each named, such as subject or background, and answered by that name in input order",
+          items: NAMED_REGION,
+        },
+      },
+      required: ["path"],
     },
   },
 ];

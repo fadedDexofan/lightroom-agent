@@ -15,14 +15,15 @@ import { createMcpServer } from "./cli/create-server.js";
 import { createToolAccess } from "./tools/tool-access.js";
 import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tools/tool-handler.js";
 import { Bridge, type Leader } from "./bridge/bridge.js";
-import { brokerPath } from "./bridge/broker.js";
+import { brokerPath, type ToolCaller } from "./bridge/broker.js";
 import { parseCli, helpText } from "./cli/cli.js";
 import { VERSION } from "./version.js";
 import { ConnectionLossDeadline } from "./bridge/connection-loss.js";
 import { HEARTBEAT_INTERVAL_SECONDS, PluginLiveness } from "./bridge/plugin-liveness.js";
 import { confirmPairing, pairingOf, type Paired, type Pairing } from "./bridge/plugin-pairing.js";
 import { serverIdentity } from "./bridge/server-identity.js";
-import { refusedResponse } from "./tools/tool-result.js";
+import { refusedResponse, unknownToolResponse } from "./tools/tool-result.js";
+import { isLocalTool, withLocalTools } from "./tools/local-tools.js";
 import { waitUntil } from "./bridge/wait-until.js";
 import { diagnoseUnresponsive, UnresponsiveReporter } from "./bridge/port-owner.js";
 import {
@@ -65,6 +66,12 @@ function refusing(reason: string): Backend {
     start: async () => {},
     shutdown: async () => {},
   };
+}
+
+async function printCall(callTool: ToolCaller, name: string, args: unknown): Promise<void> {
+  const result = await callTool(name, args);
+  process.stdout.write(JSON.stringify(result) + "\n");
+  process.exitCode = result.isError ? 1 : 0;
 }
 
 async function main() {
@@ -129,6 +136,11 @@ async function main() {
     return;
   }
 
+  if (cli.command === "call" && isLocalTool(cli.name)) {
+    await printCall(access.restrict(withLocalTools(async (name) => unknownToolResponse(name))), cli.name, cli.args);
+    return;
+  }
+
   try {
     REQUEST_PORT = requestPort();
     RESPONSE_PORT = responsePort();
@@ -154,19 +166,17 @@ async function main() {
           lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
         });
 
+  const callTool = withLocalTools((name, args, options) => bridge.callTool(name, args, options));
   if (cli.command === "call") {
-    const callTool = access.restrict((name, args, options) => bridge.callTool(name, args, options));
     try {
-      const result = await callTool(cli.name, cli.args);
-      process.stdout.write(JSON.stringify(result) + "\n");
-      process.exitCode = result.isError ? 1 : 0;
+      await printCall(access.restrict(callTool), cli.name, cli.args);
     } finally {
       await bridge.shutdown(SHUTDOWN_GRACE_MS);
     }
     return;
   }
 
-  const server = createMcpServer((name, args, options) => bridge.callTool(name, args, options), access);
+  const server = createMcpServer(callTool, access);
   server.oninitialized = () => void bridge.start();
 
   const transport = new StdioServerTransport();

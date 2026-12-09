@@ -23,7 +23,7 @@ export interface ToolContract {
     openWorldHint: boolean;
   };
   description: string;
-  run: { plugin: string } | { server: ServerTool };
+  run: { plugin: string } | { server: ServerTool } | { local: LocalTool };
   duration?: "long";
   develop?: DevelopUse;
   inputSchema: InputSchema;
@@ -45,6 +45,13 @@ export type ServerTool = (
   budgetMs: number,
   options?: CallOptions,
 ) => Promise<PluginReply>;
+
+export type LocalTool = (args: unknown) => Promise<PluginReply>;
+
+export const localTool =
+  <A>(run: (args: A) => Promise<PluginReply>): LocalTool =>
+  (args) =>
+    run(args as A);
 
 export const serverTool =
   <A>(

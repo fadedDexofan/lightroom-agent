@@ -178,7 +178,7 @@ One of `red`, `yellow`, `green`, `blue`, `purple` or `none`. A photo without a l
 
 ### Displayed frame
 
-The photo as a preview shows it: after orientation, crop and straighten. It is the frame an agent reads coordinates from.
+The photo as a preview shows it: after orientation, crop and straighten. It is the frame an agent reads coordinates from. For an image file `measure_image` reads, it is the file turned upright by its EXIF orientation.
 
 ### Upright guide
 

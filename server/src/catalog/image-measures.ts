@@ -1,9 +1,20 @@
-import { type PixelBox, type RgbaImage, scaleToEdge } from "../export/rendered-image.js";
+import {
+  type NormalizedRegion,
+  type PixelBox,
+  pixelBox,
+  type RgbaImage,
+  scaleToEdge,
+} from "../export/rendered-image.js";
 
 const MEASURE_EDGE = 512;
 export const CAST_LIGHTNESS = { min: 20, max: 90 } as const;
 export const CAST_CHROMA_BOUND = 10;
 export const CAST_MIN_FRACTION = 0.01;
+export const MAX_REGIONS = 8;
+
+export interface NamedRegion extends NormalizedRegion {
+  name: string;
+}
 
 const BINS = 64;
 const SHADOW_LUMA = 1;
@@ -33,8 +44,8 @@ function lab(red: number, green: number, blue: number): [number, number, number]
 const luma = (data: Uint8Array, offset: number) =>
   0.2126 * data[offset] + 0.7152 * data[offset + 1] + 0.0722 * data[offset + 2];
 
-export function measuredImage(image: RgbaImage): RgbaImage {
-  return scaleToEdge(image, MEASURE_EDGE);
+export function measuredImage(image: RgbaImage, orientation = 1): RgbaImage {
+  return scaleToEdge(image, MEASURE_EDGE, orientation);
 }
 
 export function measures(image: RgbaImage, box: PixelBox = { x: 0, y: 0, width: image.width, height: image.height }) {
@@ -92,6 +103,13 @@ export function measures(image: RgbaImage, box: PixelBox = { x: 0, y: 0, width: 
         ? { a: rounded(aSum / neutral), b: rounded(bSum / neutral), pixels: neutralShare }
         : { a: null, b: null, pixels: neutralShare },
   };
+}
+
+export function regionMeasures(image: RgbaImage, regions: readonly NamedRegion[]) {
+  return regions.map(({ name, ...region }) => ({
+    name,
+    ...measures(image, pixelBox(region, image.width, image.height)),
+  }));
 }
 
 export function sharpness({ width, height, data }: RgbaImage): number {
