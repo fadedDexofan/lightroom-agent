@@ -1,5 +1,3 @@
-local LrTasks = import "LrTasks"
-
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
@@ -13,7 +11,6 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local MaskValues = {}
 
-local SAVED_POLL_SECONDS = 0.1
 local SLIDERS_STEP = "Set Mask Adjustments"
 local CURVES_STEP = "Set Mask Curves"
 local SWATCH_STEPS = {
@@ -21,17 +18,6 @@ local SWATCH_STEPS = {
     update = "Update Point Color Swatch",
     delete = "Delete Point Color Swatch",
     clear = "Clear Point Color Swatches",
-}
-local COPY_STEP = "Copy Mask Adjustments"
-local IDENTITY_FIELDS = {
-    What = true,
-    CorrectionMasks = true,
-    CorrectionID = true,
-    CorrectionSyncID = true,
-    CorrectionName = true,
-    CorrectionReferenceX = true,
-    CorrectionReferenceY = true,
-    CorrectionActive = true,
 }
 local COLORS_KEY = "LocalPointColors"
 local UNORDERED_RANGE_CONSEQUENCE = "Lightroom drops every swatch of a mask that holds such a range"
@@ -91,10 +77,6 @@ end
 function MaskValues.read(catalog, photo, maskId, kinds)
     local _, entry = MaskAddressing.mask(photo, GuardedMaskWrite.readEntries(catalog, photo), maskId)
     return decode(entry, kinds or ALL_KINDS)
-end
-
-function MaskValues.requireSaved(catalog, photo, maskId)
-    MaskAddressing.mask(photo, GuardedMaskWrite.readEntries(catalog, photo), maskId)
 end
 
 function MaskValues.adjustmentsOf(entry, requested)
@@ -276,51 +258,6 @@ end
 
 local SWATCH_EDITS = { add = swatchAdd, update = swatchUpdate, delete = swatchDelete, clear = swatchesClear }
 
-local function valueText(value)
-    if type(value) == "table" then return table.concat(value, " ") end
-    return value == nil and "nothing" or tostring(value)
-end
-
-local function copyEdit(sourceId, source)
-    local function valueKeys(target)
-        local keys, seen = {}, {}
-        for _, entry in ipairs({ source, target }) do
-            for key in pairs(entry) do
-                if not IDENTITY_FIELDS[key] and not seen[key] then
-                    seen[key] = true
-                    keys[#keys + 1] = key
-                end
-            end
-        end
-        table.sort(keys)
-        return keys
-    end
-    return {
-        name = "the adjustments of mask " .. tostring(sourceId),
-        fieldsFor = function(target)
-            local fields = {}
-            for _, key in ipairs(valueKeys(target)) do
-                fields[#fields + 1] = { key = key, value = GuardedMaskWrite.deepClone(source[key]) }
-            end
-            return fields
-        end,
-        holds = function(target)
-            for _, key in ipairs(valueKeys(target)) do
-                if not JsonValue.equal(target[key], source[key]) then return false end
-            end
-            return true
-        end,
-        describe = function(field, actual)
-            return string.format(
-                "%s: wrote %s, Lightroom stored %s",
-                field.key,
-                valueText(field.value),
-                valueText(actual)
-            )
-        end,
-    }
-end
-
 local function editsOf(maskId, change)
     local edits = {}
     for _, slider in ipairs(LocalSliders.list) do
@@ -400,16 +337,15 @@ local function mismatchesOf(index, plan)
     end
 end
 
-local function submitEdits(context, catalog, photo, maskId, description, kinds, editsFrom)
+local function submitEdits(context, catalog, photo, maskId, description, kinds, edits)
     local index, before, plan
     local submitted = GuardedMaskWrite.submit(context, catalog, photo, {
         description = description,
         unchanged = function(entries)
             local _, current = MaskAddressing.mask(photo, entries, maskId)
-            return #pending(current, editsFrom(entries)) == 0
+            return #pending(current, edits) == 0
         end,
         build = function(snapshot)
-            local edits = editsFrom(snapshot)
             local entry
             index, entry = MaskAddressing.mask(photo, snapshot, maskId)
             before = GuardedMaskWrite.deepClone(entry)
@@ -443,41 +379,7 @@ local function submitEdits(context, catalog, photo, maskId, description, kinds, 
 end
 
 function MaskValues.write(context, catalog, photo, maskId, change)
-    local edits = editsOf(maskId, change)
-    return submitEdits(
-        context,
-        catalog,
-        photo,
-        maskId,
-        historyStepOf(change),
-        kindsOf(change),
-        function() return edits end
-    )
-end
-
-function MaskValues.copy(context, catalog, photo, sourceId, targetId)
-    return submitEdits(context, catalog, photo, targetId, COPY_STEP, {}, function(entries)
-        local _, source = MaskAddressing.mask(photo, entries, sourceId)
-        return { copyEdit(sourceId, source) }
-    end)
-end
-
-function MaskValues.waitUntilSaved(catalog, photo, maskId, subject)
-    local waited = 0
-    while GuardedMaskWrite.findCorrection(GuardedMaskWrite.readEntries(catalog, photo), maskId) == nil do
-        if waited >= Contract.NEW_MASK_SAVE_WAIT_SECONDS then
-            Reply.refuse(
-                string.format(
-                    "Lightroom did not save %s %s within %s s",
-                    subject,
-                    tostring(maskId),
-                    tostring(Contract.NEW_MASK_SAVE_WAIT_SECONDS)
-                )
-            )
-        end
-        LrTasks.sleep(SAVED_POLL_SECONDS)
-        waited = waited + SAVED_POLL_SECONDS
-    end
+    return submitEdits(context, catalog, photo, maskId, historyStepOf(change), kindsOf(change), editsOf(maskId, change))
 end
 
 return MaskValues

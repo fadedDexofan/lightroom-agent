@@ -329,6 +329,14 @@ test("a run without the preset with masks step records the preset route as not e
   assert.throws(() => recordOf([linear, { ...preset, preset_removed: "not removed" }]), /preset with masks/);
 });
 
+test("a run without the inverted-copy step lists inverted copies as not exercised", () => {
+  const step = (name) => ({ name, added: 1, answer: ok, before: raw([]), after: raw([{}]), admission: admitted() });
+  const invertedCopies = (evidence) => judgeRun(evidence).notExercised.filter((entry) => /inverted cop/.test(entry));
+
+  assert.equal(invertedCopies([step("linear create")]).length, 1);
+  assert.deepEqual(invertedCopies([step("linear create"), step("inverted copy")]), []);
+});
+
 test("a run is judged again from its evidence alone, depth coverage included", () => {
   const darkening = {
     name: "Background created",

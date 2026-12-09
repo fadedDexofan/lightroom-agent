@@ -490,7 +490,7 @@ describe('createMcpServer', () => {
         'remaining',
         'would not fit its time budget',
       ],
-      invert_mask: ['only one component', 'returned mask_id'],
+      invert_mask: ['as a whole', 'Duplicate and Invert', 'mask-write admission', 'a depth range included'],
       combine_mask: ['intersect', 'inverted true', 'ErrorReason', 'saved settings'],
       get_photo_detail: [
         'render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}',

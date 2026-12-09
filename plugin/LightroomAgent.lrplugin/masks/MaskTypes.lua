@@ -38,6 +38,13 @@ function MaskTypes.invertedOf(component)
     return component.What == MaskTypes.RADIAL_GRADIENT and component.Flipped == false
 end
 
+function MaskTypes.inversionsAgree(component)
+    if component.What ~= MaskTypes.RADIAL_GRADIENT or component.Flipped == nil or component.MaskInverted == nil then
+        return true
+    end
+    return component.Flipped == not component.MaskInverted
+end
+
 function MaskTypes.operationOf(component)
     if component.MaskBlendMode ~= FORMS[SUBTRACT].MaskBlendMode then return ADD end
     return MaskTypes.invertedOf(component) and INTERSECT or SUBTRACT
@@ -64,6 +71,23 @@ function MaskTypes.encode(component, operation, polarity)
     component.MaskValue = form.MaskValue
     if operation == ADD then return MaskTypes.storeInverted(component, polarity == true) end
     return MaskTypes.storeInverted(component, form.MaskInverted)
+end
+
+local function withBlendSwapped(component)
+    local swapped = component.MaskBlendMode == FORMS[SUBTRACT].MaskBlendMode and FORMS[ADD] or FORMS[SUBTRACT]
+    component.MaskBlendMode = swapped.MaskBlendMode
+    component.MaskValue = swapped.MaskValue
+end
+
+function MaskTypes.invertWhole(components)
+    local first = components[1]
+    local inverted = not MaskTypes.invertedOf(first)
+    first.MaskInverted = inverted
+    if first.Flipped ~= nil then first.Flipped = not inverted end
+    for index = 2, #components do
+        if components[index].MaskActive ~= false then withBlendSwapped(components[index]) end
+    end
+    return components
 end
 
 function MaskTypes.component(name, operation)

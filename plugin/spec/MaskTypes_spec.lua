@@ -126,3 +126,41 @@ describe("MaskTypes", function()
         end
     )
 end)
+
+describe("MaskTypes.invertWhole", function()
+    local JSON = dofile("plugin/LightroomAgent.lrplugin/shared/JSON.lua")
+    local file = assert(io.open("plugin/spec/fixtures/mask-inversions.json", "r"))
+    local recorded = JSON:decode(file:read("*a"))
+    file:close()
+
+    local function withoutIds(components, filled)
+        local copy = Store.clone(components)
+        for _, component in ipairs(copy) do
+            component.MaskID = nil
+            for _, path in ipairs(filled or {}) do
+                Store.removePath(component, path)
+            end
+        end
+        return copy
+    end
+
+    for _, case in ipairs(recorded) do
+        it(
+            "inverting_a_whole_mask_stores_lightroom_duplicate: " .. case.shape .. " (" .. case.evidence .. ")",
+            function()
+                local rewritten = MaskTypes.invertWhole(Store.clone(case.source))
+
+                assert.are.same(
+                    withoutIds(case.native, case.filled_by_duplicate),
+                    withoutIds(rewritten, case.filled_by_duplicate)
+                )
+            end
+        )
+    end
+
+    it("inverting_twice_restores_the_mask: every recorded shape comes back as it was", function()
+        for _, case in ipairs(recorded) do
+            assert.are.same(case.source, MaskTypes.invertWhole(MaskTypes.invertWhole(Store.clone(case.source))))
+        end
+    end)
+end)

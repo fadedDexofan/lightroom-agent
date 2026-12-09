@@ -1,0 +1,848 @@
+[
+  {
+    "evidence": "release-060 live facts row 2, IR",
+    "native": [
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": false,
+        "Left": 0.3,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "5232BB2E60B249708D52BD07ED566042",
+        "MaskInverted": true,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "C4FBB9F89B774F07B9BF73FDF950E7B8",
+        "MaskValue": 1,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ],
+    "shape": "radial",
+    "source": [
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": true,
+        "Left": 0.3,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "C02545F8-FDBA-46AF-A2B7-E6A349E459A6",
+        "MaskInverted": false,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "C4FBB9F89B774F07B9BF73FDF950E7B8",
+        "MaskValue": 1,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IB",
+    "native": [
+      {
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "42C4D6DC933344029ED6A63C0F7DC5CE",
+        "MaskInverted": true,
+        "MaskName": "Brush",
+        "MaskSyncID": "F61EECE55A3C4FE8A6F0376E9CBBF5C4",
+        "MaskValue": 1,
+        "Masks": [
+          {
+            "CenterWeight": 0,
+            "Dabs": [
+              "d 0.300000 0.300000",
+              "d 0.322222 0.311111",
+              "d 0.344444 0.322222",
+              "d 0.366667 0.333333",
+              "d 0.388889 0.344444",
+              "d 0.411111 0.355556",
+              "d 0.433333 0.366667",
+              "d 0.455556 0.377778",
+              "d 0.477778 0.388889",
+              "d 0.500000 0.400000",
+              "d 0.511111 0.422222",
+              "d 0.522222 0.444444",
+              "d 0.533333 0.466667",
+              "d 0.544444 0.488889",
+              "d 0.555556 0.511111",
+              "d 0.566667 0.533333",
+              "d 0.577778 0.555556",
+              "d 0.588889 0.577778",
+              "d 0.600000 0.600000"
+            ],
+            "Flow": 1,
+            "MaskActive": true,
+            "MaskBlendMode": 0,
+            "MaskID": "7F3C83C1-6D71-4AC0-BEF3-D8309569AAA6",
+            "MaskInverted": false,
+            "MaskSyncID": "8351A23C37934403A98C78F229637475",
+            "MaskValue": 1,
+            "Radius": 0.05,
+            "What": "Mask/Paint"
+          }
+        ],
+        "What": "Mask/Aggregate"
+      }
+    ],
+    "shape": "brush",
+    "source": [
+      {
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "17A63F36-0C75-4A3F-BEE3-587DFEB79C00",
+        "MaskInverted": false,
+        "MaskName": "Brush",
+        "MaskSyncID": "F61EECE55A3C4FE8A6F0376E9CBBF5C4",
+        "MaskValue": 1,
+        "Masks": [
+          {
+            "CenterWeight": 0,
+            "Dabs": [
+              "d 0.300000 0.300000",
+              "d 0.322222 0.311111",
+              "d 0.344444 0.322222",
+              "d 0.366667 0.333333",
+              "d 0.388889 0.344444",
+              "d 0.411111 0.355556",
+              "d 0.433333 0.366667",
+              "d 0.455556 0.377778",
+              "d 0.477778 0.388889",
+              "d 0.500000 0.400000",
+              "d 0.511111 0.422222",
+              "d 0.522222 0.444444",
+              "d 0.533333 0.466667",
+              "d 0.544444 0.488889",
+              "d 0.555556 0.511111",
+              "d 0.566667 0.533333",
+              "d 0.577778 0.555556",
+              "d 0.588889 0.577778",
+              "d 0.600000 0.600000"
+            ],
+            "Flow": 1,
+            "MaskActive": true,
+            "MaskBlendMode": 0,
+            "MaskID": "7F3C83C1-6D71-4AC0-BEF3-D8309569AAA6",
+            "MaskInverted": false,
+            "MaskSyncID": "8351A23C37934403A98C78F229637475",
+            "MaskValue": 1,
+            "Radius": 0.05,
+            "What": "Mask/Paint"
+          }
+        ],
+        "What": "Mask/Aggregate"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IS",
+    "native": [
+      {
+        "FullMaskSize": "4608,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "C4C54FD7F640D1924F07F929CBB53F2E",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "210129518E156B287E7024183BED1BB9",
+        "MaskID": "5FE06E1F638E40CEAB9122B90C848213",
+        "MaskInverted": true,
+        "MaskName": "Subject 1",
+        "MaskSubType": 1,
+        "MaskSyncID": "F027F2F5F2EC435CA5D9AC4E2E8AEDF4",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 318769633,
+        "Origin": "0,0",
+        "ReferencePoint": "0.154297 0.328638",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,4608/1"
+      }
+    ],
+    "shape": "Subject",
+    "source": [
+      {
+        "FullMaskSize": "4608,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "C4C54FD7F640D1924F07F929CBB53F2E",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "210129518E156B287E7024183BED1BB9",
+        "MaskID": "F0AAAD24-29EE-46C8-BA9D-FA907026FDB8",
+        "MaskInverted": false,
+        "MaskName": "Subject 1",
+        "MaskSubType": 1,
+        "MaskSyncID": "F027F2F5F2EC435CA5D9AC4E2E8AEDF4",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 318769633,
+        "Origin": "0,0",
+        "ReferencePoint": "0.154297 0.328638",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,4608/1"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IG",
+    "native": [
+      {
+        "FullMaskSize": "4608,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "BB0801F13AC9736A82C7F0BF1166C8CE",
+        "MaskID": "26FB8B4739794130B3E1F1F02E5BD820",
+        "MaskInverted": true,
+        "MaskName": "Background 1",
+        "MaskSubCategoryID": 22,
+        "MaskSubType": 0,
+        "MaskSyncID": "CEB55924F35745589F0743C0221A3BA7",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 318769633,
+        "Origin": "0,0",
+        "ReferencePoint": "0.654297 0.497653",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,62914560/32768,150994944/32768"
+      }
+    ],
+    "shape": "Background",
+    "source": [
+      {
+        "FullMaskSize": "4608,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "BB0801F13AC9736A82C7F0BF1166C8CE",
+        "MaskID": "57505270-F290-4129-A030-8F9A73DF5732",
+        "MaskInverted": false,
+        "MaskName": "Background 1",
+        "MaskSubCategoryID": 22,
+        "MaskSubType": 0,
+        "MaskSyncID": "CEB55924F35745589F0743C0221A3BA7",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 318769633,
+        "Origin": "0,0",
+        "ReferencePoint": "0.654297 0.497653",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,62914560/32768,150994944/32768"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IP",
+    "native": [
+      {
+        "FullMaskSize": "4608,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "C4C54FD7F640D1924F07F929CBB53F2E",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "614EBABAA9E5AF1A89C7697F403F41FF",
+        "MaskID": "C9A6EF96C4F94A03A06EC7B7052D0D80",
+        "MaskInverted": true,
+        "MaskName": "People - Facial Skin",
+        "MaskSubCategoryID": 2,
+        "MaskSubType": 3,
+        "MaskSyncID": "DD7EEBCBD56641799CFCDCC376AEBA3C",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 234881976,
+        "Origin": "379,336",
+        "ReferencePoint": "0.164062 0.389671",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,4608/1"
+      }
+    ],
+    "shape": "People part (facial skin)",
+    "source": [
+      {
+        "FullMaskSize": "4608,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "C4C54FD7F640D1924F07F929CBB53F2E",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "614EBABAA9E5AF1A89C7697F403F41FF",
+        "MaskID": "94347F74-8BCF-43F2-B951-BFF64C4E7FBA",
+        "MaskInverted": false,
+        "MaskName": "People - Facial Skin",
+        "MaskSubCategoryID": 2,
+        "MaskSubType": 3,
+        "MaskSyncID": "DD7EEBCBD56641799CFCDCC376AEBA3C",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 234881976,
+        "Origin": "379,336",
+        "ReferencePoint": "0.164062 0.389671",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,4608/1"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IL",
+    "native": [
+      {
+        "FullMaskSize": "2560,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "C4C54FD7F640D1924F07F929CBB53F2E",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "7A3A6F3E38735BD9842EFBF91DD14859",
+        "MaskID": "99A32BC0CAAB48D2A1CD508B59B86E86",
+        "MaskInverted": true,
+        "MaskName": "Architecture",
+        "MaskSubCategoryID": 50001,
+        "MaskSubType": 0,
+        "MaskSyncID": "1060B15C0D984825873B1536AB18FD8E",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 234881976,
+        "Origin": "0,536",
+        "ReferencePoint": "0.560547 0.424479",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,2560/1"
+      }
+    ],
+    "shape": "Landscape part (architecture)",
+    "source": [
+      {
+        "FullMaskSize": "2560,1920",
+        "InputDigest": "81F7199CE3B14085B1B6FE30C429D816",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "C4C54FD7F640D1924F07F929CBB53F2E",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "7A3A6F3E38735BD9842EFBF91DD14859",
+        "MaskID": "98C80700-26F4-4899-A1BA-BDA95F105BE2",
+        "MaskInverted": false,
+        "MaskName": "Architecture",
+        "MaskSubCategoryID": 50001,
+        "MaskSubType": 0,
+        "MaskSyncID": "1060B15C0D984825873B1536AB18FD8E",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 234881976,
+        "Origin": "0,536",
+        "ReferencePoint": "0.560547 0.424479",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,2560/1"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IU",
+    "native": [
+      {
+        "CorrectionRangeMask": {
+          "Invert": false,
+          "LumRange": "0.500000 0.600000 1.000000 1.000000",
+          "LuminanceDepthSampleInfo": "0 0.054688 0.082111",
+          "SampleType": 0,
+          "Type": 2,
+          "Version": 3
+        },
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "0742239CFA8947E7A85F897E8B943FA9",
+        "MaskInverted": true,
+        "MaskName": "Luminance Range",
+        "MaskSyncID": "A28C886B8A944281809DD437E72ACBEE",
+        "MaskValue": 1,
+        "What": "Mask/RangeMask"
+      }
+    ],
+    "shape": "luminance range",
+    "source": [
+      {
+        "CorrectionRangeMask": {
+          "Invert": false,
+          "LumRange": "0.500000 0.600000 1.000000 1.000000",
+          "LuminanceDepthSampleInfo": "0 0.054688 0.082111",
+          "SampleType": 0,
+          "Type": 2,
+          "Version": 3
+        },
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "E12169C8-0C39-4E2C-937E-95ABA59DF5C8",
+        "MaskInverted": false,
+        "MaskName": "Luminance Range",
+        "MaskSyncID": "A28C886B8A944281809DD437E72ACBEE",
+        "MaskValue": 1,
+        "What": "Mask/RangeMask"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, IC",
+    "filled_by_duplicate": [
+      "CorrectionRangeMask.Invert",
+      "MaskSyncID"
+    ],
+    "native": [
+      {
+        "CorrectionRangeMask": {
+          "ColorAmount": 0.5,
+          "Invert": false,
+          "PointModels": [
+            "0.500000 0.550000 0.600000 0.500000 0.500000 0"
+          ],
+          "SampleType": 0,
+          "Type": 1,
+          "Version": 3
+        },
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "7D86E256CB45440A9B9D24AD4D2D787F",
+        "MaskInverted": true,
+        "MaskName": "Color Range",
+        "MaskSyncID": "B21B751B40924D3DB8C98889C449C61C",
+        "MaskValue": 1,
+        "What": "Mask/RangeMask"
+      }
+    ],
+    "shape": "colour range",
+    "source": [
+      {
+        "CorrectionRangeMask": {
+          "ColorAmount": 0.5,
+          "PointModels": [
+            "0.500000 0.550000 0.600000 0.500000 0.500000 0"
+          ],
+          "SampleType": 0,
+          "Type": 1,
+          "Version": 3
+        },
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "9BF8B143-46CB-452D-AE5C-21018794C2BB",
+        "MaskInverted": false,
+        "MaskName": "Color Range",
+        "MaskValue": 1,
+        "What": "Mask/RangeMask"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, I2S",
+    "native": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "DCB7CDC8187F4AF89D29256196D0C998",
+        "MaskInverted": true,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "C23833594AF04606AF4BF847D352A899",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.7
+      },
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": true,
+        "Left": 0.3,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "3787E5C0CF2649DF9D68854242634AD5",
+        "MaskInverted": false,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "8908354C9C594BB881414538D2D5A29C",
+        "MaskValue": 1,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ],
+    "shape": "gradient minus radial",
+    "source": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "4C463B70-57E5-4257-84F9-4D93AE78B784",
+        "MaskInverted": false,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "C23833594AF04606AF4BF847D352A899",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.7
+      },
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": true,
+        "Left": 0.3,
+        "MaskActive": true,
+        "MaskBlendMode": 1,
+        "MaskID": "E83CD08F-091A-4ACE-9C81-5DFD2244CE96",
+        "MaskInverted": false,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "8908354C9C594BB881414538D2D5A29C",
+        "MaskValue": 0,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, I2I",
+    "native": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "AB4898D5CB324FB88ED341413D13F401",
+        "MaskInverted": true,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "B348F77DC71441D28738F7C6C55D0E05",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.7
+      },
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": false,
+        "Left": 0.3,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "60DDA12D0CAE4DAAB492D0839EC0B2EF",
+        "MaskInverted": true,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "3BA5E6BB38244E919780701DCED45414",
+        "MaskValue": 1,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ],
+    "shape": "gradient intersect radial",
+    "source": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "5FFDBE53-D6FC-45F1-BDDD-7BD60D34CDD5",
+        "MaskInverted": false,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "B348F77DC71441D28738F7C6C55D0E05",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.7
+      },
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": false,
+        "Left": 0.3,
+        "MaskActive": true,
+        "MaskBlendMode": 1,
+        "MaskID": "4658DA75-0A7A-40DC-B783-68B6141825B1",
+        "MaskInverted": true,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "3BA5E6BB38244E919780701DCED45414",
+        "MaskValue": 0,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ]
+  },
+  {
+    "evidence": "release-060 live facts row 2, I2A",
+    "native": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "44DEE6E02B4142A58F879894D8854D71",
+        "MaskInverted": true,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "5C20BA437B61423293E023670C0EB795",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.7
+      },
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": true,
+        "Left": 0.3,
+        "MaskActive": false,
+        "MaskBlendMode": 0,
+        "MaskID": "EB22C530AFF249F4916D475888A51690",
+        "MaskInverted": false,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "3750754B8BEC4CBB90322EBD0FA7B459",
+        "MaskValue": 1,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ],
+    "shape": "gradient plus inactive radial",
+    "source": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "D3304EFD-9E44-4AF3-9637-1C46BA2D1A8E",
+        "MaskInverted": false,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "5C20BA437B61423293E023670C0EB795",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.7
+      },
+      {
+        "Angle": 0,
+        "Bottom": 0.65,
+        "Feather": 50,
+        "Flipped": true,
+        "Left": 0.3,
+        "MaskActive": false,
+        "MaskBlendMode": 0,
+        "MaskID": "82D305A3-80EC-4571-83DD-EF0F58AB003D",
+        "MaskInverted": false,
+        "MaskName": "Radial Gradient",
+        "MaskSyncID": "3750754B8BEC4CBB90322EBD0FA7B459",
+        "MaskValue": 1,
+        "Midpoint": 50,
+        "Right": 0.7,
+        "Roundness": 0,
+        "Top": 0.35,
+        "Version": 2,
+        "What": "Mask/CircularGradient"
+      }
+    ]
+  },
+  {
+    "evidence": "lr16-compat facts F5, written gradient",
+    "native": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "63D3F8659C8D4AEC9B3F0A952945DA4B",
+        "MaskInverted": true,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "C33CB20C6EF34BAA9BC149610D2E1585",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.4
+      }
+    ],
+    "shape": "linear gradient",
+    "source": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "42811B31-9A2E-46B3-B82B-3757190657F2",
+        "MaskInverted": false,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "C33CB20C6EF34BAA9BC149610D2E1585",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.4
+      }
+    ]
+  },
+  {
+    "evidence": "lr16-compat facts F5, controller Sky",
+    "native": [
+      {
+        "FullMaskSize": "2880,1920",
+        "InputDigest": "DE0A8DADAD181BFBA68748A6F101686A",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "B85256AAC24F1C7815E7B4006BA02591",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "61A87C341084FCD9E304C89D25161F9D",
+        "MaskID": "1B177332731A40A08C3AB8D592EB70CF",
+        "MaskInverted": true,
+        "MaskName": "Sky 1",
+        "MaskSubType": 2,
+        "MaskSyncID": "081FEF81CFD84268B9BF0A8A9CE75F6D",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 234881976,
+        "Origin": "0,0",
+        "ReferencePoint": "0.101562 0.070381",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,2880/1"
+      }
+    ],
+    "shape": "Sky",
+    "source": [
+      {
+        "FullMaskSize": "2880,1920",
+        "InputDigest": "DE0A8DADAD181BFBA68748A6F101686A",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "B85256AAC24F1C7815E7B4006BA02591",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "61A87C341084FCD9E304C89D25161F9D",
+        "MaskID": "A7210FA9-3A92-4D1E-9A37-2626CD009216",
+        "MaskInverted": false,
+        "MaskName": "Sky 1",
+        "MaskSubType": 2,
+        "MaskSyncID": "081FEF81CFD84268B9BF0A8A9CE75F6D",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 234881976,
+        "Origin": "0,0",
+        "ReferencePoint": "0.101562 0.070381",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,2880/1"
+      }
+    ]
+  },
+  {
+    "evidence": "lr16-compat facts F5, combined gradient plus Subject",
+    "native": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.5,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "5D32DD56B5A3414B8649E3C595985AD4",
+        "MaskInverted": true,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "BCF4D977E49F46B4BDD1AA626494C6FE",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.8
+      },
+      {
+        "FullMaskSize": "2880,1920",
+        "InputDigest": "DE0A8DADAD181BFBA68748A6F101686A",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "B85256AAC24F1C7815E7B4006BA02591",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 1,
+        "MaskDigest": "501AB71A6F22750776E4A1E144DB09BE",
+        "MaskID": "3C63C704DE7F43039103E82D291C57E6",
+        "MaskInverted": false,
+        "MaskName": "Subject 1",
+        "MaskSubType": 1,
+        "MaskSyncID": "5C710E567C844AEA938DE41B3146FC9C",
+        "MaskValue": 0,
+        "MaskVersion": 1,
+        "ModelVersion": 318769633,
+        "Origin": "2668,1523",
+        "ReferencePoint": "0.931641 0.800587",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,2880/1"
+      }
+    ],
+    "shape": "gradient plus Subject",
+    "source": [
+      {
+        "FullX": 0.5,
+        "FullY": 0.5,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskID": "AA425E6D-D34B-47A2-AEB7-B33720808A6F",
+        "MaskInverted": false,
+        "MaskName": "Linear Gradient",
+        "MaskSyncID": "BCF4D977E49F46B4BDD1AA626494C6FE",
+        "MaskValue": 1,
+        "What": "Mask/Gradient",
+        "ZeroX": 0.5,
+        "ZeroY": 0.8
+      },
+      {
+        "FullMaskSize": "2880,1920",
+        "InputDigest": "DE0A8DADAD181BFBA68748A6F101686A",
+        "InputDigestVersion": 2,
+        "LocalInputDigest": "B85256AAC24F1C7815E7B4006BA02591",
+        "LocalInputDigestVersion": 1,
+        "MaskActive": true,
+        "MaskBlendMode": 0,
+        "MaskDigest": "501AB71A6F22750776E4A1E144DB09BE",
+        "MaskID": "156B94D0-896C-4CEF-94EF-8E5B5C8A72A1",
+        "MaskInverted": false,
+        "MaskName": "Subject 1",
+        "MaskSubType": 1,
+        "MaskSyncID": "5C710E567C844AEA938DE41B3146FC9C",
+        "MaskValue": 1,
+        "MaskVersion": 1,
+        "ModelVersion": 318769633,
+        "Origin": "2668,1523",
+        "ReferencePoint": "0.931641 0.800587",
+        "What": "Mask/Image",
+        "WholeImageArea": "0/1,0/1,1920/1,2880/1"
+      }
+    ]
+  }
+]

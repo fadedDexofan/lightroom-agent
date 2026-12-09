@@ -26,7 +26,7 @@ These value edits construct nothing, so they need no certification.
 
 ## Constructing writes need admission
 
-Writes that construct mask data in Lightroom's undocumented format are guarded: `create_gradient_mask`, `update_gradient_mask`, `create_brush_mask`, `add_brush_strokes`, `create_range_mask`, `create_mask`, `create_mask_batch`, `combine_mask`, a full `copy_develop_settings` when the source has masks to copy or the target has masks to remove, and `apply_develop_preset` with a plug-in preset saved with `masks: true`.
+Writes that construct mask data in Lightroom's undocumented format are guarded: `create_gradient_mask`, `update_gradient_mask`, `create_brush_mask`, `add_brush_strokes`, `create_range_mask`, `create_mask`, `create_mask_batch`, `combine_mask`, `invert_mask` `copy`, a full `copy_develop_settings` when the source has masks to copy or the target has masks to remove, and `apply_develop_preset` with a plug-in preset saved with `masks: true`.
 
 - They run on the throwaway catalog of the project's live test kit. On any other catalog they need a certification run on that machine that passed for the running Lightroom version and build and the photo's process version.
 - `get_mask_write_admission` (with `photo_ids`, one photo) reports admitted or not and why, without writing.
@@ -57,7 +57,7 @@ Four calls write AI masks: `create_mask` (Subject, Sky, Background, People parts
 
 `combine_mask` worked in all three forms on a dense subject with Exposure −1 (observed on Lightroom Classic 16.0): add darkened the subject like Subject alone, subtract left the subject and darkened the rest, intersect darkened only the overlap. People parts: each part becomes its own mask, and there is no single-person choice (Lightroom masks the first person).
 
-`invert_mask` `in_place` flips one component; `copy` makes Lightroom's inverted duplicate and writes every value of the source onto it. Use the returned `mask_id`. It opens the named photo in Develop and reads Develop's mask list: it waits up to 5 s until Develop lists as many masks as the saved settings hold, and fails with nothing changed while it lists fewer: the masks are not loaded yet, or an alert such as "No sky detected" is open from the person's own work. Click OK in Lightroom if an alert is open, then call again.
+`invert_mask` inverts the whole mask in the photo's saved settings, without Develop, as Lightroom's own Duplicate and Invert stores it: the first tool's Invert check flips and every later active tool swaps add and subtract (A − B becomes ¬A ∪ B, A ∩ B becomes ¬A ∪ ¬B, an inactive tool stays). `in_place` rewrites the mask itself and needs no admission; `copy` keeps the source and adds "<name> Inverted" with the source's sliders, curves, Point Color and amount, under mask-write admission. An inverted AI tool keeps its computed result, so nothing is recomputed; the copy is read back, AI results included, and a mismatch puts the masks back and fails. It serves one gradient, radial gradient, brush, luminance or colour range, Subject, Sky, Background, People part or Landscape category, or two of them with the second an active add, subtract or intersect or an inactive add, each tool with or without its Invert check; anything else (an empty mask, three tools, a depth range, an object selection) fails with the reason. Inverting in place twice gives the mask back. Use the returned `mask_id`.
 
 ## Mask writes re-render a RAW
 
