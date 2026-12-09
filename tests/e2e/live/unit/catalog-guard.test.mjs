@@ -209,3 +209,80 @@ test("the runner's writing modes check the open catalog again after the plug-in 
   assert.notEqual(result.status, 0);
   assert.deepEqual(sent(), ["started", "list_collections"]);
 });
+
+function adoption(t, switchWhen) {
+  const { root, bin } = fakeServerBin(t, {
+    ps: `#!/bin/sh\necho "4242 /Applications/X.app/Contents/MacOS/${LIGHTROOM_PROCESS_NAME}"\n`,
+    osascript: `#!/bin/sh\necho "${LIGHTROOM_PROCESS_NAME}"\n`,
+  });
+  const calls = path.join(root, "calls");
+  const adopted = path.join(root, "adopted", "Adopted.lrcat");
+  const other = path.join(root, "other", "Other.lrcat");
+  const fixture = path.join(root, "fixture.jpg");
+  fs.mkdirSync(path.dirname(adopted));
+  fs.writeFileSync(fixture, "jpeg");
+  const switchAfter = { never: "", readiness: "list_collections", search: "search_photos" }[switchWhen];
+  fs.writeFileSync(
+    path.join(bin, "lsof"),
+    [
+      "#!/bin/sh",
+      'echo "p4242"',
+      `if [ -f "${calls}" ]; then while IFS= read -r line; do [ "$line" = "${switchAfter}" ] && { echo "n${other}"; exit 0; }; done < "${calls}"; fi`,
+      `echo "n${adopted}"`,
+    ].join("\n") + "\n",
+    { mode: 0o755 },
+  );
+  const setup = new URL("../lib/catalog-setup.mjs", import.meta.url).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { adoptableOpenCatalog, setUpCatalog } from ${JSON.stringify(setup)};
+       await setUpCatalog(adoptableOpenCatalog(), [{ key: "fixture", source: ${JSON.stringify(fixture)} }], { adopt: true });`,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: {
+        PATH: bin,
+        HOME: root,
+        FAKE_SERVER_BEHAVIOUR: "accepts",
+        FAKE_SERVER_CALLS: calls,
+        FAKE_SERVER_REPLIES: JSON.stringify({
+          search_photos: [{ photos: [] }, { photos: [{ photo_id: "41", filename: "fixture.jpg" }] }],
+          import_photos: [{ imported: 1 }],
+        }),
+      },
+    },
+  );
+  return {
+    output: `${result.stdout}${result.stderr}`,
+    status: result.status,
+    sent: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\n").filter(Boolean) : [],
+    marker: fs.existsSync(markerFor(adopted)) ? JSON.parse(fs.readFileSync(markerFor(adopted), "utf8")) : null,
+    copied: fs.existsSync(path.join(path.dirname(adopted), "images")),
+  };
+}
+
+for (const { switchWhen, sent } of [
+  { switchWhen: "readiness", sent: ["started", "list_collections"] },
+  { switchWhen: "search", sent: ["started", "list_collections", "search_photos"] },
+]) {
+  test(`adopting the open catalog writes no marker and imports nothing when another catalog opens after the ${switchWhen === "readiness" ? "plug-in answers" : "adoption search"}`, (t) => {
+    const result = adoption(t, switchWhen);
+    assert.match(result.output, /refusing to run: expected .*Adopted\.lrcat open in Lightroom, found .*Other\.lrcat/);
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(result.sent, sent);
+    assert.equal(result.marker, null);
+    assert.equal(result.copied, false);
+  });
+}
+
+test("adopting the open catalog writes the marker and imports when the catalog stays open", (t) => {
+  const result = adoption(t, "never");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.sent, ["started", "list_collections", "search_photos", "import_photos", "search_photos"]);
+  assert.equal(result.marker.fixtures.fixture.id, "41");
+  assert.equal(result.marker.fixtures.fixture.file, "fixture.jpg");
+});
