@@ -107,35 +107,58 @@ function KeywordTree.walk(catalog, root, visit)
     end
 end
 
-local function findByName(catalog, name)
-    local folded = KeywordTree.fold(name)
+local function matchesOf(catalog, foldedNames)
     local matches = {}
+    for folded in pairs(foldedNames) do
+        matches[folded] = {}
+    end
     KeywordTree.walk(catalog, nil, function(keyword, path, attributes)
-        if KeywordTree.fold(attributes.keywordName or keyword:getName()) == folded then
-            matches[#matches + 1] = { keyword = keyword, path = path }
-        end
+        local found = matches[KeywordTree.fold(attributes.keywordName or keyword:getName())]
+        if found then found[#found + 1] = { keyword = keyword, path = path } end
     end)
     return matches
 end
 
-function KeywordTree.find(catalog, nameOrPath)
-    if KeywordTree.isPath(nameOrPath) then
-        local parts = KeywordTree.split(nameOrPath)
-        local keyword = KeywordTree.resolve(catalog, parts)
-        if not keyword then return nil, "Keyword not found: " .. KeywordTree.join(parts) end
-        return keyword
-    end
-    local name = trim(nameOrPath)
-    local matches = findByName(catalog, name)
-    if #matches == 0 then return nil, "Keyword not found: " .. name end
+local function chosen(name, matches)
+    if #matches == 0 then return { problem = "Keyword not found: " .. name } end
     if #matches > 1 then
         local paths = {}
         for _, match in ipairs(matches) do
             paths[#paths + 1] = match.path
         end
-        return nil, "Keyword is ambiguous, give its path: " .. name .. " (" .. table.concat(paths, ", ") .. ")"
+        return { problem = "Keyword is ambiguous, give its path: " .. name .. " (" .. table.concat(paths, ", ") .. ")" }
     end
-    return matches[1].keyword
+    return { keyword = matches[1].keyword }
+end
+
+function KeywordTree.findAll(catalog, namesOrPaths)
+    local resolve = KeywordTree.resolver(catalog)
+    local results, bare = {}, {}
+    for i, nameOrPath in ipairs(namesOrPaths) do
+        if KeywordTree.isPath(nameOrPath) then
+            local parts = KeywordTree.split(nameOrPath)
+            local keyword = resolve(parts)
+            results[i] = keyword and { keyword = keyword }
+                or { problem = "Keyword not found: " .. KeywordTree.join(parts) }
+        else
+            bare[KeywordTree.fold(trim(nameOrPath))] = true
+        end
+    end
+    if next(bare) then
+        local matches = matchesOf(catalog, bare)
+        for i, nameOrPath in ipairs(namesOrPaths) do
+            if not results[i] then
+                local name = trim(nameOrPath)
+                results[i] = chosen(name, matches[KeywordTree.fold(name)])
+            end
+        end
+    end
+    return results
+end
+
+function KeywordTree.find(catalog, nameOrPath)
+    local result = KeywordTree.findAll(catalog, { nameOrPath })[1]
+    return result.keyword, result.problem
 end
 
 return KeywordTree
