@@ -63,19 +63,47 @@ function RemoveTool.readSpots()
     return GuardedSettingsWrite.deepClone(spots)
 end
 
-function RemoveTool.selectSpot(index, count, panel)
-    local selected, message = LrDevelopController.setSelectedSpotIndex(index, panel)
-    if selected ~= true or LrDevelopController.getSelectedSpotIndex() ~= index then
-        Reply.refuse(
-            string.format("Could not select spot %d; valid range: 1..%d (%s)", index, count, tostring(message))
-        )
-    end
-end
-
 function RemoveTool.maskIdOf(spot)
     local masks = type(spot) == "table" and spot.Masks
     local first = type(masks) == "table" and masks[1]
     return type(first) == "table" and first.MaskID or nil
+end
+
+function RemoveTool.requireListedOnce(list, maskId)
+    local indices = {}
+    for index, entry in ipairs(list) do
+        if RemoveTool.maskIdOf(entry) == maskId then indices[#indices + 1] = index end
+    end
+    if #indices ~= 1 then
+        Reply.refuse(
+            string.format("Lightroom's spot list holds MaskID %s at %d indices, not exactly one", maskId, #indices)
+        )
+    end
+    return indices[1]
+end
+
+function RemoveTool.selectSpot(index, maskId, panel)
+    local selected, message = LrDevelopController.setSelectedSpotIndex(index, panel)
+    if selected ~= true or LrDevelopController.getSelectedSpotIndex() ~= index then
+        Reply.refuse(
+            string.format("Could not select the spot with MaskID %s at index %d (%s)", maskId, index, tostring(message))
+        )
+    end
+end
+
+function RemoveTool.requireSelected(catalog, photo, maskId, write)
+    local selected =
+        RemoveTool.maskIdOf(DevelopSession.readBack(catalog, photo, LrDevelopController.getSelectedSpotParams))
+    if selected ~= maskId then
+        Reply.refuse(
+            string.format(
+                "Develop's selected spot shows MaskID %s, not %s, so %s was not sent",
+                tostring(selected),
+                maskId,
+                write
+            )
+        )
+    end
 end
 
 local function selectedSpot()

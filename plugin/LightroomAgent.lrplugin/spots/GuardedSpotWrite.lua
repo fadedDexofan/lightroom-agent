@@ -232,13 +232,16 @@ end
 
 function GuardedSpotWrite.hasSourcePosition(entry) return SOURCE_POSITION_TYPES[entry.SpotType] == true end
 
+local function spotName(index, entry)
+    local maskId = maskIdOf(entry)
+    if maskId ~= nil then return "spot_id " .. tostring(maskId) end
+    return "the spot without a spot_id at position " .. index
+end
+
 local function spotNames(areas, chosen)
     local names = {}
     for index, entry in ipairs(areas) do
-        if chosen(entry) then
-            local maskId = maskIdOf(entry)
-            names[#names + 1] = maskId ~= nil and index .. ": " .. tostring(maskId) or tostring(index)
-        end
+        if chosen(entry) then names[#names + 1] = spotName(index, entry) end
     end
     return names
 end
@@ -275,6 +278,10 @@ local function storedOf(frame, request)
     return stored
 end
 
+local function holdsDerivedRowsAlone(spots)
+    return next(spots.RetouchAreas or {}) == nil and next(spots.RetouchInfo or {}) ~= nil
+end
+
 local function requireAdmissible(route, spots, settings)
     if settings.RemoveAreas ~= nil then
         Reply.refuse("The photo holds object-aware Remove areas (RemoveAreas), which create_spot does not handle")
@@ -289,7 +296,7 @@ local function requireAdmissible(route, spots, settings)
                 .. " Lightroom's Remove tool"
         )
     end
-    if next(spots.RetouchAreas or {}) == nil and next(spots.RetouchInfo or {}) ~= nil then
+    if holdsDerivedRowsAlone(spots) then
         Reply.refuse(
             "The photo holds derived spot rows (RetouchInfo) but no spots (RetouchAreas): if the new spot failed,"
                 .. " putting the photo back would write an empty RetouchAreas beside RetouchInfo, which made"
@@ -585,19 +592,6 @@ local function settleHeal(context, catalog, photo, request, state)
     )
 end
 
-local function requireListedOnce(list, maskId)
-    local indices = {}
-    for index, entry in ipairs(list) do
-        if maskIdOf(entry) == maskId then indices[#indices + 1] = index end
-    end
-    if #indices ~= 1 then
-        Reply.refuse(
-            string.format("Lightroom's spot list holds MaskID %s at %d indices, not exactly one", maskId, #indices)
-        )
-    end
-    return indices[1]
-end
-
 local function awaitSelected(catalog, photo, maskId)
     local selected, since, shown
     local held = DevelopSession.waitFor(function()
@@ -698,8 +692,8 @@ local function convert(context, catalog, photo, state, spots)
     local function dispatched() return context.ledger:controllerWroteSince(mark) end
     local ok, result = LrTasks.pcall(DevelopSession.withPhoto, context, catalog, photo, function()
         return RemoveTool.withSpots(context, catalog, photo, function(list)
-            local index = requireListedOnce(list, maskId)
-            RemoveTool.selectSpot(index, #list, "manualRemove")
+            local index = RemoveTool.requireListedOnce(list, maskId)
+            RemoveTool.selectSpot(index, maskId, "manualRemove")
             awaitSelected(catalog, photo, maskId)
             DevelopSession.requireRoomFor(
                 context,
@@ -790,9 +784,187 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
     return {
         frame = state.frame,
         entry = newSpotOf(state.previous, spots),
-        index = #(state.previous.RetouchAreas or {}) + 1,
         ai_settings_updated = updated,
         generative = generative,
+    }
+end
+
+local EDIT_SETTLE_SECONDS = 1.5
+local EDIT_READ_BACK_SECONDS = 2.5
+local EDIT_RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS
+    + EDIT_SETTLE_SECONDS
+    + EDIT_READ_BACK_SECONDS
+    + DevelopReadBack.REPLY_SECONDS
+
+local EDITED = {
+    noun = "spots",
+    settleSeconds = EDIT_SETTLE_SECONDS,
+    readBackSeconds = EDIT_READ_BACK_SECONDS,
+    rereadsUnreadable = true,
+    read = spotPair,
+}
+
+local function requireNoDerivedRowsAlone(spots)
+    if holdsDerivedRowsAlone(spots) then
+        Reply.refuse(
+            "The photo holds derived spot rows (RetouchInfo) but no spots (RetouchAreas): writing spots beside such"
+                .. " rows made Lightroom Classic 16.0.1 rebuild spots from RetouchInfo, so the spot tools write"
+                .. " nothing to it"
+        )
+    end
+end
+
+function GuardedSpotWrite.editsSavedSettings(catalog, photo)
+    local spots, settings = GuardedSettingsWrite.read(catalog, photo, SPOTS)
+    requireNoDerivedRowsAlone(spots)
+    return settings.RemoveAreas == nil
+end
+
+local function requireSavedOnce(areas, spotId)
+    local indices = {}
+    for index, entry in ipairs(areas) do
+        if maskIdOf(entry) == spotId then indices[#indices + 1] = index end
+    end
+    if #indices == 0 then
+        Reply.refuse(string.format("The photo has no spot with spot_id %s; read list_spots for its spots", spotId))
+    end
+    if #indices > 1 then
+        Reply.refuse(
+            string.format(
+                "The photo's saved spots hold spot_id %s %d times, so it names no single spot",
+                spotId,
+                #indices
+            )
+        )
+    end
+    return indices[1]
+end
+
+local function derivedRowOf(areas, index)
+    local position = 0
+    for at = 1, index do
+        if ownsDerivedRow(areas[at]) then position = position + 1 end
+    end
+    return ownsDerivedRow(areas[index]) and position or nil
+end
+
+local function editedPair(previous, index, change)
+    local areas = deepClone(previous.RetouchAreas)
+    local target = areas[index]
+    if change.opacity ~= nil then
+        if target.SpotType ~= "heal" or type(target.Opacity) ~= "number" then
+            Reply.refuse("Opacity editing is supported only for Heal spots with readable parameters")
+        end
+        if target.Opacity == change.opacity then return nil end
+        target.Opacity = change.opacity
+        return { RetouchAreas = areas }
+    end
+    table.remove(areas, index)
+    local info = previous.RetouchInfo or {}
+    local row = derivedRowOf(previous.RetouchAreas, index)
+    local ownRow = row ~= nil
+        and #info == #derivedRowOwners(previous.RetouchAreas)
+        and derivedMatches(target, info[row])
+    if next(info) ~= nil and not ownRow and (row ~= nil or #areas == 0) then
+        Reply.refuse(
+            "The photo's derived spot rows (RetouchInfo) do not match its spots, so the row of spot_id "
+                .. tostring(maskIdOf(target))
+                .. " cannot be told apart and nothing was written; open the photo in Develop, then call list_spots"
+        )
+    end
+    if #areas == 0 then return { RetouchAreas = {}, RetouchInfo = {} } end
+    if not ownRow then return { RetouchAreas = areas } end
+    local rows = deepClone(info)
+    table.remove(rows, row)
+    return { RetouchAreas = areas, RetouchInfo = rows }
+end
+
+local function sameOpacity(expected, actual, path)
+    if path == "Opacity" and type(expected) == "number" and type(actual) == "number" then
+        return closeEnough(expected, actual)
+    end
+    return expected == actual
+end
+
+local function listProblems(key, expected, actual, sameLeafAt, nameOf)
+    local wanted, got = expected or {}, actual or {}
+    if #wanted ~= #got then return { string.format("%s holds %d entries, not %d", key, #got, #wanted) } end
+    local problems = {}
+    for index, entry in ipairs(wanted) do
+        local paths = JsonValue.differences(entry, got[index], sameLeafAt(index))
+        if #paths > 0 then
+            problems[#problems + 1] =
+                string.format("%s reads differently at %s", nameOf(index, entry), table.concat(paths, ", "))
+        end
+    end
+    return problems
+end
+
+local function editProblems(expected, actual, edited)
+    local function sameLeafAt(index) return index == edited and sameOpacity or nil end
+    local problems = listProblems("RetouchAreas", expected.RetouchAreas, actual.RetouchAreas, sameLeafAt, spotName)
+    for _, problem in
+        ipairs(
+            listProblems(
+                "RetouchInfo",
+                expected.RetouchInfo,
+                actual.RetouchInfo,
+                function() return nil end,
+                function(index) return string.format("RetouchInfo[%d]", index) end
+            )
+        )
+    do
+        problems[#problems + 1] = problem
+    end
+    return problems
+end
+
+function GuardedSpotWrite.edit(context, catalog, photo, spotId, change)
+    if context:timeLeft() < EDIT_RESERVE_SECONDS then
+        Reply.refuse("too little time is left to write the spot and read it back")
+    end
+    local state = {}
+    local written = GuardedSettingsWrite.submit(context, catalog, photo, EDITED, {
+        description = change.opacity ~= nil and "Spot Opacity" or "Delete Spot",
+        write = CatalogWrite.developSettings,
+        build = function(previous, settings)
+            if settings.RemoveAreas ~= nil then
+                Reply.refuse(
+                    "The photo came to hold object-aware Remove areas (RemoveAreas) while the call waited for the"
+                        .. " catalog; call again"
+                )
+            end
+            requireNoDerivedRowsAlone(previous)
+            state.index = requireSavedOnce(previous.RetouchAreas or {}, spotId)
+            local payload = editedPair(previous, state.index, change)
+            if payload then
+                state.expected = {
+                    RetouchAreas = payload.RetouchAreas,
+                    RetouchInfo = payload.RetouchInfo or previous.RetouchInfo,
+                }
+            end
+            return payload
+        end,
+        mismatches = function(actual)
+            return editProblems(state.expected, actual, change.opacity ~= nil and state.index or nil)
+        end,
+    })
+    if written.rejected then Reply.refuse(written.problems[1]) end
+    if #written.problems > 0 then
+        error(
+            stopText(
+                "Lightroom did not show the spot write as sent (" .. describeProblems(written.problems) .. ")",
+                "nothing was written back",
+                READ_FIRST
+            ),
+            0
+        )
+    end
+    return {
+        changed = state.expected ~= nil,
+        target = written.previous.RetouchAreas[state.index],
+        spots = written.actual.RetouchAreas or {},
+        index = state.index,
     }
 end
 

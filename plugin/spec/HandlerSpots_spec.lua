@@ -1,4 +1,5 @@
 local helper = require "spec_helper"
+local JSON = require "shared/JSON"
 
 local function clone(value)
     if type(value) ~= "table" then return value end
@@ -11,7 +12,11 @@ end
 
 local function setup(options)
     options = options or {}
-    local photos = { helper.fakePhoto({ id = "1", path = "/1.jpg" }), helper.fakePhoto({ id = "2", path = "/2.jpg" }) }
+    local saved = options.saved or { RemoveAreas = { { What = "object-aware area" } } }
+    local photos = {
+        helper.fakePhoto({ id = "1", path = "/1.jpg", developSettings = saved }),
+        helper.fakePhoto({ id = "2", path = "/2.jpg", developSettings = saved }),
+    }
     local catalog = helper.fakeCatalog({ photos = photos })
     local active, module, tool, selected = photos[1], "library", options.tool or "loupe", 2
     local spots = options.spots
@@ -20,13 +25,24 @@ local function setup(options)
             { SpotType = "heal", Opacity = 1, opacity = 1, Masks = { { MaskID = "first" } } },
             { SpotType = "heal", Opacity = 0.7, opacity = 0.7, Masks = { { MaskID = "second" } } },
         }
-    local calls = { writes = 0, deletes = 0, deletedOn = {}, opens = 0, tools = {}, readsAfterWrite = 0 }
+    local calls = { writes = 0, deletes = 0, deletedOn = {}, opens = 0, tools = {} }
     local function shownSpots() return active == photos[2] and options.otherSpots or spots end
     local controller = {
         getAllSpots = function()
             if options.unreadableAtWrites == calls.writes then return nil end
-            if options.opacityOnceListed and calls.writes == 1 then
+            if calls.writes == 1 then calls.listsAfterWrite = (calls.listsAfterWrite or 0) + 1 end
+            if options.opacityOnceListed and calls.listsAfterWrite == 2 then
                 spots[selected].Opacity = options.opacityOnceListed
+            end
+            if options.lastReadRaises and calls.listsAfterWrite == 2 then error(options.lastReadMessage, 0) end
+            if options.listedTwiceOnce and calls.listsAfterWrite == 2 then
+                local listed = clone(shownSpots())
+                listed[#listed + 1] = clone(spots[1])
+                return listed
+            end
+            if calls.writes == 2 then calls.listsAfterRollback = (calls.listsAfterRollback or 0) + 1 end
+            if options.opacityAfterRollback and calls.listsAfterRollback == 2 then
+                spots[1].Opacity = options.opacityAfterRollback
             end
             return clone(shownSpots())
         end,
@@ -54,10 +70,15 @@ local function setup(options)
         end,
         getSelectedSpotIndex = function() return selected end,
         getSelectedSpotParams = function()
+            calls.paramReads = (calls.paramReads or 0) + 1
+            if
+                (options.otherShownFrom and calls.paramReads >= options.otherShownFrom)
+                or (options.otherShownAfterWrite and calls.writes > 0)
+            then
+                return clone(shownSpots()[selected == 1 and 2 or 1])
+            end
             if options.widenSelectionOnce and calls.widened == nil then calls.widened = true end
             if options.onRead then options.onRead() end
-            if calls.writes == 1 then calls.readsAfterWrite = calls.readsAfterWrite + 1 end
-            if options.lastReadRaises and calls.readsAfterWrite == 2 then error(options.lastReadMessage, 0) end
             return clone(shownSpots()[selected])
         end,
         setSelectedSpotParams = function(params)
@@ -66,7 +87,15 @@ local function setup(options)
             if options.throw then error("SDK failure") end
             if options.ignoreAfterFirst and calls.writes > 1 then return end
             if not options.ignore then spots[selected] = clone(params) end
+            if options.storedDrift and not options.ignore then
+                spots[selected].Opacity = spots[selected].Opacity + options.storedDrift
+            end
             if options.keepsOpacity and calls.writes == 1 then spots[selected].Opacity = options.keepsOpacity end
+            if options.changeOnFirstWrite and calls.writes == 1 then
+                for key, value in pairs(options.changeOnFirstWrite) do
+                    spots[selected][key] = value
+                end
+            end
             if options.changeOther and calls.writes == 1 then spots[2].Opacity = 0.1 end
             if options.addSpot and calls.writes == 1 then spots[#spots + 1] = { SpotType = "clone", Opacity = 1 } end
             if options.throwAfterWrite and calls.writes == 1 then error("SDK failure") end
@@ -134,6 +163,7 @@ local function setup(options)
     })
     package.loaded["spots/HandlerSpots"] = nil
     package.loaded["spots/RemoveTool"] = nil
+    package.loaded["spots/GuardedSpotWrite"] = nil
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["catalog/PhotoLookup"] = nil
     local handler = require "spots/HandlerSpots"
@@ -145,13 +175,13 @@ local function setup(options)
 end
 
 describe("Remove spots", function()
-    it("lists complete SDK fields with reusable one-based indices and restores the view", function()
+    it("lists complete SDK fields with each spot's spot_id and restores the view", function()
         local handler, calls, spots, state = setup()
         local result = handler.list({ photo_ids = { "/2.jpg" } })
         assert.are.equal("2", result.photo_id)
         assert.is_nil(result.success)
         assert.are.equal(2, result.count)
-        assert.are.same({ index = 1, params = spots()[1] }, result.spots[1])
+        assert.are.same({ spot_id = "first", params = spots()[1] }, result.spots[1])
         assert.are.same({ active = "1", module = "library", tool = "loupe" }, state())
         assert.are.equal(0, calls.opens)
     end)
@@ -175,7 +205,7 @@ describe("Remove spots", function()
     it("updates only uppercase Opacity using the full selected table", function()
         local handler, calls, spots, state = setup()
         local second = clone(spots()[2])
-        local result = handler.update({ photo_ids = { "/2.jpg" }, index = 1, params = { Opacity = 0.4 } })
+        local result = handler.update({ photo_ids = { "/2.jpg" }, spot_id = "first", params = { Opacity = 0.4 } })
         assert.are.equal("2", result.photo_id)
         assert.are.equal(0.4, result.params.Opacity)
         assert.are.equal(1, result.params.opacity)
@@ -186,7 +216,7 @@ describe("Remove spots", function()
 
     it("does not write when the opacity already matches", function()
         local handler, calls = setup()
-        assert.is_false(handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 1 } }).changed)
+        assert.is_false(handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 1 } }).changed)
         assert.are.equal(0, calls.writes)
     end)
 
@@ -197,7 +227,9 @@ describe("Remove spots", function()
         context = helper.requestContext()
 
         local class, message = helper.outcomeOf(
-            function() return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context) end,
+            function()
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end,
             context
         )
 
@@ -208,13 +240,13 @@ describe("Remove spots", function()
         assert.are.same(before, spots())
     end)
 
-    it("deletes only the selected spot and returns shifted indices", function()
+    it("deletes only the addressed spot and returns the others with their spot_ids", function()
         local handler, calls, spots = setup()
         local expected = clone(spots()[2])
-        local result = handler.delete({ photo_ids = { "/2.jpg" }, index = 1 })
+        local result = handler.delete({ photo_ids = { "/2.jpg" }, spot_id = "first" })
         assert.are.equal("2", result.photo_id)
         assert.are.same({ expected }, spots())
-        assert.are.same({ { index = 1, params = expected } }, result.spots)
+        assert.are.same({ { spot_id = "second", params = expected } }, result.spots)
         assert.are.equal(1, calls.deletes)
     end)
 
@@ -225,7 +257,7 @@ describe("Remove spots", function()
         local before = clone(spots())
         local class, message = helper.outcomeOf(
             function(context)
-                return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
             end
         )
         assert.are.equal("failed", class)
@@ -241,7 +273,7 @@ describe("Remove spots", function()
         it("deletion_is_confirmed_by_the_remaining_spots: answers unknown when " .. case[1], function()
             local handler, calls = setup(case[2])
             local class, message = helper.outcomeOf(
-                function(context) return handler.delete({ photo_ids = { "1" }, index = 1 }, context) end
+                function(context) return handler.delete({ photo_ids = { "1" }, spot_id = "first" }, context) end
             )
             assert.are.equal("unknown", class)
             assert.truthy(message:find(case[3], 1, true), message)
@@ -253,11 +285,11 @@ describe("Remove spots", function()
         local handler, calls, spots = setup({ switchAfter = "getSelectedSpotIndex" })
         local before = clone(spots())
         local class, message = helper.outcomeOf(
-            function(context) return handler.delete({ photo_ids = { "1" }, index = 1 }, context) end
+            function(context) return handler.delete({ photo_ids = { "1" }, spot_id = "first" }, context) end
         )
         assert.are.same({}, calls.deletedOn)
         assert.are.equal("failed", class)
-        assert.are.equal("another photo became active before deleteSelectedSpot", message)
+        assert.are.equal("another photo became active before the result was read back", message)
         assert.are.same(before, spots())
     end)
 
@@ -268,12 +300,15 @@ describe("Remove spots", function()
             local before = clone(spots())
             local class, message = helper.outcomeOf(
                 function(context)
-                    return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+                    return handler.update(
+                        { photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } },
+                        context
+                    )
                 end
             )
             assert.are.equal(0, calls.writes)
             assert.are.equal("failed", class)
-            assert.are.equal("another photo became active before setSelectedSpotParams", message)
+            assert.are.equal("another photo became active before the result was read back", message)
             assert.are.same(before, spots())
         end
     )
@@ -283,7 +318,7 @@ describe("Remove spots", function()
         local before = clone(spots())
         local class, message = helper.outcomeOf(
             function(context)
-                return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
             end
         )
         assert.are.equal(0, calls.writes)
@@ -304,7 +339,7 @@ describe("Remove spots", function()
         local before = clone(spots())
         local class, message = helper.outcomeOf(
             function(context)
-                return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
             end
         )
         assert.are.equal("failed", class)
@@ -317,7 +352,9 @@ describe("Remove spots", function()
         local handler, calls = setup(options)
         local context = helper.requestContext()
         local class, answer = helper.outcomeOf(
-            function() return handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context) end,
+            function()
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end,
             context
         )
         return class, answer, calls, context.ledger:live()
@@ -355,20 +392,20 @@ describe("Remove spots", function()
                 changeOther = true,
                 switchDuring = "getAllSpots",
                 switchAtWrites = 1,
+                switchAtCall = 2,
                 otherSpots = healSpots(0.4, 0.7),
             },
             states = "nothing was written back",
             writes = 1,
         },
         {
-            site = "the update's last read",
+            site = "the update's confirming read",
             options = {
-                switchDuring = "getSelectedSpotParams",
+                switchDuring = "getAllSpots",
                 switchAtWrites = 1,
-                switchAtCall = 2,
                 otherSpots = healSpots(0.4, 0.7),
             },
-            states = "nothing was written back",
+            states = "another photo became active",
             writes = 1,
         },
         {
@@ -415,7 +452,7 @@ describe("Remove spots", function()
         })
         local context = helper.requestContext()
         local class, message = helper.outcomeOf(
-            function() return handler.delete({ photo_ids = { "1" }, index = 1 }, context) end,
+            function() return handler.delete({ photo_ids = { "1" }, spot_id = "first" }, context) end,
             context
         )
         assert.are.equal("unknown", class)
@@ -434,17 +471,12 @@ describe("Remove spots", function()
         {
             what = "an Opacity that changed again next to another changed spot",
             options = { opacityOnceListed = 0.65, changeOther = true },
-            states = { "Opacity write was not confirmed", "changed another spot" },
+            states = { "Opacity write was not confirmed", "Lightroom changed spot_id second" },
         },
         {
             what = "a last read that raises without a message",
             options = { lastReadRaises = true },
             states = { "nothing was written back" },
-        },
-        {
-            what = "a last read that raises without a message next to another changed spot",
-            options = { lastReadRaises = true, changeOther = true },
-            states = { "nothing was written back", "changed another spot" },
         },
     }) do
         it("success_agrees_with_the_last_read: " .. case.what .. " is not a success", function()
@@ -462,7 +494,7 @@ describe("Remove spots", function()
     for _, case in ipairs({
         {
             cause = "another photo is active after the rollback was read",
-            options = { keepsOpacity = 0.5, switchAfter = "getSelectedSpotParams", switchAtWrites = 2 },
+            options = { keepsOpacity = 0.5, switchAfter = "getAllSpots", switchAtWrites = 2 },
             original = "did not keep Opacity",
         },
         {
@@ -492,32 +524,132 @@ describe("Remove spots", function()
         end)
     end
 
-    it("refuses an out-of-range index without a write", function()
-        local handler, calls = setup()
-        assert.truthy(
-            helper
-                .failedOf(function() handler.update({ photo_ids = { "2" }, index = 3, params = { Opacity = 0.4 } }) end)
-                :find("valid range: 1..2", 1, true)
-        )
-        assert.are.equal(0, calls.writes)
+    it("lists_every_spot_with_its_spot_id: in Lightroom's order, an unprocessed spot with a null spot_id", function()
+        local unprocessed = { SpotType = "heal", Opacity = 1, Masks = { { What = "Mask/Ellipse" } } }
+        local handler, _, spots = setup({
+            spots = {
+                { SpotType = "heal_patchmatch", Opacity = 1, Masks = { { MaskID = "remove" } } },
+                unprocessed,
+                { SpotType = "heal", Opacity = 0.5, Masks = { { MaskID = "heal" } } },
+            },
+        })
+
+        local result = handler.list({ photo_ids = { "1" } })
+
+        assert.are.equal(3, result.count)
+        assert.are.same({
+            { spot_id = "remove", params = spots()[1] },
+            { spot_id = JSON.null, params = unprocessed },
+            { spot_id = "heal", params = spots()[3] },
+        }, result.spots)
     end)
 
-    it("reports the range when SDK selection returns false and leaves all spots unchanged", function()
-        local handler, calls, spots, state = setup({ refuse = true })
-        local original = clone(spots())
-        assert.truthy(
-            helper
-                .failedOf(function() handler.delete({ photo_ids = { "2" }, index = 1 }) end)
-                :find("valid range: 1..2", 1, true)
+    local function stoppedBefore(handler, args, method)
+        local context = helper.requestContext()
+        local class, message = helper.outcomeOf(function() return handler[method](args, context) end, context)
+        return class, message, context.ledger:live()
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a spot_id Lightroom's list does not hold",
+            spotId = "absent",
+            says = "Lightroom's spot list holds MaskID absent at 0 indices, not exactly one",
+        },
+        {
+            what = "a spot_id Lightroom's list holds twice",
+            spotId = "twice",
+            spots = {
+                { SpotType = "heal", Opacity = 1, Masks = { { MaskID = "twice" } } },
+                { SpotType = "heal", Opacity = 1, Masks = { { MaskID = "twice" } } },
+            },
+            says = "Lightroom's spot list holds MaskID twice at 2 indices, not exactly one",
+        },
+        { what = "a null spot_id", spotId = nil, says = "open the photo in Develop, which processes it" },
+        {
+            what = "a spot Lightroom does not select",
+            spotId = "first",
+            options = { refuse = true },
+            says = "Could not select the spot with MaskID first at index 1",
+        },
+        {
+            what = "a selected spot that shows another MaskID before the write",
+            spotId = "first",
+            options = { otherShownFrom = 2 },
+            deleteOptions = { otherShownFrom = 1 },
+            says = "Develop's selected spot shows MaskID second, not first",
+        },
+    }) do
+        for _, method in ipairs({ "update", "delete" }) do
+            it("the_controller_route_writes_only_to_its_confirmed_spot: " .. method .. ", " .. case.what, function()
+                local options = clone(method == "delete" and case.deleteOptions or case.options or {})
+                options.spots = case.spots
+                local handler, calls, spots = setup(options)
+                local before = clone(spots())
+
+                local class, message, live = stoppedBefore(
+                    handler,
+                    { photo_ids = { "1" }, spot_id = case.spotId, params = { Opacity = 0.4 }, confirm = true },
+                    method
+                )
+
+                assert.are.same({ "failed", 0, 0, {} }, { class, calls.writes, calls.deletes, live })
+                assert.truthy(message:find(case.says, 1, true), message)
+                assert.are.same(before, spots())
+            end)
+        end
+    end
+
+    for _, case in ipairs({
+        { what = "a write Lightroom ignored", options = { ignore = true }, class = "unknown", opacity = 1 },
+        { what = "a write that landed", options = {}, class = "answered", opacity = 0.7 },
+    }) do
+        it(
+            "the_controller_route_confirms_its_own_spot_by_id: another spot selected after "
+                .. case.what
+                .. " and showing the requested Opacity confirms nothing",
+            function()
+                local options = clone(case.options)
+                options.otherShownAfterWrite = true
+                local handler, _, spots = setup(options)
+
+                local class, reply = stoppedBefore(
+                    handler,
+                    { photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.7 } },
+                    "update"
+                )
+
+                assert.are.same({ case.class, case.opacity }, { class, spots()[1].Opacity })
+                if class == "answered" then
+                    assert.are.same({ "first", 0.7 }, { reply.data.params.Masks[1].MaskID, reply.data.params.Opacity })
+                end
+            end
         )
-        assert.are.same(original, spots())
-        assert.are.equal(0, calls.deletes)
-        assert.are.same({ active = "1", module = "library", tool = "loupe" }, state())
+    end
+
+    it("the_controller_route_writes_only_to_its_confirmed_spot: a rollback is not sent to another spot", function()
+        local handler, calls, spots = setup({ ignore = true, otherShownAfterWrite = true })
+        local second = clone(spots()[2])
+
+        local class, message, live =
+            stoppedBefore(handler, { photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, "update")
+
+        assert.are.same({ "unknown", 1, { "setSelectedSpotParams" } }, { class, calls.writes, live })
+        assert.truthy(
+            message:find(
+                "rollback not confirmed (Develop's selected spot shows MaskID second, not first, so the rollback"
+                    .. " was not sent)",
+                1,
+                true
+            ),
+            message
+        )
+        assert.are.same(second, spots()[2])
     end)
 
     it("restores Remove when it was already open", function()
         local handler, _, _, state, selection = setup({ tool = "dust" })
-        handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.3 } })
+        handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.3 } })
         assert.are.equal("dust", state().tool)
         assert.are.equal(2, selection())
     end)
@@ -533,7 +665,7 @@ describe("Remove spots", function()
         })
         local context = helper.requestContext(nil, { title = "delete_spot" })
 
-        handler.delete({ photo_ids = { "1" }, index = 1, confirm = true }, context)
+        handler.delete({ photo_ids = { "1" }, spot_id = "first", confirm = true }, context)
 
         assert.are.equal("second", spots()[selection()].Masks[1].MaskID)
         assert.are.same({}, context.warnings)
@@ -543,7 +675,7 @@ describe("Remove spots", function()
         local handler, _, _, _, selection = setup({ tool = "dust", reselectRefused = true })
         local context = helper.requestContext(nil, { title = "update_spot" })
 
-        handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.3 } }, context)
+        handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.3 } }, context)
 
         assert.are.equal(1, selection())
         assert.are.same({
@@ -555,7 +687,7 @@ describe("Remove spots", function()
     it("restores Masking, not its local Point Color subtool, without a warning", function()
         local handler, calls, spots, state = setup({ tool = "masking", pointColorSubtool = true })
         local context = helper.requestContext(nil, { title = "update_spot" })
-        handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.3 } }, context)
+        handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.3 } }, context)
         assert.are.equal(0.3, spots()[1].Opacity)
         assert.are.same({ "masking" }, calls.tools)
         assert.are.equal("masking", state().tool)
@@ -565,7 +697,9 @@ describe("Remove spots", function()
     it("answers an Opacity Lightroom did not keep, with an unconfirmed rollback, as unknown", function()
         local handler = setup({ keepsOpacity = 0.5, ignoreAfterFirst = true })
         local class, message = helper.outcomeOf(
-            function(context) handler.update({ photo_ids = { "2" }, index = 1, params = { Opacity = 0.3 } }, context) end
+            function(context)
+                handler.update({ photo_ids = { "2" }, spot_id = "first", params = { Opacity = 0.3 } }, context)
+            end
         )
         assert.are.equal("unknown", class)
         assert.truthy(message:find("did not keep Opacity", 1, true))
@@ -574,8 +708,8 @@ describe("Remove spots", function()
     end)
 
     for _, case in ipairs({
-        { fake = "changeOther", names = "changed another spot" },
-        { fake = "addSpot", names = "changed the spot count" },
+        { fake = "changeOther", names = "Lightroom changed spot_id second" },
+        { fake = "addSpot", names = "Lightroom shows 2 spots where 1 were expected" },
     }) do
         it(
             "answers unknown and writes nothing back when Lightroom changed other spots (" .. case.fake .. ")",
@@ -583,7 +717,7 @@ describe("Remove spots", function()
                 local handler, calls = setup({ [case.fake] = true })
                 local class, message = helper.outcomeOf(
                     function(context)
-                        handler.update({ photo_ids = { "2" }, index = 1, params = { Opacity = 0.3 } }, context)
+                        handler.update({ photo_ids = { "2" }, spot_id = "first", params = { Opacity = 0.3 } }, context)
                     end
                 )
                 assert.are.equal("unknown", class)
@@ -602,7 +736,7 @@ describe("Remove spots", function()
             local handler, _, _, state = setup({ ignore = true })
             local class, message = helper.outcomeOf(
                 function(context)
-                    handler.update({ photo_ids = { "2" }, index = 1, params = { Opacity = 0.3 } }, context)
+                    handler.update({ photo_ids = { "2" }, spot_id = "first", params = { Opacity = 0.3 } }, context)
                 end
             )
             assert.are.equal("unknown", class)
@@ -616,7 +750,7 @@ describe("Remove spots", function()
     it("keeps a finished delete when the tool cannot be restored", function()
         local handler, calls, spots = setup({ ignoreRestore = true })
         local context = helper.requestContext(nil, { title = "delete_spot" })
-        local result = handler.delete({ photo_ids = { "1" }, index = 1 }, context)
+        local result = handler.delete({ photo_ids = { "1" }, spot_id = "first" }, context)
         assert.is_nil(result.success)
         assert.is_nil(result.warning)
         assert.truthy(context.warnings[1]:find("Could not restore", 1, true))
@@ -633,7 +767,9 @@ describe("Remove spots", function()
     it("answers unknown when writing the spot raises on every call, rollback included", function()
         local handler, calls = setup({ throw = true })
         local class, message = helper.outcomeOf(
-            function(context) handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context) end
+            function(context)
+                handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end
         )
         assert.are.equal("unknown", class)
         assert.truthy(message:find("SDK failure; rollback not confirmed", 1, true), message)
@@ -648,7 +784,7 @@ describe("Remove spots", function()
             local before = clone(spots())
             local class, message = helper.outcomeOf(
                 function(context)
-                    handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context)
+                    handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
                 end
             )
             assert.are.equal("unknown", class)
@@ -659,14 +795,71 @@ describe("Remove spots", function()
         end
     )
 
+    it("a_landed_write_is_confirmed_within_the_read_back_tolerance: a stored Opacity off by 1e-9", function()
+        local handler, calls = setup({ storedDrift = 1e-9 })
+        local class, reply = helper.outcomeOf(
+            function(context)
+                return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end
+        )
+        assert.are.same({ "answered", 1, "first" }, { class, calls.writes, reply.data.params.Masks[1].MaskID })
+    end)
+
+    it("the_controller_route_confirms_its_own_spot_by_id: a target listed twice after the write is unknown", function()
+        local handler, calls = setup({ listedTwiceOnce = true })
+        local class, message = helper.outcomeOf(
+            function(context)
+                handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end
+        )
+        assert.are.same({ "unknown", 1 }, { class, calls.writes })
+        assert.truthy(message:find("no longer lists spot_id first exactly once", 1, true), message)
+    end)
+
+    for _, case in ipairs({
+        {
+            what = "an Opacity changed after the rollback",
+            options = { throwAfterWrite = true, opacityAfterRollback = 0.6 },
+            writes = 2,
+        },
+        {
+            what = "a Feather changed by the write while Lightroom ignored the rollback",
+            options = {
+                spots = {
+                    { SpotType = "heal", Opacity = 1, Feather = 0.2, Masks = { { MaskID = "first" } } },
+                    { SpotType = "heal", Opacity = 0.7, Feather = 0.2, Masks = { { MaskID = "second" } } },
+                },
+                keepsOpacity = 1,
+                changeOnFirstWrite = { Feather = 0.8 },
+                ignoreAfterFirst = true,
+            },
+            writes = 2,
+        },
+    }) do
+        it("a_rollback_is_confirmed_on_the_listed_target: " .. case.what .. " is not restored", function()
+            local handler, calls = setup(case.options)
+            local class, message = helper.outcomeOf(
+                function(context)
+                    handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+                end
+            )
+            assert.are.same({ "unknown", case.writes }, { class, calls.writes })
+            assert.truthy(message:find("rollback not confirmed", 1, true), message)
+            assert.truthy(message:find("list_spots", 1, true), message)
+            assert.is_nil(message:find("restored", 1, true), message)
+        end)
+    end
+
     it("answers unknown when writing the spot raises after Lightroom changed another spot", function()
         local handler, _, spots = setup({ throwAfterWrite = true, ignore = true, changeOther = true })
         local class, message = helper.outcomeOf(
-            function(context) handler.update({ photo_ids = { "1" }, index = 1, params = { Opacity = 0.4 } }, context) end
+            function(context)
+                handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
+            end
         )
         assert.are.equal("unknown", class)
         assert.truthy(message:find("SDK failure", 1, true), message)
-        assert.truthy(message:find("Lightroom changed another spot", 1, true), message)
+        assert.truthy(message:find("Lightroom changed spot_id second", 1, true), message)
         assert.are.equal(0.1, spots()[2].Opacity)
     end)
 end)
@@ -1006,7 +1199,7 @@ describe("create_spot", function()
             assert.are.equal(0.8, stored[1].Opacity)
             assert.is_string(stored[1].pm_patch)
             assert.are.equal(1, calls.updateAI)
-            assert.are.equal(1, result.index)
+            assert.are.equal("SPOT-1", result.spot_id)
             near(0.25, result.position.x)
             near(0.4, result.position.y)
             near(0.06, result.size)
@@ -1736,7 +1929,7 @@ describe("create_spot", function()
             near(new.Masks[1].SizeX, derived.radius)
             assert.is_string(new.pm_patch)
             assert.are.same(new, reply.data.params)
-            assert.are.equal(case.earlier + 1, reply.data.index)
+            assert.are.equal(new.Masks[1].MaskID, reply.data.spot_id)
             assert.is_false(photo:needsUpdateAISettings())
             assert.are.same(masks, store.entries)
             assert.are.equal(1, calls.updateAI)
@@ -1789,7 +1982,7 @@ describe("create_spot", function()
             assert.are.same({ { spotType = "heal_patchmatch", generative = true } }, calls.develop.conversions)
             assert.are.same({ converted = true }, reply.data.generative)
             assert.are.same(areas[3], reply.data.params)
-            assert.are.equal(3, reply.data.index)
+            assert.are.equal(maskId, reply.data.spot_id)
             assertDevelopRestored(calls, reply)
         end
     )
@@ -2084,7 +2277,7 @@ describe("create_spot", function()
                 assert.are.equal(1, #store.spotWrites)
                 assert.are.equal(1, #store.settings.RetouchAreas)
                 assert.are.equal("SPOT-1", reply.data.params.Masks[1].MaskID)
-                assert.are.equal(1, reply.data.index)
+                assert.are.equal("SPOT-1", reply.data.spot_id)
             end)
         end
 
@@ -2895,7 +3088,7 @@ describe("create_spot", function()
             assert.are.equal("heal", info[count].spotType)
             near(areas[count].Masks[1].X, info[count].centerX)
             assert.are.same(areas[count], reply.data.params)
-            assert.are.equal(count, reply.data.index)
+            assert.are.equal(areas[count].Masks[1].MaskID, reply.data.spot_id)
             assert.is_nil(reply.data.left_on_photo)
         end)
     end
@@ -2904,14 +3097,29 @@ describe("create_spot", function()
     cloneSpot.SpotType, cloneSpot.spotType = "clone", "clone"
     cloneSpot.SourceState, cloneSpot.sourceState = "sourceAutoComputed", "sourceAutoComputed"
     for _, case in ipairs({
-        { what = "Lightroom's clicked spots", spots = CLICKED_SPOTS, info = CLICKED_INFO, names = "(1: 64CE5619" },
-        { what = "clicked spots Lightroom has not derived yet", spots = CLICKED_SPOTS, info = false, names = "(1: " },
-        { what = "a spot without an id", spots = unnamed, info = CLICKED_INFO, names = "source (1)" },
-        { what = "an automatic-source Clone", spots = { removeOnly[1], cloneSpot }, names = "(2: 64CE5619" },
+        {
+            what = "Lightroom's clicked spots",
+            spots = CLICKED_SPOTS,
+            info = CLICKED_INFO,
+            names = "(spot_id 64CE5619-A423-48C0-B84D-0337C121CDF4)",
+        },
+        {
+            what = "clicked spots Lightroom has not derived yet",
+            spots = CLICKED_SPOTS,
+            info = false,
+            names = "(spot_id 64CE5619",
+        },
+        {
+            what = "a spot without an id",
+            spots = unnamed,
+            info = CLICKED_INFO,
+            names = "(the spot without a spot_id at position 1)",
+        },
+        { what = "an automatic-source Clone", spots = { removeOnly[1], cloneSpot }, names = "(spot_id 64CE5619" },
         {
             what = "automatic-source spots made while the call waited for the catalog",
             gateSpots = true,
-            names = "(1: 64CE5619",
+            names = "(spot_id 64CE5619",
         },
     }) do
         it("heal_refuses_a_photo_with_an_auto_source_spot: " .. case.what, function()
@@ -2984,5 +3192,189 @@ describe("create_spot", function()
         assert.is_truthy(message:find("RetouchInfo", 1, true), message)
         assert.is_truthy(message:find("rebuild", 1, true), message)
         assert.are.equal(0, #store.spotWrites)
+    end)
+end)
+
+describe("spots by id in the saved settings", function()
+    local autoClone = Store.clone(CLICKED_SPOTS[1])
+    autoClone.SpotType, autoClone.spotType = "clone", "clone"
+    autoClone.Masks[1].MaskID, autoClone.Masks[1].X, autoClone.centerX = "AUTO-CLONE", 0.8, 0.8
+    local explicitHeal = Store.clone(fixedSpots[1])
+    explicitHeal.Masks[1].MaskID, explicitHeal.Masks[1].X, explicitHeal.centerX = "EXPLICIT-HEAL", 0.4, 0.4
+    local FIXTURE = { CLICKED_SPOTS[1], CLICKED_SPOTS[2], autoClone, explicitHeal }
+    local REMOVE_ID = CLICKED_SPOTS[2].Masks[1].MaskID
+
+    local function editSetup(opts)
+        opts = opts or {}
+        opts.spots = opts.spots or Store.clone(FIXTURE)
+        return spotSetup(opts)
+    end
+
+    local function edited(handler, method, args)
+        local context = helper.requestContext()
+        local class, reply = helper.outcomeOf(function() return handler[method](args, context) end, context)
+        return class, reply, context.ledger:live()
+    end
+
+    local function assertWithoutDevelop(calls)
+        assert.are.same({ 0, 0, {} }, { calls.updateAI, calls.develop.opens, calls.modules })
+    end
+
+    it("update_writes_only_the_addressed_spot: the others and every derived row stay exact", function()
+        local handler, store, calls = editSetup()
+        local info = Store.clone(store.settings.RetouchInfo)
+
+        local class, reply, live =
+            edited(handler, "update", { photo_ids = { "1" }, spot_id = "EXPLICIT-HEAL", params = { Opacity = 0.5 } })
+
+        local expected = Store.clone(FIXTURE)
+        expected[4].Opacity = 0.5
+        assert.are.same({ "answered", { "Spot Opacity" } }, { class, live })
+        assert.are.same({ { RetouchAreas = expected } }, store.spotWrites)
+        assert.are.same({}, store.nativeWrites)
+        assert.are.same(expected, store.settings.RetouchAreas)
+        assert.are.same(info, store.settings.RetouchInfo)
+        assert.are.same({ photo_id = "1", spot_id = "EXPLICIT-HEAL", changed = true, params = expected[4] }, reply.data)
+        assertWithoutDevelop(calls)
+    end)
+
+    it("update_writes_only_the_addressed_spot: an Opacity already stored writes nothing", function()
+        local handler, store = editSetup()
+
+        local class, reply, live =
+            edited(handler, "update", { photo_ids = { "1" }, spot_id = "EXPLICIT-HEAL", params = { Opacity = 1 } })
+
+        assert.are.same({ "answered", {}, {}, false }, { class, live, store.spotWrites, reply.data.changed })
+    end)
+
+    it("delete_removes_the_spot_and_its_derived_row: the others stay exact", function()
+        local handler, store, calls = editSetup()
+        local info = Store.clone(store.settings.RetouchInfo)
+
+        local class, reply, live =
+            edited(handler, "delete", { photo_ids = { "1" }, spot_id = REMOVE_ID, confirm = true })
+
+        local areas = { FIXTURE[1], FIXTURE[3], FIXTURE[4] }
+        local rows = { info[1], info[3], info[4] }
+        assert.are.same({ "answered", { "Delete Spot" } }, { class, live })
+        assert.are.same({ { RetouchAreas = areas, RetouchInfo = rows } }, store.spotWrites)
+        assert.are.same({ areas, rows }, { store.settings.RetouchAreas, store.settings.RetouchInfo })
+        assert.are.same({
+            photo_id = "1",
+            deleted_spot_id = REMOVE_ID,
+            count = 3,
+            spots = {
+                { spot_id = FIXTURE[1].Masks[1].MaskID, params = areas[1] },
+                { spot_id = "AUTO-CLONE", params = areas[2] },
+                { spot_id = "EXPLICIT-HEAL", params = areas[3] },
+            },
+        }, reply.data)
+        assertWithoutDevelop(calls)
+    end)
+
+    it("delete_removes_the_spot_and_its_derived_row: the last spot without derived rows empties both lists", function()
+        local handler, store = editSetup({ spots = Store.clone(removeOnly), retouchInfo = false })
+
+        local class = edited(handler, "delete", { photo_ids = { "1" }, spot_id = REMOVE_ID, confirm = true })
+
+        assert.are.same({ "answered", { { RetouchAreas = {}, RetouchInfo = {} } } }, { class, store.spotWrites })
+    end)
+
+    it("delete_removes_the_spot_and_its_derived_row: the last spot empties both lists, which stay empty", function()
+        local handler, store = editSetup({ spots = Store.clone(removeOnly) })
+
+        local class, reply = edited(handler, "delete", { photo_ids = { "1" }, spot_id = REMOVE_ID, confirm = true })
+
+        assert.are.same({ "answered", 0, {} }, { class, reply.data.count, reply.data.spots })
+        assert.are.same({ { RetouchAreas = {}, RetouchInfo = {} } }, store.spotWrites)
+        assert.are.same({ {}, {} }, { store.settings.RetouchAreas, store.settings.RetouchInfo })
+    end)
+
+    local twice = Store.clone(FIXTURE)
+    twice[3].Masks[1].MaskID = "EXPLICIT-HEAL"
+    local onlyInfo = Store.clone(TURNED_CROP)
+    onlyInfo.RetouchInfo = Store.clone(CLICKED_INFO)
+    for _, case in ipairs({
+        { what = "a spot_id the photo does not hold", spotId = "absent", says = "has no spot with spot_id absent" },
+        { what = "a spot_id held twice", spotId = "EXPLICIT-HEAL", opts = { spots = twice }, says = "2 times" },
+        { what = "a null spot_id", says = "open the photo in Develop, which processes it, then call list_spots" },
+        {
+            what = "derived rows without spots",
+            spotId = "EXPLICIT-HEAL",
+            opts = { spots = {}, settings = onlyInfo },
+            says = "rebuild spots from RetouchInfo",
+        },
+        {
+            what = "an Opacity for a Remove",
+            method = "update",
+            spotId = REMOVE_ID,
+            says = "only for Heal spots",
+        },
+        {
+            what = "derived rows that do not match the spots",
+            method = "delete",
+            spotId = REMOVE_ID,
+            opts = { retouchInfo = { CLICKED_INFO[1] } },
+            says = "cannot be told apart",
+        },
+        {
+            what = "the last spot beside a derived row that is not its own",
+            method = "delete",
+            spotId = CLICKED_SPOTS[1].Masks[1].MaskID,
+            opts = { spots = { CLICKED_SPOTS[1] }, retouchInfo = CLICKED_INFO },
+            says = "cannot be told apart",
+        },
+    }) do
+        for _, method in ipairs(case.method and { case.method } or { "update", "delete" }) do
+            it("the_saved_route_refuses_before_writing: " .. method .. ", " .. case.what, function()
+                local opts = Store.clone(case.opts or {})
+                if opts.spots and next(opts.spots) == nil then opts.spots = nil end
+                local handler, store = editSetup(opts)
+                if case.opts and case.opts.settings then store.settings.RetouchAreas = nil end
+
+                local class, message, live = edited(handler, method, {
+                    photo_ids = { "1" },
+                    spot_id = case.spotId,
+                    params = { Opacity = 0.5 },
+                    confirm = true,
+                })
+
+                assert.are.same({ "failed", {}, {} }, { class, live, store.spotWrites })
+                assert.is_truthy(message:find(case.says, 1, true), message)
+            end)
+        end
+    end
+
+    it("the_saved_route_refuses_before_writing: a write Lightroom rejects is failed", function()
+        local handler, store = editSetup({ rejectWrite = function() return true end })
+
+        local class, message, live =
+            edited(handler, "delete", { photo_ids = { "1" }, spot_id = REMOVE_ID, confirm = true })
+
+        assert.are.same({ "failed", {} }, { class, live })
+        assert.is_truthy(message:find("Lightroom rejected the write", 1, true), message)
+        assert.are.same(FIXTURE, store.settings.RetouchAreas)
+    end)
+
+    it("an_unconfirmed_saved_write_is_unknown: another spot read back changed, nothing is written back", function()
+        local handler, store = editSetup({
+            resolved = true,
+            spotEchoReads = 0,
+            transformSpots = function(stored)
+                stored[1].SourceX = 0.357324
+                return stored
+            end,
+        })
+
+        local class, message, live =
+            edited(handler, "update", { photo_ids = { "1" }, spot_id = "EXPLICIT-HEAL", params = { Opacity = 0.5 } })
+
+        assert.are.same({ "unknown", { "Spot Opacity" }, 1 }, { class, live, #store.spotWrites })
+        assert.is_truthy(
+            message:find("spot_id " .. FIXTURE[1].Masks[1].MaskID .. " reads differently at SourceX", 1, true),
+            message
+        )
+        assert.is_truthy(message:find("nothing was written back", 1, true), message)
+        assert.is_truthy(message:find("read list_spots", 1, true), message)
     end)
 end)

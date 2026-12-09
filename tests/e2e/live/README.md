@@ -244,7 +244,7 @@ Positions are always in the frame of the rendered preview, after crop, straighte
 | `get_mask` without `kinds` | a copy | Returns adjustments, curves and point colours as written; reads the saved settings without opening Develop. |
 | `delete_masks`, `delete_empty_masks` | any, `batch.ids` | Exactly one selector; the photo stays; empty masks go, others stay, without opening Develop. |
 | `set_crop` | `orient_1`, `orient_6`, `orient_8`, `markers_1` | A 4:5 frame renders with the target where asked; a frame leaving the photo is refused with the largest frame that fits. |
-| `list_spots`, `update_spot`, `delete_spot` | a copy with two Heal spots made by hand | Set `Opacity` 0.6 on spot 1 and switch photos: both `Opacity` and `opacity` read 0.6 and spot 2 is unchanged. Delete spot 1 and check the count; an index out of range changes nothing. The plug-in sends the full parameter table and changes only `Opacity`: on 15.6 a partial table cleared both spots, and a change to lowercase `opacity` reverted after switching photos. |
+| `list_spots`, `update_spot`, `delete_spot` | a copy with two Heal spots made by hand, and a photo with object-aware Remove areas | Set `Opacity` 0.6 on spot 1 by its `spot_id`: on the saved route `Opacity` reads 0.6 and spot 2 and every `RetouchInfo` row are unchanged. Delete spot 1 by `spot_id` and check the count; a `spot_id` the photo does not hold changes nothing. On the photo with `RemoveAreas` the same goes through Develop's controller, which sends the full parameter table and changes only `Opacity`: on 15.6 a partial table cleared both spots, and a change to lowercase `opacity` reverted after switching photos. |
 
 ## Known traps
 

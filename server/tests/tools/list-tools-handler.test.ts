@@ -460,10 +460,20 @@ describe('Remove spot contracts', () => {
   it('accepts only the proven uppercase Opacity field', () => {
     const schema = TOOL_CONTRACTS.find((tool) => tool.name === 'update_spot')!.inputSchema;
     const validate = new Ajv().compile(schema);
-    expect(validate({ photo_ids: ['1'], index: 1, params: { Opacity: 0.6 } })).toBe(true);
-    expect(validate({ photo_ids: ['1'], index: 1, params: { opacity: 0.6 } })).toBe(false);
-    expect(validate({ photo_ids: ['1'], index: 1, params: { Opacity: 2 } })).toBe(false);
-    expect(validate({ photo_ids: ['1'], index: 1.5, params: { Opacity: 0.6 } })).toBe(false);
+    expect(validate({ photo_ids: ['1'], spot_id: 'A', params: { Opacity: 0.6 } })).toBe(true);
+    expect(validate({ photo_ids: ['1'], spot_id: 'A', params: { opacity: 0.6 } })).toBe(false);
+    expect(validate({ photo_ids: ['1'], spot_id: 'A', params: { Opacity: 2 } })).toBe(false);
+  });
+
+  it.each([
+    ['update_spot', { photo_ids: ['1'], params: { Opacity: 0.6 } }],
+    ['delete_spot', { photo_ids: ['1'], confirm: true }],
+  ])('%s addresses a spot by spot_id, null reaching the plug-in', (name, args) => {
+    const validate = new Ajv().compile(TOOL_CONTRACTS.find((tool) => tool.name === name)!.inputSchema);
+    expect(validate({ ...args, spot_id: 'A' })).toBe(true);
+    expect(validate({ ...args, spot_id: null })).toBe(true);
+    expect(validate({ ...args, spot_id: '' })).toBe(false);
+    expect(validate({ ...args, index: 1 })).toBe(false);
   });
 });
 
