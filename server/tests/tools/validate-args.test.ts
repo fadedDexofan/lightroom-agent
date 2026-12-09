@@ -617,7 +617,7 @@ describe('validateToolArgs', () => {
   const CONFIRM_TOOLS: [string, Record<string, unknown>][] = [
     ['reset_develop_adjustments', { photo_ids: [914] }],
     ['set_process_version', { photo_ids: [914], version: 'Version 6' }],
-    ['delete_spot', { photo_ids: [914], index: 1 }],
+    ['delete_spot', { photo_ids: [914], spot_id: '64CE5619-A423-48C0-B84D-0337C121CDF4' }],
     ['undo_last_step', {}],
     ['remove_photos_from_catalog', { photo_ids: [914] }],
   ];
