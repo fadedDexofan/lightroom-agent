@@ -3,7 +3,6 @@ local LrApplication = import "LrApplication"
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
-local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local Reply = PluginLoader.load "shared/Reply"
@@ -92,7 +91,7 @@ function MaskDeleteHandler.deleteMasks(args, context)
             if nothingDeleted(plan) then return nil end
             return plan.kept
         end,
-        mismatches = JsonValue.differences,
+        mismatches = GuardedMaskWrite.differences,
     })
     plan = plan or { deletedMaskIds = {}, deletedToolIds = {} }
 

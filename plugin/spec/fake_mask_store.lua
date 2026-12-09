@@ -127,7 +127,9 @@ function FakeMaskStore.lightroomFillsDerivedFields(written, counter, known)
             if component.MaskSyncID == nil and component.MaskID ~= nil and not known[tostring(component.MaskID)] then
                 component.MaskSyncID = "S" .. tostring(component.MaskID)
             end
-            if component.What == "Mask/CircularGradient" then component.Flipped = not component.MaskInverted end
+            if component.What == "Mask/CircularGradient" and component.Flipped == nil then
+                component.Flipped = not component.MaskInverted
+            end
         end
     end
     return written

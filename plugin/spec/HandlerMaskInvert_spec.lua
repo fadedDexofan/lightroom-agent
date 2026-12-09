@@ -498,6 +498,47 @@ describe("HandlerMaskInvert.invertMask copy read-back", function()
         end
     )
 
+    it(
+        "written_fields_compare_exactly: a copy whose written range Invert false reads back true fails and is put back",
+        function()
+            local Handler, store = setup({
+                entries = {
+                    Store.correction("Color Range", {
+                        {
+                            What = "Mask/RangeMask",
+                            MaskID = "7D86E256CB45440A9B9D24AD4D2D787F",
+                            MaskSyncID = "B21B751B40924D3DB8C98889C449C61C",
+                            MaskActive = true,
+                            MaskBlendMode = 0,
+                            MaskValue = 1,
+                            MaskInverted = false,
+                            MaskName = "Color Range",
+                            CorrectionRangeMask = {
+                                ColorAmount = 0.5,
+                                Invert = false,
+                                PointModels = { "0.500000 0.550000 0.600000 0.500000 0.500000 0" },
+                                SampleType = 0,
+                                Type = 1,
+                                Version = 3,
+                            },
+                        },
+                    }, { CorrectionID = "mask-cr" }),
+                },
+                transformWrite = function(stored, number)
+                    if number == 1 then stored[#stored].CorrectionMasks[1].CorrectionRangeMask.Invert = true end
+                    return stored
+                end,
+            })
+            local before = Store.clone(store.entries)
+
+            local message = helper.failedOf(function() invert(Handler, "mask-cr", "copy") end)
+
+            assert.truthy(message:find("Invert", 1, true), message)
+            assert.are.same(before, store.entries)
+            assert.are.equal(2, #store.writes)
+        end
+    )
+
     for _, case in ipairs({
         {
             what = "the copy's AI tool lost its computed result",
@@ -556,5 +597,200 @@ describe("HandlerMaskInvert.invertMask copy read-back", function()
             assert.truthy(message:find(case.reason, 1, true), message)
             assert.are.same(before, store.entries)
         end)
+    end
+end)
+
+describe("HandlerMaskInvert.invertMask with fields Lightroom fills on a write", function()
+    local function unnormalised(componentOverrides)
+        local overrides = Store.clone(componentOverrides or {})
+        overrides.MaskID = "N1"
+        return Store.correction("Linear Gradient", { Store.linearComponent(overrides) }, { CorrectionID = "mask-n" })
+    end
+
+    local function fill(entry, syncId)
+        entry.CorrectionSyncID = entry.CorrectionSyncID or ("CSYNC-" .. tostring(entry.CorrectionID))
+        entry.CorrectionReferenceX = entry.CorrectionReferenceX or 0.4
+        entry.CorrectionReferenceY = entry.CorrectionReferenceY or 0.3
+        entry.LocalCurveRefineSaturation = entry.LocalCurveRefineSaturation or 100
+        for _, component in ipairs(entry.CorrectionMasks) do
+            component.MaskSyncID = component.MaskSyncID or syncId
+        end
+    end
+
+    local function fillingAll(extra)
+        return function(stored, number)
+            if number == 1 then
+                for _, entry in ipairs(stored) do
+                    fill(entry, "FILLED-SYNC")
+                    if extra then extra(entry) end
+                end
+            end
+            return stored
+        end
+    end
+
+    it("lightroom_filled_fields_confirm_in_place: the inverted entry read back with filled fields is done", function()
+        local Handler, store = setup({ entries = { other(), unnormalised() }, transformWrite = fillingAll() })
+
+        local result = invert(Handler, "mask-n", "in_place")
+
+        assert.are.equal("mask-n", result.mask_id)
+        assert.is_true(store.entries[2].CorrectionMasks[1].MaskInverted)
+        assert.are.equal(100, store.entries[2].LocalCurveRefineSaturation)
+        assert.are.equal(1, #store.writes)
+    end)
+
+    for _, case in ipairs({
+        { what = "a source without a sync id", overrides = {} },
+        { what = "a source that holds its sync id", overrides = { MaskSyncID = "SYNC-N1" } },
+    }) do
+        it("lightroom_filled_fields_confirm_copy: " .. case.what .. " read back with filled fields is done", function()
+            local Handler, store = setup({ entries = { unnormalised(case.overrides) }, transformWrite = fillingAll() })
+
+            local result = invert(Handler, "mask-n", "copy")
+
+            assert.are.equal(2, #store.entries)
+            assert.are.equal(store.entries[2].CorrectionID, result.mask_id)
+            assert.are.equal(100, store.entries[1].LocalCurveRefineSaturation)
+            assert.are.equal(1, #store.writes)
+        end)
+    end
+
+    local function recordedLuminance()
+        return Store.correction("Luminance Range", {
+            {
+                What = "Mask/RangeMask",
+                MaskID = "33B452DC-8A2F-42FB-91B8-D7CB093FA6D4",
+                MaskSyncID = "29D719983A3040ABA9067C937616FD6C",
+                MaskActive = true,
+                MaskBlendMode = 0,
+                MaskValue = 1,
+                MaskInverted = false,
+                MaskName = "Luminance Range",
+                CorrectionRangeMask = {
+                    LumRange = "0.500000 0.600000 1.000000 1.000000",
+                    Type = 2,
+                    Version = 3,
+                    SampleType = 0,
+                    Invert = false,
+                },
+            },
+        }, { CorrectionID = "4B8F1D28-024C-43FB-A691-5FC06783CAAB", LocalExposure2012 = -0.25 })
+    end
+
+    local function recordedBrush()
+        return Store.correction("Brush", {
+            {
+                What = "Mask/Aggregate",
+                MaskID = "11D5A98B-5DA5-4BC4-B35E-9C6AC08E15ED",
+                MaskSyncID = "DFA4C419097045ECA60557329E01079D",
+                MaskActive = true,
+                MaskBlendMode = 0,
+                MaskValue = 1,
+                MaskInverted = false,
+                MaskName = "Brush",
+                Masks = {
+                    {
+                        What = "Mask/Paint",
+                        MaskActive = true,
+                        MaskInverted = false,
+                        MaskBlendMode = 0,
+                        MaskValue = 0,
+                        Flow = 1,
+                        Radius = 0.04,
+                        CenterWeight = 0,
+                        Dabs = { "d 0.300000 0.850000" },
+                    },
+                },
+            },
+        }, { CorrectionID = "23779AC1-0374-4CAF-88B8-2B93B44253CF", LocalExposure2012 = 0.175 })
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a luminance range that gains its sample info (2026-12-08 run)",
+            entry = recordedLuminance,
+            maskId = "4B8F1D28-024C-43FB-A691-5FC06783CAAB",
+            fill = function(entry)
+                entry.CorrectionMasks[1].CorrectionRangeMask.LuminanceDepthSampleInfo = "0 0.576172 0.779297"
+            end,
+        },
+        {
+            what = "a brush whose stroke gains its id (2026-12-08 run)",
+            entry = recordedBrush,
+            maskId = "23779AC1-0374-4CAF-88B8-2B93B44253CF",
+            fill = function(entry)
+                local stroke = entry.CorrectionMasks[1].Masks[1]
+                stroke.MaskID = "D56926F4-250D-4059-AEAF-DC4136FB994F"
+                stroke.MaskSyncID = "A85D1B43495D40208BD3057CC0A52DBA"
+            end,
+        },
+    }) do
+        it("lightroom_filled_fields_confirm_in_place: " .. case.what .. " is done", function()
+            local Handler, store = setup({
+                entries = { case.entry() },
+                transformWrite = function(stored, number)
+                    if number == 1 then case.fill(stored[1]) end
+                    return stored
+                end,
+            })
+
+            local result = invert(Handler, case.maskId, "in_place")
+
+            assert.are.equal(case.maskId, result.mask_id)
+            assert.are.equal(1, #store.writes)
+        end)
+    end
+
+    it(
+        "lightroom_filled_fields_only: in_place fails and puts the masks back when a computed Subject beside it now reads failed",
+        function()
+            local Handler, store = setup({
+                entries = { other(), graded() },
+                transformWrite = function(stored, number)
+                    if number == 1 then stored[2].CorrectionMasks[2].ErrorReason = 1 end
+                    return stored
+                end,
+            })
+            local before = Store.clone(store.entries)
+
+            local message = helper.failedOf(function() invert(Handler, "mask-o", "in_place") end)
+
+            assert.truthy(message:find("ErrorReason", 1, true), message)
+            assert.are.same(before, store.entries)
+        end
+    )
+
+    for _, case in ipairs({
+        {
+            what = "a field that is not filled by Lightroom appeared",
+            reason = "LocalClarity2012",
+            change = function(entry) entry.LocalClarity2012 = 0.3 end,
+        },
+        {
+            what = "a written field changed",
+            reason = "ZeroX",
+            change = function(entry) entry.CorrectionMasks[1].ZeroX = 0.1 end,
+        },
+    }) do
+        for _, mode in ipairs({ "in_place", "copy" }) do
+            it(
+                "lightroom_filled_fields_only: " .. mode .. " fails and puts the masks back when " .. case.what,
+                function()
+                    local Handler, store = setup({
+                        entries = { unnormalised() },
+                        transformWrite = fillingAll(function(entry)
+                            if entry.CorrectionID == "mask-n" then case.change(entry) end
+                        end),
+                    })
+                    local before = Store.clone(store.entries)
+
+                    local message = helper.failedOf(function() invert(Handler, "mask-n", mode) end)
+
+                    assert.truthy(message:find(case.reason, 1, true), message)
+                    assert.are.same(before, store.entries)
+                end
+            )
+        end
     end
 end)

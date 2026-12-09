@@ -10,6 +10,7 @@ import {
   FIXTURE_STATE_KEYS,
   fixturesNotProvenReset,
   INVERTED_COPY_STEP,
+  INVERTED_IN_PLACE_STEP,
   judgeRun,
   observeCall,
   PRESET_STEP,
@@ -213,6 +214,7 @@ async function check({
   render,
   expectsChange = true,
   unchangedEntry,
+  keptEntry,
   nothingFoundAllowed,
   spot = false,
   cleanup,
@@ -222,6 +224,7 @@ async function check({
     if (setup) entry.photo_id = photoId = await setup();
     const prepared = prepare ? await prepare() : undefined;
     if (unchangedEntry) entry.unchangedEntry = unchangedEntry(prepared);
+    if (keptEntry) entry.keptEntry = keptEntry(prepared);
     if (prepared?.landed_ms !== undefined) entry.prepared_landed_ms = prepared.landed_ms;
     entry.before = await readRaw(photoId);
     if (spot) entry.catalog = { before: await flushedTrace(photoId) };
@@ -354,6 +357,42 @@ await check({
   unchangedEntry: () => invertedSource,
   call: () => session.tool("invert_mask", { photo_ids: [inverted], mask_id: invertedSource, mode: "copy" }),
   render: regionsChange(LINEAR_HALVES, "beyond", "full"),
+});
+const invertedInPlace = await cleanCopy(ids.wide, "inverted in place");
+const inPlaceMasks = { held: "missing", inverted: "missing" };
+await check({
+  name: INVERTED_IN_PLACE_STEP,
+  photoId: invertedInPlace,
+  added: 0,
+  prepare: async () => {
+    const held = await toolData("create_gradient_mask", {
+      photo_ids: [invertedInPlace],
+      shape: "radial",
+      center: { x: 0.42, y: 0.5 },
+      width: 0.08,
+      height: 0.08,
+      rotation: 0,
+      feather: 0,
+      adjustments: { local_Exposure: 0.5 },
+    });
+    const inverted = await toolData("create_gradient_mask", {
+      photo_ids: [invertedInPlace],
+      shape: "linear",
+      start: { x: 0.2, y: 0.3 },
+      end: { x: 0.6, y: 0.3 },
+      adjustments: { local_Exposure: 1 },
+    });
+    inPlaceMasks.held = String(held.mask_id);
+    inPlaceMasks.inverted = String(inverted.mask_id);
+  },
+  keptEntry: () => inPlaceMasks.inverted,
+  unchangedEntry: () => inPlaceMasks.held,
+  call: () =>
+    session.tool("invert_mask", { photo_ids: [invertedInPlace], mask_id: inPlaceMasks.inverted, mode: "in_place" }),
+  render: (before, after) => ({
+    check: "regions_swap",
+    measured: { deltas: regionDeltas(before, after, LINEAR_HALVES), brightened: "beyond", darkened: "full" },
+  }),
 });
 const brush = await check({
   name: "brush create",

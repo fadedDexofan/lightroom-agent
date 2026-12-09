@@ -14,7 +14,7 @@ Use a mask when a global change cannot do the job: a subject that needs light th
 
 `get_mask`, `set_mask_adjustments`, `set_mask_curves` and every action of `edit_mask_point_colors` work on the photo's saved settings by mask id, without opening Develop or selecting the mask.
 
-- A write changes only the named sliders, channels or swatches and is read back exactly; a changed value adds one history step, and a request with nothing to change can write nothing. If Lightroom changed anything else or stored another value, the photo is put back and the call fails naming what Lightroom stored; if the restore cannot be confirmed either, the call is `unknown`: read the masks before anything else.
+- A write changes only the named sliders, channels or swatches and is read back as written (Lightroom may add its own sync ids and reference points); a changed value adds one history step, and a request with nothing to change can write nothing. If Lightroom changed anything else or stored another value, the photo is put back and the call fails naming what Lightroom stored; if the restore cannot be confirmed either, the call is `unknown`: read the masks before anything else.
 - The reply gives stored values: sliders to six decimals, colour-grade sliders as whole numbers (a hue of 212.4 is stored as 212), Point Color to six decimals.
 - **A value write turns the mask on**, as Lightroom's own sliders do: a mask `list_masks` shows as `hidden` is shown again, with a warning. Check before writing to a mask the person switched off.
 - Mask curves take at most 16 points; a straight `[0,0,255,255]` is stored as no curve, and a written channel replaces that channel's extended (HDR) curve.

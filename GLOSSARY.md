@@ -72,7 +72,7 @@ The photo's Raw Details, Super Resolution and Denoise result: the entry named "E
 
 ### Pinned format
 
-The exact set of keys and value types a guarded write accepts for each kind of mask component it constructs or changes. Entries a write leaves alone are Lightroom's own data: they are not checked against it, only required to read back exactly.
+The exact set of keys and value types a guarded write accepts for each kind of mask component it constructs or changes. Entries a write leaves alone are Lightroom's own data: they are not checked against it, only required to read back with every field they held, gaining at most the fields Lightroom fills on a write.
 
 - Avoid: pinned schema
 

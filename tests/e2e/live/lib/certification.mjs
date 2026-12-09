@@ -135,7 +135,9 @@ const LOCAL_SCALES_NOT_EXERCISED =
 const NO_DEPTH_MAP_READ = ["depth range (Lightroom found no depth map in the supplied depth photo)"];
 const NO_PRESET_STEP = "applying a plug-in preset that carries masks (the run has no preset with masks step)";
 export const INVERTED_COPY_STEP = "inverted copy";
+export const INVERTED_IN_PLACE_STEP = "inverted in place";
 const NO_INVERTED_COPY_STEP = "inverted copies (the run has no inverted copy step)";
+const NO_INVERTED_IN_PLACE_STEP = "in-place inversion (the run has no inverted in place step)";
 
 function depthCoverage(step, answer) {
   if (answer?.outcome === "failed" && /found no depth map/.test(errorOf(answer)))
@@ -158,9 +160,20 @@ function writtenBy(before, after) {
   const held = new Map(entriesOf(before).map((entry) => [String(entry.CorrectionID), entry]));
   const positions = new Set();
   entriesOf(after).forEach((entry, index) => {
-    if (!isDeepStrictEqual(held.get(String(entry.CorrectionID)), entry)) positions.add(index + 1);
+    const was = held.get(String(entry.CorrectionID));
+    if (was === undefined || firstChange(was, entry) !== null) positions.add(index + 1);
   });
   return positions;
+}
+
+function restoredExactly(before, after) {
+  const was = entriesOf(before);
+  const now = entriesOf(after);
+  return (
+    was.length === now.length &&
+    was.every((entry, index) => String(entry.CorrectionID) === String(now[index].CorrectionID)) &&
+    was.every((entry, index) => firstChange(entry, now[index]) === null)
+  );
 }
 
 export const THRESHOLDS = {
@@ -179,6 +192,8 @@ const RENDER_CHECKS = {
   region_moves: ({ deltas, changed, untouched, direction }, t) =>
     (direction > 0 ? deltas[changed] >= t.min_change : deltas[changed] <= -t.min_change) &&
     Math.abs(deltas[untouched]) < t.max_untouched_change,
+  regions_swap: ({ deltas, brightened, darkened }, t) =>
+    deltas[brightened] >= t.min_change && deltas[darkened] <= -t.min_change,
   region_contrast: ({ deltas, changed, untouched, direction }, t) =>
     direction * deltas[changed] >= t.min_contrast_change &&
     Math.abs(deltas[changed]) >= t.min_contrast_ratio * Math.abs(deltas[untouched]),
@@ -196,6 +211,94 @@ export function renderPasses(rendered, thresholds = THRESHOLDS) {
 }
 
 const entryOf = (rawAnswer, id) => entriesOf(rawAnswer).find((entry) => String(entry.CorrectionID) === String(id));
+
+const isText = (value) => typeof value === "string";
+const LIGHTROOM_FILLS = {
+  entry: {
+    CorrectionSyncID: () => true,
+    CorrectionReferenceX: () => true,
+    CorrectionReferenceY: () => true,
+    LocalCurveRefineSaturation: () => true,
+  },
+  component: {
+    MaskSyncID: (value, holder) => isText(value) && holder.What !== "Mask/Image",
+    Flipped: (value, holder) => holder.What === "Mask/CircularGradient" && value === (holder.MaskInverted !== true),
+  },
+  paint: { MaskID: isText, MaskSyncID: isText },
+  range: {
+    Invert: (value) => value === false,
+    LuminanceDepthSampleInfo: (value, holder) => isText(value) && (holder.Type === 2 || holder.Type === -1),
+  },
+};
+
+function placeOf(holder, holderKey) {
+  if (holderKey === "CorrectionRangeMask") return "range";
+  if (holder.What === "Correction") return "entry";
+  if (holder.What === "Mask/Paint") return "paint";
+  if (typeof holder.What === "string" && holder.What.startsWith("Mask/")) return "component";
+  return null;
+}
+
+function filledOnWrite(key, value, holder, holderKey) {
+  const rule = LIGHTROOM_FILLS[placeOf(holder, holderKey)]?.[key];
+  return rule !== undefined && rule(value, holder);
+}
+
+const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const fieldPath = (path, key) => (path === "" ? key : `${path}.${key}`);
+
+function firstChange(before, after, path = "", holderKey = null) {
+  if (Array.isArray(before) && Array.isArray(after)) {
+    if (before.length !== after.length) return path;
+    for (const [index, item] of before.entries()) {
+      const change = firstChange(item, after[index], `${path}[${index}]`);
+      if (change !== null) return change;
+    }
+    return null;
+  }
+  if (isPlainObject(before) && isPlainObject(after)) {
+    for (const key of Object.keys(before).sort()) {
+      const at = fieldPath(path, key);
+      if (!Object.hasOwn(after, key)) return at;
+      const change = firstChange(before[key], after[key], at, key);
+      if (change !== null) return change;
+    }
+    const added = Object.keys(after)
+      .sort()
+      .find((key) => !Object.hasOwn(before, key) && !filledOnWrite(key, after[key], after, holderKey));
+    return added === undefined ? null : fieldPath(path, added);
+  }
+  return isDeepStrictEqual(before, after) ? null : path;
+}
+
+export function entryChange(entries, after, id) {
+  const was = entries.find((entry) => String(entry.CorrectionID) === String(id));
+  const held = after.find((entry) => String(entry.CorrectionID) === String(id));
+  if (held === undefined) return `entry ${id} is not on the photo after the call`;
+  const change = firstChange(was, held);
+  return change === null ? null : `entry ${id} changed at ${change}`;
+}
+
+export const changedEntries = (before, after, exceptIds = []) =>
+  before
+    .map((entry) => String(entry.CorrectionID))
+    .filter((id) => !exceptIds.includes(id))
+    .map((id) => entryChange(before, after, id))
+    .filter((change) => change !== null);
+
+const unchangedEntryProblem = (before, after, id) => entryChange(entriesOf(before), entriesOf(after), id);
+
+const toolIdsOf = (entry) => (entry?.CorrectionMasks ?? []).map((component) => String(component.MaskID));
+
+function keptEntryProblem(before, after, id) {
+  const held = entryOf(after, id);
+  if (held === undefined) return `entry ${id} is not on the photo after the call`;
+  const was = toolIdsOf(entryOf(before, id));
+  const now = toolIdsOf(held);
+  return isDeepStrictEqual(was, now)
+    ? null
+    : `entry ${id} did not keep its tool ids: ${was.join(", ")} before, ${now.join(", ")} after`;
+}
 
 const VOIDED_BY_AI_UPDATE = /Update AI Settings/;
 const LIGHTROOM_FOUND_NOTHING = /^Lightroom found no/;
@@ -236,6 +339,7 @@ function problemOf(
     landed_ms: landedMs,
     render_cap_ms: capMs,
     unchangedEntry,
+    keptEntry,
     nothingFoundAllowed,
   },
   thresholds,
@@ -252,8 +356,7 @@ function problemOf(
     return `tool failed: ${errorOf(answer)}`;
   const found = maskCount(after) - maskCount(before);
   if (found !== added) return `expected ${added} mask(s) added, found ${found}`;
-  if (expectRefusal && !isDeepStrictEqual(entriesOf(before), entriesOf(after)))
-    return "the masks are not back exactly after the refusal";
+  if (expectRefusal && !restoredExactly(before, after)) return "the masks are not back exactly after the refusal";
   const problems = admission?.photo?.schema_problems;
   if (!Array.isArray(problems)) return "the admission read returned no schema check for the photo";
   const written = writtenBy(before, after);
@@ -261,12 +364,10 @@ function problemOf(
     (problem) => problemPosition(problem) === null || written.has(problemPosition(problem)),
   );
   if (judged.length > 0) return `masks left the pinned format: ${judged.join("; ")}`;
-  if (
-    unchangedEntry !== undefined &&
-    !isDeepStrictEqual(entryOf(before, unchangedEntry), entryOf(after, unchangedEntry))
-  ) {
-    return `entry ${unchangedEntry} changed`;
-  }
+  const unchanged = unchangedEntry === undefined ? null : unchangedEntryProblem(before, after, unchangedEntry);
+  if (unchanged !== null) return unchanged;
+  const kept = keptEntry === undefined ? null : keptEntryProblem(before, after, keptEntry);
+  if (kept !== null) return kept;
   if (rendered && !Object.hasOwn(RENDER_CHECKS, rendered.check))
     return `rendered check ${rendered.check} is not one this kit judges: ${JSON.stringify(rendered.measured)}`;
   if (rendered && !renderPasses(rendered, thresholds)) {
@@ -275,8 +376,6 @@ function problemOf(
   }
   return null;
 }
-
-const isPlainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const PRESET_STEP = "preset with masks";
 const SUBJECT_SUBTYPE = 1;
@@ -496,6 +595,8 @@ export function judgeRun(evidence, thresholds = THRESHOLDS) {
   if (!evidence.some((entry) => entry.name === PRESET_STEP)) notExercised = [...notExercised, NO_PRESET_STEP];
   if (!evidence.some((entry) => entry.name === INVERTED_COPY_STEP))
     notExercised = [...notExercised, NO_INVERTED_COPY_STEP];
+  if (!evidence.some((entry) => entry.name === INVERTED_IN_PLACE_STEP))
+    notExercised = [...notExercised, NO_INVERTED_IN_PLACE_STEP];
   return { steps, notExercised };
 }
 

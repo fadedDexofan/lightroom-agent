@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { isDeepStrictEqual } from "node:util";
+import { changedEntries } from "./lib/certification.mjs";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 import { createReport } from "./lib/proof.mjs";
 
@@ -18,17 +19,6 @@ const linear = (y) => ({
   adjustments: { local_Exposure: 0.3 },
 });
 const radial = { shape: "radial", center: { x: 0.2, y: 0.8 }, width: 0.2, height: 0.2, rotation: 0, feather: 50 };
-const unchangedExcept = (before, after, ids) =>
-  before
-    .filter((entry) => !ids.includes(String(entry.CorrectionID)))
-    .filter(
-      (entry) =>
-        !isDeepStrictEqual(
-          entry,
-          after.find((candidate) => candidate.CorrectionID === entry.CorrectionID),
-        ),
-    )
-    .map((entry) => entry.CorrectionID);
 const componentIds = (entry) => (entry?.CorrectionMasks ?? []).map((component) => String(component.MaskID));
 
 let copy = null;
@@ -51,9 +41,9 @@ try {
   const deletedMask = await data("delete_masks", { photo_ids: [copy], mask_ids: [byMask] });
   const afterMask = await entries(copy);
   report.check(
-    "by mask id: the named mask is gone and every other mask is byte-identical",
+    "by mask id: the named mask is gone and every other mask is unchanged",
     !afterMask.some((entry) => String(entry.CorrectionID) === byMask) &&
-      unchangedExcept(start, afterMask, [byMask]).length === 0,
+      changedEntries(start, afterMask, [byMask]).length === 0,
     {
       reply: deletedMask,
       survivor,
@@ -68,9 +58,9 @@ try {
   const afterTool = await entries(copy);
   const trimmed = afterTool.find((entry) => String(entry.CorrectionID) === twoTools);
   report.check(
-    "by tool id: the mask keeps its other component, and every other mask is byte-identical",
+    "by tool id: the mask keeps its other component, and every other mask is unchanged",
     isDeepStrictEqual(componentIds(trimmed), [firstTool]) &&
-      unchangedExcept(afterMask, afterTool, [twoTools]).length === 0,
+      changedEntries(afterMask, afterTool, [twoTools]).length === 0,
     { reply: deletedTool, components_before: componentIds(twoToolEntry), components_after: componentIds(trimmed) },
   );
 
@@ -78,9 +68,9 @@ try {
   const deletedLast = await data("delete_masks", { photo_ids: [copy], tool_ids: [lastTool] });
   const afterLast = await entries(copy);
   report.check(
-    "by the last tool id of a mask: the mask is removed, and every other mask is byte-identical",
+    "by the last tool id of a mask: the mask is removed, and every other mask is unchanged",
     !afterLast.some((entry) => String(entry.CorrectionID) === oneTool) &&
-      unchangedExcept(afterTool, afterLast, [oneTool]).length === 0,
+      changedEntries(afterTool, afterLast, [oneTool]).length === 0,
     { reply: deletedLast, after: afterLast.map((entry) => entry.CorrectionID) },
   );
   report.finish({ photo_id: copy });

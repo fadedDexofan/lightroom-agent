@@ -208,7 +208,7 @@ describe("HandlerMaskDelete.deleteMasks in the saved settings, with constructing
             what = "a number by less than the constructed tolerance",
             change = function(survivor) survivor.LocalExposure2012 = 0.2500001 end,
         },
-        { what = "a derived field", change = function(survivor) survivor.CorrectionMasks[1].MaskSyncID = "OTHER" end },
+        { what = "a field Lightroom does not fill", change = function(survivor) survivor.LocalClarity2012 = 0.3 end },
         { what = "a zero local adjustment dropped", change = function(survivor) survivor.LocalGlow = nil end },
     }) do
         it("restores the photo and refuses when Lightroom changes a surviving mask by " .. case.what, function()
@@ -228,6 +228,26 @@ describe("HandlerMaskDelete.deleteMasks in the saved settings, with constructing
             assert.are.same(before, store.entries)
         end)
     end
+
+    it("keeps the deletion when Lightroom fills its own fields on a surviving mask", function()
+        local Handler, store = savedSetup({
+            transformWrite = function(stored, writeNumber)
+                if writeNumber == 1 then
+                    stored[1].CorrectionSyncID = "CSYNC-A"
+                    stored[1].CorrectionReferenceX, stored[1].CorrectionReferenceY = 0.4, 0.3
+                    stored[1].LocalCurveRefineSaturation = 100
+                    stored[1].CorrectionMasks[1].MaskSyncID = "SYNC-A"
+                end
+                return stored
+            end,
+        })
+
+        local result = Handler.deleteMasks({ photo_ids = { "1" }, mask_ids = { "mask-b" } })
+
+        assert.are.same({ "mask-b" }, result.deleted_mask_ids)
+        assert.are.equal(2, #store.entries)
+        assert.are.equal("SYNC-A", store.entries[1].CorrectionMasks[1].MaskSyncID)
+    end)
 
     it("refuses with nothing written when the catalog stays busy", function()
         local Handler, store = savedSetup({ writeAccessAborts = function() return true end })

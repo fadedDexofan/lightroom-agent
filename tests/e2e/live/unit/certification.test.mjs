@@ -8,7 +8,9 @@ import {
   buildCertificationRecord,
   certificationResult,
   clearMasks,
+  entryChange,
   evaluateStep,
+  INVERTED_IN_PLACE_STEP,
   observeCall,
   removeStepPreset,
   fixtureBaselineProblems,
@@ -163,6 +165,19 @@ test("a run file whose render check this kit no longer judges is a failed step t
   );
 });
 
+test("a regions swap passes only when one region brightens and the other darkens by at least the minimum", () => {
+  const swap = (brightened, darkened) =>
+    renderPasses({
+      check: "regions_swap",
+      measured: { deltas: { full: darkened, beyond: brightened }, brightened: "beyond", darkened: "full" },
+    });
+
+  assert.equal(swap(0.2, -0.2), true);
+  assert.equal(swap(0.2, 0), false);
+  assert.equal(swap(0, -0.2), false);
+  assert.equal(swap(0.04, -0.2), false);
+});
+
 test("a region contrast passes when the changed region moves at least the minimum and that many times the untouched one", () => {
   const step = { name: "sky batch", added: 1, answer: ok, before: raw([]), after: raw([{}]), admission: admitted() };
   const contrast = (sky, ground) => ({
@@ -224,9 +239,361 @@ test("a step that could not run, or changed an entry it had to keep, is a failed
   );
   assert.equal(
     evaluateStep({ ...base, after: raw([{ ...kept, CorrectionAmount: 0.5 }, {}]) }).problem,
-    "entry sky changed",
+    "entry sky changed at CorrectionAmount",
   );
   assert.equal(evaluateStep({ ...base, after: raw([kept, {}]) }).passed, true);
+});
+
+const unnormalised = {
+  What: "Correction",
+  CorrectionID: "src",
+  CorrectionName: "Linear Gradient",
+  CorrectionAmount: 1,
+  LocalExposure2012: 0.25,
+  CorrectionMasks: [{ What: "Mask/Gradient", MaskID: "t1", ZeroX: 0.6, MaskInverted: false }],
+};
+const filledIn = {
+  ...unnormalised,
+  CorrectionSyncID: "9A24AF1D44B64D6080D7573FDDFE8F71",
+  CorrectionReferenceX: 0.4,
+  CorrectionReferenceY: 0.3,
+  LocalCurveRefineSaturation: 100,
+  CorrectionMasks: [{ ...unnormalised.CorrectionMasks[0], MaskSyncID: "BBAB5E34DB9447548D65AABE98063567" }],
+};
+const keptStep = (after) =>
+  evaluateStep({
+    name: "inverted copy",
+    added: 1,
+    answer: ok,
+    before: raw([unnormalised]),
+    after: raw([after, {}]),
+    admission: admitted(),
+    unchangedEntry: "src",
+  });
+
+test("lightroom_filled_fields_keep_an_entry: an entry that gained only the fields Lightroom fills on a write is unchanged", () => {
+  assert.equal(keptStep(filledIn).passed, true);
+});
+
+for (const [what, after, path] of [
+  ["a changed entry field", { ...filledIn, LocalExposure2012: 0.5 }, "LocalExposure2012"],
+  [
+    "a changed component field",
+    { ...filledIn, CorrectionMasks: [{ ...filledIn.CorrectionMasks[0], ZeroX: 0.5 }] },
+    "CorrectionMasks[0].ZeroX",
+  ],
+  ["a removed field", (({ CorrectionName, ...rest }) => rest)(filledIn), "CorrectionName"],
+  ["another added field", { ...filledIn, LocalClarity2012: 0.3 }, "LocalClarity2012"],
+  [
+    "another added component field",
+    { ...filledIn, CorrectionMasks: [{ ...filledIn.CorrectionMasks[0], Feather: 50 }] },
+    "CorrectionMasks[0].Feather",
+  ],
+  [
+    "a Flipped on a linear gradient",
+    { ...filledIn, CorrectionMasks: [{ ...filledIn.CorrectionMasks[0], Flipped: true }] },
+    "CorrectionMasks[0].Flipped",
+  ],
+]) {
+  test(`lightroom_filled_fields_keep_an_entry: ${what} fails, naming its path`, () => {
+    assert.equal(keptStep(after).problem, `entry src changed at ${path}`);
+  });
+}
+
+const recordedRadial = {
+  CorrectionName: "Radial Gradient",
+  What: "Correction",
+  CorrectionID: "6A707B76-9E1F-4BF7-8225-67E7CB2C9078",
+  LocalCurveRefineSaturation: 100,
+  CorrectionMasks: [
+    {
+      MaskValue: 1,
+      Right: 0.718205,
+      Left: 0.281795,
+      MaskInverted: false,
+      MaskSyncID: "22B6B262A9D04A528964B08759EA086C",
+      MaskBlendMode: 0,
+      Roundness: 0,
+      Angle: -30,
+      Feather: 0,
+      What: "Mask/CircularGradient",
+      Midpoint: 50,
+      Top: 0.536763,
+      Version: 2,
+      MaskID: "EC7D7875-6918-4C2E-8A72-94087E2F20A5",
+      MaskName: "Radial Gradient",
+      MaskActive: true,
+      Bottom: 0.463237,
+    },
+  ],
+  CorrectionAmount: 1,
+  CorrectionActive: true,
+  CorrectionSyncID: "F6CC2CE3A9D643BD91D8F49D0F500984",
+  LocalExposure2012: 0.5,
+};
+const recordedRadialFilled = {
+  ...recordedRadial,
+  CorrectionReferenceX: 0.5,
+  CorrectionReferenceY: 0.5,
+  CorrectionMasks: [{ ...recordedRadial.CorrectionMasks[0], Flipped: true }],
+};
+const recordedColourRange = {
+  What: "Correction",
+  CorrectionID: "range",
+  CorrectionMasks: [
+    {
+      CorrectionRangeMask: {
+        ColorAmount: 0.5,
+        PointModels: ["0.500000 0.550000 0.600000 0.500000 0.500000 0"],
+        SampleType: 0,
+        Type: 1,
+        Version: 3,
+      },
+      MaskActive: true,
+      MaskBlendMode: 0,
+      MaskID: "9BF8B143-46CB-452D-AE5C-21018794C2BB",
+      MaskInverted: false,
+      MaskName: "Color Range",
+      MaskValue: 1,
+      What: "Mask/RangeMask",
+    },
+  ],
+};
+const withRange = (range, component = {}) => ({
+  ...recordedColourRange,
+  CorrectionMasks: [
+    {
+      ...recordedColourRange.CorrectionMasks[0],
+      ...component,
+      CorrectionRangeMask: { ...recordedColourRange.CorrectionMasks[0].CorrectionRangeMask, ...range },
+    },
+  ],
+});
+
+const recordedLuminanceRead = {
+  CorrectionName: "Luminance Range",
+  What: "Correction",
+  CorrectionID: "4B8F1D28-024C-43FB-A691-5FC06783CAAB",
+  CorrectionReferenceX: 0.576172,
+  LocalCurveRefineSaturation: 100,
+  CorrectionMasks: [
+    {
+      MaskValue: 1,
+      What: "Mask/RangeMask",
+      CorrectionRangeMask: {
+        LumRange: "0.500000 0.600000 1.000000 1.000000",
+        Type: 2,
+        Version: 3,
+        SampleType: 0,
+        LuminanceDepthSampleInfo: "0 0.576172 0.779297",
+        Invert: false,
+      },
+      MaskInverted: false,
+      MaskSyncID: "29D719983A3040ABA9067C937616FD6C",
+      MaskBlendMode: 0,
+      MaskID: "33B452DC-8A2F-42FB-91B8-D7CB093FA6D4",
+      MaskActive: true,
+      MaskName: "Luminance Range",
+    },
+  ],
+  CorrectionAmount: 1,
+  CorrectionReferenceY: 0.779297,
+  CorrectionActive: true,
+  CorrectionSyncID: "471C7248BB77406DA8A905B459997647",
+  LocalExposure2012: -0.25,
+};
+const recordedLuminanceWritten = {
+  CorrectionName: "Luminance Range",
+  What: "Correction",
+  CorrectionID: "4B8F1D28-024C-43FB-A691-5FC06783CAAB",
+  CorrectionMasks: [
+    {
+      MaskValue: 1,
+      What: "Mask/RangeMask",
+      CorrectionRangeMask: { LumRange: "0.500000 0.600000 1.000000 1.000000", Type: 2, Version: 3, SampleType: 0 },
+      MaskInverted: false,
+      MaskBlendMode: 0,
+      MaskID: "33B452DC-8A2F-42FB-91B8-D7CB093FA6D4",
+      MaskActive: true,
+      MaskName: "Luminance Range",
+    },
+  ],
+  CorrectionAmount: 1,
+  CorrectionActive: true,
+  LocalExposure2012: -0.25,
+};
+const recordedStroke = {
+  Flow: 1,
+  Radius: 0.05,
+  MaskValue: 1,
+  What: "Mask/Paint",
+  MaskInverted: false,
+  Dabs: ["d 0.100000 0.850000", "d 0.125000 0.850000"],
+  MaskBlendMode: 0,
+  MaskActive: true,
+  CenterWeight: 0,
+};
+const recordedBrush = (stroke, component = {}) => ({
+  CorrectionName: "Brush",
+  What: "Correction",
+  CorrectionID: "23779AC1-0374-4CAF-88B8-2B93B44253CF",
+  CorrectionMasks: [
+    {
+      MaskValue: 1,
+      What: "Mask/Aggregate",
+      MaskInverted: false,
+      MaskSyncID: "DFA4C419097045ECA60557329E01079D",
+      MaskBlendMode: 0,
+      MaskID: "11D5A98B-5DA5-4BC4-B35E-9C6AC08E15ED",
+      MaskName: "Brush",
+      MaskActive: true,
+      Masks: [{ ...recordedStroke, ...stroke }],
+      ...component,
+    },
+  ],
+  CorrectionAmount: 1,
+  CorrectionActive: true,
+  LocalExposure2012: 0.175,
+});
+const withoutToolId = (entry) => {
+  const { MaskID, ...component } = entry.CorrectionMasks[0];
+  return { ...entry, CorrectionMasks: [component] };
+};
+const strokeIds = { MaskID: "D56926F4-250D-4059-AEAF-DC4136FB994F", MaskSyncID: "A85D1B43495D40208BD3057CC0A52DBA" };
+const subjectHeld = {
+  What: "Correction",
+  CorrectionID: "subject",
+  CorrectionMasks: [{ What: "Mask/Image", MaskID: "s1", MaskDigest: "210129518E156B287E7024183BED1BB9" }],
+};
+
+for (const [what, before, after, problem] of [
+  [
+    "the recorded radial that gained its implied Flipped (2026-12-08, step 2)",
+    recordedRadial,
+    recordedRadialFilled,
+    null,
+  ],
+  [
+    "the recorded luminance range read after its write, with its sample info (2026-12-08, luminance range)",
+    recordedLuminanceWritten,
+    recordedLuminanceRead,
+    null,
+  ],
+  [
+    "the recorded brush whose stroke gained its id and sync id (2026-12-08, brush create)",
+    recordedBrush({}),
+    recordedBrush(strokeIds),
+    null,
+  ],
+  [
+    "a sample info on a colour range",
+    recordedColourRange,
+    withRange({ LuminanceDepthSampleInfo: "0 0.576172 0.779297" }),
+    "CorrectionMasks[0].CorrectionRangeMask.LuminanceDepthSampleInfo",
+  ],
+  [
+    "a depth range that gained its sample info (2026-11-16, depth range)",
+    {
+      ...recordedColourRange,
+      CorrectionMasks: [
+        { ...recordedColourRange.CorrectionMasks[0], CorrectionRangeMask: { Type: -1, DepthRange: "0 0 0.3 0.3" } },
+      ],
+    },
+    {
+      ...recordedColourRange,
+      CorrectionMasks: [
+        {
+          ...recordedColourRange.CorrectionMasks[0],
+          CorrectionRangeMask: { Type: -1, DepthRange: "0 0 0.3 0.3", LuminanceDepthSampleInfo: "0 0.432292 0.839844" },
+        },
+      ],
+    },
+    null,
+  ],
+  [
+    "a sample info outside the range table",
+    recordedLuminanceWritten,
+    {
+      ...recordedLuminanceWritten,
+      CorrectionMasks: [{ ...recordedLuminanceWritten.CorrectionMasks[0], LuminanceDepthSampleInfo: "0 0.5 0.7" }],
+    },
+    "CorrectionMasks[0].LuminanceDepthSampleInfo",
+  ],
+  [
+    "a tool id appearing on a top-level component",
+    withoutToolId(recordedBrush({})),
+    recordedBrush({}),
+    "CorrectionMasks[0].MaskID",
+  ],
+  [
+    "a sync id appearing on an AI component",
+    subjectHeld,
+    { ...subjectHeld, CorrectionMasks: [{ ...subjectHeld.CorrectionMasks[0], MaskSyncID: "F027F2F5" }] },
+    "CorrectionMasks[0].MaskSyncID",
+  ],
+  [
+    "a changed digest on an AI component",
+    subjectHeld,
+    { ...subjectHeld, CorrectionMasks: [{ ...subjectHeld.CorrectionMasks[0], MaskDigest: "0" }] },
+    "CorrectionMasks[0].MaskDigest",
+  ],
+  [
+    "a radial whose added Flipped contradicts its inversion",
+    recordedRadial,
+    { ...recordedRadialFilled, CorrectionMasks: [{ ...recordedRadialFilled.CorrectionMasks[0], Flipped: false }] },
+    "CorrectionMasks[0].Flipped",
+  ],
+  [
+    "the recorded colour range that gained Invert false (live facts row 2, colour range)",
+    recordedColourRange,
+    withRange({ Invert: false }, { MaskSyncID: "B21B751B40924D3DB8C98889C449C61C" }),
+    null,
+  ],
+  [
+    "a colour range that gained Invert true",
+    recordedColourRange,
+    withRange({ Invert: true }),
+    "CorrectionMasks[0].CorrectionRangeMask.Invert",
+  ],
+  [
+    "an Invert false outside the range table",
+    recordedColourRange,
+    withRange({}, { Invert: false }),
+    "CorrectionMasks[0].Invert",
+  ],
+]) {
+  test(`lightroom_filled_fields_by_shape: ${what} ${problem === null ? "is unchanged" : "fails, naming its path"}`, () => {
+    const id = before.CorrectionID;
+    assert.equal(entryChange([before], [after], id), problem === null ? null : `entry ${id} changed at ${problem}`);
+  });
+}
+
+test("lightroom_filled_fields_keep_an_entry: an entry gone after the call fails, naming the entry", () => {
+  assert.equal(
+    keptStep({ ...filledIn, CorrectionID: "other" }).problem,
+    "entry src is not on the photo after the call",
+  );
+});
+
+test("an in-place step passes only when the entry keeps its id and its tool ids", () => {
+  const inverted = { ...filledIn, CorrectionMasks: [{ ...filledIn.CorrectionMasks[0], MaskInverted: true }] };
+  const inPlace = (after) =>
+    evaluateStep({
+      name: "inverted in place",
+      added: 0,
+      answer: ok,
+      before: raw([unnormalised]),
+      after: raw([after]),
+      admission: admitted(),
+      keptEntry: "src",
+    });
+
+  assert.equal(inPlace(inverted).passed, true);
+  assert.equal(
+    inPlace({ ...inverted, CorrectionMasks: [{ ...inverted.CorrectionMasks[0], MaskID: "t9" }] }).problem,
+    "entry src did not keep its tool ids: t1 before, t9 after",
+  );
+  assert.equal(inPlace({ ...inverted, CorrectionID: "new" }).problem, "entry src is not on the photo after the call");
 });
 
 test("a preset with masks passes only when the photo holds the preset's computed Subject in place of the masks it held", () => {
@@ -337,6 +704,39 @@ test("a run without the inverted-copy step lists inverted copies as not exercise
   assert.deepEqual(invertedCopies([step("linear create"), step("inverted copy")]), []);
 });
 
+const RUN_2026_12_08_STEPS = [
+  "radial create",
+  "radial update",
+  "linear create",
+  "linear update",
+  "inverted copy",
+  "brush create",
+  "brush erase stroke",
+  "luminance range",
+  "colour range",
+  "depth range",
+  "copy settings with masks",
+  "a computed Sky kept by a guarded write",
+  "landscape",
+  "people refused with cleanup",
+  "sky batch",
+  "Subject created in the saved settings",
+  "a mask made and Subject combined into it (add) in the saved settings",
+  "a mask made and Subject combined into it (subtract) in the saved settings",
+  "a mask made and Subject combined into it (intersect) in the saved settings",
+  "preset with masks",
+  "Background created in the saved settings",
+  "nothing found refused with nothing left",
+];
+
+test("a run without the in-place inversion step, such as the 2026-12-08 run, lists it as not exercised", () => {
+  const step = (name) => ({ name, added: 1, answer: ok, before: raw([]), after: raw([{}]), admission: admitted() });
+  const inPlace = (evidence) => judgeRun(evidence).notExercised.filter((entry) => /in place/.test(entry));
+
+  assert.equal(inPlace(RUN_2026_12_08_STEPS.map(step)).length, 1);
+  assert.deepEqual(inPlace([...RUN_2026_12_08_STEPS, INVERTED_IN_PLACE_STEP].map(step)), []);
+});
+
 test("a run is judged again from its evidence alone, depth coverage included", () => {
   const darkening = {
     name: "Background created",
@@ -394,6 +794,42 @@ test("a write fails when the tool errs, the mask count is off or Lightroom's ent
       admission: admitted(["existing mask 1 component 1: unexpected field Spacing"]),
     }).problem,
     /pinned format: existing mask 1 component 1: unexpected field Spacing/,
+  );
+});
+
+test("a neighbour that gained only Lightroom's fills counts as not written, so its format is not judged", () => {
+  assert.equal(
+    evaluateStep({
+      name: "linear create",
+      added: 1,
+      answer: ok,
+      before: raw([recordedRadial]),
+      after: raw([recordedRadialFilled, { CorrectionID: "c", CorrectionMasks: [{ What: "Mask/Gradient" }] }]),
+      admission: admitted(["existing mask 1 component 1: unexpected field Spacing"]),
+    }).passed,
+    true,
+  );
+});
+
+test("an expected refusal counts the masks back when they gained only Lightroom's fills, in their order", () => {
+  const other = { CorrectionID: "o", CorrectionMasks: [] };
+  const base = {
+    name: "nothing found refused with nothing left",
+    added: 0,
+    expectRefusal: true,
+    answer: refused,
+    before: raw([recordedRadial, other]),
+    admission: admitted(),
+  };
+
+  assert.equal(evaluateStep({ ...base, after: raw([recordedRadialFilled, other]) }).passed, true);
+  assert.match(
+    evaluateStep({ ...base, after: raw([other, recordedRadialFilled]) }).problem,
+    /masks are not back exactly/,
+  );
+  assert.match(
+    evaluateStep({ ...base, after: raw([recordedRadialFilled]) }).problem,
+    /mask\(s\) added|not back exactly/,
   );
 });
 
