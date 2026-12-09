@@ -165,7 +165,7 @@ const drifts = [
     ".claude-plugin/plugin.json",
     (root, file) =>
       editJson(root, file, (json) => {
-        json.author = { name: "Marcin Skalski" };
+        json.author = { name: "Someone Else" };
       }),
   ],
   [
@@ -173,7 +173,7 @@ const drifts = [
     "mcpb/manifest.json",
     (root, file) =>
       editJson(root, file, (json) => {
-        json.author = { name: "Marcin Skalski" };
+        json.author = { name: "Someone Else" };
       }),
   ],
   [
