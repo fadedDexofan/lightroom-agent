@@ -28,6 +28,11 @@ export class McpSession {
       this.stderrTail.push(...chunk.split("\n").filter(Boolean));
       this.stderrTail.splice(0, this.stderrTail.length - STDERR_TAIL_LINES);
     });
+    this.process.stdin.on("error", (error) => {
+      if (error.code === "EPIPE") return;
+      for (const { reject } of this.pending.values()) reject(error);
+      this.pending.clear();
+    });
     this.process.on("close", (code) => {
       const tail = this.stderrTail.length > 0 ? `\nstderr tail:\n${this.stderrTail.join("\n")}` : "";
       for (const { reject } of this.pending.values()) reject(new Error(`server exited with code ${code}${tail}`));
