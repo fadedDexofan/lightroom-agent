@@ -10,6 +10,7 @@ local Reply = PluginLoader.load "shared/Reply"
 local Log = PluginLoader.load "shared/Log"
 local DecimalText = PluginLoader.load "shared/DecimalText"
 local JsonValue = PluginLoader.load "shared/JsonValue"
+local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 
 local GuardedMaskWrite = {}
@@ -19,16 +20,48 @@ local READ_BACK_TIMEOUT_SECONDS = 3
 local PAINT_WHAT = BrushStrokes.PAINT_WHAT
 local LOCAL_ADJUSTMENT_PREFIX = "Local"
 
-local DERIVED_FIELDS = {
-    MaskSyncID = true,
-    MaskValue = true,
-    CorrectionSyncID = true,
-    CorrectionReferenceX = true,
-    CorrectionReferenceY = true,
-    LocalCurveRefineSaturation = true,
-    LuminanceDepthSampleInfo = true,
-    Flipped = true,
+local IDS = { CorrectionID = true, MaskID = true }
+
+local function anyValue() return true end
+local function isText(value) return type(value) == "string" end
+local function isFalse(value) return value == false end
+local function agreesWithInversion(value, holder)
+    return holder.What == MaskTypes.RADIAL_GRADIENT and value == (holder.MaskInverted ~= true)
+end
+local function outsideAI(value, holder) return isText(value) and holder.What ~= AIMaskData.KIND end
+local SAMPLED_RANGE_TYPES = { [2] = true, [-1] = true }
+local function sampledRange(value, holder) return isText(value) and SAMPLED_RANGE_TYPES[holder.Type] == true end
+
+local FILLS = {
+    entry = {
+        CorrectionSyncID = anyValue,
+        CorrectionReferenceX = anyValue,
+        CorrectionReferenceY = anyValue,
+        LocalCurveRefineSaturation = anyValue,
+    },
+    component = { MaskSyncID = outsideAI, Flipped = agreesWithInversion },
+    paint = { MaskID = isText, MaskSyncID = isText },
+    range = { Invert = isFalse, LuminanceDepthSampleInfo = sampledRange },
 }
+
+local RANGE_TABLE = "CorrectionRangeMask"
+local COMPONENT_PREFIX = "Mask/"
+
+local function placeOf(holder, holderName)
+    if holderName == RANGE_TABLE then return "range" end
+    if holder.What == "Correction" then return "entry" end
+    if holder.What == PAINT_WHAT then return "paint" end
+    if type(holder.What) == "string" and holder.What:sub(1, #COMPONENT_PREFIX) == COMPONENT_PREFIX then
+        return "component"
+    end
+    return nil
+end
+
+local function isFill(name, value, holder, holderName)
+    local fields = FILLS[placeOf(holder, holderName)]
+    local rule = fields and fields[name]
+    return rule ~= nil and rule(value, holder)
+end
 
 local ABSENT_MEANS = { CorrectionActive = true, MaskActive = true }
 
@@ -49,6 +82,7 @@ local ENTRY_OPTIONAL_FIELDS = {
 }
 
 local COMPONENT_OPTIONAL_FIELDS = {
+    MaskValue = "number",
     MaskID = "string",
     MaskActive = "boolean",
     MaskInverted = "boolean",
@@ -119,7 +153,7 @@ end
 
 local function addProblem(problems, text) problems[#problems + 1] = text end
 
-local function checkFields(item, required, optional, isAllowedExtra, where, problems, before)
+local function checkFields(item, required, optional, isAllowedExtra, where, problems, before, holderName)
     local function unchanged(name) return before ~= nil and JsonValue.equal(item[name], before[name]) end
     for name, expected in pairs(required) do
         local value = item[name]
@@ -138,7 +172,7 @@ local function checkFields(item, required, optional, isAllowedExtra, where, prob
                 if not hasType(value, expected) then
                     addProblem(problems, where .. ": " .. name .. " must be a " .. expected)
                 end
-            elseif not DERIVED_FIELDS[name] and not isAllowedExtra(name) then
+            elseif not isFill(name, value, item, holderName) and not isAllowedExtra(name) then
                 addProblem(problems, where .. ": unexpected field " .. tostring(name))
             end
         end
@@ -171,7 +205,7 @@ local function validateRange(range, where, problems)
     for name, expected in pairs(typeFields) do
         required[name] = expected
     end
-    checkFields(range, required, RANGE_OPTIONAL_FIELDS, never, where, problems)
+    checkFields(range, required, RANGE_OPTIONAL_FIELDS, never, where, problems, nil, RANGE_TABLE)
     if range.Type == RANGE_TYPE_COLOR and type(range.PointModels) == "table" then
         if #range.PointModels ~= 1 then
             addProblem(problems, where .. ": a color range needs exactly one PointModels entry")
@@ -406,7 +440,7 @@ local function isLocalAdjustmentOmittedAtDefault(name, expected, actual)
 end
 
 local function compareValue(name, expected, actual, parent, problems, valueIsWritten)
-    if DERIVED_FIELDS[name] and not (valueIsWritten and name == "MaskValue") then return end
+    if name == "MaskValue" and not valueIsWritten then return end
     local where = pathOf(parent, name)
     if type(expected) == "table" then
         if type(actual) ~= "table" then
@@ -452,6 +486,37 @@ local function compareValue(name, expected, actual, parent, problems, valueIsWri
     end
 end
 
+local function allowedAddition(name, value, holder, holderName)
+    return isFill(name, value, holder, holderName)
+        or IDS[name]
+        or (ABSENT_MEANS[name] ~= nil and value == ABSENT_MEANS[name])
+        or (ABSENT_MEANS[name] == nil and value == false)
+        or (holder.What == AIMaskData.KIND and AIMaskData.isComputed(name))
+        or (
+            isLocalAdjustment(name)
+            and type(value) == "number"
+            and closeEnough(value, LocalSliders.storedNeutralOf(name))
+        )
+end
+
+local function withoutFills(expected, actual, holderName)
+    if type(expected) ~= "table" or type(actual) ~= "table" then return actual end
+    local kept = {}
+    for name, value in pairs(actual) do
+        local wanted = expected[name]
+        if wanted ~= nil then
+            kept[name] = withoutFills(wanted, value, name)
+        elseif type(name) ~= "string" or not isFill(name, value, actual, holderName) then
+            kept[name] = value
+        end
+    end
+    return kept
+end
+
+function GuardedMaskWrite.differences(expected, actual)
+    return JsonValue.differences(expected, withoutFills(expected, actual))
+end
+
 local function mismatchesFor(plan)
     return function(expected, actual)
         local problems = {}
@@ -461,7 +526,7 @@ local function mismatchesFor(plan)
         end
         for index, entry in ipairs(expected) do
             if plan[index] and plan[index].preserved then
-                for _, path in ipairs(JsonValue.differences(entry, actual[index])) do
+                for _, path in ipairs(GuardedMaskWrite.differences(entry, actual[index])) do
                     addProblem(
                         problems,
                         string.format("masks[%d], left alone by this call, changed at %s", index, path)
@@ -476,25 +541,11 @@ local function mismatchesFor(plan)
     end
 end
 
-local function allowedAddition(name, value, what)
-    return DERIVED_FIELDS[name]
-        or name == "CorrectionID"
-        or name == "MaskID"
-        or (ABSENT_MEANS[name] ~= nil and value == ABSENT_MEANS[name])
-        or (ABSENT_MEANS[name] == nil and value == false)
-        or (what == AIMaskData.KIND and AIMaskData.isComputed(name))
-        or (
-            isLocalAdjustment(name)
-            and type(value) == "number"
-            and closeEnough(value, LocalSliders.storedNeutralOf(name))
-        )
-end
-
-local function additions(expected, actual, where, problems)
+local function additions(expected, actual, where, problems, holderName)
     for name, value in pairs(actual) do
         local wanted = expected[name]
         if wanted == nil then
-            if not allowedAddition(name, value, actual.What) then
+            if not allowedAddition(name, value, actual, holderName) then
                 addProblem(
                     problems,
                     pathOf(where, name)
@@ -504,7 +555,7 @@ local function additions(expected, actual, where, problems)
                 )
             end
         elseif type(wanted) == "table" and type(value) == "table" and name ~= "Dabs" then
-            additions(wanted, value, pathOf(where, name), problems)
+            additions(wanted, value, pathOf(where, name), problems, name)
         end
     end
 end
@@ -528,7 +579,7 @@ local MASKS = {
     read = function(settings) return deepClone(settings.MaskGroupBasedCorrections or {}) end,
     restoreOf = function(previous) return { MaskGroupBasedCorrections = previous } end,
     restoreRead = function(catalog, photo, part) return GuardedSettingsWrite.read(catalog, photo, part) end,
-    restoreProblems = function(previous, actual) return JsonValue.differences(previous, actual) end,
+    restoreProblems = function(previous, actual) return GuardedMaskWrite.differences(previous, actual) end,
 }
 
 function GuardedMaskWrite.readEntries(catalog, photo) return (GuardedSettingsWrite.read(catalog, photo, MASKS)) end

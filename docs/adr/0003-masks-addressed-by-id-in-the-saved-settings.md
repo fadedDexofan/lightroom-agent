@@ -11,11 +11,11 @@ The SDK's mask calls (`LrDevelopController`) act on the photo open in Develop an
 
 ## Decision
 
-Mask value edits, creation, combine, inversion and deletion address the photo and the mask's `CorrectionID` in the photo's saved `MaskGroupBasedCorrections`. The call reads the array inside its write gate, changes the named entry, writes the whole array and reads it back exactly. AI masks (Subject, Sky, Background, People and Landscape parts, combine) are written as a seed component in the same way, Lightroom's Update AI Settings computes them, and the call judges them on the photo by their stored state.
+Mask value edits, creation, combine, inversion and deletion address the photo and the mask's `CorrectionID` in the photo's saved `MaskGroupBasedCorrections`. The call reads the array inside its write gate, changes the named entry, writes the whole array and reads it back: every field written returns with its value, and only the fields Lightroom fills on a write may appear. AI masks (Subject, Sky, Background, People and Landscape parts, combine) are written as a seed component in the same way, Lightroom's Update AI Settings computes them, and the call judges them on the photo by their stored state.
 
 These facts were observed on Lightroom Classic 16.0 before the code was written:
 
-- a saved write by id is kept and reads back exactly;
+- a saved write by id is kept and reads back as written, gaining only the fields Lightroom fills about a second after a write (sync ids, reference points);
 - slider values are stored to six decimals and colour-grade values as whole numbers;
 - a written seed equals the component Lightroom's own command makes, after the compute, in every field but the ids;
 - Lightroom resends its own entries unchanged in a whole-array write;

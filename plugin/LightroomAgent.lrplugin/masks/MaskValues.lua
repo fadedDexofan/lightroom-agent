@@ -321,7 +321,7 @@ local function mismatchesOf(index, plan)
     end
     return function(expected, actual)
         local mismatches, described = {}, {}
-        for _, path in ipairs(JsonValue.differences(expected, actual)) do
+        for _, path in ipairs(GuardedMaskWrite.differences(expected, actual)) do
             local fieldPath = path:match("^(%d+%.[^.]+)")
             local named = fieldPath and byPath[fieldPath]
             local text = named

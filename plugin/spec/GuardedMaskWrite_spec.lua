@@ -1067,8 +1067,8 @@ describe("GuardedMaskWrite read-back of a constructed mask", function()
         assert.are_not.same({}, readBackProblems(expected, oneEntry(linearComponent({ FullY = 0.2001 }))))
     end)
 
-    it("does not compare the fields Lightroom fills, Flipped included", function()
-        local expected = oneEntry(radialComponent({ Flipped = false }))
+    it("does not compare the fields Lightroom fills on what it was not sent, Flipped included", function()
+        local expected = oneEntry(radialComponent())
         local actual = oneEntry(radialComponent({ Flipped = true, MaskSyncID = "S" }), {
             CorrectionSyncID = "CS",
             CorrectionReferenceX = 0.9,
@@ -1388,4 +1388,445 @@ describe("GuardedMaskWrite lookups", function()
         assert.is_true(entry.CorrectionActive)
         assert.are.equal(1, entry.CorrectionAmount)
     end)
+end)
+
+describe("GuardedMaskWrite with fields Lightroom fills on a write", function()
+    local function fill(entry)
+        entry.CorrectionSyncID = "CSYNC-" .. tostring(entry.CorrectionID)
+        entry.CorrectionReferenceX, entry.CorrectionReferenceY = 0.4, 0.3
+        entry.LocalCurveRefineSaturation = 100
+        entry.CorrectionMasks[1].MaskSyncID = "SYNC-" .. tostring(entry.CorrectionID)
+    end
+
+    local function held() return correction("Held", { linearComponent({ MaskID = "HT1" }) }, { CorrectionID = "H" }) end
+
+    it("lightroom_filled_fields_keep_a_held_entry: a constructing write beside it is done", function()
+        local Guard, catalog, photo, state = setup({
+            entries = { held() },
+            transformWrite = function(stored, number)
+                if number == 1 then fill(stored[1]) end
+                return stored
+            end,
+        })
+
+        Guard.apply(
+            helper.requestContext(),
+            catalog,
+            photo,
+            { description = "Create gradient mask", build = appendGradient(radialComponent()) }
+        )
+
+        assert.are.equal(1, #state.writes)
+        assert.are.equal(100, state.entries[1].LocalCurveRefineSaturation)
+    end)
+
+    it("lightroom_filled_fields_confirm_a_restore: a restore read back with filled fields is restored", function()
+        local Guard, catalog, photo, state = setup({
+            entries = { held() },
+            transformWrite = function(stored, number)
+                if number == 1 then stored[2].CorrectionMasks[1].Top = 0.9 end
+                if number == 2 then fill(stored[1]) end
+                return stored
+            end,
+        })
+
+        local message = helper.failedOf(
+            function()
+                Guard.apply(
+                    helper.requestContext(),
+                    catalog,
+                    photo,
+                    { description = "Create gradient mask", build = appendGradient(radialComponent()) }
+                )
+            end
+        )
+
+        assert.truthy(message:find("previous masks were restored", 1, true), message)
+        assert.are.equal(1, #state.entries)
+    end)
+
+    it("lightroom_filled_fields_only: a held entry that gained another field is put back and refused", function()
+        local Guard, catalog, photo, state = setup({
+            entries = { held() },
+            transformWrite = function(stored, number)
+                if number == 1 then stored[1].LocalClarity2012 = 0.3 end
+                return stored
+            end,
+        })
+
+        local message = helper.failedOf(
+            function()
+                Guard.apply(
+                    helper.requestContext(),
+                    catalog,
+                    photo,
+                    { description = "Create gradient mask", build = appendGradient(radialComponent()) }
+                )
+            end
+        )
+
+        assert.truthy(message:find("LocalClarity2012", 1, true), message)
+        assert.are.equal(1, #state.entries)
+    end)
+end)
+
+describe("GuardedMaskWrite on an entry it keeps, beside fields Lightroom fills", function()
+    local function subjectEntry()
+        return correction("Subject", {
+            {
+                What = "Mask/Image",
+                MaskID = "S1",
+                MaskSyncID = "SYNC-S1",
+                MaskActive = true,
+                MaskSubType = 1,
+                MaskDigest = "ABCDEF0123456789ABCDEF0123456789",
+            },
+        }, { CorrectionID = "S" })
+    end
+
+    local function create(Guard, catalog, photo)
+        return Guard.apply(
+            helper.requestContext(),
+            catalog,
+            photo,
+            { description = "Create gradient mask", build = appendGradient(radialComponent()) }
+        )
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a computed Subject that now reads failed",
+            entry = subjectEntry,
+            reason = "ErrorReason",
+            change = function(entry) entry.CorrectionMasks[1].ErrorReason = 1 end,
+        },
+        {
+            what = "a computed key that appeared",
+            entry = subjectEntry,
+            reason = "ModelVersion",
+            change = function(entry) entry.CorrectionMasks[1].ModelVersion = 318769633 end,
+        },
+        {
+            what = "a computed Subject whose digest changed",
+            entry = subjectEntry,
+            reason = "MaskDigest",
+            change = function(entry) entry.CorrectionMasks[1].MaskDigest = "00000000000000000000000000000000" end,
+        },
+        {
+            what = "a sync id on the entry where only a component takes one",
+            entry = subjectEntry,
+            reason = "MaskSyncID",
+            change = function(entry) entry.MaskSyncID = "SYNC-S" end,
+        },
+    }) do
+        it("lightroom_filled_fields_only: a held entry with " .. case.what .. " is put back and refused", function()
+            local Guard, catalog, photo, state = setup({
+                entries = { case.entry() },
+                transformWrite = function(stored, number)
+                    if number == 1 then case.change(stored[1]) end
+                    return stored
+                end,
+            })
+
+            local message = helper.failedOf(function() create(Guard, catalog, photo) end)
+
+            assert.truthy(message:find(case.reason, 1, true), message)
+            assert.are.equal(1, #state.entries)
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            what = "a radial's Flipped that agrees with its inversion",
+            expected = { What = "Mask/CircularGradient", MaskInverted = false },
+            added = { Flipped = true },
+            kept = true,
+        },
+        {
+            what = "an inverted radial's Flipped that agrees with its inversion",
+            expected = { What = "Mask/CircularGradient", MaskInverted = true },
+            added = { Flipped = false },
+            kept = true,
+        },
+        {
+            what = "a radial's Flipped that contradicts its inversion",
+            expected = { What = "Mask/CircularGradient", MaskInverted = false },
+            added = { Flipped = false },
+            kept = false,
+        },
+        {
+            what = "a Flipped on a linear gradient",
+            expected = { What = "Mask/Gradient", MaskInverted = false },
+            added = { Flipped = true },
+            kept = false,
+        },
+        {
+            what = "a range's Invert false",
+            expected = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = 1 } },
+            added = { CorrectionRangeMask = { Invert = false } },
+            kept = true,
+        },
+        {
+            what = "a range's Invert true",
+            expected = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = 1 } },
+            added = { CorrectionRangeMask = { Invert = true } },
+            kept = false,
+        },
+        {
+            what = "an Invert false outside a range",
+            expected = { What = "Mask/Gradient" },
+            added = { Invert = false },
+            kept = false,
+        },
+        {
+            what = "a luminance range's sample info",
+            expected = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = 2 } },
+            added = { CorrectionRangeMask = { LuminanceDepthSampleInfo = "0 0.576172 0.779297" } },
+            kept = true,
+        },
+        {
+            what = "a depth range's sample info",
+            expected = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = -1 } },
+            added = { CorrectionRangeMask = { LuminanceDepthSampleInfo = "0 0.432292 0.839844" } },
+            kept = true,
+        },
+        {
+            what = "a colour range's sample info",
+            expected = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = 1 } },
+            added = { CorrectionRangeMask = { LuminanceDepthSampleInfo = "0 0.576172 0.779297" } },
+            kept = false,
+        },
+        {
+            what = "a sample info outside a range",
+            expected = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = 2 } },
+            added = { LuminanceDepthSampleInfo = "0 0.576172 0.779297" },
+            kept = false,
+        },
+        {
+            what = "a brush stroke's id and sync id",
+            expected = { What = "Mask/Aggregate", Masks = { { What = "Mask/Paint", MaskValue = 0 } } },
+            added = { Masks = { { MaskID = "D56926F4-250D-4059-AEAF-DC4136FB994F", MaskSyncID = "A85D1B43" } } },
+            kept = true,
+        },
+        {
+            what = "a tool id on a top-level component",
+            expected = { What = "Mask/Gradient" },
+            added = { MaskID = "0C54CDDA-9856-4808-94F8-A17B02EE6463" },
+            kept = false,
+        },
+        {
+            what = "a sync id on an AI component",
+            expected = { What = "Mask/Image", MaskDigest = "ABC" },
+            added = { MaskSyncID = "SYNC" },
+            kept = false,
+        },
+        {
+            what = "a local adjustment at its neutral value",
+            expected = { What = "Mask/Gradient" },
+            added = { LocalTint = 0 },
+            kept = false,
+        },
+    }) do
+        it(
+            "lightroom_filled_fields_by_place: " .. case.what .. (case.kept and " is a fill" or " is a change"),
+            function()
+                local Guard = setup()
+                local function merged(into, from)
+                    for key, value in pairs(from) do
+                        if type(value) == "table" and type(into[key]) == "table" then
+                            merged(into[key], value)
+                        else
+                            into[key] = value
+                        end
+                    end
+                    return into
+                end
+                local actual = merged(Store.clone(case.expected), case.added)
+
+                local differences = Guard.differences({ case.expected }, { actual })
+
+                assert.are.equal(case.kept, #differences == 0, table.concat(differences, "; "))
+            end
+        )
+    end
+
+    it("lightroom_filled_fields_only: a restore whose Subject now reads failed is not confirmed", function()
+        local Guard, catalog, photo, state = setup({
+            entries = { subjectEntry() },
+            transformWrite = function(stored, number)
+                if number == 1 then stored[2].CorrectionMasks[1].Top = 0.9 end
+                if number == 2 then stored[1].CorrectionMasks[1].ErrorReason = 1 end
+                return stored
+            end,
+        })
+
+        local message = helper.unknownOf(function() create(Guard, catalog, photo) end)
+
+        assert.truthy(message:find("could not be confirmed restored", 1, true), message)
+        assert.are.equal(1, state.entries[1].CorrectionMasks[1].ErrorReason)
+    end)
+end)
+
+describe("GuardedMaskWrite format of what a constructing write sends", function()
+    for _, case in ipairs({
+        {
+            what = "an Invert on a component",
+            component = { What = "Mask/Gradient", ZeroX = 0.5, ZeroY = 0.6, FullX = 0.5, FullY = 0.2, Invert = false },
+            reason = "Invert",
+        },
+        {
+            what = "a sample info on a colour range",
+            component = {
+                What = "Mask/RangeMask",
+                CorrectionRangeMask = {
+                    Type = 1,
+                    ColorAmount = 0.5,
+                    PointModels = { "0.500000 0.550000 0.600000 0.500000 0.500000 0" },
+                    LuminanceDepthSampleInfo = "0 0.5 0.7",
+                },
+            },
+            reason = "LuminanceDepthSampleInfo",
+        },
+        {
+            what = "a Flipped on a linear gradient",
+            component = { What = "Mask/Gradient", ZeroX = 0.5, ZeroY = 0.6, FullX = 0.5, FullY = 0.2, Flipped = true },
+            reason = "Flipped",
+        },
+    }) do
+        it(
+            "fills_only_in_their_place: a constructed mask with " .. case.what .. " is refused before writing",
+            function()
+                local Guard, catalog, photo, state = setup({ entries = {} })
+
+                local message = helper.failedOf(function()
+                    Guard.apply(helper.requestContext(), catalog, photo, {
+                        description = "Create masks",
+                        build = function() return { correction("New", { case.component }) } end,
+                    })
+                end)
+
+                assert.truthy(message:find("unexpected field " .. case.reason, 1, true), message)
+                assert.are.equal(0, #state.writes)
+            end
+        )
+    end
+end)
+
+describe("GuardedMaskWrite on a field a constructing write sent", function()
+    local function written()
+        return {
+            correction("Radial", {
+                radialComponent({ MaskID = "WR1", MaskSyncID = "SYNC-WR1", MaskInverted = false, Flipped = true }),
+            }, {
+                CorrectionID = "WR",
+                CorrectionSyncID = "CSYNC-WR",
+                CorrectionReferenceX = 0.4,
+                CorrectionReferenceY = 0.3,
+                LocalCurveRefineSaturation = 100,
+            }),
+            correction("Range", {
+                {
+                    What = "Mask/RangeMask",
+                    MaskID = "WL1",
+                    MaskActive = true,
+                    CorrectionRangeMask = {
+                        Type = 2,
+                        LumRange = "0.500000 0.600000 1.000000 1.000000",
+                        Version = 3,
+                        SampleType = 0,
+                        Invert = false,
+                        LuminanceDepthSampleInfo = "0 0.576172 0.779297",
+                    },
+                },
+            }, { CorrectionID = "WL", CorrectionSyncID = "CSYNC-WL" }),
+            correction("Brush", {
+                {
+                    What = "Mask/Aggregate",
+                    MaskID = "WB1",
+                    MaskActive = true,
+                    Masks = {
+                        {
+                            What = "Mask/Paint",
+                            MaskID = "WP1",
+                            MaskSyncID = "SYNC-WP1",
+                            MaskValue = 1,
+                            Flow = 1,
+                            Radius = 0.05,
+                            CenterWeight = 0,
+                            Dabs = { "d 0.100000 0.850000" },
+                        },
+                    },
+                },
+            }, { CorrectionID = "WB", CorrectionSyncID = "CSYNC-WB" }),
+            correction("Inverted Range", {
+                {
+                    What = "Mask/RangeMask",
+                    MaskID = "WC1",
+                    MaskActive = true,
+                    CorrectionRangeMask = {
+                        Type = 1,
+                        ColorAmount = 0.5,
+                        PointModels = { "0.500000 0.550000 0.600000 0.500000 0.500000 0" },
+                        Version = 3,
+                        SampleType = 0,
+                        Invert = true,
+                    },
+                },
+            }, { CorrectionID = "WC", CorrectionSyncID = "CSYNC-WC" }),
+        }
+    end
+
+    for _, case in ipairs({
+        { key = "CorrectionSyncID", change = function(stored) stored[1].CorrectionSyncID = "OTHER" end },
+        { key = "CorrectionReferenceX", change = function(stored) stored[1].CorrectionReferenceX = 0.6 end },
+        { key = "CorrectionReferenceY", change = function(stored) stored[1].CorrectionReferenceY = 0.6 end },
+        { key = "LocalCurveRefineSaturation", change = function(stored) stored[1].LocalCurveRefineSaturation = 50 end },
+        { key = "MaskSyncID", change = function(stored) stored[1].CorrectionMasks[1].MaskSyncID = "OTHER" end },
+        {
+            key = "Flipped",
+            change = function(stored) stored[1].CorrectionMasks[1].Flipped = false end,
+        },
+        {
+            key = "Invert",
+            change = function(stored) stored[2].CorrectionMasks[1].CorrectionRangeMask.Invert = true end,
+        },
+        {
+            key = "LuminanceDepthSampleInfo",
+            change = function(stored)
+                stored[2].CorrectionMasks[1].CorrectionRangeMask.LuminanceDepthSampleInfo = "0 0.1 0.2"
+            end,
+        },
+        { key = "MaskID", change = function(stored) stored[3].CorrectionMasks[1].Masks[1].MaskID = "OTHER" end },
+        {
+            key = "Invert",
+            change = function(stored) stored[4].CorrectionMasks[1].CorrectionRangeMask.Invert = false end,
+        },
+        {
+            key = "MaskSyncID",
+            change = function(stored) stored[3].CorrectionMasks[1].Masks[1].MaskSyncID = "OTHER" end,
+        },
+    }) do
+        it(
+            "written_fields_compare_exactly: a sent " .. case.key .. " read back otherwise is restored and refused",
+            function()
+                local Guard, catalog, photo, state = setup({
+                    entries = {},
+                    transformWrite = function(stored, number)
+                        if number == 1 then case.change(stored) end
+                        return stored
+                    end,
+                })
+
+                local message = helper.failedOf(function()
+                    Guard.apply(helper.requestContext(), catalog, photo, {
+                        description = "Create masks",
+                        build = function() return written() end,
+                    })
+                end)
+
+                assert.truthy(message:find(case.key, 1, true), message)
+                assert.are.same({}, state.entries)
+            end
+        )
+    end
 end)

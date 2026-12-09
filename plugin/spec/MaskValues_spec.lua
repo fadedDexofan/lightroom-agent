@@ -218,6 +218,30 @@ describe("MaskValues.write", function()
         end)
     end
 
+    it("keeps the edit when Lightroom fills its own fields on the mask", function()
+        local MaskValues, ctx = setup({
+            transformWrite = function(stored, writeNumber)
+                if writeNumber == 1 then
+                    stored[2].CorrectionReferenceX, stored[2].CorrectionReferenceY = 0.4, 0.3
+                    stored[2].LocalCurveRefineSaturation = 100
+                end
+                return stored
+            end,
+        })
+
+        MaskValues.write(
+            helper.requestContext(),
+            ctx.catalog,
+            ctx.photo,
+            "C1",
+            { adjustments = { local_Exposure = 0.5 } }
+        )
+
+        assert.are.equal(0.125, ctx.store.entries[1].LocalExposure2012)
+        assert.are.equal(100, ctx.store.entries[2].LocalCurveRefineSaturation)
+        assert.are.equal(1, ctx.store.attempts)
+    end)
+
     it("writes nothing inside the gate when the requested value landed between its first read and the gate", function()
         local MaskValues, ctx = setup({
             subject = { CorrectionActive = false },

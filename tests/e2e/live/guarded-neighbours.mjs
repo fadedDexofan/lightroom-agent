@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { isDeepStrictEqual } from "node:util";
+import { changedEntries } from "./lib/certification.mjs";
 import { fixtureIdOrNull, openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 import { createReport } from "./lib/proof.mjs";
 
@@ -7,7 +7,7 @@ const AI_TIMEOUT_MS = 240_000;
 const LINEAR = { shape: "linear", start: { x: 0.5, y: 0.9 }, end: { x: 0.5, y: 0.7 } };
 const COLOR_SAMPLE = { sample: { x: 0.048726, y: 0.060942, l: 0.570123, a: 0.961792, b: 0.817275 }, amount: 0.494949 };
 
-const report = createReport("a guarded create beside each mask kind leaves the neighbour byte-identical");
+const report = createReport("a guarded create beside each mask kind leaves the neighbour unchanged");
 const { session, marker } = await openLiveSession();
 const answer = (name, args) => session.tool(name, args, { timeoutMs: AI_TIMEOUT_MS });
 const data = async (name, args) => (await session.toolOrThrow(name, args, { timeoutMs: AI_TIMEOUT_MS })).data;
@@ -162,17 +162,9 @@ try {
       const before = await entries(copy);
       const created = await answer("create_gradient_mask", { photo_ids: [copy], ...LINEAR });
       const after = await entries(copy);
-      const changed = before
-        .filter(
-          (entry) =>
-            !isDeepStrictEqual(
-              entry,
-              after.find((candidate) => candidate.CorrectionID === entry.CorrectionID),
-            ),
-        )
-        .map((entry) => entry.CorrectionID);
+      const changed = changedEntries(before, after);
       report.check(
-        `${kind}: the guarded create answered ${created.outcome}${created.envelope.error ? ` (${created.envelope.error})` : ""} and ${changed.length === 0 ? "left every neighbour byte-identical" : `changed ${changed.join(", ")}`}`,
+        `${kind}: the guarded create answered ${created.outcome}${created.envelope.error ? ` (${created.envelope.error})` : ""} and ${changed.length === 0 ? "left every neighbour unchanged" : changed.join("; ")}`,
         created.outcome === "done" && changed.length === 0 && after.length === before.length + 1,
         { made, neighbours: before.map((entry) => entry.CorrectionID), created: created.envelope, changed },
       );

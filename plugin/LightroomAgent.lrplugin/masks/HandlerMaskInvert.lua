@@ -96,24 +96,6 @@ local function shareSyncIds(source)
     end
 end
 
-local function withRangeDefaults(expectedSource, source)
-    if source == nil then return nil end
-    local read = GuardedMaskWrite.deepClone(source)
-    for index, wanted in ipairs(expectedSource.CorrectionMasks) do
-        local range = type(read.CorrectionMasks) == "table" and read.CorrectionMasks[index]
-        range = type(range) == "table" and range.CorrectionRangeMask
-        if
-            type(wanted.CorrectionRangeMask) == "table"
-            and wanted.CorrectionRangeMask.Invert == nil
-            and type(range) == "table"
-            and range.Invert == false
-        then
-            range.Invert = nil
-        end
-    end
-    return read
-end
-
 local function copyProblem(expected, expectedSource, actual)
     local copy, source
     for _, entry in ipairs(actual) do
@@ -124,7 +106,7 @@ local function copyProblem(expected, expectedSource, actual)
         return "the inverted copy " .. tostring(expected.CorrectionID) .. " did not read back with its components"
     end
     local differing = {}
-    for _, path in ipairs(JsonValue.differences(expectedSource, withRangeDefaults(expectedSource, source))) do
+    for _, path in ipairs(GuardedMaskWrite.differences(expectedSource, source)) do
         differing[#differing + 1] = "the source mask changed at " .. path
     end
     for index, wanted in ipairs(expected.CorrectionMasks) do
@@ -219,7 +201,7 @@ local function invertInPlace(context, catalog, photo, photoId, maskId)
             MaskTypes.invertWhole(entry.CorrectionMasks)
             return entries
         end,
-        mismatches = function(expected, actual) return JsonValue.differences(expected, actual) end,
+        mismatches = GuardedMaskWrite.differences,
     })
     return { mode = "in_place", mask_id = maskId, mask = describeMask(written.entries[index]) }
 end
