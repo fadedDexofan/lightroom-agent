@@ -75,6 +75,11 @@ description = "Run the focus worker's tests on synthetic images"
 dir = "focus-worker"
 run = "cargo test --locked"
 
+[tasks."focus:test:reference"]
+description = "Run the focus worker's ignored reference test on the photographer's raws (set LIGHTROOM_AGENT_FOCUS_MANIFEST and LIGHTROOM_AGENT_FOCUS_MODELS)"
+dir = "focus-worker"
+run = "cargo test --locked -- --ignored"
+
 [tasks."measure:lint"]
 description = "Check the image codec's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
 dir = "measure-image"
@@ -86,8 +91,23 @@ run = [
 ]
 
 [tasks."measure:test"]
-description = "Run the image codec's tests on its fixtures"
+description = "Run the image codec's tests on its fixtures, on the host and as WebAssembly under Node's WASI"
 dir = "measure-image"
+run = ["cargo test --locked", "cargo test --locked --target wasm32-wasip1"]
+
+[tasks."orientation:lint"]
+description = "Check the shared image orientation crate's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
+dir = "image-orientation"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo clippy --target wasm32-wasip1 --locked -- -D warnings",
+  "cargo deny --locked check",
+]
+
+[tasks."orientation:test"]
+description = "Run the shared image orientation crate's tests"
+dir = "image-orientation"
 run = "cargo test --locked"
 
 [tasks."live:fixtures"]

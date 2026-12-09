@@ -1,0 +1,48 @@
+name: Image Orientation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint and test the shared image orientation crate (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up mise with cargo-deny
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: aqua:EmbarkStudios/cargo-deny
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore the Cargo registry and build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            image-orientation/target
+          key: image-orientation-${{ runner.os }}-${{ hashFiles('image-orientation/Cargo.lock', 'image-orientation/rust-toolchain.toml') }}
+
+      - name: Check formatting, Clippy lints, licences and advisories
+        env:
+          MISE_AUTO_INSTALL: "false"
+        run: mise run orientation:lint
+
+      - name: Test the eight orientations
+        env:
+          MISE_AUTO_INSTALL: "false"
+        run: mise run orientation:test

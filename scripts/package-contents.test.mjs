@@ -127,6 +127,8 @@ test("the packed decoder's licence notices name every crate compiled into it, wi
   assert.match(notices, /Permission is hereby granted, free of charge/);
   assert.match(notices, /Apache License\s+Version 2\.0/);
   assert.match(notices, /^jpeg-encoder 0\.7\.1: \(MIT OR Apache-2\.0\) AND IJG$/m);
+  assert.match(notices, /^image-orientation 0\.0\.0: MIT$/m);
+  assert.match(notices, /^---- .*image-orientation 0\.0\.0 LICENSE.* ----$/m);
   assert.match(notices, /Independent JPEG Group/);
   const library = fs.readFileSync(path.join(unpacked, "package", "dist", "measure-image-rust-library.html"), "utf8");
   assert.match(library, /Copyright notices for The Rust Standard Library/);

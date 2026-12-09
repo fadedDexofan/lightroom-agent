@@ -4,7 +4,7 @@ use md5::{Digest, Md5};
 use num_traits::ToPrimitive;
 use serde::Serialize;
 
-use crate::bytes::{be_i32, be_u16, be_u32, offset};
+use crate::bytes::{be_i32, be_u16, be_u32, offset, slice};
 use crate::refusal::{Refusal, Remedy};
 
 type Matrix = [[f64; 3]; 3];
@@ -182,15 +182,18 @@ fn tags_of(profile: &[u8]) -> HashMap<&[u8], Tag<'_>> {
         return HashMap::new();
     };
     (0..count)
-        .take_while(|i| 144 + i * 12 <= profile.len())
-        .filter_map(|i| {
-            let at = 132 + i * 12;
+        .map_while(|i| {
+            i.checked_mul(12)?
+                .checked_add(132)
+                .filter(|&at| slice(profile, at, 12).is_some())
+        })
+        .filter_map(|at| {
             let start = be_u32(profile, at + 4).and_then(offset)?;
             let size = be_u32(profile, at + 8).and_then(offset)?;
-            if start + size > profile.len() || size < 8 {
+            if size < 8 {
                 return None;
             }
-            let body = profile.get(start..start + size)?;
+            let body = slice(profile, start, size)?;
             Some((
                 profile.get(at..at + 4)?,
                 Tag {
@@ -219,8 +222,7 @@ fn description_of(tag: Option<&Tag>) -> Option<String> {
         b"mluc" if be_u32(body, 8)? > 0 => {
             let length = be_u32(body, 20).and_then(offset)?;
             let start = be_u32(body, 24).and_then(offset)?;
-            let units: Vec<u16> = body
-                .get(start..start + length)?
+            let units: Vec<u16> = slice(body, start, length)?
                 .as_chunks::<2>()
                 .0
                 .iter()
@@ -236,12 +238,44 @@ fn description_of(tag: Option<&Tag>) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Parametric {
+    Power,
+    Cie122,
+    Iec61966_3,
+    Iec61966_2_1,
+    Full,
+}
+
+impl Parametric {
+    fn of(kind: u16) -> Option<Self> {
+        Some(match kind {
+            0 => Self::Power,
+            1 => Self::Cie122,
+            2 => Self::Iec61966_3,
+            3 => Self::Iec61966_2_1,
+            4 => Self::Full,
+            _ => return None,
+        })
+    }
+
+    fn parameters(self) -> usize {
+        match self {
+            Self::Power => 1,
+            Self::Cie122 => 3,
+            Self::Iec61966_3 => 4,
+            Self::Iec61966_2_1 => 5,
+            Self::Full => 7,
+        }
+    }
+}
+
 enum Curve {
     Identity,
     Gamma(f64),
     Table(Vec<f64>),
     Parametric {
-        kind: u16,
+        kind: Parametric,
         g: f64,
         a: f64,
         b: f64,
@@ -283,29 +317,29 @@ impl Curve {
                     }
                 };
                 match kind {
-                    0 => x.powf(*g),
-                    1 => {
+                    Parametric::Power => x.powf(*g),
+                    Parametric::Cie122 => {
                         if x >= -b / a {
                             power(x)
                         } else {
                             0.0
                         }
                     }
-                    2 => {
+                    Parametric::Iec61966_3 => {
                         if x >= -b / a {
                             power(x) + c
                         } else {
                             *c
                         }
                     }
-                    3 => {
+                    Parametric::Iec61966_2_1 => {
                         if x >= *d {
                             power(x)
                         } else {
                             c * x
                         }
                     }
-                    _ => {
+                    Parametric::Full => {
                         if x >= *d {
                             power(x) + e
                         } else {
@@ -327,7 +361,7 @@ fn curve_of(tag: Option<&Tag>) -> Option<Curve> {
     match *kind {
         b"curv" if body.len() >= 12 => {
             let count = be_u32(body, 8).and_then(offset)?;
-            if body.len() < 12 + count * 2 {
+            if body.len() < count.checked_mul(2)?.checked_add(12)? {
                 return None;
             }
             Some(match count {
@@ -341,8 +375,8 @@ fn curve_of(tag: Option<&Tag>) -> Option<Curve> {
             })
         }
         b"para" if body.len() >= 16 => {
-            let kind = be_u16(body, 8)?;
-            let count = *[1usize, 3, 4, 5, 7].get(usize::from(kind))?;
+            let kind = Parametric::of(be_u16(body, 8)?)?;
+            let count = kind.parameters();
             if body.len() < 12 + count * 4 {
                 return None;
             }
@@ -533,5 +567,97 @@ impl ToSrgb {
                 ])
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(tags: &[(&[u8; 4], Option<u32>, Vec<u8>)]) -> Vec<u8> {
+        let mut header = vec![0u8; 128];
+        if let Some(space) = header.get_mut(16..24) {
+            space.copy_from_slice(b"RGB XYZ ");
+        }
+        let count = u32::try_from(tags.len()).unwrap_or_default();
+        let mut table = count.to_be_bytes().to_vec();
+        let mut data = Vec::new();
+        let mut at = 132 + 12 * count;
+        for (signature, start, body) in tags {
+            let size = u32::try_from(body.len()).unwrap_or_default();
+            table.extend(*signature);
+            table.extend(start.unwrap_or(at).to_be_bytes());
+            table.extend(size.to_be_bytes());
+            data.extend(body);
+            at += size;
+        }
+        [header, table, data].concat()
+    }
+
+    fn refusal(icc: &[u8]) -> String {
+        match read_profile(&ColourSource {
+            icc: Some(icc),
+            srgb_chunk: false,
+            exif_adobe_rgb: false,
+        }) {
+            Ok(reading) => format!("read as {}", reading.space.name()),
+            Err(Refusal::TooManyPixels { .. }) => "too many pixels".to_owned(),
+            Err(Refusal::Unmeasurable { reason, .. }) => reason,
+        }
+    }
+
+    fn desc(text: &str) -> Vec<u8> {
+        let mut body = b"desc\0\0\0\0".to_vec();
+        body.extend(
+            u32::try_from(text.len() + 1)
+                .unwrap_or_default()
+                .to_be_bytes(),
+        );
+        body.extend(text.as_bytes());
+        body.push(0);
+        body
+    }
+
+    const UNNAMED: &str = "The image carries the colour profile of an unnamed ICC profile, which is neither sRGB, Display P3 nor Adobe RGB (1998).";
+
+    #[test]
+    fn ignores_a_tag_that_ends_past_the_address_space() {
+        let icc = profile(&[(b"desc", Some(u32::MAX - 7), desc("Probe"))]);
+        assert_eq!(refusal(&icc), UNNAMED);
+    }
+
+    #[test]
+    fn ignores_a_description_record_that_ends_past_the_address_space() {
+        let mut mluc = b"mluc\0\0\0\0".to_vec();
+        for value in [1, 12, 0x656e_5553, 0x20, u32::MAX - 15] {
+            mluc.extend(u32::to_be_bytes(value));
+        }
+        let icc = profile(&[(b"desc", None, mluc)]);
+        assert_eq!(refusal(&icc), UNNAMED);
+    }
+
+    #[test]
+    fn refuses_a_curve_whose_table_size_passes_the_address_space() {
+        let xyz = || [b"XYZ ".to_vec(), vec![0; 16]].concat();
+        let curve = || {
+            [
+                b"curv\0\0\0\0".to_vec(),
+                0x8000_0000_u32.to_be_bytes().to_vec(),
+            ]
+            .concat()
+        };
+        let icc = profile(&[
+            (b"desc", None, desc("Probe")),
+            (b"rXYZ", None, xyz()),
+            (b"gXYZ", None, xyz()),
+            (b"bXYZ", None, xyz()),
+            (b"rTRC", None, curve()),
+            (b"gTRC", None, curve()),
+            (b"bTRC", None, curve()),
+        ]);
+        assert_eq!(
+            refusal(&icc),
+            "The image carries the colour profile \"Probe\", which is neither sRGB, Display P3 nor Adobe RGB (1998)."
+        );
     }
 }

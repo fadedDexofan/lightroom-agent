@@ -60,6 +60,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "image-orientation"
+version = "0.0.0"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -91,6 +98,7 @@ dependencies = [
 name = "measure-image"
 version = "0.0.0"
 dependencies = [
+ "image-orientation",
  "jpeg-decoder",
  "jpeg-encoder",
  "md-5",

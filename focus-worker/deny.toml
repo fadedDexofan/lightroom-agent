@@ -9,6 +9,7 @@ exceptions = [{ crate = "rawler", allow = ["LGPL-2.1"] }]
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

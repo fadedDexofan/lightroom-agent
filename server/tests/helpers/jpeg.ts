@@ -35,12 +35,14 @@ export function paddedJpeg(jpeg: Buffer, bytes: number): Buffer {
   return Buffer.concat([jpeg.subarray(0, 2), ...comments, jpeg.subarray(2)]);
 }
 
+const UNLIMITED_BYTES = 2 ** 32 - 1;
+
 export async function jpegOfPixels({ width, height, data }: RgbaImage): Promise<Buffer> {
   const source = png(width, height, (x, y) => {
     const at = (y * width + x) * 4;
     return [data[at], data[at + 1], data[at + 2]];
   });
-  const [crop] = (await encodedCrops(source, {})).crops;
+  const [crop] = (await encodedCrops(source, { maxBytes: UNLIMITED_BYTES })).crops;
   if (!crop.fitted) throw new Error('The codec did not encode the test image');
   return crop.jpeg;
 }

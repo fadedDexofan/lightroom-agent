@@ -4,13 +4,49 @@ use crate::refusal::Refusal;
 use crate::{jpeg, png};
 
 pub(crate) trait Rows {
-    fn add_rows(&mut self, first_row: usize, rgb: &[u8]) -> Result<(), Refusal>;
+    fn add_rows(&mut self, block: RowBlock<'_>) -> Result<(), Refusal>;
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stored {
     pub(crate) width: usize,
     pub(crate) height: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RowBlock<'a> {
+    first_row: usize,
+    row_bytes: usize,
+    rgb: &'a [u8],
+}
+
+impl<'a> RowBlock<'a> {
+    pub(crate) fn new(frame: Stored, first_row: usize, rgb: &'a [u8]) -> Result<Self, Refusal> {
+        let row_bytes = frame.width * 3;
+        if row_bytes == 0 || !rgb.len().is_multiple_of(row_bytes) {
+            return Err(Refusal::because(
+                "The decoder lost its place: a strip is not whole rows.",
+            ));
+        }
+        if first_row + rgb.len() / row_bytes > frame.height {
+            return Err(Refusal::because(
+                "The decoder lost its place: a strip ends below the image.",
+            ));
+        }
+        Ok(Self {
+            first_row,
+            row_bytes,
+            rgb,
+        })
+    }
+
+    pub(crate) fn first_row(self) -> usize {
+        self.first_row
+    }
+
+    pub(crate) fn rows(self) -> std::slice::ChunksExact<'a, u8> {
+        self.rgb.chunks_exact(self.row_bytes)
+    }
 }
 
 impl Stored {
@@ -112,8 +148,10 @@ pub(crate) fn open(file: &[u8], max_pixels: u64) -> Result<Source<'_>, Refusal> 
 impl Source<'_> {
     pub(crate) fn feed(&self, rows: &mut impl Rows) -> Result<(), Refusal> {
         match &self.image {
-            Image::Jpeg { file, headers } => jpeg::feed(file, headers, rows, &self.to_srgb),
-            Image::Png(png) => png::feed(png, rows, &self.to_srgb),
+            Image::Jpeg { file, headers } => {
+                jpeg::feed(file, headers, self.stored, rows, &self.to_srgb)
+            }
+            Image::Png(png) => png::feed(png, self.stored, rows, &self.to_srgb),
         }
     }
 }

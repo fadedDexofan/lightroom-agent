@@ -46,6 +46,8 @@ mise run focus:lint
 mise run focus:test
 mise run measure:lint
 mise run measure:test
+mise run orientation:lint
+mise run orientation:test
 node --test "scripts/*.test.mjs"
 ```
 

@@ -7,8 +7,8 @@ use crate::grid::{Degenerate, Grid, extent, index, rounded_half_even, truncated}
 const GAUSSIAN_TRUNCATE: f64 = 4.0;
 const DENOISE_SIGMA: f64 = 0.7;
 const HALF_SCALE_SIGMA: f64 = 1.0;
-const BLUR_FILTER_SIZE: usize = 9;
-const MEDIAN_SIZE: usize = 9;
+const BLUR_FILTER_SIZE: u16 = 9;
+const MEDIAN_SIZE: u16 = 9;
 const HIGHLIGHT_PERCENTILE: f64 = 0.97;
 const HIGHLIGHT_ABOVE_MEDIAN: f32 = 0.08;
 const HIGHLIGHT_DILATIONS: usize = 3;
@@ -97,9 +97,10 @@ fn gaussian(image: &Grid<f32>, sigma: f64) -> Result<Grid<f32>, Degenerate> {
         .collect();
     let total: f64 = raw.iter().sum();
     let reach = usize::try_from(radius).map_err(|_| Degenerate::OutOfRange)?;
-    let weights: Vec<f64> = raw
+    let center_weight = 1.0 / total;
+    let side_weights: Vec<f64> = raw
         .iter()
-        .skip(reach)
+        .skip(reach + 1)
         .map(|weight| weight / total)
         .collect();
     let correlate = |line: &[f32]| -> Result<Vec<f32>, Degenerate> {
@@ -108,14 +109,12 @@ fn gaussian(image: &Grid<f32>, sigma: f64) -> Result<Grid<f32>, Degenerate> {
             .map(|window| {
                 let (before, rest) = window.split_at(reach);
                 let (center, after) = rest.split_first().ok_or(Degenerate::Empty)?;
-                let (center_weight, side_weights) =
-                    weights.split_first().ok_or(Degenerate::Empty)?;
                 narrowed(
                     before
                         .iter()
                         .rev()
                         .zip(after)
-                        .zip(side_weights)
+                        .zip(&side_weights)
                         .fold(center * center_weight, |sum, ((left, right), weight)| {
                             sum + (left + right) * weight
                         }),
@@ -131,15 +130,16 @@ fn gaussian(image: &Grid<f32>, sigma: f64) -> Result<Grid<f32>, Degenerate> {
 }
 
 fn uniform(image: &Grid<f32>, axis: Axis) -> Result<Grid<f32>, Degenerate> {
-    let size = f64::from(u32::try_from(BLUR_FILTER_SIZE).map_err(|_| Degenerate::OutOfRange)?);
+    let size = f64::from(BLUR_FILTER_SIZE);
+    let filter = usize::from(BLUR_FILTER_SIZE);
     filter_lines(image, axis, |line| {
-        let padded = extended(line, BLUR_FILTER_SIZE / 2)?;
-        let first = padded.iter().take(BLUR_FILTER_SIZE).sum::<f64>() / size;
+        let padded = extended(line, filter / 2)?;
+        let first = padded.iter().take(filter).sum::<f64>() / size;
         std::iter::once(Ok(first))
             .chain(
                 padded
                     .iter()
-                    .skip(BLUR_FILTER_SIZE)
+                    .skip(filter)
                     .zip(&padded)
                     .take(line.len().saturating_sub(1))
                     .scan(first, |running, (entering, leaving)| {
@@ -232,7 +232,7 @@ fn quantile(values: &[f32], q: f64) -> Result<f32, Degenerate> {
 }
 
 fn median(image: &Grid<f32>) -> Result<Grid<f32>, Degenerate> {
-    let reach = i64::try_from(MEDIAN_SIZE / 2).map_err(|_| Degenerate::OutOfRange)?;
+    let reach = i64::from(MEDIAN_SIZE / 2);
     let neighbours = |length: u32| -> Result<Vec<Vec<u32>>, Degenerate> {
         (0..i64::from(length))
             .map(|center| {
@@ -246,7 +246,7 @@ fn median(image: &Grid<f32>) -> Result<Grid<f32>, Degenerate> {
             .collect()
     };
     let (across, down) = (neighbours(image.width())?, neighbours(image.height())?);
-    let middle = MEDIAN_SIZE * MEDIAN_SIZE / 2;
+    let middle = usize::from(MEDIAN_SIZE) * usize::from(MEDIAN_SIZE) / 2;
     let cells = down
         .iter()
         .flat_map(|ys| across.iter().map(move |xs| (ys, xs)))

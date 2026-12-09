@@ -1,7 +1,7 @@
 use std::fmt;
 use std::num::NonZeroU32;
 
-use num_traits::ToPrimitive;
+use num_traits::{NumCast, ToPrimitive};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Degenerate {
@@ -31,11 +31,8 @@ pub(crate) fn truncated(value: f64) -> Result<i64, Degenerate> {
     value.to_i64().ok_or(Degenerate::OutOfRange)
 }
 
-pub(crate) fn rounded_half_even(value: f64) -> Result<i64, Degenerate> {
-    value
-        .round_ties_even()
-        .to_i64()
-        .ok_or(Degenerate::OutOfRange)
+pub(crate) fn rounded_half_even<T: NumCast>(value: f64) -> Result<T, Degenerate> {
+    T::from(value.round_ties_even()).ok_or(Degenerate::OutOfRange)
 }
 
 pub(crate) fn index(value: i64) -> Result<usize, Degenerate> {
@@ -72,14 +69,19 @@ impl Region {
         x1: i64,
         y1: i64,
     ) -> Result<Self, Degenerate> {
-        let clamp_x = |x: i64| x.clamp(0, i64::from(grid.width.get()));
-        let clamp_y = |y: i64| y.clamp(0, i64::from(grid.height.get()));
-        let (x0, x1, y0, y1) = (clamp_x(x0), clamp_x(x1), clamp_y(y0), clamp_y(y1));
+        let clamp = |value: i64, limit: NonZeroU32| {
+            u32::try_from(value.max(0)).map_or(limit.get(), |value| value.min(limit.get()))
+        };
+        let (x0, x1) = (clamp(x0, grid.width), clamp(x1, grid.width));
+        let (y0, y1) = (clamp(y0, grid.height), clamp(y1, grid.height));
+        let span = |low: u32, high: u32| {
+            NonZeroU32::new(high.saturating_sub(low)).ok_or(Degenerate::Empty)
+        };
         Ok(Self {
-            x0: u32::try_from(x0).map_err(|_| Degenerate::OutOfRange)?,
-            y0: u32::try_from(y0).map_err(|_| Degenerate::OutOfRange)?,
-            width: extent(x1 - x0)?,
-            height: extent(y1 - y0)?,
+            x0,
+            y0,
+            width: span(x0, x1)?,
+            height: span(y0, y1)?,
         })
     }
 }
@@ -103,6 +105,10 @@ impl<T: Copy> Grid<T> {
                 actual: cells.len(),
             })
         }
+    }
+
+    pub(crate) fn size(&self) -> (NonZeroU32, NonZeroU32) {
+        (self.width, self.height)
     }
 
     pub(crate) fn width(&self) -> u32 {

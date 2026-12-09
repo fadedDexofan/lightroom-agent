@@ -44,17 +44,12 @@ fn encoded_at(pixels: &Pixels, quality: u8) -> Result<Vec<u8>, Refusal> {
 pub(crate) fn encode_within(
     pixels: &Pixels,
     first_quality: u8,
-    max_bytes: Option<usize>,
+    max_bytes: usize,
 ) -> Result<Encoded, Refusal> {
-    if !(1..=100).contains(&first_quality) {
-        return Err(Refusal::because(format!(
-            "A JPEG quality runs from 1 to 100; {first_quality} was asked."
-        )));
-    }
     let mut quality = first_quality;
     loop {
         let jpeg = encoded_at(pixels, quality)?;
-        if max_bytes.is_none_or(|limit| jpeg.len() <= limit) {
+        if jpeg.len() <= max_bytes {
             return Ok(Encoded::Fitted { quality, jpeg });
         }
         match quality.checked_sub(QUALITY_STEP) {
@@ -102,21 +97,24 @@ mod tests {
     fn steps_down_from_quality_95_only_as_far_as_the_limit_needs() -> Result<(), Refusal> {
         let pixels = noise(64, 64);
         let at = |quality| encoded_at(&pixels, quality).map(|jpeg| jpeg.len());
-        assert_eq!(quality_of(&encode_within(&pixels, 95, None)?), (95, true));
         assert_eq!(
-            quality_of(&encode_within(&pixels, 95, Some(at(95)?))?),
+            quality_of(&encode_within(&pixels, 95, usize::MAX)?),
             (95, true)
         );
         assert_eq!(
-            quality_of(&encode_within(&pixels, 95, Some(at(95)? - 1))?),
+            quality_of(&encode_within(&pixels, 95, at(95)?)?),
+            (95, true)
+        );
+        assert_eq!(
+            quality_of(&encode_within(&pixels, 95, at(95)? - 1)?),
             (90, true)
         );
         assert_eq!(
-            quality_of(&encode_within(&pixels, 95, Some(at(70)?))?),
+            quality_of(&encode_within(&pixels, 95, at(70)?)?),
             (70, true)
         );
         assert_eq!(
-            quality_of(&encode_within(&pixels, 95, Some(at(30)? - 1))?),
+            quality_of(&encode_within(&pixels, 95, at(30)? - 1)?),
             (30, false)
         );
         Ok(())

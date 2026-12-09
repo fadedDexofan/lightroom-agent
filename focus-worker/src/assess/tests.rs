@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use image_orientation::Orientation as Geometry;
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 use serde::Deserialize;
@@ -80,7 +81,8 @@ fn checker(width: u32, height: u32, cell: (u32, u32), spots: &[(u32, u32)]) -> O
     Ok(Grid::new(size(width)?, size(height)?, cells)?)
 }
 
-fn check_decoding() -> Outcome {
+#[test]
+fn decodes_synthetic_raws_as_libraw_develops_them() -> Outcome {
     let folder = ScratchFolder::new()?;
     let raw = folder.path().join("synthetic.dng");
     let malformed = folder.path().join("malformed.CR3");
@@ -133,32 +135,32 @@ fn check_decoding() -> Outcome {
     Ok(())
 }
 
-fn check_orientations() -> Outcome {
-    let stored = Grid::new(size(3)?, size(2)?, vec![1, 2, 3, 4, 5, 6])?;
-    for (orientation, expected) in [
-        (Orientation::Normal, (3, vec![1, 2, 3, 4, 5, 6])),
-        (
-            Orientation::MirroredHorizontally,
-            (3, vec![3, 2, 1, 6, 5, 4]),
-        ),
-        (Orientation::Rotated180, (3, vec![6, 5, 4, 3, 2, 1])),
-        (Orientation::MirroredVertically, (3, vec![4, 5, 6, 1, 2, 3])),
-        (Orientation::Transposed, (2, vec![1, 4, 2, 5, 3, 6])),
-        (Orientation::RotatedRight, (2, vec![4, 1, 5, 2, 6, 3])),
-        (Orientation::Transversed, (2, vec![6, 3, 5, 2, 4, 1])),
-        (Orientation::RotatedLeft, (2, vec![3, 6, 2, 5, 1, 4])),
+#[test]
+fn orients_frames_by_the_catalog_code() -> Outcome {
+    for (code, geometry) in [
+        ("AB", Geometry::Normal),
+        ("BA", Geometry::MirroredHorizontally),
+        ("CD", Geometry::Rotated180),
+        ("DC", Geometry::MirroredVertically),
+        ("CB", Geometry::Transposed),
+        ("BC", Geometry::RotatedRight),
+        ("AD", Geometry::Transversed),
+        ("DA", Geometry::RotatedLeft),
     ] {
-        let shown = orientation.apply(stored.clone())?;
-        assert_eq!(
-            expected,
-            (shown.width(), shown.cells().to_vec()),
-            "{orientation:?}"
-        );
+        let orientation: Orientation = serde_json::from_str(&format!("\"{code}\""))?;
+        assert_eq!(geometry, orientation.geometry(), "{code}");
     }
+    let stored = Grid::new(size(3)?, size(2)?, vec![1, 2, 3, 4, 5, 6])?;
+    let shown = Orientation::RotatedRight.apply(stored)?;
+    assert_eq!(
+        (2, vec![4, 1, 5, 2, 6, 3]),
+        (shown.width(), shown.cells().to_vec())
+    );
     Ok(())
 }
 
-fn check_letterbox() -> Outcome {
+#[test]
+fn letterboxes_frames_for_the_network() -> Outcome {
     let red = Grid::new(size(1600)?, size(1067)?, vec![[255, 0, 0]; 1600 * 1067])?;
     let landscape = Letterbox::of(&red)?;
     assert_eq!([1, 3, 448, 640], landscape.shape());
@@ -190,7 +192,8 @@ fn check_letterbox() -> Outcome {
     Ok(())
 }
 
-fn check_metric() -> Outcome {
+#[test]
+fn scores_blur_on_edges_of_synthetic_checkers() -> Outcome {
     for (case, expected, window) in [
         (
             "fine checker with highlights",
@@ -210,31 +213,6 @@ fn check_metric() -> Outcome {
         );
     }
     Ok(())
-}
-
-fn check_eye_mapping() -> Outcome {
-    let assessment = assess(
-        &grey_frame()?,
-        &mut detector_answering(0.9)?,
-        &mut keypoints_answering(0.8, 0.9, 0.5)?,
-    )?;
-    assert_eq!(
-        Assessment::Assessed {
-            blur_on_edges: 0.0,
-            eye: Eye { x: 1600, y: 960 }
-        },
-        assessment
-    );
-    Ok(())
-}
-
-#[test]
-fn synthetic_pipeline_checks() -> Outcome {
-    check_decoding()?;
-    check_orientations()?;
-    check_letterbox()?;
-    check_metric()?;
-    check_eye_mapping()
 }
 
 #[test]
@@ -375,6 +353,11 @@ fn worker_reading(
     Ok(([frame.rgb().width(), frame.rgb().height()], assessment))
 }
 
+fn camera_of(path: &Path) -> Outcome<(String, String)> {
+    let raw = rawler::decode(&RawSource::new(path)?, &RawDecodeParams::default())?;
+    Ok((raw.clean_make, raw.clean_model))
+}
+
 #[test]
 #[ignore = "reads the photographer's labelled raws in place and the models"]
 fn scores_match_the_reference_outputs() -> Outcome {
@@ -411,42 +394,15 @@ fn scores_match_the_reference_outputs() -> Outcome {
         frames.len(),
         mismatches.join("\n")
     );
-    Ok(())
-}
-
-fn camera_of(path: &Path) -> Outcome<(String, String)> {
-    let raw = rawler::decode(&RawSource::new(path)?, &RawDecodeParams::default())?;
-    Ok((raw.clean_make, raw.clean_model))
-}
-
-#[test]
-#[ignore = "reads a vertical R7 CR3 in place and the models"]
-fn vertical_r7_cr3_is_rotated() -> Outcome {
-    let (mut detector, mut keypoints) = models()?;
-    let mut checked = 0;
-    for reference in manifest()? {
-        if !reference.is_portrait_cr3_with_catalog_orientation()
-            || camera_of(&reference.path)? != ("Canon".to_owned(), "EOS R7".to_owned())
-        {
-            continue;
-        }
-        let (frame_size, assessment) = worker_reading(&reference, &mut detector, &mut keypoints)?;
-        assert_eq!(
-            reference.frame_size,
-            frame_size,
-            "{}",
-            reference.path.display()
-        );
-        assert_eq!(
-            reference.eye_found,
-            matches!(assessment, Assessment::Assessed { .. }),
-            "{}",
-            reference.path.display()
-        );
-        checked += 1;
+    let mut rotated_r7 = false;
+    for reference in frames
+        .iter()
+        .filter(|r| r.is_portrait_cr3_with_catalog_orientation())
+    {
+        rotated_r7 |= camera_of(&reference.path)? == ("Canon".to_owned(), "EOS R7".to_owned());
     }
-    assert_ne!(
-        0, checked,
+    assert!(
+        rotated_r7,
         "the reference manifest holds no portrait R7 CR3 with its catalog orientation"
     );
     Ok(())

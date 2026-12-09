@@ -307,6 +307,7 @@ name = "focus-worker"
 version = "0.6.0"
 dependencies = [
  "fast_image_resize",
+ "image-orientation",
  "num-traits",
  "ort",
  "rawler",
@@ -463,6 +464,13 @@ dependencies = [
  "num-traits",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-orientation"
+version = "0.0.0"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
