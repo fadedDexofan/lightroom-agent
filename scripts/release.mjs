@@ -62,7 +62,7 @@ function sourceNotice({ licences }, models, source) {
     "",
     "## Worker",
     "",
-    `The focus worker's own code is MIT. Its binaries statically link rawler, licensed under the GNU Lesser General Public License version 2.1 (LGPL-2.1), whose text is \`${licences.worker}\`. The worker's source, ${source}/focus-worker, builds the binary again with a modified rawler.`,
+    `The focus worker's own code is MIT. Its binaries statically link rawler, licensed under the GNU Lesser General Public License version 2.1 (LGPL-2.1), whose text is \`${licences.worker}\`. The worker's source, ${source}/focus-worker together with the orientation crate it depends on, ${source}/image-orientation, builds the binary again with a modified rawler.`,
     "",
     "## Models",
     "",

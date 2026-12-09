@@ -1,8 +1,8 @@
 use std::error::Error;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rawler::dng::writer::DngWriter;
 use rawler::dng::{DNG_VERSION_V1_4, DngCompression};
@@ -16,13 +16,26 @@ pub(crate) struct ScratchFolder {
     path: PathBuf,
 }
 
+static MADE: AtomicU64 = AtomicU64::new(0);
+
 impl ScratchFolder {
     pub(crate) fn new() -> Outcome<Self> {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("focus-worker-test-{}-{nanos}", std::process::id()));
-        fs::create_dir(&path)?;
-        Ok(Self { path })
+        Self::made_in(&std::env::temp_dir(), &MADE)
+    }
+
+    fn made_in(root: &Path, serials: &AtomicU64) -> Outcome<Self> {
+        loop {
+            let path = root.join(Self::name(serials.fetch_add(1, Ordering::Relaxed)));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    fn name(serial: u64) -> String {
+        format!("focus-worker-test-{}-{serial}", std::process::id())
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -63,47 +76,69 @@ pub(crate) fn dng_that_panics_rawler() -> Outcome<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::sync::Barrier;
+    use std::thread;
+
     use std::fs;
-    use std::panic;
-    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU64;
 
     use super::{Outcome, ScratchFolder};
 
-    fn fill(folder: &ScratchFolder) -> Outcome<PathBuf> {
-        fs::write(folder.path().join("left.dng"), b"bytes")?;
-        Ok(folder.path().to_path_buf())
+    #[test]
+    fn scratch_folders_pass_over_a_left_name_and_leave_it() -> Outcome {
+        let root = ScratchFolder::new()?;
+        let left: Vec<_> = (0..16)
+            .map(|serial| root.path().join(ScratchFolder::name(serial)))
+            .collect();
+        for path in &left {
+            fs::create_dir(path)?;
+        }
+        let made = ScratchFolder::made_in(root.path(), &AtomicU64::new(0))?;
+        let made_path = made.path().to_path_buf();
+        assert!(
+            !left.contains(&made_path),
+            "{} was taken over",
+            made_path.display()
+        );
+        drop(made);
+        assert!(
+            !made_path.exists(),
+            "{} was not removed",
+            made_path.display()
+        );
+        assert!(
+            left.iter().all(|path| path.is_dir()),
+            "a left folder was removed"
+        );
+        Ok(())
     }
 
     #[test]
-    fn scratch_folders_are_removed_on_error_and_panic() -> Outcome {
-        let mut seen = None;
-        let failed: Outcome = (|| {
-            let folder = ScratchFolder::new()?;
-            seen = Some(fill(&folder)?);
-            Err("the test failed".into())
-        })();
-        assert!(failed.is_err());
-        let after_error = seen.ok_or("the folder was never made")?;
-        assert!(
-            !after_error.exists(),
-            "{} remains after an error",
-            after_error.display()
-        );
-
-        let made = panic::catch_unwind(|| -> Result<(), String> {
-            let folder = ScratchFolder::new().map_err(|error| error.to_string())?;
-            let path = fill(&folder).map_err(|error| error.to_string())?;
-            panic::resume_unwind(Box::new(path))
+    fn scratch_folders_made_at_once_get_their_own_paths() -> Outcome {
+        const MAKERS: usize = 64;
+        let start = Barrier::new(MAKERS);
+        let folders: Vec<Result<ScratchFolder, String>> = thread::scope(|scope| {
+            let makers: Vec<_> = (0..MAKERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        ScratchFolder::new().map_err(|error| error.to_string())
+                    })
+                })
+                .collect();
+            makers
+                .into_iter()
+                .map(|maker| {
+                    maker
+                        .join()
+                        .unwrap_or_else(|_| Err("a maker panicked".to_owned()))
+                })
+                .collect()
         });
-        let after_panic = made
-            .err()
-            .and_then(|payload| payload.downcast::<PathBuf>().ok())
-            .ok_or("the closure did not panic with its folder")?;
-        assert!(
-            !after_panic.exists(),
-            "{} remains after a panic",
-            after_panic.display()
-        );
+        let made = folders.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let paths: HashSet<_> = made.iter().map(ScratchFolder::path).collect();
+        assert_eq!(MAKERS, paths.len());
         Ok(())
     }
 }

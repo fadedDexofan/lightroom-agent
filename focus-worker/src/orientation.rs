@@ -1,5 +1,4 @@
-use std::num::NonZeroU32;
-
+use image_orientation::Orientation as Geometry;
 use serde::Deserialize;
 
 use crate::grid::{Degenerate, Grid};
@@ -25,37 +24,36 @@ pub(crate) enum Orientation {
 }
 
 impl Orientation {
+    pub(crate) fn geometry(self) -> Geometry {
+        match self {
+            Self::Normal => Geometry::Normal,
+            Self::MirroredHorizontally => Geometry::MirroredHorizontally,
+            Self::Rotated180 => Geometry::Rotated180,
+            Self::MirroredVertically => Geometry::MirroredVertically,
+            Self::Transposed => Geometry::Transposed,
+            Self::RotatedRight => Geometry::RotatedRight,
+            Self::Transversed => Geometry::Transversed,
+            Self::RotatedLeft => Geometry::RotatedLeft,
+        }
+    }
+
     pub(crate) fn apply<T: Copy>(self, stored: Grid<T>) -> Result<Grid<T>, Degenerate> {
-        if self == Self::Normal {
+        let geometry = self.geometry();
+        if geometry == Geometry::Normal {
             return Ok(stored);
         }
-        let (w, h) = (stored.width(), stored.height());
-        let swaps = matches!(
-            self,
-            Self::Transposed | Self::RotatedRight | Self::Transversed | Self::RotatedLeft
-        );
-        let (shown_w, shown_h) = if swaps { (h, w) } else { (w, h) };
-        let source = |x: u32, y: u32| match self {
-            Self::Normal => (x, y),
-            Self::MirroredHorizontally => (w - 1 - x, y),
-            Self::Rotated180 => (w - 1 - x, h - 1 - y),
-            Self::MirroredVertically => (x, h - 1 - y),
-            Self::Transposed => (y, x),
-            Self::RotatedRight => (y, h - 1 - x),
-            Self::Transversed => (w - 1 - y, h - 1 - x),
-            Self::RotatedLeft => (w - 1 - y, x),
-        };
-        let cells = (0..shown_h)
-            .flat_map(|y| (0..shown_w).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let (sx, sy) = source(x, y);
-                stored.at(sx, sy).ok_or(Degenerate::OutOfRange)
+        let size = stored.size();
+        let stored_size = (size.0.get(), size.1.get());
+        let (shown_width, shown_height) = geometry.displayed_size(size);
+        let cells = (0..shown_height.get())
+            .flat_map(|y| (0..shown_width.get()).map(move |x| (x, y)))
+            .map(|position| {
+                geometry
+                    .stored_position(position, stored_size)
+                    .and_then(|(x, y)| stored.at(x, y))
+                    .ok_or(Degenerate::OutOfRange)
             })
             .collect::<Result<Vec<T>, _>>()?;
-        Grid::new(
-            NonZeroU32::new(shown_w).ok_or(Degenerate::Empty)?,
-            NonZeroU32::new(shown_h).ok_or(Degenerate::Empty)?,
-            cells,
-        )
+        Grid::new(shown_width, shown_height, cells)
     }
 }

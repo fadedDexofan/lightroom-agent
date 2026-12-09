@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+image-orientation = { path = "../image-orientation" }
 fast_image_resize = "=6.2.0"
 num-traits = "0.2"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "api-31"] }

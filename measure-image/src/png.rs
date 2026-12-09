@@ -8,7 +8,7 @@ use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
 use crate::bytes::be_u32;
 use crate::profile::ToSrgb;
 use crate::refusal::Refusal;
-use crate::source::Rows;
+use crate::source::{RowBlock, Rows, Stored};
 
 pub(crate) const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_PROFILE_BYTES: usize = 16 * 1024 * 1024;
@@ -69,10 +69,6 @@ pub(crate) struct Png<'a> {
     data: Vec<&'a [u8]>,
 }
 
-fn unreadable(reason: impl Into<String>) -> Refusal {
-    Refusal::because(reason)
-}
-
 #[derive(Debug)]
 struct Crc(Vec<u32>);
 
@@ -105,24 +101,24 @@ fn header_of(data: &[u8]) -> Result<Header, Refusal> {
     let (Some(width), Some(height), Some(&[depth, code, compression, filter, interlace])) =
         (be_u32(data, 0), be_u32(data, 4), data.get(8..13))
     else {
-        return Err(unreadable("The PNG header is cut short."));
+        return Err(Refusal::because("The PNG header is cut short."));
     };
     if interlace != 0 {
-        return Err(unreadable(
+        return Err(Refusal::because(
             "The PNG is interlaced, which this tool does not read; save it without interlacing.",
         ));
     }
     let colour = Colour::of(code, depth)
         .filter(|_| compression == 0 && filter == 0)
         .ok_or_else(|| {
-            unreadable(format!(
+            Refusal::because(format!(
                 "The PNG has colour type {code} at {depth} bits; only 8- and 16-bit grey, grey with alpha, RGB and RGBA and 8-bit palette images are read."
             ))
         })?;
     if width == 0 || height == 0 {
-        return Err(unreadable("The PNG has no pixels."));
+        return Err(Refusal::because("The PNG has no pixels."));
     }
-    let side = |v: u32| usize::try_from(v).map_err(|_| unreadable("The PNG is too large."));
+    let side = |v: u32| usize::try_from(v).map_err(|_| Refusal::because("The PNG is too large."));
     Ok(Header {
         width: side(width)?,
         height: side(height)?,
@@ -146,17 +142,13 @@ fn zlib_words(status: TINFLStatus) -> &'static str {
 
 fn inflated(data: &[u8], limit: usize, too_large: &str) -> Result<Vec<u8>, Refusal> {
     decompress_to_vec_zlib_with_limit(data, limit).map_err(|error| match error.status {
-        TINFLStatus::HasMoreOutput => unreadable(too_large),
-        status => unreadable(zlib_words(status)),
+        TINFLStatus::HasMoreOutput => Refusal::because(too_large),
+        status => Refusal::because(zlib_words(status)),
     })
 }
 
 fn image_data(parts: &[&[u8]], expected: usize, too_large: &str) -> Result<Vec<u8>, Refusal> {
-    let room = expected + 1;
-    let mut out = Vec::new();
-    out.try_reserve_exact(room)
-        .map_err(|_| Refusal::OutOfMemory)?;
-    out.resize(room, 0);
+    let mut out = vec![0; expected + 1];
     let mut decompressor = Box::<DecompressorOxide>::default();
     let mut written = 0;
     let base = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
@@ -169,7 +161,7 @@ fn image_data(parts: &[&[u8]], expected: usize, too_large: &str) -> Result<Vec<u
         let (status, _, produced) = decompress(&mut decompressor, part, &mut out, written, flags);
         written += produced;
         if written > expected {
-            return Err(unreadable(too_large));
+            return Err(Refusal::because(too_large));
         }
         match status {
             TINFLStatus::Done => {
@@ -177,11 +169,11 @@ fn image_data(parts: &[&[u8]], expected: usize, too_large: &str) -> Result<Vec<u
                 return Ok(out);
             }
             TINFLStatus::NeedsMoreInput if flags & TINFL_FLAG_HAS_MORE_INPUT != 0 => {}
-            TINFLStatus::HasMoreOutput => return Err(unreadable(too_large)),
-            status => return Err(unreadable(zlib_words(status))),
+            TINFLStatus::HasMoreOutput => return Err(Refusal::because(too_large)),
+            status => return Err(Refusal::because(zlib_words(status))),
         }
     }
-    Err(unreadable(zlib_words(TINFLStatus::NeedsMoreInput)))
+    Err(Refusal::because(zlib_words(TINFLStatus::NeedsMoreInput)))
 }
 
 pub(crate) fn read(file: &[u8]) -> Result<Png<'_>, Refusal> {
@@ -201,11 +193,13 @@ pub(crate) fn read(file: &[u8]) -> Result<Png<'_>, Refusal> {
         let kind = file.get(at + 4..at + 8).unwrap_or_default();
         let name = String::from_utf8_lossy(kind);
         let Some(end) = length.checked_add(at + 12).filter(|&end| end <= file.len()) else {
-            return Err(unreadable(format!("The PNG chunk {name} is cut short.")));
+            return Err(Refusal::because(format!(
+                "The PNG chunk {name} is cut short."
+            )));
         };
         let checked = file.get(at + 4..end - 4).unwrap_or_default();
         if Some(crc.of(checked)) != be_u32(file, end - 4) {
-            return Err(unreadable(format!(
+            return Err(Refusal::because(format!(
                 "The PNG chunk {name} fails its CRC check; the file is damaged."
             )));
         }
@@ -223,7 +217,7 @@ pub(crate) fn read(file: &[u8]) -> Result<Png<'_>, Refusal> {
                     .position(|&b| b == 0)
                     .filter(|&name_end| body.get(name_end + 1) == Some(&0))
                     .and_then(|name_end| body.get(name_end + 2..))
-                    .ok_or_else(|| unreadable("The PNG colour profile cannot be read."))?;
+                    .ok_or_else(|| Refusal::because("The PNG colour profile cannot be read."))?;
                 icc = Some(inflated(
                     profile,
                     MAX_PROFILE_BYTES,
@@ -238,13 +232,13 @@ pub(crate) fn read(file: &[u8]) -> Result<Png<'_>, Refusal> {
         }
     }
     if !ended {
-        return Err(unreadable(
+        return Err(Refusal::because(
             "The PNG ends before its IEND chunk; the file is cut short or damaged.",
         ));
     }
-    let header = header.ok_or_else(|| unreadable("The PNG has no header chunk."))?;
+    let header = header.ok_or_else(|| Refusal::because("The PNG has no header chunk."))?;
     if header.colour == Colour::Palette && palette.is_none() {
-        return Err(unreadable("The palette PNG has no palette."));
+        return Err(Refusal::because("The palette PNG has no palette."));
     }
     Ok(Png {
         width: header.width,
@@ -298,7 +292,7 @@ fn unfilter(
             3 => left.midpoint(up),
             4 => paeth(left, up, up_left),
             _ => {
-                return Err(unreadable(format!(
+                return Err(Refusal::because(format!(
                     "The PNG row {y} has an unknown filter type {filter}."
                 )));
             }
@@ -317,7 +311,12 @@ pub(crate) fn max_level(png: &Png) -> u16 {
     }
 }
 
-pub(crate) fn feed(png: &Png, rows: &mut impl Rows, to_srgb: &ToSrgb) -> Result<(), Refusal> {
+pub(crate) fn feed(
+    png: &Png,
+    stored: Stored,
+    rows: &mut impl Rows,
+    to_srgb: &ToSrgb,
+) -> Result<(), Refusal> {
     let Header {
         width,
         height,
@@ -334,9 +333,6 @@ pub(crate) fn feed(png: &Png, rows: &mut impl Rows, to_srgb: &ToSrgb) -> Result<
         expected,
         &format!("The PNG image data is larger than its header's {width}×{height} pixels allow."),
     )?;
-    if samples.len() < expected {
-        return Err(unreadable("The PNG image data is cut short."));
-    }
     let mut rgb = vec![0u8; width * 3];
     let pixel_bytes = channels * bytes;
     let level = |pixel: &[u8], channel: usize| -> u16 {
@@ -351,7 +347,7 @@ pub(crate) fn feed(png: &Png, rows: &mut impl Rows, to_srgb: &ToSrgb) -> Result<
         }
     };
     for y in 0..height {
-        let cut_short = || unreadable("The PNG image data is cut short.");
+        let cut_short = || Refusal::because("The PNG image data is cut short.");
         let (done, rest) = samples
             .split_at_mut_checked(y * stride)
             .ok_or_else(cut_short)?;
@@ -374,19 +370,19 @@ pub(crate) fn feed(png: &Png, rows: &mut impl Rows, to_srgb: &ToSrgb) -> Result<
                         .palette
                         .and_then(|palette| palette.get(index..index + 3))
                         .and_then(|entry| <[u8; 3]>::try_from(entry).ok())
-                        .ok_or_else(|| unreadable("The PNG uses a colour outside its palette."))?;
+                        .ok_or_else(|| {
+                            Refusal::because("The PNG uses a colour outside its palette.")
+                        })?;
                     entry.map(u16::from)
                 }
                 Colour::Grey | Colour::GreyAlpha => [level(pixel, 0); 3],
                 Colour::Rgb | Colour::Rgba => [level(pixel, 0), level(pixel, 1), level(pixel, 2)],
             };
-            out.copy_from_slice(
-                &to_srgb.convert(levels).ok_or_else(|| {
-                    unreadable("The PNG's colours could not be converted to sRGB.")
-                })?,
-            );
+            out.copy_from_slice(&to_srgb.convert(levels).ok_or_else(|| {
+                Refusal::because("The PNG's colours could not be converted to sRGB.")
+            })?);
         }
-        rows.add_rows(y, &rgb)?;
+        rows.add_rows(RowBlock::new(stored, y, &rgb)?)?;
     }
     Ok(())
 }

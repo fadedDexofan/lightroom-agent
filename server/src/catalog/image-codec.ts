@@ -47,7 +47,7 @@ type Request =
         crops: PixelBox[] | null;
         edge: number | null;
         quality: number;
-        max_bytes: number | null;
+        max_bytes: number;
       };
     };
 
@@ -72,7 +72,6 @@ type Reply =
       };
     }
   | { too_many_pixels: { width: number; height: number } }
-  | "out_of_memory"
   | { unmeasurable: { reason: string; remedy?: Remedy } };
 
 type Answer =
@@ -108,7 +107,6 @@ function codec(): Promise<WebAssembly.Module> {
 }
 
 function answerOf(reply: Reply, body: Buffer): Answer {
-  if (reply === "out_of_memory") return { kind: "out_of_memory" };
   if ("too_many_pixels" in reply) return { kind: "too_many_pixels", ...reply.too_many_pixels };
   if ("unmeasurable" in reply) return { kind: "unmeasurable", ...reply.unmeasurable };
   if ("summed" in reply) {
@@ -200,12 +198,7 @@ export async function decodedSize(file: Uint8Array): Promise<{ width: number; he
 
 export async function encodedCrops(
   file: Uint8Array,
-  {
-    crops,
-    edge,
-    maxBytes,
-    quality = JPEG_QUALITY,
-  }: { crops?: PixelBox[]; edge?: number; maxBytes?: number; quality?: number },
+  { crops, edge, maxBytes }: { crops?: PixelBox[]; edge?: number; maxBytes: number },
 ): Promise<{ width: number; height: number; crops: EncodedCrop[] }> {
   const answer = await run(
     {
@@ -213,8 +206,8 @@ export async function encodedCrops(
         max_pixels: MAX_DECODE_MEGAPIXELS * 1e6,
         crops: crops ?? null,
         edge: edge ?? null,
-        quality,
-        max_bytes: maxBytes ?? null,
+        quality: JPEG_QUALITY,
+        max_bytes: maxBytes,
       },
     },
     file,

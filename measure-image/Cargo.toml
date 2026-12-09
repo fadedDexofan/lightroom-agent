@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+image-orientation = { path = "../image-orientation" }
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 jpeg-encoder = { version = "=0.7.1", default-features = false }
 md-5 = "0.10"

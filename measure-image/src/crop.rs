@@ -1,9 +1,9 @@
 use serde::Deserialize;
 
-use crate::exif::Orientation;
 use crate::grid::{Accumulator, sized_to_edge};
 use crate::refusal::Refusal;
-use crate::source::{Rows, Stored};
+use crate::source::{RowBlock, Rows, Stored};
+use image_orientation::Orientation;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +42,6 @@ struct Crop {
 
 #[derive(Debug)]
 pub(crate) struct Crops {
-    source_width: usize,
     crops: Vec<Crop>,
 }
 
@@ -76,36 +75,39 @@ impl Crop {
         Ok(Self { area, target })
     }
 
-    fn add_rows(&mut self, first_row: usize, rgb: &[u8], row_bytes: usize) -> Result<(), Refusal> {
-        let rows = rgb.len() / row_bytes;
+    fn add_rows(&mut self, block: RowBlock<'_>) -> Result<(), Refusal> {
+        let first_row = block.first_row();
         let start = first_row.max(self.area.y);
-        let end = (first_row + rows).min(self.area.y + self.area.height);
+        let end = (first_row + block.rows().len()).min(self.area.y + self.area.height);
         if start >= end {
             return Ok(());
         }
         let (left, crop_bytes) = (self.area.x * 3, self.area.width * 3);
-        let lost = || Refusal::because("The decoder lost its place: a crop row.");
-        let row_of = |row: usize| {
-            let at = (row - first_row) * row_bytes + left;
-            rgb.get(at..at + crop_bytes).ok_or_else(lost)
-        };
+        let picked = block
+            .rows()
+            .skip(start - first_row)
+            .take(end - start)
+            .map(|row| row.iter().skip(left).take(crop_bytes));
         match &mut self.target {
             Target::Copied(pixels) => {
-                for row in start..end {
-                    let at = (row - self.area.y) * crop_bytes;
-                    pixels
-                        .get_mut(at..at + crop_bytes)
-                        .ok_or_else(lost)?
-                        .copy_from_slice(row_of(row)?);
+                for (target, row) in pixels
+                    .chunks_exact_mut(crop_bytes)
+                    .skip(start - self.area.y)
+                    .zip(picked)
+                {
+                    for (level, &source) in target.iter_mut().zip(row) {
+                        *level = source;
+                    }
                 }
                 Ok(())
             }
             Target::Averaged(grid) => {
-                let mut rows = Vec::with_capacity((end - start) * crop_bytes);
-                for row in start..end {
-                    rows.extend_from_slice(row_of(row)?);
-                }
-                grid.add_rows(start - self.area.y, &rows)
+                let rows: Vec<u8> = picked.flatten().copied().collect();
+                let frame = Stored {
+                    width: self.area.width,
+                    height: self.area.height,
+                };
+                grid.add_rows(RowBlock::new(frame, start - self.area.y, &rows)?)
             }
         }
     }
@@ -119,7 +121,7 @@ impl Crop {
                 data,
             }),
             Target::Averaged(grid) => {
-                let grid = grid.finish(Orientation::Upright)?;
+                let grid = grid.finish(Orientation::Normal)?;
                 Ok(Pixels {
                     width: grid.width,
                     height: grid.height,
@@ -148,10 +150,7 @@ impl Crops {
             .iter()
             .map(|&area| Crop::new(area, stored, edge))
             .collect::<Result<_, _>>()?;
-        Ok(Self {
-            source_width: stored.width,
-            crops,
-        })
+        Ok(Self { crops })
     }
 
     pub(crate) fn finish(self) -> Result<Vec<Pixels>, Refusal> {
@@ -160,15 +159,9 @@ impl Crops {
 }
 
 impl Rows for Crops {
-    fn add_rows(&mut self, first_row: usize, rgb: &[u8]) -> Result<(), Refusal> {
-        let row_bytes = self.source_width * 3;
-        if row_bytes == 0 || !rgb.len().is_multiple_of(row_bytes) {
-            return Err(Refusal::because(
-                "The decoder lost its place: a strip is not whole rows.",
-            ));
-        }
+    fn add_rows(&mut self, block: RowBlock<'_>) -> Result<(), Refusal> {
         for crop in &mut self.crops {
-            crop.add_rows(first_row, rgb, row_bytes)?;
+            crop.add_rows(block)?;
         }
         Ok(())
     }
@@ -187,7 +180,7 @@ mod tests {
         let size = (source.stored.width, source.stored.height);
         let mut grid = Accumulator::new(size, size)?;
         source.feed(&mut grid)?;
-        Ok((source.stored, grid.finish(Orientation::Upright)?.rgba))
+        Ok((source.stored, grid.finish(Orientation::Normal)?.rgba))
     }
 
     fn cropped(
@@ -223,7 +216,10 @@ mod tests {
                 height: 116,
             },
         ];
-        for file in [STRIPPED, WHOLE] {
+        for (name, file) in [
+            ("restart-rows-420.jpg", STRIPPED),
+            ("no-restart.jpg", WHOLE),
+        ] {
             let (stored, rgba) = decoded(file)?;
             for (area, pixels) in areas.iter().zip(cropped(file, &areas, None)?) {
                 let expected: Vec<u8> = (area.y..area.y + area.height)
@@ -238,7 +234,7 @@ mod tests {
                 );
                 assert!(
                     pixels.data == expected,
-                    "a crop differs from the whole decode"
+                    "{name}: the crop {area:?} differs from the whole decode"
                 );
             }
         }

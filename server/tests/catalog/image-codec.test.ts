@@ -1,10 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync } from 'node:fs';
+import { WASI } from 'node:wasi';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { measureImage } from '../../src/catalog/measure-image.js';
-import { MAX_DECODE_MEGAPIXELS } from '../../src/catalog/image-codec.js';
+import { createHash } from 'node:crypto';
+import {
+  decodedCellSums,
+  decodedGrid,
+  decodeReference,
+  type DecodedReference,
+  encodedCrops,
+  MAX_DECODE_MEGAPIXELS,
+} from '../../src/catalog/image-codec.js';
+import { MAX_IMAGE_BYTES } from '../../src/export/preview-sizes.js';
 import { IMAGE_LIMIT } from '../../src/export/preview-sizes.js';
 import { logTimingTo } from '../../src/bridge/timing-log.js';
 import { withLocalTools } from '../../src/tools/local-tools.js';
@@ -12,7 +22,7 @@ import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
 import type * as WasiCommand from '../../src/catalog/wasi-command.js';
 import { envelopeOf } from '../helpers/envelope.js';
-import { png } from '../helpers/reference-files.js';
+import { iccProfile, png, PROFILES, type Rgb, withJpegSegments } from '../helpers/reference-files.js';
 
 type Run = typeof WasiCommand.runWasiCommand;
 const run = vi.hoisted(() => ({ outcome: undefined as Run | undefined, real: undefined as Run | undefined }));
@@ -71,12 +81,6 @@ function withFrame(jpeg: Buffer, width: number, height: number) {
 }
 
 describe('measure_image replies to image codec outcomes', () => {
-  it('refuses with the memory text when the codec answers out_of_memory', async () => {
-    run.outcome = () => ({ code: 0, stdout: Buffer.from('"out_of_memory"\n'), stderr: '' });
-
-    expect(await measureImage({ path: reference })).toEqual({ error: `${reference} was not measured: ${MORE_MEMORY}` });
-  });
-
   it('refuses with the memory text when an allocation inside the codec fails', async () => {
     run.outcome = ALLOCATION_FAILED;
 
@@ -190,5 +194,175 @@ describe('server image codec refusals', () => {
     expect(envelopeOf(response).error).toBe(
       `Region 1 exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality 30; the render left  on the photo`,
     );
+  });
+});
+
+const GOLDEN_JPEGS = [
+  'cmyk.jpg',
+  'lines.jpg',
+  'no-restart.jpg',
+  'progressive.jpg',
+  'restart-blocks-unaligned.jpg',
+  'restart-rows-420.jpg',
+  'restart-rows-444.jpg',
+  'rotated-6.jpg',
+  'saturated-no-restart.jpg',
+  'saturated-progressive.jpg',
+  'saturated.jpg',
+  'short-strip-1600x962.jpg',
+  'short-strip-2048x241.jpg',
+  'short-strip-3000x1921.jpg',
+  'two-rows.jpg',
+];
+
+const shade = (x: number, y: number): Rgb => [(x * 37 + y * 11) % 256, (x * 5 + y * 29) % 256, (x * y + 77) % 256];
+
+function goldenInputs(): [string, Buffer][] {
+  const pngs: [string, Buffer][] = [
+    ...(['rgb', 'grey', 'grey16', 'grey-alpha', 'rgb16', 'rgba', 'palette'] as const).map((kind): [string, Buffer] => [
+      `png ${kind}`,
+      png(37, 23, kind === 'palette' ? (x, y) => shade(x % 9, y % 7) : shade, { kind }),
+    ]),
+    ['png 700x500', png(700, 500, shade)],
+    ['png srgb chunk', png(37, 23, shade, { srgbChunk: true })],
+    ...Object.entries(PROFILES).map(([name, profile]): [string, Buffer] => [
+      `png icc ${name}`,
+      png(37, 23, shade, { icc: iccProfile(profile) }),
+    ]),
+    [
+      'png icc displayP3 16-bit',
+      png(37, 23, shade, { kind: 'rgb16', icc: iccProfile(PROFILES.displayP3), wideLevels: true }),
+    ],
+    [
+      'png icc v4 preference',
+      png(37, 23, shade, {
+        icc: readFileSync(new URL('../fixtures/icc/sRGB_v4_ICC_preference.icc', import.meta.url)),
+      }),
+    ],
+    ['png exif adobe rgb', png(37, 23, shade, { exif: { colorSpace: 0xffff, interopIndex: 'R03' } })],
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((orientation): [string, Buffer] => [
+      `png orientation ${orientation}`,
+      png(37, 23, shade, { exif: { orientation } }),
+    ]),
+  ];
+  const jpeg = fixture('no-restart.jpg');
+  const jpegs: [string, Buffer][] = [
+    ...GOLDEN_JPEGS.map((name): [string, Buffer] => [name, fixture(name)]),
+    ['jpeg exif adobe rgb', withJpegSegments(jpeg, { exif: { colorSpace: 0xffff, interopIndex: 'R03' } })],
+    ['jpeg orientation 5', withJpegSegments(jpeg, { exif: { orientation: 5 } })],
+    ['jpeg icc displayP3 in parts', withJpegSegments(jpeg, { icc: iccProfile(PROFILES.displayP3), iccChunk: 100 })],
+  ];
+  return [...jpegs, ...pngs];
+}
+
+const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+async function outcome(work: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return await work();
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function summary(value: unknown): unknown {
+  if (value instanceof Uint8Array) return { bytes: value.length, sha256: digest(value) };
+  if (Array.isArray(value)) {
+    return value.length > 64
+      ? { values: value.length, sha256: digest(Buffer.from(JSON.stringify(value))) }
+      : value.map(summary);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, summary(entry)]));
+  }
+  return value;
+}
+
+async function goldenReplies(file: Buffer) {
+  let reference: DecodedReference | { error: string };
+  try {
+    reference = await decodeReference(file, 110_000_000, 512);
+  } catch (error) {
+    reference = { error: error instanceof Error ? error.message : String(error) };
+  }
+  const frame = 'kind' in reference && reference.kind === 'measured' ? reference : undefined;
+  const crops = [
+    { x: 0, y: 0, width: 1, height: 1 },
+    { x: 3, y: 2, width: 17, height: 11 },
+  ];
+  return summary({
+    reference,
+    grid_64: await outcome(() => decodedGrid(file, { edge: 64 })),
+    grid_exact: frame
+      ? await outcome(() => decodedGrid(file, { cells: { width: frame.width, height: frame.height } }))
+      : null,
+    sums: await outcome(() => decodedCellSums(file, { width: 9, height: 8 })),
+    whole: await outcome(() => encodedCrops(file, { edge: 2000, maxBytes: MAX_IMAGE_BYTES })),
+    crops: await outcome(() => encodedCrops(file, { crops, maxBytes: MAX_IMAGE_BYTES })),
+    crops_scaled: await outcome(() => encodedCrops(file, { crops, edge: 16, maxBytes: MAX_IMAGE_BYTES })),
+    ladder: await outcome(() => encodedCrops(file, { maxBytes: 6_000 })),
+    ladder_mid: await outcome(() => encodedCrops(file, { maxBytes: 90_000 })),
+  });
+}
+
+describe('image codec replies', () => {
+  it("answer every fixture byte for byte as v0.6.0's codec did", { timeout: 300_000 }, async () => {
+    run.outcome = undefined;
+    const replies: Record<string, unknown> = {};
+    for (const [name, file] of goldenInputs()) replies[name] = await goldenReplies(file);
+
+    await expect(`${JSON.stringify(replies, null, 2)}\n`).toMatchFileSnapshot('../fixtures/codec-golden.json');
+  });
+});
+
+describe('image codec memory', () => {
+  it('answers out_of_memory when a request needs more than its memory may grow to', { timeout: 120_000 }, async () => {
+    run.outcome = undefined;
+
+    await expect(decodedCellSums(png(8, 8, shade), { width: 9_000, height: 9_000 })).rejects.toThrow(
+      SERVER_MORE_MEMORY,
+    );
+  });
+});
+
+describe('image codec memory use', () => {
+  it('scales a 3000x1921 JPEG to a 2000 px edge without a second copy of its cell totals', async () => {
+    const file = fixture('short-strip-3000x1921.jpg');
+    const request = { encode: { max_pixels: 200e6, crops: null, edge: 2000, quality: 95, max_bytes: MAX_IMAGE_BYTES } };
+    const source = path.join(folder, 'short-strip.jpg');
+    await writeFile(source, file);
+    const stdin = openSync(source, 'r');
+    const replyPath = path.join(folder, 'reply.bin');
+    const stdout = openSync(replyPath, 'w');
+    try {
+      const wasi = new WASI({
+        version: 'preview1',
+        args: ['measure-image', JSON.stringify(request), String(file.length)],
+        stdin,
+        stdout,
+        returnOnExit: true,
+      });
+      const module = new WebAssembly.Module(readFileSync(new URL('../../dist/measure-image.wasm', import.meta.url)));
+      const instance = new WebAssembly.Instance(
+        module,
+        wasi.getImportObject() as Record<string, Record<string, (...args: never[]) => unknown>>,
+      );
+
+      expect(wasi.start(instance)).toBe(0);
+      const reply = readFileSync(replyPath);
+      const end = reply.indexOf(0x0a);
+      expect(JSON.parse(reply.toString('utf8', 0, end))).toEqual({
+        encoded: {
+          width: 3000,
+          height: 1921,
+          crops: [{ fitted: { width: 2000, height: 1281, quality: 95, bytes: reply.length - end - 1 } }],
+        },
+      });
+      expect(reply.length - end - 1).toBeGreaterThan(0);
+      expect((instance.exports.memory as WebAssembly.Memory).buffer.byteLength).toBeLessThan(100 * 1024 * 1024);
+    } finally {
+      closeSync(stdin);
+      closeSync(stdout);
+    }
   });
 });

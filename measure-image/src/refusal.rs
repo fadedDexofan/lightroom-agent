@@ -14,7 +14,6 @@ pub(crate) enum Refusal {
         width: usize,
         height: usize,
     },
-    OutOfMemory,
     Unmeasurable {
         reason: String,
         remedy: Option<Remedy>,

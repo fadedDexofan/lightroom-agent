@@ -42,6 +42,8 @@ const RUST_CRATES = [
     workflow: "focus-worker.yml",
     tasks: "focus",
     lint: ["cargo fmt --check", "cargo clippy --all-targets --locked -- -D warnings", "cargo deny --locked check"],
+    test: ["cargo test --locked"],
+    tools: "aqua:EmbarkStudios/cargo-deny",
     exceptions: ["rawler", "LGPL-2.1"],
   },
   {
@@ -54,16 +56,32 @@ const RUST_CRATES = [
       "cargo clippy --target wasm32-wasip1 --locked -- -D warnings",
       "cargo deny --locked check",
     ],
+    test: ["cargo test --locked", "cargo test --locked --target wasm32-wasip1"],
+    tools: "node aqua:EmbarkStudios/cargo-deny",
+    exceptions: [],
+  },
+  {
+    crate: "image-orientation",
+    workflow: "image-orientation.yml",
+    tasks: "orientation",
+    lint: [
+      "cargo fmt --check",
+      "cargo clippy --all-targets --locked -- -D warnings",
+      "cargo clippy --target wasm32-wasip1 --locked -- -D warnings",
+      "cargo deny --locked check",
+    ],
+    test: ["cargo test --locked"],
+    tools: "aqua:EmbarkStudios/cargo-deny",
     exceptions: [],
   },
 ];
 
-for (const { crate, workflow: workflowFile, tasks, lint: lintRuns, exceptions } of RUST_CRATES) {
+for (const { crate, workflow: workflowFile, tasks, lint: lintRuns, test: testRuns, tools, exceptions } of RUST_CRATES) {
   test(`rust_crate_job_runs_clippy_fmt_and_deny: CI lints, formats, vets and tests ${crate} without suppressions`, () => {
     const workflow = read(".github", "workflows", workflowFile);
     assert.match(workflow, /^ {2}push:\n {4}branches: \[main\]$/m);
     assert.match(workflow, /^ {2}pull_request:\n {4}branches: \[main\]$/m);
-    assert.match(workflow, /install_args: aqua:EmbarkStudios\/cargo-deny$/m);
+    assert.ok(workflow.includes(`\n          install_args: ${tools}\n`), tools);
     const runs = [...workflow.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1].trim());
     assert.deepEqual(runs, [`mise run ${tasks}:lint`, `mise run ${tasks}:test`]);
 
@@ -74,7 +92,8 @@ for (const { crate, workflow: workflowFile, tasks, lint: lintRuns, exceptions } 
     assert.deepEqual(stringsOf(lint.match(/^run = \[([^\]]*)\]$/m)?.[1] ?? ""), lintRuns);
     const tests = section(mise, `[tasks."${tasks}:test"]`);
     assert.match(tests, new RegExp(`^dir = "${crate}"$`, "m"));
-    assert.match(tests, /^run = "cargo test --locked"$/m);
+    const testRun = tests.match(/^run = (?:\[([^\]]*)\]|("[^"]*"))$/m);
+    assert.deepEqual(stringsOf(testRun?.[1] ?? testRun?.[2] ?? ""), testRuns);
 
     const manifest = read(crate, "Cargo.toml");
     const clippy = section(manifest, "[lints.clippy]");

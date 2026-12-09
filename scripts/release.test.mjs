@@ -164,6 +164,7 @@ test(
       "https://huggingface.co/synthet/eye-pose-v0/blob/3025db2b961e2e0c611bcb7d13f179a5d5d085f2/eye_pose_v0.pt",
       "https://github.com/owner/repo/blob/abc123/focus-worker/models/convert.py",
       "https://github.com/owner/repo/blob/abc123/focus-worker",
+      "https://github.com/owner/repo/blob/abc123/image-orientation",
     ]) {
       assert.ok(source.includes(link), `${link} is not in the source notice`);
     }

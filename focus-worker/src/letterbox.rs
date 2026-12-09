@@ -2,8 +2,8 @@ use num_traits::ToPrimitive;
 
 use crate::grid::{Degenerate, Grid, index, rounded_half_even};
 
-const NETWORK_EDGE: i64 = 640;
-const STRIDE: i64 = 32;
+const NETWORK_EDGE: i32 = 640;
+const STRIDE: i32 = 32;
 const PAD_VALUE: f32 = 114.0 / 255.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -22,12 +22,12 @@ struct Tap {
     weight: f64,
 }
 
-fn taps(output: i64, input: u32) -> Result<Vec<Tap>, Degenerate> {
-    let scale = f64::from(input) / output.to_f64().ok_or(Degenerate::OutOfRange)?;
+fn taps(output: i32, input: u32) -> Result<Vec<Tap>, Degenerate> {
+    let scale = f64::from(input) / f64::from(output);
     let last = input - 1;
     (0..output)
         .map(|d| {
-            let position = (d.to_f64().ok_or(Degenerate::OutOfRange)? + 0.5) * scale - 0.5;
+            let position = (f64::from(d) + 0.5) * scale - 0.5;
             let floor = position.floor();
             let start = floor.to_i64().ok_or(Degenerate::OutOfRange)?;
             Ok(if start < 0 {
@@ -56,33 +56,28 @@ fn taps(output: i64, input: u32) -> Result<Vec<Tap>, Degenerate> {
 
 impl Letterbox {
     pub(crate) fn of(image: &Grid<[u8; 3]>) -> Result<Self, Degenerate> {
-        let edge = NETWORK_EDGE.to_f64().ok_or(Degenerate::OutOfRange)?;
+        let edge = f64::from(NETWORK_EDGE);
         let (w, h) = (f64::from(image.width()), f64::from(image.height()));
         let gain = (edge / h).min(edge / w);
-        let inner_w = rounded_half_even(w * gain)?.max(1);
-        let inner_h = rounded_half_even(h * gain)?.max(1);
-        let half_pad = |inner: i64| {
-            ((NETWORK_EDGE - inner).rem_euclid(STRIDE))
-                .to_f64()
-                .map(|pad| pad / 2.0)
-                .ok_or(Degenerate::OutOfRange)
-        };
-        let (pad_w, pad_h) = (half_pad(inner_w)?, half_pad(inner_h)?);
+        let inner_w = rounded_half_even::<i32>(w * gain)?.max(1);
+        let inner_h = rounded_half_even::<i32>(h * gain)?.max(1);
+        let half_pad = |inner: i32| f64::from((NETWORK_EDGE - inner).rem_euclid(STRIDE)) / 2.0;
+        let (pad_w, pad_h) = (half_pad(inner_w), half_pad(inner_h));
         let (left, right) = (
-            rounded_half_even(pad_w - 0.1)?,
-            rounded_half_even(pad_w + 0.1)?,
+            rounded_half_even::<i32>(pad_w - 0.1)?,
+            rounded_half_even::<i32>(pad_w + 0.1)?,
         );
         let (top, bottom) = (
-            rounded_half_even(pad_h - 0.1)?,
-            rounded_half_even(pad_h + 0.1)?,
+            rounded_half_even::<i32>(pad_h - 0.1)?,
+            rounded_half_even::<i32>(pad_h + 0.1)?,
         );
         let (columns, rows) = (
             taps(inner_w, image.width())?,
             taps(inner_h, image.height())?,
         );
-        let width = index(inner_w + left + right)?;
-        let height = index(inner_h + top + bottom)?;
-        let (left_px, top_px) = (index(left)?, index(top)?);
+        let width = index(i64::from(inner_w + left + right))?;
+        let height = index(i64::from(inner_h + top + bottom))?;
+        let (left_px, top_px) = (index(i64::from(left))?, index(i64::from(top))?);
         let sample = |x: usize, y: usize, channel: usize| -> Result<f32, Degenerate> {
             let inside_x = x.checked_sub(left_px).and_then(|x| columns.get(x));
             let inside_y = y.checked_sub(top_px).and_then(|y| rows.get(y));
@@ -115,8 +110,8 @@ impl Letterbox {
             width,
             height,
             gain,
-            left: left.to_f64().ok_or(Degenerate::OutOfRange)?,
-            top: top.to_f64().ok_or(Degenerate::OutOfRange)?,
+            left: f64::from(left),
+            top: f64::from(top),
         })
     }
 
