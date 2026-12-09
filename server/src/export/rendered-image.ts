@@ -24,27 +24,7 @@ const INTEGER_TOLERANCE = 1e-9;
 const DOUBLE_ZERO = -0;
 const FALLING_QUALITIES = [90, 80, 70, 60, 50, 40, 30];
 
-export const JPEG_DECODE_BUDGET_MIB = 2048;
-
-export interface JpegFrame {
-  width: number;
-  height: number;
-  sampling: readonly { h: number; v: number }[];
-}
-
-export function jpegDecodeBytes({ width, height, sampling }: JpegFrame): number {
-  const maxH = Math.max(1, ...sampling.map(({ h }) => h)),
-    maxV = Math.max(1, ...sampling.map(({ v }) => v));
-  const mcusPerLine = Math.ceil(width / 8 / maxH),
-    mcusPerColumn = Math.ceil(height / 8 / maxV);
-  const perComponent = sampling.reduce((total, { h, v }) => {
-    const coefficients = mcusPerColumn * v * mcusPerLine * h * 256;
-    const blocksPerLine = Math.ceil((Math.ceil(width / 8) * h) / maxH),
-      blocksPerColumn = Math.ceil((Math.ceil(height / 8) * v) / maxV);
-    return total + coefficients + blocksPerLine * 8 * blocksPerColumn * 8;
-  }, 0);
-  return perComponent + width * height * sampling.length + width * height * 4;
-}
+const JPEG_DECODE_BUDGET_MIB = 2048;
 
 export function decodeJpeg(encoded: Buffer): RgbaImage {
   return jpeg.decode(encoded, {
@@ -53,6 +33,12 @@ export function decodeJpeg(encoded: Buffer): RgbaImage {
     maxResolutionInMP: 200,
     maxMemoryUsageInMB: JPEG_DECODE_BUDGET_MIB,
   });
+}
+
+export interface JpegFrame {
+  width: number;
+  height: number;
+  sampling: readonly { h: number; v: number }[];
 }
 
 const FRAME_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
@@ -188,29 +174,11 @@ export function areaAverage(
   return averages;
 }
 
-function storedPixelOf(width: number, height: number, orientation: number): (x: number, y: number) => number {
-  const lastX = width - 1,
-    lastY = height - 1;
-  const from: Record<number, (x: number, y: number) => number> = {
-    2: (x, y) => y * width + lastX - x,
-    3: (x, y) => (lastY - y) * width + lastX - x,
-    4: (x, y) => (lastY - y) * width + x,
-    5: (x, y) => x * width + y,
-    6: (x, y) => (lastY - x) * width + y,
-    7: (x, y) => (lastY - x) * width + lastX - y,
-    8: (x, y) => x * width + lastX - y,
-  };
-  return from[orientation] ?? ((x, y) => y * width + x);
-}
-
-export function scaleToEdge(image: RgbaImage, edge: number, orientation = 1): RgbaImage {
-  const turned = orientation >= 5;
-  const sourceWidth = turned ? image.height : image.width,
-    sourceHeight = turned ? image.width : image.height;
+export function scaleToEdge(image: RgbaImage, edge: number): RgbaImage {
+  const { width: sourceWidth, height: sourceHeight } = image;
   const scale = edge / Math.max(sourceWidth, sourceHeight);
   const width = Math.max(1, Math.round(sourceWidth * scale));
   const height = Math.max(1, Math.round(sourceHeight * scale));
-  const stored = storedPixelOf(image.width, image.height, orientation);
   const columns = cellSpans(sourceWidth, width),
     rows = cellSpans(sourceHeight, height);
   const area = sourceWidth * sourceHeight;
@@ -226,7 +194,7 @@ export function scaleToEdge(image: RgbaImage, edge: number, orientation = 1): Rg
           green = DOUBLE_ZERO,
           blue = DOUBLE_ZERO;
         for (let column = columns.offset[x], sx = columns.first[x]; column < columns.offset[x + 1]; column++, sx++) {
-          const at = stored(sx, sy) * 4,
+          const at = (sy * sourceWidth + sx) * 4,
             wx = columns.weight[column];
           red += source[at] * wx;
           green += source[at + 1] * wx;

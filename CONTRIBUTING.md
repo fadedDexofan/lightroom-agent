@@ -13,7 +13,7 @@ For a new tool or a change in how an existing tool behaves, open an issue first,
 
 ## Set up
 
-You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua and cargo-deny, and [rustup](https://rustup.rs/), which installs the focus worker's pinned Rust toolchain on first use.
+You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua and cargo-deny, and [rustup](https://rustup.rs/), which installs the pinned Rust toolchains of the focus worker and of `measure_image`'s decoder (with its `wasm32-wasip1` target) on first use; `npm run build` compiles the decoder.
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
@@ -44,6 +44,8 @@ mise run lua:test
 mise run live:test
 mise run focus:lint
 mise run focus:test
+mise run measure:lint
+mise run measure:test
 node --test "scripts/*.test.mjs"
 node scripts/bump-version.mjs --check
 ```

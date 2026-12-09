@@ -15,11 +15,13 @@ const copy = path.join(root, "repo");
 const unpacked = path.join(root, "unpacked");
 let packed;
 
+const cargoTarget = path.join(root, "cargo-target");
 const npm = (cwd, ...args) =>
   execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
     cwd,
     encoding: "utf8",
     shell: process.platform === "win32",
+    env: { ...process.env, CARGO_TARGET_DIR: cargoTarget },
   });
 
 before(() => {
@@ -58,6 +60,10 @@ test("the npm package carries the Lightroom plug-in and the bundled skill, decla
 
   assert.ok(files.has("LightroomAgent.lrplugin/Info.lua"));
   assert.ok(files.has("dist/plugin-build.json"));
+  assert.ok(files.has("dist/measure-image.wasm"));
+  assert.ok(files.has("dist/measure-image-licenses.txt"));
+  assert.ok(files.has("dist/measure-image-rust-library.html"));
+  assert.ok(files.has("dist/measure-image-wasi-libc.txt"));
   for (const file of skillFiles) assert.ok(files.has(file), `${file} is not in the package`);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(unpacked, "package", "package.json"), "utf8")).pi, {
     skills: ["./skills"],
@@ -80,6 +86,47 @@ test("the packed plug-in is the checkout's Lua with a contract and a build recor
   assert.ok(fs.readFileSync(path.join(bundle, EDITED_LUA), "utf8").endsWith(EDIT));
   assert.equal(build, expectedIdentity(bundle).build);
   assert.deepEqual(record, { build });
+});
+
+test("the packed decoder's licence notices name every crate compiled into it, with their texts", () => {
+  const notices = fs.readFileSync(path.join(unpacked, "package", "dist", "measure-image-licenses.txt"), "utf8");
+
+  for (const crate of ["jpeg-decoder 0.3.2", "miniz_oxide", "serde_json", "md-5", "num-traits"]) {
+    assert.match(notices, new RegExp(`^${crate.replace(".", "\\.")}`, "m"), crate);
+  }
+  assert.doesNotMatch(notices, /^serde_derive /m);
+  assert.match(notices, /^Rust standard library 1\.100\.1: Apache-2\.0 OR MIT; .* measure-image-rust-library\.html/m);
+  assert.doesNotMatch(notices, /<year> <copyright holders>/);
+  assert.match(notices, /Permission is hereby granted, free of charge/);
+  assert.match(notices, /Apache License\s+Version 2\.0/);
+  const library = fs.readFileSync(path.join(unpacked, "package", "dist", "measure-image-rust-library.html"), "utf8");
+  assert.match(library, /Copyright notices for The Rust Standard Library/);
+  assert.match(library, /<b>Copyright:<\/b> The Rust Project Developers/);
+  assert.match(library, /hashbrown-/);
+  assert.match(notices, /^wasi-libc, .* measure-image-wasi-libc\.txt$/m);
+  const wasiLibc = fs.readFileSync(path.join(unpacked, "package", "dist", "measure-image-wasi-libc.txt"), "utf8");
+  assert.match(wasiLibc, /^Source: https:\/\/github\.com\/WebAssembly\/wasi-libc\/tree\/wasi-sdk-34$/m);
+  for (const part of [
+    "LICENSE-APACHE-LLVM",
+    "libc-top-half/musl/COPYRIGHT",
+    "libc-bottom-half/cloudlibc/LICENSE",
+    "fts/musl-fts/COPYING",
+  ]) {
+    assert.match(wasiLibc, new RegExp(`^---- ${part} ----$`, "m"), part);
+  }
+  assert.match(wasiLibc, /Copyright © 2005-2020 Rich Felker/);
+  assert.match(wasiLibc, /released to the public domain/);
+});
+
+test("the packed server measures a reference image with the decoder it carries", async () => {
+  const pkg = path.join(unpacked, "package");
+  fs.symlinkSync(path.join(repoRoot, "server", "node_modules"), path.join(pkg, "node_modules"), "junction");
+  const { measureImage } = await import(pathToFileURL(path.join(pkg, "dist", "catalog", "measure-image.js")).href);
+
+  const reply = await measureImage({ path: path.join(copy, "measure-image", "fixtures", "progressive.jpg") });
+
+  assert.equal(reply.error, undefined);
+  assert.deepEqual([reply.result.data.width, reply.result.data.height], [1088, 816]);
 });
 
 test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .mcpb carry no focus worker binary or model", () => {

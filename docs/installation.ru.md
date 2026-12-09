@@ -70,6 +70,8 @@ Zip-архив и npm-пакет одного релиза содержат од
 
 ## Из исходного кода
 
+Для сборки нужны Node.js и [rustup](https://rustup.rs/): при первой сборке он устанавливает закреплённый тулчейн Rust с целью `wasm32-wasip1` для декодера `measure_image`.
+
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
 cd lightroom-agent
