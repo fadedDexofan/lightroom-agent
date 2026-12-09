@@ -93,11 +93,11 @@ Codex、Claude Desktop 與其他用戶端的安裝方式，以及更新與解除
 
 [`skills/lightroom-agent`](skills/lightroom-agent/SKILL.md) 指導代理程式用這些工具處理相片。代理程式會分兩輪挑圖，先檢查技術品質，再判斷哪些相片值得入選。每種光線條件下先編修一張代表相片，再把編修設定複製到同組的其餘相片。代理程式也會檢查遮色片邊緣，並逐一檢查轉存的檔案。
 
-Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lightroom-agent` 將它提供給任何用戶端。其他代理程式可執行 `npx skills add fadedDexofan/lightroom-agent -g` 安裝技能，並選擇要安裝到哪些代理程式；MCP 伺服器仍須另外設定，請見[其他 MCP 用戶端](docs/installation.zh-TW.md#any-other-mcp-client)。若要手動安裝，請將資料夾複製到以下位置，或在該處建立指向它的符號連結：`~/.claude/skills/`（Claude Code）或 `~/.codex/skills/`（Codex）；`agents/openai.yaml` 含有 Codex 的中繼資料。這項技能說明的是同一發行版本的伺服器工具。如果採用複製的方式安裝，每次更新伺服器時也要換掉先前複製的資料夾。
+Claude Code 與 Codex 外掛會載入它。對於已啟用 MCP 技能的互動式 Claude Code 工作階段（組織的預設設定可能會停用它），伺服器會直接提供這項技能，除非 `LIGHTROOM_AGENT_SERVE_SKILL` 設為 `false`；外掛會設定這個值，避免同一項技能在工作階段中出現兩次。若 Claude Code 使用者另外手動安裝了這項技能，除非在伺服器設定中也將這個變數設為 `false`，否則會看到它出現兩次。對於所有用戶端，伺服器則以 MCP 提示詞 `guide` 提供它。其他代理程式可執行 `npx skills add fadedDexofan/lightroom-agent -g` 安裝技能，並選擇要安裝到哪些代理程式；MCP 伺服器仍須另外設定，請見[其他 MCP 用戶端](docs/installation.zh-TW.md#any-other-mcp-client)。若要手動安裝，請將資料夾複製到以下位置，或在該處建立指向它的符號連結：`~/.claude/skills/`（Claude Code）或 `~/.codex/skills/`（Codex）；`agents/openai.yaml` 含有 Codex 的中繼資料。這項技能說明的是同一發行版本的伺服器工具。如果採用複製的方式安裝，每次更新伺服器時也要換掉先前複製的資料夾。
 
 ## 設定與參考資料
 
-伺服器啟動時會讀取 `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、兩個連接埠變數，以及 `LIGHTROOM_AGENT_TOKEN_PATH`。[docs/reference.md](docs/reference.md) 列出這些變數及其預設值，並說明工具集、唯讀模式、命令列與遮色片認證。
+伺服器啟動時會讀取 `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、`LIGHTROOM_AGENT_SERVE_SKILL`、兩個連接埠變數，以及 `LIGHTROOM_AGENT_TOKEN_PATH`。[docs/reference.md](docs/reference.md) 列出這些變數及其預設值，並說明工具集、唯讀模式、命令列與遮色片認證。
 
 ## 安全性
 

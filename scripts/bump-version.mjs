@@ -21,7 +21,11 @@ const writeJson = (file, json) => fs.writeFileSync(file, JSON.stringify(json, nu
 const core = (v) => v.match(SEMVER).slice(1, 4).join(".");
 const distinct = (values) => [...new Set(values)];
 
-const launch = (v) => ({ command: "npx", args: ["-y", `${PACKAGE}@${v}`], env: { LIGHTROOM_AGENT_TOOLSETS: "all" } });
+const launch = (v) => ({
+  command: "npx",
+  args: ["-y", `${PACKAGE}@${v}`],
+  env: { LIGHTROOM_AGENT_TOOLSETS: "all", LIGHTROOM_AGENT_SERVE_SKILL: "false" },
+});
 
 function versionTs(v) {
   return [

@@ -1,8 +1,13 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { dataOf } from '../helpers/envelope.js';
 import { midGreyJpeg } from '../helpers/jpeg.js';
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { createMcpServer } from '../../src/cli/create-server.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client, InMemoryTransport, type JSONRPCMessage } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import { createMcpServer, serveMcp } from '../../src/cli/create-server.js';
+import { servedSkills } from '../../src/cli/skill-catalog.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { parseToolsets } from '../../src/tools/toolsets.js';
@@ -257,6 +262,219 @@ async function connect(
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return { server, client };
 }
+
+type Era = 'legacy' | 'modern';
+
+interface Served {
+  client: Client;
+  close: () => Promise<void>;
+  connected: ReturnType<typeof vi.fn>;
+}
+
+async function serve(
+  era: Era,
+  opts: { call?: CallFn; serveSkill?: string; sent?: JSONRPCMessage[] } = {},
+): Promise<Served> {
+  const connected = vi.fn();
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const send = clientTransport.send.bind(clientTransport);
+  clientTransport.send = (message, options) => {
+    opts.sent?.push(message);
+    return send(message, options);
+  };
+  const handle = serveMcp({
+    callTool: createCallToolHandler({
+      admitted: () => 0,
+      dispatcher: { call: opts.call ?? (async () => ({ id: 'x', result: {} })) },
+    }),
+    access: createToolAccess({ toolsets: parseToolsets(undefined), readOnly: false }),
+    skills: await servedSkills(opts.serveSkill),
+    onConnect: connected,
+    transport: serverTransport,
+  });
+  const client = new Client(
+    { name: 'test-client', version: '1.0.0' },
+    era === 'modern' ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } : {},
+  );
+  await client.connect(clientTransport);
+  return {
+    client,
+    connected,
+    close: async () => {
+      await client.close();
+      await handle.close();
+    },
+  };
+}
+
+function skillSource(file: string): string {
+  return fs
+    .readFileSync(new URL(`../../../skills/lightroom-agent/${file}`, import.meta.url), 'utf8')
+    .replace(/\r\n/g, '\n');
+}
+
+function referenceFiles(): string[] {
+  const root = fileURLToPath(new URL('../../../skills/lightroom-agent/references/', import.meta.url));
+  return fs
+    .readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map(
+      (entry) => `references/${path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/')}`,
+    );
+}
+
+function pluginLaunchEnv(): Record<string, string> {
+  const config = JSON.parse(fs.readFileSync(new URL('../../../mcp.json', import.meta.url), 'utf8')) as {
+    mcpServers: Record<string, { env: Record<string, string> }>;
+  };
+  return config.mcpServers.lightroom.env;
+}
+
+describe('serveMcp', () => {
+  let served: Served | null = null;
+  afterEach(async () => {
+    await served?.close();
+    served = null;
+  });
+
+  it.each<Era>(['legacy', 'modern'])('starts the backend once when a %s client connects', async (era) => {
+    served = await serve(era);
+    await served.client.listTools();
+    expect(served.connected).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts the backend once on the first request after a discover probe and its cancellation', async () => {
+    const sent: JSONRPCMessage[] = [];
+    served = await serve('modern', { sent });
+    await served.close();
+    const discover = sent.find(
+      (message): message is JSONRPCMessage & { id: number; params: { _meta: Record<string, unknown> } } =>
+        'method' in message && message.method === 'server/discover',
+    );
+    expect(discover).toBeDefined();
+    const meta = discover!.params._meta;
+
+    const connected = vi.fn();
+    const [probe, serverTransport] = InMemoryTransport.createLinkedPair();
+    const handle = serveMcp({
+      callTool: createCallToolHandler({
+        admitted: () => 0,
+        dispatcher: { call: async () => ({ id: 'x', result: {} }) },
+      }),
+      access: createToolAccess({ toolsets: parseToolsets(undefined), readOnly: false }),
+      skills: null,
+      onConnect: connected,
+      transport: serverTransport,
+    });
+    const answers: JSONRPCMessage[] = [];
+    probe.onmessage = (message) => answers.push(message);
+    await probe.start();
+    await probe.send(discover!);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    expect(answers[0]).toMatchObject({
+      result: { supportedVersions: expect.arrayContaining(['2026-07-28']) as unknown },
+    });
+    await probe.send({
+      jsonrpc: '2.0',
+      method: 'notifications/cancelled',
+      params: { requestId: discover!.id, _meta: meta },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(connected).not.toHaveBeenCalled();
+
+    await probe.send({ jsonrpc: '2.0', id: discover!.id + 1, method: 'tools/list', params: { _meta: meta } });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(answers[1]).toMatchObject({ result: { tools: expect.any(Array) as unknown } });
+    expect(connected).toHaveBeenCalledTimes(1);
+    await probe.close();
+    await handle.close();
+  });
+
+  it.each<Era>(['legacy', 'modern'])(
+    'lists and serves the bundled skill and its references to a %s client',
+    async (era) => {
+      served = await serve(era);
+      const skills = new SkillsClient(served.client);
+      expect(skills.supported).toBe(true);
+      const listing = await skills.list();
+      expect(listing.skills.map((skill) => skill.frontmatter.name)).toEqual(['lightroom-agent']);
+      const [skill] = listing.skills;
+      expect(skill.resources === 'dynamic' ? [] : skill.resources.map((resource) => resource.uri).sort()).toEqual(
+        ['SKILL.md', ...referenceFiles()].map((file) => `skill://lightroom-agent/${file}`).sort(),
+      );
+      expect((await skills.read(skill)).text).toBe(skillSource('SKILL.md'));
+      expect((await skills.read(skill, 'references/workflow/cull.md')).text).toBe(
+        skillSource('references/workflow/cull.md'),
+      );
+      await expect(skills.read(skill, 'agents/openai.yaml')).rejects.toThrow();
+    },
+  );
+
+  it.each<Era>(['legacy', 'modern'])('serves no skill to a %s client under the plugin launch value', async (era) => {
+    served = await serve(era, { serveSkill: pluginLaunchEnv().LIGHTROOM_AGENT_SERVE_SKILL });
+    expect(new SkillsClient(served.client).supported).toBe(false);
+    expect((await served.client.listTools()).tools.length).toBeGreaterThan(0);
+  });
+
+  it.each<Era>(['legacy', 'modern'])('sends progress of a long call to a %s client', async (era) => {
+    served = await serve(era, {
+      call: async (_action, _params, _timeout, options) => {
+        options?.onProgress?.({ progress: 1, total: 2, message: 'a.jpg' });
+        options?.onProgress?.({ progress: 2, total: 2, message: 'b.jpg' });
+        return { id: '1', result: { data: { exported: 2 } } };
+      },
+    });
+    const progress: unknown[] = [];
+    const result = asToolResult(
+      await served.client.callTool(
+        { name: 'export_photos', arguments: { photo_ids: ['1', '2'], destination: '/out' } },
+        { onprogress: (value) => progress.push(value) },
+      ),
+    );
+    expect(progress).toEqual([
+      { progress: 1, total: 2, message: 'a.jpg' },
+      { progress: 2, total: 2, message: 'b.jpg' },
+    ]);
+    expect(dataOf(result)).toEqual({ exported: 2 });
+  });
+
+  it.each<Era>(['legacy', 'modern'])('asks the plug-in to stop when a %s client cancels a long call', async (era) => {
+    let entered: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let cancelled: () => void = () => {};
+    const stopped = new Promise<void>((resolve) => {
+      cancelled = resolve;
+    });
+    served = await serve(era, {
+      call: async (_action, _params, _timeout, options) => {
+        entered();
+        await new Promise<void>((resolve) =>
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              cancelled();
+              resolve();
+            },
+            { once: true },
+          ),
+        );
+        return { id: '1', result: { data: { complete: false } } };
+      },
+    });
+    const controller = new AbortController();
+    const pending = served.client.callTool(
+      { name: 'export_photos', arguments: { photo_ids: ['1', '2'], destination: '/out' } },
+      { signal: controller.signal },
+    );
+    const rejection = expect(pending).rejects.toThrow();
+    await started;
+    controller.abort();
+    await stopped;
+    await rejection;
+  });
+});
 
 describe('createMcpServer', () => {
   let pair: Pair | null = null;
@@ -632,36 +850,6 @@ describe('createMcpServer', () => {
     }
   });
 
-  it('sends progress to the connected client without resolving the tool early', async () => {
-    pair = await connect({
-      call: async (_action, _params, _timeout, options) => {
-        options?.onProgress?.({ progress: 1, total: 2, message: 'a.jpg' });
-        options?.onProgress?.({ progress: 2, total: 2, message: 'b.jpg' });
-        return { id: '1', result: { data: { exported: 2 } } };
-      },
-    });
-    const progress: unknown[] = [];
-
-    const result = asToolResult(
-      await pair.client.callTool(
-        {
-          name: 'export_photos',
-          arguments: {
-            photo_ids: ['1', '2'],
-            destination: '/out',
-          },
-        },
-        { onprogress: (value) => progress.push(value) },
-      ),
-    );
-
-    expect(progress).toEqual([
-      { progress: 1, total: 2, message: 'a.jpg' },
-      { progress: 2, total: 2, message: 'b.jpg' },
-    ]);
-    expect(dataOf(result)).toEqual({ exported: 2 });
-  });
-
   it('no progressToken leaves the result unchanged and requests no progress', async () => {
     let reporting = true;
     pair = await connect({
@@ -683,51 +871,6 @@ describe('createMcpServer', () => {
 
     expect(reporting).toBe(false);
     expect(dataOf(result)).toEqual({ exported: 2 });
-  });
-
-  it('forwards client cancel to the running dispatcher request', async () => {
-    let entered: () => void = () => {};
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    let cancelled: () => void = () => {};
-    const stopped = new Promise<void>((resolve) => {
-      cancelled = resolve;
-    });
-    pair = await connect({
-      call: async (_action, _params, _timeout, options) => {
-        entered();
-        await new Promise<void>((resolve) =>
-          options?.signal?.addEventListener(
-            'abort',
-            () => {
-              cancelled();
-              resolve();
-            },
-            { once: true },
-          ),
-        );
-        return { id: '1', result: { data: { complete: false } } };
-      },
-    });
-    const controller = new AbortController();
-    const pending = pair.client.callTool(
-      {
-        name: 'export_photos',
-        arguments: {
-          photo_ids: ['1', '2'],
-          destination: '/out',
-        },
-      },
-      { signal: controller.signal },
-    );
-    const rejection = expect(pending).rejects.toThrow();
-
-    await started;
-    controller.abort();
-
-    await stopped;
-    await rejection;
   });
 
   describe('ListTools', () => {
@@ -838,7 +981,7 @@ describe('createMcpServer', () => {
     expect(pair.client.getServerCapabilities()).toMatchObject({ prompts: {}, tools: {} });
     const { prompts } = await pair.client.listPrompts();
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toMatchObject({ name: 'lightroom-agent', title: 'Lightroom agent' });
+    expect(prompts[0]).toMatchObject({ name: 'guide', title: 'Lightroom agent' });
     const result = await pair.client.getPrompt({ name: prompts[0].name });
     expect(result.messages).toEqual([
       {

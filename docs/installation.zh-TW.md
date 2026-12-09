@@ -23,7 +23,7 @@ codex plugin add lightroom-agent@lightroom-agent
 [mcp_servers.lightroom]
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
-env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
+env = { LIGHTROOM_AGENT_TOOLSETS = "all", LIGHTROOM_AGENT_SERVE_SKILL = "false" }
 env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"]
 ```
 
@@ -51,7 +51,7 @@ env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LI
 }
 ```
 
-`all` 會在預設的 `core` 工具集之外加入「編輯相片」與遮色片工具。請固定版本號：伺服器拒絕與其他組建的增效模組搭配運作，所以每個用戶端都應執行同一個組建。更新時，在每個用戶端中修改版本號。伺服器會以 MCP 提示詞 `lightroom-agent` 提供這項技能。
+`all` 會在預設的 `core` 工具集之外加入「編輯相片」與遮色片工具。請固定版本號：伺服器拒絕與其他組建的增效模組搭配運作，所以每個用戶端都應執行同一個組建。更新時，在每個用戶端中修改版本號。對於會從 MCP 伺服器載入技能的用戶端，伺服器會直接提供這項技能；對於所有用戶端，則以 MCP 提示詞 `guide` 提供。
 
 <a id="release-zip"></a>
 

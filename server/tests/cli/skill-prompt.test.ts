@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { createMcpServer } from '../../src/cli/create-server.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
@@ -138,5 +140,63 @@ describe('bundled skill vs tool contracts', () => {
 
   it('keeps the tools reference under 25 KB', () => {
     expect(fs.statSync(TOOLS_REFERENCE).size).toBeLessThan(25 * 1024);
+  });
+});
+
+describe('skill size check in the build', () => {
+  const SKILL_MD = '---\nname: lightroom-agent\ndescription: A fixture skill.\n---\n\n# Fixture\n';
+  const SKILL_MD_BYTES = Buffer.byteLength(SKILL_MD);
+
+  function generateWith(references: Record<string, number>): { status: number | null; stderr: string } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-size-'));
+    try {
+      const skill = path.join(root, 'skills', 'lightroom-agent');
+      fs.mkdirSync(path.join(root, 'server', 'scripts'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'server', 'src', 'cli'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'mcpb'));
+      fs.copyFileSync(
+        path.resolve('scripts', 'generate-skill.mjs'),
+        path.join(root, 'server', 'scripts', 'generate-skill.mjs'),
+      );
+      fs.writeFileSync(path.join(root, 'mcpb', 'manifest.json'), '{}');
+      fs.mkdirSync(skill, { recursive: true });
+      fs.writeFileSync(path.join(skill, 'SKILL.md'), SKILL_MD);
+      for (const group of ['tools', 'workflow', 'genres'])
+        fs.mkdirSync(path.join(skill, 'references', group), { recursive: true });
+      for (const [file, bytes] of Object.entries(references)) {
+        fs.writeFileSync(path.join(skill, 'references', file), 'a'.repeat(bytes));
+      }
+      const result = spawnSync(process.execPath, [path.join(root, 'server', 'scripts', 'generate-skill.mjs')], {
+        encoding: 'utf8',
+      });
+      return { status: result.status, stderr: result.stderr };
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it('builds a skill whose largest file holds 100,000 bytes', () => {
+    expect(generateWith({ 'tools/largest.md': 100_000, 'workflow/flow.md': 10, 'genres/notes.txt': 10 })).toMatchObject(
+      {
+        status: 0,
+      },
+    );
+  });
+
+  it('fails on a file over 100,000 bytes', () => {
+    const { status, stderr } = generateWith({ 'tools/large.txt': 100_001 });
+    expect(status).not.toBe(0);
+    expect(stderr).toContain('references/tools/large.txt (100001 bytes) passes the 100000-byte limit');
+  });
+
+  it('fails on a skill over 400,000 bytes, counting every file of the reference groups', () => {
+    const { status, stderr } = generateWith({
+      'tools/a.md': 100_000,
+      'workflow/b.md': 100_000,
+      'genres/c.txt': 100_000,
+      'genres/d.md': 100_001 - SKILL_MD_BYTES,
+    });
+    expect(status).not.toBe(0);
+    expect(stderr).toContain("the skill's 5 files hold 400001 bytes, past the 400000-byte limit");
   });
 });

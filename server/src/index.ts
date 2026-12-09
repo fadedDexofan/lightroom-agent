@@ -2,15 +2,16 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { PluginSocket } from "./bridge/plugin-socket.js";
 import { Dispatcher } from "./bridge/dispatcher.js";
 import { readToken, tokenFilePath } from "./bridge/token.js";
 import { requestPort, responsePort } from "./bridge/ports.js";
 import { parseToolsets, type Toolset } from "./tools/toolsets.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tools/tool-durations.js";
-import { parseReadOnly } from "./tools/read-only.js";
-import { createMcpServer } from "./cli/create-server.js";
+import { parseBooleanSetting } from "./cli/settings.js";
+import { serveMcp } from "./cli/create-server.js";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
+import { servedSkills } from "./cli/skill-catalog.js";
 import { createToolAccess } from "./tools/tool-access.js";
 import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tools/tool-handler.js";
 import { Bridge, type Leader } from "./bridge/bridge.js";
@@ -109,11 +110,13 @@ async function main() {
 
   let toolsets: readonly Toolset[];
   let readOnly: boolean;
+  let skills: SkillCatalog | null;
   let REQUEST_PORT: number;
   let RESPONSE_PORT: number;
   try {
     toolsets = parseToolsets(process.env.LIGHTROOM_AGENT_TOOLSETS);
-    readOnly = parseReadOnly(process.env.LIGHTROOM_AGENT_READ_ONLY);
+    readOnly = parseBooleanSetting("LIGHTROOM_AGENT_READ_ONLY", process.env.LIGHTROOM_AGENT_READ_ONLY, false);
+    skills = await servedSkills(process.env.LIGHTROOM_AGENT_SERVE_SKILL);
   } catch (err) {
     console.error((err as Error).message);
     process.exit(1);
@@ -177,11 +180,12 @@ async function main() {
   }
 
   logTimingTo((line) => console.error(line));
-  const server = createMcpServer(callTool, access);
-  server.oninitialized = () => void bridge.start();
-
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  serveMcp({
+    callTool,
+    access,
+    skills,
+    onConnect: () => void bridge.start(),
+  });
 
   // Exit when the MCP client goes away. Signal handlers never fire when the
   // parent dies without signaling (typical on Windows), and the live plugin

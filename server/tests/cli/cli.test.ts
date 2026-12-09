@@ -14,6 +14,7 @@ import { serverIdentity } from '../../src/bridge/server-identity.js';
 import { expectedIdentity, renderContractLua } from '../../src/bridge/contract-lua.js';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import type { ToolResponse } from '../../src/tools/tool-result.js';
 import { png } from '../helpers/reference-files.js';
 import { jpegOfPixels } from '../helpers/jpeg.js';
@@ -205,8 +206,17 @@ describe('CLI process', () => {
     stderr: () => string;
   };
 
-  async function stdio(dist: string, home: State, env: NodeJS.ProcessEnv, preloads: string[] = []): Promise<Stdio> {
-    const client = new Client({ name: 'cli-test', version: '1.0.0' });
+  async function stdio(
+    dist: string,
+    home: State,
+    env: NodeJS.ProcessEnv,
+    preloads: string[] = [],
+    era: 'legacy' | 'modern' = 'legacy',
+  ): Promise<Stdio> {
+    const client = new Client(
+      { name: 'cli-test', version: '1.0.0' },
+      era === 'modern' ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } : {},
+    );
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [
@@ -415,7 +425,7 @@ describe('CLI process', () => {
 
   const SUPPORTED_SETTINGS =
     'LIGHTROOM_AGENT_REQUEST_PORT, LIGHTROOM_AGENT_RESPONSE_PORT, LIGHTROOM_AGENT_TOOLSETS, ' +
-    'LIGHTROOM_AGENT_READ_ONLY, LIGHTROOM_AGENT_TOKEN_PATH';
+    'LIGHTROOM_AGENT_READ_ONLY, LIGHTROOM_AGENT_SERVE_SKILL, LIGHTROOM_AGENT_TOKEN_PATH';
   const UNSUPPORTED_NOTICE =
     'lightroom-agent does not read LIGHTROOM_AGENT_READONLY, LIGHTROOM_AGENT_TOOLSET; ' +
     `the settings it reads are ${SUPPORTED_SETTINGS}`;
@@ -446,6 +456,29 @@ describe('CLI process', () => {
       expect((await server.client.listTools()).tools.length).toBeGreaterThan(0);
       expect(server.stderr()).toContain(UNSUPPORTED_NOTICE);
       expect(server.stderr()).not.toContain('secret');
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'connects the plug-in on the first request of a 2026-07-28 client, before any tool call, and serves the skill',
+    async () => {
+      const env = await startPlugin(answering);
+      const server = await stdio(build, newState(), env, [], 'modern');
+      await server.client.listTools();
+      await waitUntilTrue(() => plugin!.events.some((event) => event.kind === 'request_connected'));
+      expect(new SkillsClient(server.client).supported).toBe(true);
+      expect(isDone(await server.call('list_collections'))).toBe(true);
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'refuses an invalid LIGHTROOM_AGENT_SERVE_SKILL before serving',
+    async () => {
+      const result = await run(['tools'], { LIGHTROOM_AGENT_SERVE_SKILL: 'no' });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain('LIGHTROOM_AGENT_SERVE_SKILL has invalid value "no"');
     },
     CLI_TEST_MS,
   );
