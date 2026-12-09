@@ -7,7 +7,7 @@ const [command, argument] = process.argv.slice(2);
 
 if (command === "install") {
   const candidateDirectory = path.resolve(argument ?? CANDIDATE_BUNDLE_DIR);
-  const result = installCandidateBundle({ candidateDirectory });
+  const result = await installCandidateBundle({ candidateDirectory });
   console.log(`backup: ${result.backupDirectory}`);
   console.log("installed bundle verified identical to the candidate (diff -rq)");
   if (result.needsFullLightroomRestart) {

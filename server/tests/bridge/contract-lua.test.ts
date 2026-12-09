@@ -42,12 +42,14 @@ describe('plug-in build identity', () => {
       write('Handler.lua', 'return 1\n');
       write('Contract.lua', 'return {}\n');
       write('notes.txt', 'a');
+      write('masks/CLAUDE.md', 'a');
       const base = pluginBuild(dir, 'body');
       expect(base).toMatch(/^[0-9a-f]{16}$/);
 
       write('Handler.lua', 'return 1\r\n');
       write('Contract.lua', 'return { BUILD = "x" }\n');
       write('notes.txt', 'b');
+      write('masks/CLAUDE.md', 'b');
       expect(pluginBuild(dir, 'body')).toBe(base);
 
       expect(pluginBuild(dir, 'other body')).not.toBe(base);

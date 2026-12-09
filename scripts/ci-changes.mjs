@@ -4,6 +4,7 @@ import fs from "node:fs";
 const isDocs = (file) =>
   file.startsWith("docs/") ||
   (!file.includes("/") && file.endsWith(".md")) ||
+  /(^|\/)(CLAUDE|AGENTS)\.md$/.test(file) ||
   file.startsWith(".github/ISSUE_TEMPLATE/") ||
   file === ".github/pull_request_template.md";
 

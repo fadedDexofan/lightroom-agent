@@ -10,6 +10,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const EDITED_LUA = "shared/PathForms.lua";
 const EDIT = `\n-- packed edit ${process.pid}\n`;
 const STALE_DIST = path.join("dist", "tools", "retired-module.js");
+const AGENT_DOCS = ["CLAUDE.md", "AGENTS.md", "masks/CLAUDE.md", "masks/AGENTS.md"];
+const isAgentDoc = (entry) => /(^|\/)(CLAUDE|AGENTS)\.md$/.test(entry);
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "package-contents-"));
 const copy = path.join(root, "repo");
@@ -37,6 +39,12 @@ before(() => {
   }
   fs.symlinkSync(path.join(repoRoot, "server", "node_modules"), path.join(copy, "server", "node_modules"), "junction");
   fs.appendFileSync(path.join(copy, "plugin", "LightroomAgent.lrplugin", EDITED_LUA), EDIT);
+  for (const doc of AGENT_DOCS) {
+    const target = path.join(copy, "plugin", "LightroomAgent.lrplugin", doc);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (doc.endsWith("AGENTS.md")) fs.symlinkSync("CLAUDE.md", target);
+    else fs.writeFileSync(target, "# agent notes\n");
+  }
   fs.mkdirSync(path.dirname(path.join(copy, "server", STALE_DIST)), { recursive: true });
   fs.writeFileSync(path.join(copy, "server", STALE_DIST), "export const retired = true;\n");
   [packed] = JSON.parse(npm(path.join(copy, "server"), "pack", "--json", "--pack-destination", root));
@@ -48,7 +56,7 @@ after(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("the npm package carries the Lightroom plug-in and the bundled skill, declares the skill for pi, and leaves no staged copy behind", () => {
+test("the npm package carries the Lightroom plug-in and the bundled skill, declares the skill for pi, leaves out the agent instruction files, and leaves no staged copy behind", () => {
   const files = new Set(packed.files.map((entry) => entry.path));
   const skill = path.join(copy, "skills", "lightroom-agent");
   const skillFiles = fs
@@ -62,6 +70,7 @@ test("the npm package carries the Lightroom plug-in and the bundled skill, decla
     );
 
   assert.ok(files.has("LightroomAgent.lrplugin/Info.lua"));
+  assert.deepEqual([...files].filter(isAgentDoc), []);
   assert.ok(files.has("dist/plugin-build.json"));
   assert.ok(files.has("dist/measure-image.wasm"));
   assert.ok(files.has("dist/measure-image-licenses.txt"));
@@ -160,8 +169,12 @@ test("the packed server measures a reference image with the decoder it carries",
   assert.deepEqual([reply.result.data.width, reply.result.data.height], [1088, 816]);
 });
 
-test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .mcpb carry no focus worker binary or model", () => {
+test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .mcpb carry no focus worker binary or model, and the plug-in zip, rebuilt over an older one, and check-packages refuse an agent instruction file in the plug-in", () => {
   const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
+  assert.match(
+    workflow,
+    /^ +run: node scripts\/release\.mjs plugin-zip "build\/LightroomAgent\.lrplugin-\$VERSION\.zip"$/m,
+  );
   assert.match(
     workflow,
     /^ +run: node scripts\/release\.mjs check-packages "build\/lightroom-agent-\$VERSION\.tgz" "build\/LightroomAgent\.lrplugin-\$VERSION\.zip" "build\/lightroom-agent-\$VERSION\.mcpb"$/m,
@@ -171,7 +184,18 @@ test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .
       encoding: "utf8",
     });
   const pluginZip = path.join(root, "LightroomAgent.lrplugin.zip");
-  execFileSync("zip", ["-r", "-X", "-q", pluginZip, "LightroomAgent.lrplugin"], { cwd: path.join(copy, "plugin") });
+  const stale = path.join(root, "stale");
+  fs.mkdirSync(path.join(stale, "LightroomAgent.lrplugin"), { recursive: true });
+  fs.writeFileSync(path.join(stale, "LightroomAgent.lrplugin", "CLAUDE.md"), "stale");
+  execFileSync("zip", ["-r", "-X", "-q", pluginZip, "LightroomAgent.lrplugin"], { cwd: stale });
+  const zipped = spawnSync(process.execPath, [path.join(copy, "scripts", "release.mjs"), "plugin-zip", pluginZip], {
+    encoding: "utf8",
+  });
+  assert.equal(zipped.status, 0, zipped.stderr);
+  const zipEntries = execFileSync("unzip", ["-Z1", pluginZip], { encoding: "utf8" }).split("\n");
+  assert.ok(zipEntries.includes("LightroomAgent.lrplugin/Info.lua"));
+  assert.ok(zipEntries.includes(`LightroomAgent.lrplugin/${EDITED_LUA}`));
+  assert.deepEqual(zipEntries.filter(isAgentDoc), []);
   const tarball = path.join(root, packed.filename);
   const clean = check(tarball, pluginZip);
   assert.equal(clean.status, 0, clean.stderr);
@@ -182,6 +206,9 @@ test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .
     "models/eye_pose_v0_dyn.onnx",
     "bin/focus-worker-win32-x64.exe",
     "LightroomAgent.lrplugin/models/bird_detect_v1.pt",
+    "LightroomAgent.lrplugin/masks/CLAUDE.md",
+    "LightroomAgent.lrplugin/AGENTS.md",
+    "server/CLAUDE.md",
   ]) {
     fs.mkdirSync(path.dirname(path.join(leaky, file)), { recursive: true });
     fs.writeFileSync(path.join(leaky, file), file);
@@ -193,5 +220,7 @@ test("packages_carry_no_focus_assets: the npm package, the plug-in zip and the .
   assert.match(refused.stderr, /^leaky\.mcpb: models\/eye_pose_v0_dyn\.onnx$/m);
   assert.match(refused.stderr, /^leaky\.mcpb: bin\/focus-worker-win32-x64\.exe$/m);
   assert.match(refused.stderr, /^leaky\.mcpb: LightroomAgent\.lrplugin\/models\/bird_detect_v1\.pt$/m);
-  assert.doesNotMatch(refused.stderr, /Info\.lua|\.tgz:/);
+  assert.match(refused.stderr, /^leaky\.mcpb: LightroomAgent\.lrplugin\/masks\/CLAUDE\.md$/m);
+  assert.match(refused.stderr, /^leaky\.mcpb: LightroomAgent\.lrplugin\/AGENTS\.md$/m);
+  assert.doesNotMatch(refused.stderr, /Info\.lua|\.tgz:|server\/CLAUDE\.md/);
 });

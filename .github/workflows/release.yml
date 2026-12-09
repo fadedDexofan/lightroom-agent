@@ -141,14 +141,14 @@ jobs:
           npm stage publish "$tarball" --tag "$NPM_TAG" --dry-run
 
       - name: Lightroom plug-in zip
-        run: (cd plugin && zip -r -X "../build/LightroomAgent.lrplugin-$VERSION.zip" LightroomAgent.lrplugin)
+        run: node scripts/release.mjs plugin-zip "build/LightroomAgent.lrplugin-$VERSION.zip"
 
       - name: Claude Desktop bundle
         run: |
           node scripts/build-mcpb.mjs
           mv build/lightroom-agent.mcpb "build/lightroom-agent-$VERSION.mcpb"
 
-      - name: Packages carry no focus worker or model
+      - name: Packages carry no focus worker, model or agent instruction file
         run: node scripts/release.mjs check-packages "build/lightroom-agent-$VERSION.tgz" "build/LightroomAgent.lrplugin-$VERSION.zip" "build/lightroom-agent-$VERSION.mcpb"
 
       - name: MCP registry entry validates

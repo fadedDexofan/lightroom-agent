@@ -138,6 +138,13 @@ describe('installPlugin', () => {
     expect(fs.existsSync(path.join(installed, 'sub', 'Nested.lua'))).toBe(true);
   });
 
+  it('leaves the agent instruction files behind', () => {
+    installPlugin(bundled(tmp, 'src', { 'CLAUDE.md': '# root', 'sub/CLAUDE.md': '# sub', 'sub/AGENTS.md': '# sub' }));
+
+    expect(fs.readdirSync(installed).sort()).toEqual(['Contract.lua', 'Handler.lua', 'Info.lua', 'sub']);
+    expect(fs.readdirSync(path.join(installed, 'sub'))).toEqual([]);
+  });
+
   it('copies regular files only, leaving links behind, dangling ones included', () => {
     if (realPlatform === 'win32') return;
     const pairing = bundled(tmp);

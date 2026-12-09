@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
@@ -33,8 +33,10 @@ log("installing production node_modules into stage");
 run("npm ci --omit=dev --ignore-scripts", dstServer);
 
 log("staging Lightroom plugin");
+const { AGENT_DOCS } = await import(pathToFileURL(path.join(srcServer, "dist", "install", "agent-docs.js")).href);
 fs.cpSync(path.join(repoRoot, "plugin", "LightroomAgent.lrplugin"), path.join(stage, "LightroomAgent.lrplugin"), {
   recursive: true,
+  filter: (source) => !AGENT_DOCS.includes(path.basename(source)),
 });
 
 log("copying manifest");

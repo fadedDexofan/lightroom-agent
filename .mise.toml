@@ -116,6 +116,7 @@ run = ["node tests/e2e/live/generate-fixtures.mjs", "node tests/e2e/live/fetch-s
 
 [tasks."live:test"]
 description = "Run the unit tests of the live-test kit (no Lightroom needed)"
+depends = ["build"]
 run = "node --test \"tests/e2e/live/unit/*.test.mjs\""
 
 [tasks."live:setup"]
