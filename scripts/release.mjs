@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NOTES_TITLE = "lightroom-agent";
@@ -148,8 +148,12 @@ function entriesOf(archive) {
     .filter((entry) => entry !== "" && !entry.endsWith("/"));
 }
 
-function checkPackages(archives) {
+const agentDocs = async () =>
+  (await import(pathToFileURL(path.join(repoRoot, "server", "dist", "install", "agent-docs.js")).href)).AGENT_DOCS;
+
+async function checkPackages(archives) {
   if (archives.length === 0) fail("usage: release.mjs check-packages <archive>...");
+  const docs = new Set(await agentDocs());
   const focusFiles = new Set([
     ...focusRelease().platforms.flatMap(({ binary, asset }) => [binary, asset]),
     ...focusModels().flatMap(({ asset, file }) => [asset, file]),
@@ -158,11 +162,30 @@ function checkPackages(archives) {
     entriesOf(archive)
       .filter((entry) => {
         const name = path.posix.basename(entry);
-        return name.endsWith(".onnx") || focusFiles.has(name);
+        const inPlugin = `/${entry}`.includes("/LightroomAgent.lrplugin/");
+        return name.endsWith(".onnx") || focusFiles.has(name) || (inPlugin && docs.has(name));
       })
       .map((entry) => `${path.basename(archive)}: ${entry}`),
   );
-  if (carried.length > 0) fail(`a package carries the focus worker or a model:\n${carried.join("\n")}`);
+  if (carried.length > 0)
+    fail(`a package carries the focus worker, a model or an agent instruction file:\n${carried.join("\n")}`);
+}
+
+async function pluginZip(archive) {
+  if (archive === undefined) fail("usage: release.mjs plugin-zip <archive>");
+  const excludes = (await agentDocs()).flatMap((name) => ["-x", `*/${name}`]);
+  const destination = path.resolve(archive);
+  const fresh = `${destination}.${process.pid}.tmp`;
+  fs.rmSync(fresh, { force: true });
+  try {
+    execFileSync("zip", ["-r", "-X", "-q", fresh, "LightroomAgent.lrplugin", ...excludes], {
+      cwd: path.join(repoRoot, "plugin"),
+      stdio: "inherit",
+    });
+    fs.renameSync(fresh, destination);
+  } finally {
+    fs.rmSync(fresh, { force: true });
+  }
 }
 
 const [command, ...rest] = process.argv.slice(2);
@@ -179,8 +202,9 @@ else if (command === "notes")
   );
 else if (command === "focus-matrix") focusMatrix();
 else if (command === "focus-assets") focusAssets(rest[0], rest[1]);
-else if (command === "check-packages") checkPackages(rest);
+else if (command === "check-packages") await checkPackages(rest);
+else if (command === "plugin-zip") await pluginZip(rest[0]);
 else
   fail(
-    "usage: release.mjs info [--tag <tag>] | notes <version> [--allow-unreleased] | focus-matrix | focus-assets <dir> <source-url> | check-packages <archive>...",
+    "usage: release.mjs info [--tag <tag>] | notes <version> [--allow-unreleased] | focus-matrix | focus-assets <dir> <source-url> | check-packages <archive>... | plugin-zip <archive>",
   );

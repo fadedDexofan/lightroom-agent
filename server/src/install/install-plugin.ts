@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { compareVersions, treeDigest, type BuildIdentity } from "../bridge/build-identity.js";
 import { PairingLost, PLUGIN_FOLDER, validateBundle, type Paired } from "../bridge/plugin-pairing.js";
+import { AGENT_DOCS } from "./agent-docs.js";
 import { recoverInterruptedSwap, stagingFolderOf, swapIntoPlace } from "./folder-swap.js";
 
 const CONFLICTING_PLUGIN_FOLDER = "LightroomMCP.lrplugin";
@@ -232,6 +233,6 @@ function copyDirRecursive(src: string, dest: string): void {
     const s = path.join(src, entry.name);
     const d = path.join(dest, entry.name);
     if (entry.isDirectory()) copyDirRecursive(s, d);
-    else if (entry.isFile()) fs.copyFileSync(s, d);
+    else if (entry.isFile() && !AGENT_DOCS.includes(entry.name)) fs.copyFileSync(s, d);
   }
 }

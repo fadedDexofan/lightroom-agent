@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { BUNDLE_BACKUPS_DIR, CANDIDATE_BUNDLE_DIR, INSTALLED_BUNDLE_DIR } from "./paths.mjs";
+import { pathToFileURL } from "node:url";
+import { BUNDLE_BACKUPS_DIR, CANDIDATE_BUNDLE_DIR, INSTALLED_BUNDLE_DIR, REPO_ROOT } from "./paths.mjs";
 
 const LATEST_BACKUP_FILE = "latest.json";
 
@@ -38,25 +39,35 @@ export function assertOutsideTemporaryDirectory(directory, temporaryDirectory = 
   }
 }
 
-function syncBundle(sourceDirectory, destinationDirectory) {
-  execFileSync("rsync", ["-a", "--delete", `${sourceDirectory}/`, `${destinationDirectory}/`]);
+async function agentDocs() {
+  const { AGENT_DOCS } = await import(
+    pathToFileURL(path.join(REPO_ROOT, "server", "dist", "install", "agent-docs.js")).href
+  );
+  return AGENT_DOCS;
 }
 
-export function bundlesIdentical(leftDirectory, rightDirectory) {
+function syncBundle(sourceDirectory, destinationDirectory, leftOut = []) {
+  const excludes = leftOut.length === 0 ? [] : ["--delete-excluded", ...leftOut.map((name) => `--exclude=${name}`)];
+  execFileSync("rsync", ["-a", "--delete", ...excludes, `${sourceDirectory}/`, `${destinationDirectory}/`]);
+}
+
+export function bundlesIdentical(leftDirectory, rightDirectory, leftOut = []) {
   try {
-    execFileSync("diff", ["-rq", leftDirectory, rightDirectory], { stdio: "pipe" });
+    const excludes = leftOut.flatMap((name) => ["-x", name]);
+    execFileSync("diff", ["-rq", ...excludes, leftDirectory, rightDirectory], { stdio: "pipe" });
     return true;
   } catch {
     return false;
   }
 }
 
-export function installCandidateBundle({
+export async function installCandidateBundle({
   candidateDirectory = CANDIDATE_BUNDLE_DIR,
   installedDirectory = INSTALLED_BUNDLE_DIR,
   backupsDirectory = BUNDLE_BACKUPS_DIR,
 } = {}) {
   assertOutsideTemporaryDirectory(backupsDirectory);
+  const leftOut = await agentDocs();
   const stamp = new Date()
     .toISOString()
     .replace(/[-:.TZ]/g, "")
@@ -72,8 +83,8 @@ export function installCandidateBundle({
   );
 
   const newLuaFiles = addedLuaFiles(listLuaFiles(installedDirectory), listLuaFiles(candidateDirectory));
-  syncBundle(candidateDirectory, installedDirectory);
-  if (!bundlesIdentical(candidateDirectory, installedDirectory))
+  syncBundle(candidateDirectory, installedDirectory, leftOut);
+  if (!bundlesIdentical(candidateDirectory, installedDirectory, leftOut))
     throw new Error("installed bundle does not match the candidate");
   return { backupDirectory, addedLuaFiles: newLuaFiles, needsFullLightroomRestart: newLuaFiles.length > 0 };
 }

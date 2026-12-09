@@ -2,7 +2,7 @@
 
 Fixtures, scripts and pixel checks for testing the plug-in against a running Lightroom Classic. The mask tools need a live Lightroom, so CI cannot cover them; this kit makes a live run repeatable with the same images, the same throwaway catalog and the same checks.
 
-Everything that needs no Lightroom (image encoders, orientation maths, manifest checks, the catalog guard, preview maths) has unit tests in `unit/`, which CI runs with `mise run live:test`.
+Everything that needs no Lightroom (image encoders, orientation maths, manifest checks, the catalog guard, preview maths) has unit tests in `unit/`, which CI runs after the build; locally `mise run live:test` builds first and runs them.
 
 ## Requirements
 

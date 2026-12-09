@@ -16,6 +16,8 @@ test("a change made only of documentation needs no build or test", () => {
       "README.ru.md",
       "RELEASE_NOTES.md",
       "CLAUDE.md",
+      "plugin/LightroomAgent.lrplugin/masks/CLAUDE.md",
+      "server/src/bridge/AGENTS.md",
       "GLOSSARY.md",
       "docs/reference.md",
       "docs/adr/0001-one-result-envelope.md",

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { batchCropOffsets, batchFileName } from "../lib/batch.mjs";
 import {
   activeModule,
@@ -23,7 +24,14 @@ import {
   storedMaskGroups,
   summarizeMaskGroups,
 } from "../lib/catalog-db.mjs";
-import { addedLuaFiles, assertOutsideTemporaryDirectory, listLuaFiles } from "../lib/plugin-bundle.mjs";
+import {
+  addedLuaFiles,
+  assertOutsideTemporaryDirectory,
+  installCandidateBundle,
+  listLuaFiles,
+  restoreBundle,
+} from "../lib/plugin-bundle.mjs";
+import { LIVE_DIR, REPO_ROOT } from "../lib/paths.mjs";
 import { jpegQuantTables } from "../lib/jpeg.mjs";
 import { createReport } from "../lib/proof.mjs";
 import {
@@ -261,6 +269,89 @@ test("Lua files are listed recursively and sorted", () => {
     );
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function bundleWithInstructions(directory, lua) {
+  fs.mkdirSync(path.join(directory, "masks"), { recursive: true });
+  fs.writeFileSync(path.join(directory, "Info.lua"), lua);
+  fs.writeFileSync(path.join(directory, "CLAUDE.md"), "root notes");
+  fs.writeFileSync(path.join(directory, "masks", "CLAUDE.md"), "mask notes");
+  fs.symlinkSync("CLAUDE.md", path.join(directory, "masks", "AGENTS.md"));
+}
+
+const bundleEntries = (directory) => fs.readdirSync(directory, { recursive: true }).map(String).sort();
+
+test("a restore puts the saved bundle back exactly, its instruction files included", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-bundle-"));
+  try {
+    const backup = path.join(root, "backup");
+    const installed = path.join(root, "installed");
+    bundleWithInstructions(backup, "-- saved");
+    fs.mkdirSync(installed);
+    fs.writeFileSync(path.join(installed, "Info.lua"), "-- candidate");
+
+    restoreBundle({ backupDirectory: backup, installedDirectory: installed });
+
+    assert.deepEqual(bundleEntries(installed), bundleEntries(backup));
+    assert.equal(fs.readFileSync(path.join(installed, "masks", "CLAUDE.md"), "utf8"), "mask notes");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a candidate install removes every instruction file from the installed bundle, and a restore puts the installed ones back", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-bundle-"));
+  fs.mkdirSync(path.join(REPO_ROOT, "build"), { recursive: true });
+  const backups = fs.mkdtempSync(path.join(REPO_ROOT, "build", "live-backups-"));
+  try {
+    const candidate = path.join(root, "candidate");
+    const installed = path.join(root, "installed");
+    bundleWithInstructions(candidate, "-- candidate");
+    bundleWithInstructions(installed, "-- the installed bundle");
+    const before = bundleEntries(installed);
+
+    const result = await installCandidateBundle({
+      candidateDirectory: candidate,
+      installedDirectory: installed,
+      backupsDirectory: backups,
+    });
+
+    assert.deepEqual(bundleEntries(installed), ["Info.lua", "masks"]);
+    assert.equal(fs.readFileSync(path.join(installed, "Info.lua"), "utf8"), "-- candidate");
+    assert.deepEqual(bundleEntries(result.backupDirectory), before);
+
+    restoreBundle({ backupDirectory: result.backupDirectory, installedDirectory: installed });
+
+    assert.deepEqual(bundleEntries(installed), before);
+    assert.equal(fs.readFileSync(path.join(installed, "Info.lua"), "utf8"), "-- the installed bundle");
+    assert.equal(fs.readFileSync(path.join(installed, "masks", "CLAUDE.md"), "utf8"), "mask notes");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(backups, { recursive: true, force: true });
+  }
+});
+
+test("a restore works in a checkout without a server build", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-bundle-"));
+  try {
+    const lib = path.join(root, "checkout", "tests", "e2e", "live", "lib");
+    fs.mkdirSync(lib, { recursive: true });
+    for (const file of ["plugin-bundle.mjs", "paths.mjs"]) {
+      fs.copyFileSync(path.join(LIVE_DIR, "lib", file), path.join(lib, file));
+    }
+    const backup = path.join(root, "backup");
+    const installed = path.join(root, "installed");
+    bundleWithInstructions(backup, "-- saved");
+    fs.mkdirSync(installed);
+    const script = `const { restoreBundle } = await import(${JSON.stringify(pathToFileURL(path.join(lib, "plugin-bundle.mjs")).href)});
+restoreBundle({ backupDirectory: ${JSON.stringify(backup)}, installedDirectory: ${JSON.stringify(installed)} });`;
+
+    execFileSync(process.execPath, ["--input-type=module", "-e", script], { stdio: "pipe" });
+
+    assert.deepEqual(bundleEntries(installed), bundleEntries(backup));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
