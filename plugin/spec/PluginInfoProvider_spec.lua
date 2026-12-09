@@ -819,13 +819,16 @@ describe("PluginInfoProvider server task", function()
             end)
         end
 
-        it("counts a Develop tool it cannot read as the crop tool", function()
+        it("refuses a Develop tool it cannot read as one that may be the crop tool", function()
             local call = calling({ tool = "unreadable" })
 
             local answer, events = call("list_spots", { photo_ids = { "2" } })
 
             assert.are.same({ "read tool" }, events)
-            assert.are.same({ CROPPING, "none" }, { answer.error, answer.effect })
+            assert.are.same({
+                "Lightroom did not report which Develop tool is open, so the crop tool may be open: finish or cancel any crop in Lightroom, then call again",
+                "none",
+            }, { answer.error, answer.effect })
         end)
 
         it("answers a cancelled call as cancelled without reading the tool", function()

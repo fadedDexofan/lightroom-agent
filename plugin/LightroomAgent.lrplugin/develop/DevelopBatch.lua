@@ -12,7 +12,6 @@ function DevelopBatch.run(context, catalog, operation)
         duplicates = operation.duplicates,
         held = operation.held,
         progress = operation.progress,
-        prepare = operation.prepare and function(photo) operation.prepare(photo, state) end,
         each = function(photo, entry) return operation.each(photo, state, entry) end,
         around = function(loop)
             local restore = operation.restoreView and DevelopSession.VIEW_RESTORE or nil

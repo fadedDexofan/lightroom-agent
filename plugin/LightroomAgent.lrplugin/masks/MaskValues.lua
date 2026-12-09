@@ -1,6 +1,7 @@
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
+local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local LocalSliders = PluginLoader.load "masks/LocalSliders"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
@@ -233,7 +234,6 @@ local function swatchAdd(maskId, swatch)
             )
         end
         PointColor.requireNewSource(swatches, added, "Mask " .. tostring(maskId), Contract.STORED_MASK_DECIMAL_PLACES)
-        PointColor.requireOrderedRanges(added, #swatches + 1, UNORDERED_RANGE_CONSEQUENCE)
         return swatches
     end
     return {
@@ -348,7 +348,7 @@ local function submitEdits(context, catalog, photo, maskId, description, kinds, 
         build = function(snapshot)
             local entry
             index, entry = MaskAddressing.mask(photo, snapshot, maskId)
-            before = GuardedMaskWrite.deepClone(entry)
+            before = GuardedSettingsWrite.deepClone(entry)
             plan = planned(entry, pending(entry, edits))
             if #plan == 0 then return nil end
             apply(entry, plan)
@@ -380,6 +380,25 @@ end
 
 function MaskValues.write(context, catalog, photo, maskId, change)
     return submitEdits(context, catalog, photo, maskId, historyStepOf(change), kindsOf(change), editsOf(maskId, change))
+end
+
+local NAMES = { adjustments = LocalSliders.list, curves = MaskCurves.channels }
+
+function MaskValues.changes(result, kind, requested, field)
+    local values, changed, unchanged = {}, {}, {}
+    for _, named in ipairs(NAMES[kind]) do
+        local name = named.name
+        if requested[name] ~= nil then
+            local from, to = result.before[kind][name], result.after[kind][name]
+            values[name] = to
+            if JsonValue.equal(from, to) then
+                unchanged[#unchanged + 1] = name
+            else
+                changed[#changed + 1] = { [field] = name, from = from, to = to }
+            end
+        end
+    end
+    return values, changed, unchanged
 end
 
 return MaskValues

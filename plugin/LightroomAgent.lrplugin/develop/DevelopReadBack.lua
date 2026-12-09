@@ -127,14 +127,18 @@ function DevelopReadBack.saved(photo)
     return settings
 end
 
+function DevelopReadBack.savedIn(catalog, photo)
+    local settings
+    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
+    return settings
+end
+
 function DevelopReadBack.afterWrite(context, catalog, photo)
     LrTasks.sleep(DevelopReadBack.WRITE_SETTLE_SECONDS)
     if context:timeLeft() < DevelopReadBack.REPLY_SECONDS then
         error("written; not read back within the time budget", 0)
     end
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return settings
+    return DevelopReadBack.savedIn(catalog, photo)
 end
 
 function DevelopReadBack.before(settings)
@@ -232,12 +236,12 @@ function DevelopReadBack.check(context, catalog, written)
     return checked
 end
 
-function DevelopReadBack.confirmed(result) return result.error == nil and #result.absent == 0 end
+local function isConfirmed(result) return result.error == nil and #result.absent == 0 end
 
 function DevelopReadBack.classify(checked)
     local failed, unknown = {}, {}
     for _, result in ipairs(checked) do
-        if not DevelopReadBack.confirmed(result) then
+        if not isConfirmed(result) then
             local replaced = result.replaced and "; " .. result.replaced or ""
             local class, reason =
                 "unknown", "Lightroom shows no " .. table.concat(result.absent, ", ") .. " after the write" .. replaced
@@ -316,7 +320,7 @@ function DevelopReadBack.confirm(context, catalog)
         end
         local checked = DevelopReadBack.check(context, catalog, written)
         for index, record in ipairs(checked) do
-            if DevelopReadBack.confirmed(record) then
+            if isConfirmed(record) then
                 writtenResults[index].stored = record.stored
                 confirmed[#confirmed + 1] = writtenResults[index]
             end

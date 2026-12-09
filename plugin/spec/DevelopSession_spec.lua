@@ -51,7 +51,7 @@ describe("DevelopSession.openPhoto", function()
     end)
 end)
 
-describe("DevelopSession.requireCropToolClosed", function()
+describe("DevelopSession.refuseWhileCropping", function()
     local function check(module, getSelectedTool)
         local calls = {}
         local controller = setmetatable({
@@ -73,7 +73,7 @@ describe("DevelopSession.requireCropToolClosed", function()
         })
         package.loaded["develop/DevelopSession"] = nil
         local DevelopSession = require "develop/DevelopSession"
-        return DevelopSession.requireCropToolClosed, calls
+        return DevelopSession.refuseWhileCropping, calls
     end
 
     it("crop_tool_check_reads_develop_only: reads nothing outside Develop", function()
@@ -93,11 +93,24 @@ describe("DevelopSession.requireCropToolClosed", function()
     end)
 
     for _, case in ipairs({
-        { tool = "crop", reason = "Develop's crop tool is open: close it, then call again" },
-        { tool = nil, reason = "Lightroom did not report which Develop tool is open" },
+        {
+            name = "the crop tool",
+            read = function() return "crop" end,
+            reason = "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again",
+        },
+        {
+            name = "an unreported tool",
+            read = function() return nil end,
+            reason = "Lightroom did not report which Develop tool is open, so the crop tool may be open: finish or cancel any crop in Lightroom, then call again",
+        },
+        {
+            name = "a tool read that raises",
+            read = function() error("read failed") end,
+            reason = "Lightroom did not report which Develop tool is open, so the crop tool may be open: finish or cancel any crop in Lightroom, then call again",
+        },
     }) do
-        it("crop_tool_check_reads_develop_only: refuses the tool " .. tostring(case.tool), function()
-            local requireClosed, calls = check("develop", function() return case.tool end)
+        it("crop_tool_check_reads_develop_only: refuses " .. case.name, function()
+            local requireClosed, calls = check("develop", case.read)
 
             assert.are.equal(case.reason, helper.failedOf(requireClosed))
             assert.are.same({ "getSelectedTool" }, calls)
@@ -226,9 +239,8 @@ describe("DevelopSession.run", function()
             local DevelopSession, ctx = setup()
             local context = helper.requestContext(nil, { title = "tool" })
 
-            pcall(DevelopSession.run, context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
-                DevelopSession.openDevelop()
-                ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
+            pcall(DevelopSession.run, context, ctx.catalog, DevelopSession.VIEW_RESTORE, function(state)
+                DevelopSession.openPhoto(ctx.catalog, ctx.second, state)
                 ctx.write.develop(context, ctx.catalog, ctx.second, "setValue", "Exposure", 1)
                 case.body()
             end)
@@ -245,9 +257,8 @@ describe("DevelopSession.run", function()
         local context = helper.requestContext(nil, { title = "tool" })
         context.ledger:record("Apply Develop Snapshot")
 
-        DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
-            DevelopSession.openDevelop()
-            ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
+        DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function(state)
+            DevelopSession.openPhoto(ctx.catalog, ctx.second, state)
             context.ledger:record("Delete Develop Snapshot")
         end)
 
@@ -368,7 +379,7 @@ describe("DevelopSession source steps", function()
             DevelopSession.run(context, catalog, DevelopSession.VIEW_RESTORE, function(state)
                 for _, photo in ipairs(list) do
                     local started = now.t
-                    opened[#opened + 1] = { DevelopSession.selectAlone(catalog, photo, state), now.t - started }
+                    opened[#opened + 1] = { pcall(DevelopSession.requireAlone, catalog, photo, state), now.t - started }
                 end
             end)
             return opened

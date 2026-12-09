@@ -2,9 +2,7 @@ local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
-local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
-local MaskCurves = PluginLoader.load "masks/MaskCurves"
 local MaskValues = PluginLoader.load "masks/MaskValues"
 
 local MaskCurvesHandler = {}
@@ -17,18 +15,7 @@ function MaskCurvesHandler.setMaskCurves(args, context)
 
     local result = MaskValues.write(context, catalog, photo, maskId, { curves = args.curves })
 
-    local curves, changed, unchanged = {}, {}, {}
-    for _, channel in ipairs(MaskCurves.channels) do
-        if args.curves[channel.name] ~= nil then
-            local from, to = result.before.curves[channel.name], result.after.curves[channel.name]
-            curves[channel.name] = to
-            if JsonValue.equal(from, to) then
-                unchanged[#unchanged + 1] = channel.name
-            else
-                changed[#changed + 1] = { channel = channel.name, from = from, to = to }
-            end
-        end
-    end
+    local curves, changed, unchanged = MaskValues.changes(result, "curves", args.curves, "channel")
 
     Log.info(
         string.format(

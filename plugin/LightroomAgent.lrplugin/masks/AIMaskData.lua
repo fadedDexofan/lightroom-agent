@@ -121,19 +121,15 @@ function AIMaskData.uncomputed(correction)
     return false
 end
 
-function AIMaskData.computeState(correction)
+function AIMaskData.failureOf(correction)
     local components = type(correction) == "table" and correction.CorrectionMasks
-    if type(components) ~= "table" then return "pending" end
-    local sawAIMask, allComputed = false, true
+    if type(components) ~= "table" then return nil end
     for _, component in ipairs(components) do
-        if type(component) == "table" and component.What == AIMaskData.KIND then
-            sawAIMask = true
-            if failed(component) then return "failed" end
-            if not computed(component) then allComputed = false end
+        if type(component) == "table" and component.What == AIMaskData.KIND and failed(component) then
+            return component.ErrorReason
         end
     end
-    if not sawAIMask then return "none" end
-    return allComputed and "computed" or "pending"
+    return nil
 end
 
 return AIMaskData

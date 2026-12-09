@@ -26,7 +26,7 @@ local SCALES = { "LensProfileDistortionScale", "LensProfileVignettingScale" }
 
 local function named(value) return type(value) == "string" and value ~= "" end
 
-function LensProfile.resolved(settings)
+local function resolved(settings)
     local profile = LensProfile.of(settings)
     return profile.enabled == true and (named(profile.name) or named(profile.filename))
 end
@@ -36,7 +36,7 @@ function LensProfile.scaleWarning(written, stored, photoId)
     for _, key in ipairs(SCALES) do
         if written[key] ~= nil then scales[#scales + 1] = key end
     end
-    if #scales == 0 or LensProfile.resolved(stored) then return nil end
+    if #scales == 0 or resolved(stored) then return nil end
     return string.format(
         "%s on photo %s has no effect until a lens profile resolves: Lightroom shows no enabled lens profile for it",
         table.concat(scales, ", "),

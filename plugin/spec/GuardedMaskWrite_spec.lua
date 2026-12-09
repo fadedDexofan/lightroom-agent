@@ -1346,50 +1346,6 @@ describe("GuardedMaskWrite read-back of a constructed mask", function()
     end)
 end)
 
-describe("GuardedMaskWrite lookups", function()
-    local Guard = setup()
-    local entries = {
-        correction(
-            "A",
-            { linearComponent({ MaskID = "T1" }), radialComponent({ MaskID = "T2" }) },
-            { CorrectionID = "C1" }
-        ),
-        correction("B", { linearComponent({ MaskID = "T3" }) }, { CorrectionID = "C2" }),
-    }
-
-    it("finds a correction by mask id", function()
-        local index, entry = Guard.findCorrection(entries, "C2")
-
-        assert.are.equal(2, index)
-        assert.are.equal("B", entry.CorrectionName)
-        assert.is_nil(Guard.findCorrection(entries, "C9"))
-    end)
-
-    it("finds a component by tool id and reports where it is", function()
-        local entryIndex, componentIndex, component = Guard.findComponent(entries, "T2")
-
-        assert.are.equal(1, entryIndex)
-        assert.are.equal(2, componentIndex)
-        assert.are.equal("Mask/CircularGradient", component.What)
-        assert.is_nil(Guard.findComponent(entries, "T9"))
-    end)
-
-    it("find_component_needs_a_present_tool_id: an unnamed component matches no tool id", function()
-        local unnamed = { correction("A", { linearComponent() }, { CorrectionID = "C1" }) }
-
-        assert.is_nil(Guard.findComponent(unnamed, "nil"))
-    end)
-
-    it("builds a new correction with the fields Lightroom needs", function()
-        local entry = Guard.newCorrection("Sky", { linearComponent() })
-
-        assert.are.equal("Correction", entry.What)
-        assert.are.equal("Sky", entry.CorrectionName)
-        assert.is_true(entry.CorrectionActive)
-        assert.are.equal(1, entry.CorrectionAmount)
-    end)
-end)
-
 describe("GuardedMaskWrite with fields Lightroom fills on a write", function()
     local function fill(entry)
         entry.CorrectionSyncID = "CSYNC-" .. tostring(entry.CorrectionID)

@@ -44,6 +44,17 @@ function DevelopSession.waitFor(predicate, timeoutSeconds, intervalSeconds)
     end
 end
 
+function DevelopSession.heldFor(same)
+    local reference, since
+    return function(value)
+        local now = LrDate.currentTime()
+        if since == nil or not same(reference, value) then
+            reference, since = value, now
+        end
+        return now - since
+    end
+end
+
 function DevelopSession.retryUntil(done, action, timeoutSeconds, intervalSeconds)
     intervalSeconds = intervalSeconds or RESELECT_SECONDS
     local actedAt
@@ -157,12 +168,12 @@ local function withSourceFallback(catalog, photos, state, toAllPhotos)
     return select(SELECT_TIMEOUT_SECONDS)
 end
 
-function DevelopSession.selectAlone(catalog, photo, state) return withSourceFallback(catalog, { photo }, state, true) end
+local function selectAlone(catalog, photo, state) return withSourceFallback(catalog, { photo }, state, true) end
 
 function DevelopSession.selectTogether(catalog, photos, state) return withSourceFallback(catalog, photos, state, false) end
 
 function DevelopSession.requireAlone(catalog, photo, state)
-    if not DevelopSession.selectAlone(catalog, photo, state) then
+    if not selectAlone(catalog, photo, state) then
         Reply.refuse("Could not select photo " .. tostring(photo.localIdentifier) .. " alone")
     end
 end
@@ -250,27 +261,33 @@ function DevelopSession.warnUnrestored(context, problems)
     context:warn(warning)
 end
 
-function DevelopSession.developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
+local function developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
 
-local developModuleShowing = DevelopSession.developModuleShowing
+DevelopSession.CROP_TOOL = "crop"
 
-function DevelopSession.requireCropToolClosed()
-    if not developModuleShowing() then return end
-    local tool = LrDevelopController.getSelectedTool()
-    if type(tool) ~= "string" then Reply.refuse("Lightroom did not report which Develop tool is open") end
-    if tool == "crop" then Reply.refuse("Develop's crop tool is open: close it, then call again") end
+function DevelopSession.openTool()
+    if not developModuleShowing() then return false end
+    local read, tool = LrTasks.pcall(LrDevelopController.getSelectedTool)
+    return true, read and type(tool) == "string" and tool or nil
 end
 
 function DevelopSession.refuseWhileCropping()
-    if not developModuleShowing() then return end
-    local read, tool = LrTasks.pcall(LrDevelopController.getSelectedTool)
-    if read and type(tool) == "string" and tool ~= "crop" then return end
-    Reply.refuse("the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again")
+    local inDevelop, tool = DevelopSession.openTool()
+    if not inDevelop then return end
+    if tool == nil then
+        Reply.refuse(
+            "Lightroom did not report which Develop tool is open, so the crop tool may be open:"
+                .. " finish or cancel any crop in Lightroom, then call again"
+        )
+    end
+    if tool == DevelopSession.CROP_TOOL then
+        Reply.refuse("the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again")
+    end
 end
 
-function DevelopSession.openDevelop(isReady)
+local function openDevelop()
     if not developModuleShowing() then LrApplicationView.switchToModule("develop") end
-    if not DevelopSession.waitFor(isReady or developModuleShowing, SELECT_TIMEOUT_SECONDS) then
+    if not DevelopSession.waitFor(developModuleShowing, SELECT_TIMEOUT_SECONDS) then
         Reply.refuse("Develop module did not open")
     end
 end
@@ -308,8 +325,8 @@ function DevelopSession.run(context, catalog, restore, body)
 end
 
 function DevelopSession.openPhoto(catalog, photo, state)
-    DevelopSession.openDevelop()
-    if not DevelopSession.selectAlone(catalog, photo, state) then
+    openDevelop()
+    if not selectAlone(catalog, photo, state) then
         Reply.refuse("Could not open photo " .. tostring(photo.localIdentifier) .. " in Develop")
     end
     LrTasks.sleep(PHOTO_SETTLE_SECONDS)
@@ -351,16 +368,13 @@ function DevelopSession.admitPanel(context, photo, panel)
     end
     local limit = math.min(PANEL_READY_SECONDS, room)
     local sample, agrees, enabled = panel.sample, panel.agrees, panel.enabled
-    local latest, admitted, reference, since
+    local latest, admitted
+    local held = DevelopSession.heldFor(JsonValue.equal)
     local admittedEnabled = DevelopSession.waitFor(function(deadline)
         local read = sample()
-        local now = LrDate.currentTime()
-        if now > deadline then return false end
+        if LrDate.currentTime() > deadline then return false end
         latest = read
-        if since == nil or not JsonValue.equal(reference, read.panel) then
-            reference, since = read.panel, now
-        end
-        local steady = read.panel ~= nil and now - since >= PANEL_STEADY_SECONDS and agrees(read)
+        local steady = held(read.panel) >= PANEL_STEADY_SECONDS and read.panel ~= nil and agrees(read)
         admitted = steady and read or nil
         return steady and enabled(read)
     end, limit)

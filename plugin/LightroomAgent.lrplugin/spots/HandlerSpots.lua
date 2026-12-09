@@ -62,24 +62,6 @@ function HandlerSpots.list(args, context)
     end)
 end
 
-local function survivorProblems(expected, after)
-    if #after ~= #expected then
-        return { string.format("Lightroom shows %d spots where %d were expected", #after, #expected) }
-    end
-    local problems = {}
-    for index, spot in ipairs(expected) do
-        local spotId = maskIdOf(spot)
-        local name = spotId ~= nil and "spot_id " .. tostring(spotId)
-            or "the spot without a spot_id at position " .. index
-        if maskIdOf(after[index]) ~= spotId then
-            problems[#problems + 1] = name .. " is no longer at its place"
-        elseif not JsonValue.equal(spot, after[index]) then
-            problems[#problems + 1] = "Lightroom changed " .. name
-        end
-    end
-    return problems
-end
-
 local function othersBesides(spots, spotId, replacement)
     local others = {}
     for _, spot in ipairs(spots) do
@@ -92,14 +74,9 @@ local function othersBesides(spots, spotId, replacement)
     return others
 end
 
-local function sameNumber(expected, actual)
-    if type(expected) == "number" and type(actual) == "number" then
-        return GuardedSettingsWrite.closeEnough(expected, actual)
-    end
-    return expected == actual
+local function shows(target, opacity)
+    return type(target) == "table" and GuardedSettingsWrite.sameLeaf(opacity, target.Opacity)
 end
-
-local function shows(target, opacity) return type(target) == "table" and sameNumber(opacity, target.Opacity) end
 
 local function listedTarget(catalog, photo, spotId)
     local list = DevelopSession.readBack(catalog, photo, RemoveTool.readSpots)
@@ -150,7 +127,11 @@ local function updateInDevelop(context, catalog, photo, spotId, params)
             local problems = {}
             local read, list, last = LrTasks.pcall(listedTarget, catalog, photo, spotId)
             if read then
-                local others = survivorProblems(othersBesides(before, spotId), othersBesides(list, spotId))
+                local others = GuardedSpotWrite.listProblems(
+                    "Develop's spot list",
+                    othersBesides(before, spotId),
+                    othersBesides(list, spotId)
+                )
                 if #others > 0 then problems[1] = table.concat(others, "; ") end
             else
                 problems[1] = Reply.messageOf(list)
@@ -179,7 +160,8 @@ local function updateInDevelop(context, catalog, photo, spotId, params)
             RemoveTool.requireSelected(catalog, photo, spotId, "the rollback")
             CatalogWrite.restoreDevelop(context, catalog, photo, "setSelectedSpotParams", original)
             local function restoredIn(target)
-                return target ~= nil and #JsonValue.differences(originalListed, target, sameNumber) == 0
+                return target ~= nil
+                    and #JsonValue.differences(originalListed, target, GuardedSettingsWrite.sameLeaf) == 0
             end
             if
                 not DevelopSession.waitFor(function()
@@ -191,7 +173,11 @@ local function updateInDevelop(context, catalog, photo, spotId, params)
             end
             local final, target = listedTarget(catalog, photo, spotId)
             if not restoredIn(target) then return false end
-            local others = survivorProblems(othersBesides(before, spotId), othersBesides(final, spotId))
+            local others = GuardedSpotWrite.listProblems(
+                "Develop's spot list",
+                othersBesides(before, spotId),
+                othersBesides(final, spotId)
+            )
             if #others > 0 then problem = table.concat(others, "; ") end
             return true
         end)
@@ -236,7 +222,7 @@ local function deleteInDevelop(context, catalog, photo, spotId)
         then
             error("Lightroom did not delete the spot; list_spots to inspect")
         end
-        local problems = survivorProblems(othersBesides(before, spotId), after)
+        local problems = GuardedSpotWrite.listProblems("Develop's spot list", othersBesides(before, spotId), after)
         if #problems > 0 then
             error("Other spots changed during deletion (" .. table.concat(problems, "; ") .. "); list_spots to inspect")
         end

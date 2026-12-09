@@ -377,14 +377,17 @@ describe("reference style matching", function()
         assert.same({}, events)
     end)
 
-    it("match_unreadable_reference_wins: answers the reference's read error when no target is found", function()
+    it("match_all_targets_missing: answers not found without reading the reference", function()
         reference.getDevelopSettings = function() return nil end
-        assert.are.equal(
-            "Lightroom returned no saved settings for photo 1",
-            helper.failedOf(
-                function() handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "404", "/missing.raw" } }) end
-            )
+
+        local outcome, result = helper.outcomeOf(
+            function()
+                return handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "404", "/missing.raw" } })
+            end
         )
+
+        assert.are.equal("answered", outcome)
+        assert.same({ "404", "/missing.raw" }, result.not_found)
         assert.same({}, events)
     end)
 

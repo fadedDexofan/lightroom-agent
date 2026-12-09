@@ -43,7 +43,6 @@ describe("DevelopBatch.run", function()
             DevelopBatch.run(context, catalog, {
                 inputs = { "1", "2" },
                 reserveSeconds = 0,
-                prepare = function(_, state) states[#states + 1] = state end,
                 each = function(photo, state)
                     states[#states + 1] = state
                     events[#events + 1] = "work " .. tostring(photo.localIdentifier)
@@ -53,10 +52,9 @@ describe("DevelopBatch.run", function()
             })
 
             assert.are.same({ "work 1", "work 2", "commit true" }, events)
-            assert.are.equal(3, #states)
+            assert.are.equal(2, #states)
             assert.is_table(states[1])
             assert.are.equal(states[1], states[2])
-            assert.are.equal(states[1], states[3])
         end
     )
 

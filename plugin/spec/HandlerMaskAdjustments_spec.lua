@@ -185,10 +185,10 @@ describe("LocalSliders", function()
         for _, slider in ipairs(LocalSliders.list) do
             assert.truthy(slider.name:match("^local_%a+$"))
             assert.is_nil(seen[slider.name])
-            seen[slider.name] = true
+            assert.is_nil(seen[slider.stored])
+            seen[slider.name], seen[slider.stored] = true, true
             assert.truthy(slider.stored:match("^Local%w+$"))
             assert.is_true(slider.scale > 0)
-            assert.are.equal(slider, LocalSliders.byStored[slider.stored])
         end
     end)
 end)

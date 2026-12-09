@@ -142,8 +142,6 @@ local deepClone = GuardedSettingsWrite.deepClone
 local closeEnough = GuardedSettingsWrite.closeEnough
 local describeProblems = GuardedSettingsWrite.describeProblems
 
-GuardedMaskWrite.deepClone = deepClone
-
 local function hasType(value, expected)
     if expected == "number" then
         return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
@@ -578,7 +576,7 @@ local MASKS = {
     restoreTitle = "Restore masks",
     read = function(settings) return deepClone(settings.MaskGroupBasedCorrections or {}) end,
     restoreOf = function(previous) return { MaskGroupBasedCorrections = previous } end,
-    restoreRead = function(catalog, photo, part) return GuardedSettingsWrite.read(catalog, photo, part) end,
+    restoreRead = GuardedSettingsWrite.read,
     restoreProblems = function(previous, actual) return GuardedMaskWrite.differences(previous, actual) end,
 }
 
@@ -674,34 +672,6 @@ function GuardedMaskWrite.apply(context, catalog, photo, spec)
         mismatches = function(expected, actual) return mismatchesFor(plan)(expected, actual) end,
         readBackProblem = spec.readBackProblem,
     })
-end
-
-function GuardedMaskWrite.newCorrection(name, components)
-    return {
-        What = "Correction",
-        CorrectionName = name,
-        CorrectionActive = true,
-        CorrectionAmount = 1,
-        CorrectionMasks = components,
-    }
-end
-
-function GuardedMaskWrite.findCorrection(entries, maskId)
-    for index, entry in ipairs(entries) do
-        if entry.CorrectionID ~= nil and tostring(entry.CorrectionID) == tostring(maskId) then return index, entry end
-    end
-    return nil
-end
-
-function GuardedMaskWrite.findComponent(entries, toolId)
-    for entryIndex, entry in ipairs(entries) do
-        for componentIndex, component in ipairs(entry.CorrectionMasks or {}) do
-            if component.MaskID ~= nil and tostring(component.MaskID) == tostring(toolId) then
-                return entryIndex, componentIndex, component
-            end
-        end
-    end
-    return nil
 end
 
 return GuardedMaskWrite

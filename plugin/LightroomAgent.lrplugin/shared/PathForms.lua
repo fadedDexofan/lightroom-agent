@@ -1073,9 +1073,6 @@ local function canonical(path, name)
     return root .. names
 end
 
--- Expands a leading ~/ and refuses a relative path: one resolves against
--- Lightroom's working directory ("/" on macOS), which fails with an unhelpful
--- "Read-only file system".
 function PathForms.absolute(path, name)
     local LrPathUtils = import "LrPathUtils"
     if path:match("^~[/\\]") then path = LrPathUtils.child(LrPathUtils.getStandardFilePath("home"), path:sub(3)) end

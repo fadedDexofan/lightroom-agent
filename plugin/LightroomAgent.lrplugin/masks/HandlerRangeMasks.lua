@@ -21,8 +21,8 @@ local function problemUnlessDepthMapFound(kind, component)
 end
 
 local function sourceComponent(photo, entries, copy)
-    local maskIndex = GuardedMaskWrite.findCorrection(entries, copy.maskId)
-    local entryIndex, _, component = GuardedMaskWrite.findComponent(entries, copy.toolId)
+    local maskIndex = MaskAddressing.findMask(entries, copy.maskId)
+    local entryIndex, _, component = MaskAddressing.findTool(entries, copy.toolId)
     if entryIndex ~= maskIndex then
         Reply.refuse(
             string.format(

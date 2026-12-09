@@ -228,23 +228,6 @@ describe("PhotoBatch.run", function()
         assert.are.same({ "/2.jpg" }, open.remaining)
     end)
 
-    it("prepares once, and only when a photo is attempted", function()
-        local PhotoBatch, catalog = setup()
-        local prepared = 0
-        local operation = {
-            inputs = { "1", "2" },
-            reserveSeconds = 60,
-            prepare = function() prepared = prepared + 1 end,
-            each = function() return { status = "done" } end,
-        }
-
-        PhotoBatch.run(helper.requestContext(30), catalog, operation)
-        assert.are.equal(0, prepared)
-
-        PhotoBatch.run(helper.requestContext(), catalog, operation)
-        assert.are.equal(1, prepared)
-    end)
-
     it("asks for a reserve that grows with every photo started", function()
         local PhotoBatch, catalog = setup()
         local asked = {}
@@ -469,7 +452,6 @@ describe("PhotoBatch.reply", function()
         "reply_data_only_for_results: builds data only from results, keeps the caller's parts, then the report's",
         function()
             local PhotoBatch, catalog = setup()
-            local Reply = require "shared/Reply"
             local reported = {}
             local function confirmingPhoto(confirmedId)
                 return function(results)
@@ -510,7 +492,6 @@ describe("PhotoBatch.reply", function()
             local unconfirmed = PhotoBatch.reply(run({ "1", "2" }, confirmingPhoto(nil)), dataOf, own())
             local unresolved = PhotoBatch.reply(run({ "/missing.jpg" }, confirmingPhoto("1")), dataOf, own())
 
-            assert.is_true(Reply.isParts(plain))
             assert.are.same({ written = 1 }, plain.data)
             assert.are.same({ "/missing.jpg" }, plain.not_found)
             assert.is_nil(plain.failed)

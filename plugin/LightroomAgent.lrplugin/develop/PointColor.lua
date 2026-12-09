@@ -38,7 +38,7 @@ local function copyRange(range)
     return copied
 end
 
-function PointColor.copySwatch(swatch)
+local function copySwatch(swatch)
     local copied = {}
     for _, name in ipairs(SCALARS) do
         copied[name] = swatch[name]
@@ -50,7 +50,7 @@ function PointColor.copySwatch(swatch)
 end
 
 function PointColor.merge(current, patch)
-    local merged = PointColor.copySwatch(current)
+    local merged = copySwatch(current)
     for _, name in ipairs(SCALARS) do
         if patch[name] ~= nil then merged[name] = patch[name] end
     end
@@ -142,7 +142,7 @@ end
 function PointColor.indexed(swatches)
     local listed = {}
     for index, swatch in ipairs(swatches) do
-        local entry = PointColor.copySwatch(swatch)
+        local entry = copySwatch(swatch)
         entry.index = index
         listed[index] = entry
     end

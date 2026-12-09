@@ -64,10 +64,19 @@ const inversionOnlyWithAdd = (field: string, inverted: unknown, plain: unknown):
     holds: (args) => args.mode !== mode || args[field] !== inverted,
   }));
 
+export const MASK_ARGUMENT_DEFAULTS = {
+  mode: "add",
+  radial: { rotation: 0, feather: 50, area: "inside" },
+  brush: { radius: 0.14, flow: 1, density: 1, feather: 100, erase: false },
+  range: { falloff: 0.1, amount: 0.5, invert: false },
+} as const;
+
+const DEFAULTS = MASK_ARGUMENT_DEFAULTS;
+
 const combineModeSchema = (polarity: string) => ({
   type: "string",
   enum: [...MASK_COMBINE_OPERATIONS],
-  description: `How the component combines with the mask, as Lightroom's Masks panel labels it (default add): subtract removes its area, intersect keeps only the overlap; both need mask_id. ${polarity} only with add: Lightroom stores it beside subtract as intersect and beside intersect as subtract`,
+  description: `How the component combines with the mask, as Lightroom's Masks panel labels it (default ${DEFAULTS.mode}): subtract removes its area, intersect keeps only the overlap; both need mask_id. ${polarity} only with add: Lightroom stores it beside subtract as intersect and beside intersect as subtract`,
 });
 
 const gradientGeometryProperties = {
@@ -91,19 +100,18 @@ const gradientGeometryProperties = {
     type: "number",
     minimum: -360,
     maximum: 360,
-    description:
-      "Radial only: clockwise rotation in degrees around the center, in the photo's pixel space (default 0). Lightroom keeps a turn past 45 degrees as the same ellipse with width and height swapped and the rotation turned back by 90 degrees, so results report that form",
+    description: `Radial only: clockwise rotation in degrees around the center, in the photo's pixel space (default ${DEFAULTS.radial.rotation}). Lightroom keeps a turn past 45 degrees as the same ellipse with width and height swapped and the rotation turned back by 90 degrees, so results report that form`,
   },
   feather: {
     type: "number",
     minimum: 0,
     maximum: 100,
-    description: "Radial only: edge softness, 0 hard to 100 soft (default 50)",
+    description: `Radial only: edge softness, 0 hard to 100 soft (default ${DEFAULTS.radial.feather})`,
   },
   area: {
     type: "string",
     enum: ["inside", "outside"],
-    description: "Radial only: apply the effect inside (default) or outside the ellipse",
+    description: `Radial only: apply the effect inside or outside the ellipse (default ${DEFAULTS.radial.area})`,
   },
 } satisfies JSONObject;
 
@@ -195,33 +203,29 @@ const brushStrokeProperties = {
           type: "number",
           exclusiveMinimum: 0,
           maximum: 1,
-          description:
-            "Brush size as a fraction of the longer edge of the preview (default 0.14, Lightroom's default brush; 0.04 is clearly narrower). It is the radius of the brush at feather 100: a lower feather keeps the brush size and the tool stores the smaller radius Lightroom stores for it",
+          description: `Brush size as a fraction of the longer edge of the preview (default ${DEFAULTS.brush.radius}, Lightroom's default brush; 0.04 is clearly narrower). It is the radius of the brush at feather 100: a lower feather keeps the brush size and the tool stores the smaller radius Lightroom stores for it`,
         },
         feather: {
           type: "number",
           minimum: 0,
           maximum: 100,
-          description:
-            "Edge softness like Lightroom's Feather slider: 0 is a hard edge, 100 the default soft brush. Intermediate values interpolate between brushes authored in Lightroom (accurate within a fraction of a percent)",
+          description: `Edge softness like Lightroom's Feather slider: 0 is a hard edge, 100 the soft brush (default ${DEFAULTS.brush.feather}). Intermediate values interpolate between brushes authored in Lightroom (accurate within a fraction of a percent)`,
         },
         density: {
           type: "number",
           minimum: 0.01,
           maximum: 1,
-          description:
-            "Density, 0.01 to 1 (default 1): the most opacity the stroke can reach however often it is stamped",
+          description: `Density, 0.01 to 1 (default ${DEFAULTS.brush.density}): the most opacity the stroke can reach however often it is stamped`,
         },
         erase: {
           type: "boolean",
-          description:
-            "Erase instead of add (default false): the stroke removes the paint that earlier strokes of the same brush left under it. It is stored as a stroke with density 0, so it cannot erase a different brush or mask, and a stroke over unpainted area changes nothing",
+          description: `Erase instead of add (default ${DEFAULTS.brush.erase}): the stroke removes the paint that earlier strokes of the same brush left under it. It is stored as a stroke with density 0, so it cannot erase a different brush or mask, and a stroke over unpainted area changes nothing`,
         },
         flow: {
           type: "number",
           minimum: 0.01,
           maximum: 1,
-          description: "Flow, 0.01 to 1 (default 1); each stroke can carry its own",
+          description: `Flow, 0.01 to 1 (default ${DEFAULTS.brush.flow}); each stroke can carry its own`,
         },
       },
       required: ["points"],
@@ -292,8 +296,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerGradientMasks.createGradientMask" },
-    description:
-      "Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default), subtract or intersect. area outside is accepted only with add. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape, mode and the geometry read back, as list_masks reads them.",
+    description: `Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). area outside is accepted only with add. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape, mode and the geometry read back, as list_masks reads them.`,
     rules: [
       linearNeedsEnds,
       radialNeedsEllipse,
@@ -358,8 +361,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerBrushMasks.createBrushMask" },
-    description:
-      "Paint strokes into a new optionally named brush mask, or supply mask_id to add a brush component (needs mask-write admission; shared guarded-write and coordinate rules apply). Each nonempty stroke has points; dabs fill consecutive points at most half a radius apart. radius defaults to 0.14; its soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Lightroom's Size slider depends on Develop zoom; use radius. Per-stroke flow/density default to 1, feather to 100, erase to false; erase removes only earlier paint of that brush. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.",
+    description: `Paint strokes into a new optionally named brush mask, or supply mask_id to add a brush component (needs mask-write admission; shared guarded-write and coordinate rules apply). Each nonempty stroke has points; dabs fill consecutive points at most half a radius apart. radius defaults to ${DEFAULTS.brush.radius}; its soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Lightroom's Size slider depends on Develop zoom; use radius. Per-stroke flow defaults to ${DEFAULTS.brush.flow} and density to ${DEFAULTS.brush.density}, feather to ${DEFAULTS.brush.feather}, erase to ${DEFAULTS.brush.erase}; erase removes only earlier paint of that brush. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.`,
     rules: [eraseHasNoDensity, exclusiveWithMaskId, nameOnlyForNewMask],
     inputSchema: {
       type: "object",
@@ -414,8 +416,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerRangeMasks.createRangeMask" },
-    description:
-      "Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from {mask_id, tool_id, optional source_photo_id} replaces color.sample: copies that sample verbatim, keeping its displayed pin and amount unless color.amount overrides it. Any other source fails unchanged. Cross-photo copies match rankings, so different photos can select different colors. Returns copied_from. amount is >0 to 1 (default 0.5), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add (default), subtract or intersect. invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component.",
+    description: `Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from {mask_id, tool_id, optional source_photo_id} replaces color.sample: copies that sample verbatim, keeping its displayed pin and amount unless color.amount overrides it. Any other source fails unchanged. Cross-photo copies match rankings, so different photos can select different colors. Returns copied_from. amount is >0 to 1 (default ${DEFAULTS.range.amount}), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component.`,
     rules: [
       rangeNeedsItsValues,
       rangeValuesOfItsType,
@@ -450,7 +451,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
               type: "number",
               minimum: 0,
               maximum: 1,
-              description: "Width of the fade on each side of min and max (default 0.1); 0 gives hard edges",
+              description: `Width of the fade on each side of min and max (default ${DEFAULTS.range.falloff}); 0 gives hard edges`,
             },
           },
           required: ["min", "max"],
@@ -476,7 +477,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
               type: "number",
               minimum: 0,
               maximum: 1,
-              description: "Width of the fade on each side of min and max (default 0.1); 0 gives hard edges",
+              description: `Width of the fade on each side of min and max (default ${DEFAULTS.range.falloff}); 0 gives hard edges`,
             },
           },
           required: ["min", "max"],
@@ -531,7 +532,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
               type: "number",
               exclusiveMinimum: 0,
               maximum: 1,
-              description: "How far from the sampled color still counts, small narrow to 1 broad (default 0.5)",
+              description: `How far from the sampled color still counts, small narrow to 1 broad (default ${DEFAULTS.range.amount})`,
             },
           },
           description:
@@ -553,7 +554,10 @@ export const MASK_TOOLS: readonly ToolContract[] = [
           description:
             "Color only: copy the stored l, a, b sample and pin of an existing color range instead of giving color.sample",
         },
-        invert: { type: "boolean", description: "Select everything outside the range (default false)" },
+        invert: {
+          type: "boolean",
+          description: `Select everything outside the range (default ${DEFAULTS.range.invert})`,
+        },
         mask_id: {
           type: "string",
           minLength: 1,

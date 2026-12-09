@@ -164,3 +164,14 @@ describe("MaskTypes.invertWhole", function()
         end
     end)
 end)
+
+describe("MaskTypes.newCorrection", function()
+    it("builds a new correction with the fields Lightroom needs", function()
+        local entry = MaskTypes.newCorrection("Sky", { Store.linearComponent() })
+
+        assert.are.equal("Correction", entry.What)
+        assert.are.equal("Sky", entry.CorrectionName)
+        assert.is_true(entry.CorrectionActive)
+        assert.are.equal(1, entry.CorrectionAmount)
+    end)
+end)

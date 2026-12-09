@@ -25,6 +25,13 @@ function GuardedSettingsWrite.closeEnough(left, right)
     return math.abs(left - right) <= TOLERANCE * math.max(1, math.abs(left))
 end
 
+function GuardedSettingsWrite.sameLeaf(expected, actual)
+    if type(expected) == "number" and type(actual) == "number" then
+        return GuardedSettingsWrite.closeEnough(expected, actual)
+    end
+    return expected == actual
+end
+
 function GuardedSettingsWrite.describeProblems(problems)
     local shown = {}
     for index = 1, math.min(#problems, MAX_REPORTED_PROBLEMS) do
@@ -38,8 +45,7 @@ function GuardedSettingsWrite.describeProblems(problems)
 end
 
 function GuardedSettingsWrite.read(catalog, photo, part)
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
+    local settings = DevelopReadBack.savedIn(catalog, photo)
     return part.read(settings), settings
 end
 

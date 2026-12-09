@@ -100,4 +100,14 @@ function MaskTypes.component(name, operation)
     return MaskTypes.encode(component, operation)
 end
 
+function MaskTypes.newCorrection(name, components)
+    return {
+        What = "Correction",
+        CorrectionName = name,
+        CorrectionActive = true,
+        CorrectionAmount = 1,
+        CorrectionMasks = components,
+    }
+end
+
 return MaskTypes

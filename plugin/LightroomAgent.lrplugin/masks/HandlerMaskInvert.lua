@@ -7,6 +7,7 @@ local AiMaskParts = PluginLoader.load "masks/AiMaskParts"
 local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
 local GradientGeometry = PluginLoader.load "masks/GradientGeometry"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
+local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
@@ -32,7 +33,7 @@ local RECORDED_SHAPES = "invert_mask writes only the shapes whose inversion Ligh
     .. " subtract or intersect or an inactive add, each with or without its Invert check"
 
 local function unrecordedKind(component)
-    if MaskTypes.nameOf(component) ~= nil or AiMaskParts.partOf(component) ~= nil then return nil end
+    if AiMaskParts.recognised(component) then return nil end
     if component.What == AIMaskData.KIND then return "an AI selection of a kind not recorded" end
     if BrushStrokes.isBrush(component) or GradientGeometry.shapeOf(component) ~= nil then return nil end
     local range = RangeMaskGeometry.kindOf(component)
@@ -160,7 +161,7 @@ local function copyProblem(expected, expectedSource, actual)
 end
 
 local function invertedCopyOf(source)
-    local copy = GuardedMaskWrite.deepClone(source)
+    local copy = GuardedSettingsWrite.deepClone(source)
     copy.CorrectionID = nil
     copy.CorrectionSyncID = nil
     if type(source.CorrectionName) == "string" then copy.CorrectionName = source.CorrectionName .. COPY_SUFFIX end
@@ -179,14 +180,14 @@ local function invertAsCopy(context, catalog, photo, photoId, maskId)
             local _, source = MaskAddressing.mask(photo, entries, maskId)
             requireRecorded(photoId, maskId, source)
             shareSyncIds(source)
-            expectedSource = GuardedMaskWrite.deepClone(source)
+            expectedSource = GuardedSettingsWrite.deepClone(source)
             copy = invertedCopyOf(source)
             entries[#entries + 1] = copy
             return entries
         end,
         readBackProblem = function(actual) return copyProblem(copy, expectedSource, actual) end,
     })
-    local _, confirmed = GuardedMaskWrite.findCorrection(written.entries, copy.CorrectionID)
+    local _, confirmed = MaskAddressing.findMask(written.entries, copy.CorrectionID)
     return { mode = MODE_COPY, source_mask_id = maskId, mask_id = copy.CorrectionID, mask = describeMask(confirmed) }
 end
 

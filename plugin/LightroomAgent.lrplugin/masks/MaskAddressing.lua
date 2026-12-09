@@ -1,9 +1,27 @@
 local PluginLoader = require "PluginLoader"
-local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local LocalSliders = PluginLoader.load "masks/LocalSliders"
+local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local Reply = PluginLoader.load "shared/Reply"
 
 local MaskAddressing = {}
+
+function MaskAddressing.findMask(entries, maskId)
+    for index, entry in ipairs(entries) do
+        if entry.CorrectionID ~= nil and tostring(entry.CorrectionID) == tostring(maskId) then return index, entry end
+    end
+    return nil
+end
+
+function MaskAddressing.findTool(entries, toolId)
+    for entryIndex, entry in ipairs(entries) do
+        for componentIndex, component in ipairs(entry.CorrectionMasks or {}) do
+            if component.MaskID ~= nil and tostring(component.MaskID) == tostring(toolId) then
+                return entryIndex, componentIndex, component
+            end
+        end
+    end
+    return nil
+end
 
 local function maskIdsOf(entries)
     local ids = {}
@@ -29,7 +47,7 @@ local MASKS = {
     many = "Masks",
     saved = "saved masks",
     idsOf = maskIdsOf,
-    find = GuardedMaskWrite.findCorrection,
+    find = MaskAddressing.findMask,
 }
 local TOOLS = {
     field = "tools",
@@ -37,7 +55,7 @@ local TOOLS = {
     many = "Tools",
     saved = "saved tools",
     idsOf = toolIdsOf,
-    find = GuardedMaskWrite.findComponent,
+    find = MaskAddressing.findTool,
 }
 
 local function unknownClause(kind, photo, entries, unknown)
@@ -74,19 +92,19 @@ function MaskAddressing.require(addresses)
 end
 
 function MaskAddressing.mask(photo, entries, maskId)
-    local index, entry = GuardedMaskWrite.findCorrection(entries, maskId)
+    local index, entry = MaskAddressing.findMask(entries, maskId)
     if index == nil then refuse({ unknownClause(MASKS, photo, entries, { tostring(maskId) }) }) end
     return index, entry
 end
 
 function MaskAddressing.tool(photo, entries, toolId)
-    local entryIndex, componentIndex, component = GuardedMaskWrite.findComponent(entries, toolId)
+    local entryIndex, componentIndex, component = MaskAddressing.findTool(entries, toolId)
     if entryIndex == nil then refuse({ unknownClause(TOOLS, photo, entries, { tostring(toolId) }) }) end
     return entryIndex, componentIndex, component
 end
 
 function MaskAddressing.newMask(name, component, adjustments)
-    local entry = GuardedMaskWrite.newCorrection(name, { component })
+    local entry = MaskTypes.newCorrection(name, { component })
     LocalSliders.store(entry, adjustments)
     return entry
 end

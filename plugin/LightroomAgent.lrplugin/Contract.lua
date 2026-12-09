@@ -414,6 +414,12 @@ return {
             stored = { MaskSubType = 0, MaskSubCategoryID = 22 },
         },
     },
+    MASK_ARGUMENT_DEFAULTS = {
+        mode = "add",
+        radial = { rotation = 0, feather = 50, area = "inside" },
+        brush = { radius = 0.14, flow = 1, density = 1, feather = 100, erase = false },
+        range = { falloff = 0.1, amount = 0.5, invert = false },
+    },
     PEOPLE_MASK_PARTS = {
         { name = "face_skin", category = 2, label = "Facial Skin" },
         { name = "iris_and_pupil", category = 3, label = "Iris and Pupil" },
@@ -486,5 +492,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.5.0",
-    BUILD = "6f80224d145de6fc",
+    BUILD = "348cf8ed9f8762ab",
 }
