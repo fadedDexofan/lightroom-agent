@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { closeSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WASI } from 'node:wasi';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -334,7 +334,7 @@ describe('image codec memory use', () => {
     await writeFile(source, file);
     const stdin = openSync(source, 'r');
     const replyPath = path.join(folder, 'reply.bin');
-    const stdout = openSync(replyPath, 'w');
+    const stdout = openSync(replyPath, 'w+');
     try {
       const wasi = new WASI({
         version: 'preview1',
@@ -350,7 +350,8 @@ describe('image codec memory use', () => {
       );
 
       expect(wasi.start(instance)).toBe(0);
-      const reply = readFileSync(replyPath);
+      const reply = Buffer.alloc(fstatSync(stdout).size);
+      readSync(stdout, reply, 0, reply.length, 0);
       const end = reply.indexOf(0x0a);
       expect(JSON.parse(reply.toString('utf8', 0, end))).toEqual({
         encoded: {
