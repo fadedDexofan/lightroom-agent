@@ -117,9 +117,9 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 | 伺服器記錄中出現 `ECONNREFUSED`，或按下「重新載入增效模組」（Reload Plug-in）後，增效模組記錄中出現 `failed to open localhost:58763` | 先前的增效模組工作尚未釋放連接埠。請結束 Lightroom 再重新開啟。 |
 | "Lightroom Agent token file not found" | 尚未執行 **Start Server**，或 `LIGHTROOM_AGENT_TOKEN_PATH` 指向增效模組從不寫入的位置。 |
 | "The Lightroom Agent token does not match the running plug-in" | 伺服器每次連線都會重新讀取權杖檔，當 `LIGHTROOM_AGENT_TOKEN_PATH` 指向舊的權杖檔時，就會出現這個錯誤。按一下 **Stop Server**，再按 **Start Server**，並檢查該變數。 |
-| "Lightroom has loaded a different plug-in build" | Lightroom 載入的增效模組不是這個伺服器的組建；訊息中會列出兩者。如果預期的組建已經安裝或修復，請重新啟動 Lightroom。否則請結束已連線的用戶端，執行這個組建的 `install-plugin`，確認其結果，重新啟動 Lightroom 並重新連線。可能的原因之一是另一個用戶端執行著不同的組建：請在每個用戶端中使用同一個組建。 |
+| "Lightroom has loaded a different plug-in build" | Lightroom 載入的增效模組不是這個伺服器的組建。訊息中會列出兩個組建，以及依磁碟上已安裝的增效模組選出的一個處理方式：已安裝的是這個伺服器的組建時，請重新啟動 Lightroom；已安裝的增效模組較新時，請更新這個用戶端中的 lightroom-agent；其他情況下，請結束用戶端，執行這個組建的 `install-plugin`。請依照它回報的結果處理：只有在它安裝了增效模組之後，才重新啟動 Lightroom 並重新啟動用戶端；若有它無法取代的資料夾，例如 `LightroomMCP.lrplugin`，不一致的情況會持續。 |
 | "Lightroom's installed plug-in is version …, newer than this server's" | 這個用戶端的 lightroom-agent 比已安裝的增效模組舊，所以它的伺服器不會更動增效模組，也不會連線。請更新這個用戶端中的 lightroom-agent，或移除過時的伺服器設定項目，然後重新啟動用戶端。 |
-| "Lightroom's installed plug-in is another build" | 已安裝的增效模組與伺服器版本相同，但組建不同。例如，伺服器是從原始碼建置的，而增效模組來自發行版。如果組建不同，而且伺服器無法比較兩者的版本，也會出現這個訊息。訊息中會列出雙方的版本和組建。若要使用伺服器的組建，請先結束其他用戶端，執行該伺服器隨附的 `install-plugin`，重新啟動 Lightroom，再啟動用戶端。 |
+| "Lightroom's installed plug-in is another build" | 已安裝的增效模組與伺服器版本相同，但組建不同。例如，伺服器是從原始碼建置的，而增效模組來自發行版。如果組建不同，而且伺服器無法比較兩者的版本，也會出現這個訊息。訊息中會列出雙方的版本和組建。若要使用伺服器的組建，請先結束 lightroom-agent 的用戶端，執行該伺服器隨附的 `install-plugin`，重新啟動 Lightroom，再重新啟動用戶端。 |
 | "This server and the server that owns the Lightroom connection differ in …" | 兩個用戶端執行不同的 lightroom-agent 組建，而最先啟動的那個持有連線。請在每個用戶端中使用同一個組建，然後重新啟動它們。 |
 | "This server's build does not match its plug-in folder" | 拉取或修改本機原始碼後，尚未重新建置。請在該工作目錄中執行 `npm --prefix server run build`，然後重新啟動你的用戶端。 |
 | "This server's installation is damaged" | 透過 npm 或 Claude Desktop 安裝的版本中，增效模組已與伺服器不相符。請重新安裝 lightroom-agent，然後重新啟動你的用戶端。 |

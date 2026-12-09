@@ -2369,7 +2369,7 @@ describe('a call bound to the connection admitted on its arrival', () => {
     const handler = createCallToolHandler({
       dispatcher,
       admitted: () => liveness.admitted(),
-      notReadyMessage: () => liveness.incompatibility() ?? 'not connected',
+      notReadyMessage: () => liveness.incompatibility()?.build ?? 'not connected',
       settleReadiness: () => liveness.settled(),
     });
     const answer = (frame: Frame, result: unknown) =>

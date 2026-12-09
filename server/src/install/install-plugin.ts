@@ -123,21 +123,56 @@ function planInstall(pairing: Paired, recovering: boolean): InstallPlan {
   return { kind: standing(installed, pairing.plugin), destination, installed };
 }
 
+function actionFor(kind: InstallPlan["kind"]): string {
+  switch (kind) {
+    case "same-build":
+      return "This server's build is the installed one: restart Lightroom to load it.";
+    case "newer":
+      return "Update lightroom-agent in this client, or remove an outdated server entry, then restart the client.";
+    case "unordered":
+      return "To use this server's build, quit the lightroom-agent clients, run this build's install-plugin, restart Lightroom, then start the clients again.";
+    default:
+      return "Quit the lightroom-agent clients, run this build's install-plugin, check its result, restart Lightroom, then start the clients again.";
+  }
+}
+
 function installedRefusal(
   plan: { kind: "newer" | "unordered"; installed: BuildIdentity },
   own: Paired["plugin"],
 ): string {
   const leaves = "so this server leaves it alone and does not connect to Lightroom.";
-  if (plan.kind === "newer") {
-    return (
-      `Lightroom's installed plug-in is version ${plan.installed.version}, newer than this server's version ${own.version}, ` +
-      `${leaves} Update lightroom-agent in this client, or remove an outdated server entry, then restart the client.`
-    );
+  const facts =
+    plan.kind === "newer"
+      ? `Lightroom's installed plug-in is version ${plan.installed.version}, newer than this server's version ${own.version}, `
+      : `Lightroom's installed plug-in is another build (installed: version ${plan.installed.version ?? "unknown"}, ` +
+        `build ${plan.installed.build ?? "unknown"}; this server's: version ${own.version}, build ${own.build}), `;
+  return `${facts}${leaves} ${actionFor(plan.kind)}`;
+}
+
+function installedFacts(plan: InstallPlan): string {
+  switch (plan.kind) {
+    case "newer":
+      return `The installed plug-in, version ${plan.installed.version}, is newer than this server. `;
+    case "unordered":
+      return (
+        `The installed plug-in is another build of version ${plan.installed.version ?? "unknown"} ` +
+        `(build ${plan.installed.build ?? "unknown"}). `
+      );
+    default:
+      return "";
   }
+}
+
+export function loadedBuildRefusal(pairing: Paired, loaded: BuildIdentity): string {
+  const own = pairing.plugin;
+  const plan = planInstall(pairing, false);
+  const named =
+    loaded.version === null
+      ? "an older build that reports no version"
+      : `version ${loaded.version}, build ${loaded.build ?? "unknown"}`;
   return (
-    `Lightroom's installed plug-in is another build (installed: version ${plan.installed.version ?? "unknown"}, ` +
-    `build ${plan.installed.build ?? "unknown"}; this server's: version ${own.version}, build ${own.build}), ${leaves} ` +
-    "To use this build, quit the other clients, run this build's install-plugin, restart Lightroom, then start the clients again."
+    `Lightroom has loaded a different plug-in build (loaded: ${named}; this server's: version ${own.version}, ` +
+    `build ${own.build}). ${installedFacts(plan)}${actionFor(plan.kind)}`
   );
 }
 

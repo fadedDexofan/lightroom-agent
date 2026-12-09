@@ -33,7 +33,7 @@ import {
   lockHolderUnresponsive,
   type InstanceLock,
 } from "./bridge/instance-lock.js";
-import { admitLeader, describeInstall, installPlugin } from "./install/install-plugin.js";
+import { admitLeader, describeInstall, installPlugin, loadedBuildRefusal } from "./install/install-plugin.js";
 import { installFocus } from "./focus/install-focus.js";
 
 const PING_TIMEOUT_MS = 10_000;
@@ -301,11 +301,12 @@ function startLeader(pairing: Paired, REQUEST_PORT: number, RESPONSE_PORT: numbe
     dispatcher,
     admitted: () => (socketsConnected() ? liveness.admitted() : null),
     notReadyMessage: () => {
-      const incompatibility = liveness.incompatibility();
-      if (incompatibility !== null) {
-        if (incompatibility !== loggedIncompatibility) console.error(`[plugin] ${incompatibility}`);
-        loggedIncompatibility = incompatibility;
-        return incompatibility;
+      const loaded = liveness.incompatibility();
+      if (loaded !== null) {
+        const refusal = loadedBuildRefusal(pairing, loaded);
+        if (refusal !== loggedIncompatibility) console.error(`[plugin] ${refusal}`);
+        loggedIncompatibility = refusal;
+        return refusal;
       }
       if (socketsConnected()) return unresponsive.current();
       console.error(`[plugin] ${NOT_CONNECTED_DETAILS}`);

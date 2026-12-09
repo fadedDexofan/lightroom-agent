@@ -184,8 +184,11 @@ describe('CLI process', () => {
 
   const STALE_LUA = ({ bundle }: { bundle: string }) =>
     fs.writeFileSync(path.join(bundle, 'Handler.lua'), 'return 2\n');
-  const INSTALL_FIX =
-    "Lightroom has loaded a different plug-in build. If the intended build was installed or repaired, restart Lightroom to load it. Otherwise quit the connected clients, run this build's install-plugin, check its result, restart Lightroom, and reconnect.";
+  const LOADED_ELSEWHERE = (loaded: string, action: string) =>
+    `Lightroom has loaded a different plug-in build (loaded: ${loaded}; this server's: version ${VERSION}, build ${BUILD}). ${action}`;
+  const INSTALL_ACTION =
+    "Quit the lightroom-agent clients, run this build's install-plugin, check its result, restart Lightroom, then start the clients again.";
+  const RESTART_ACTION = "This server's build is the installed one: restart Lightroom to load it.";
   const REBUILD =
     "This server's build does not match its plug-in folder; rebuild it (npm --prefix server run build in the " +
     'checkout), then restart your client.';
@@ -296,7 +299,7 @@ describe('CLI process', () => {
   const UNORDERED = (installed: string) =>
     `Lightroom's installed plug-in is another build (installed: ${installed}; ` +
     `this server's: version ${VERSION}, build ${BUILD}), so this server leaves it alone and does not connect to Lightroom. ` +
-    "To use this build, quit the other clients, run this build's install-plugin, restart Lightroom, then start the clients again.";
+    "To use this server's build, quit the lightroom-agent clients, run this build's install-plugin, restart Lightroom, then start the clients again.";
 
   function preload(home: State, name: string, body: string): string {
     const file = path.join(home.state, `${name}.mjs`);
@@ -577,7 +580,7 @@ describe('CLI process', () => {
             type: 'text',
             text: JSON.stringify({
               outcome: 'failed',
-              error: `${INSTALL_FIX} Loaded: version 0.0.1, build unknown; this server's: version ${VERSION}, build ${BUILD}.`,
+              error: LOADED_ELSEWHERE('version 0.0.1, build unknown', INSTALL_ACTION),
             }),
           },
         ],
@@ -607,13 +610,66 @@ describe('CLI process', () => {
             type: 'text',
             text: JSON.stringify({
               outcome: 'failed',
-              error: `${INSTALL_FIX} Loaded: version ${VERSION}, build 0000000000000000; this server's: version ${VERSION}, build ${BUILD}.`,
+              error: LOADED_ELSEWHERE(`version ${VERSION}, build 0000000000000000`, INSTALL_ACTION),
             }),
           },
         ],
       });
       expect(leader.stderr()).toContain('binds the same ports');
       expect(called).not.toContain('list_collections');
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'names the action the installed copy calls for while Lightroom has loaded another build, to a leader and its ' +
+      'follower alike, and serves again once Lightroom loads the paired build',
+    async () => {
+      const called: string[] = [];
+      let loaded = { version: VERSION, build: '0000000000000000' };
+      const env = await startPlugin((action) => {
+        called.push(action === 'ping' ? `ping ${loaded.build}` : action);
+        return action === 'ping' ? { pong: true, ...loaded } : { collections: [] };
+      });
+      const home = newState();
+      const leader = await stdio(checkout(), home, env);
+      const refusal = (text: string) => ({
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify({ outcome: 'failed', error: text }) }],
+      });
+      const reloaded = async (build: string) => {
+        const pings = () => called.filter((entry) => entry === `ping ${build}`).length;
+        const before = pings();
+        loaded = { version: VERSION, build };
+        await plugin!.triggerRebind();
+        await waitUntilTrue(() => pings() > before);
+      };
+
+      const sameBuild = refusal(LOADED_ELSEWHERE(`version ${VERSION}, build 0000000000000000`, RESTART_ACTION));
+      expect(await leader.call('list_collections')).toEqual(sameBuild);
+      expect(installedBuild(home)).toBe(BUILD);
+      const follower = await stdio(checkout(), home, env);
+      expect(await follower.call('list_collections')).toEqual(sameBuild);
+
+      fs.writeFileSync(
+        path.join(modulesDir(home), 'LightroomAgent.lrplugin', 'Contract.lua'),
+        renderContractLua({ version: VERSION, build: '2222222222222222' }),
+      );
+      await reloaded('2222222222222222');
+      const unordered = refusal(
+        LOADED_ELSEWHERE(
+          `version ${VERSION}, build 2222222222222222`,
+          `The installed plug-in is another build of version ${VERSION} (build 2222222222222222). ` +
+            "To use this server's build, quit the lightroom-agent clients, run this build's install-plugin, restart Lightroom, then start the clients again.",
+        ),
+      );
+      expect(await leader.call('list_collections')).toEqual(unordered);
+      expect(await follower.call('list_collections')).toEqual(unordered);
+      expect(called).not.toContain('list_collections');
+
+      await reloaded(BUILD);
+      expect(isDone(await leader.call('list_collections'))).toBe(true);
+      expect(called.filter((entry) => entry === 'list_collections')).toHaveLength(1);
     },
     CLI_TEST_MS,
   );
