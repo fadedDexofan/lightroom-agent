@@ -294,12 +294,7 @@ test("crlf_cargo_files: --check reads and a bump rewrites CRLF Cargo files, keep
   }
 });
 
-const CODEX_PASSES_ON = [
-  "LIGHTROOM_AGENT_REQUEST_PORT",
-  "LIGHTROOM_AGENT_RESPONSE_PORT",
-  "LIGHTROOM_AGENT_READ_ONLY",
-  "LIGHTROOM_AGENT_ALLOWED_CATALOGS",
-];
+const CODEX_PASSES_ON = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"];
 for (const missing of CODEX_PASSES_ON) {
   test(`codex_launch_passes_settings_on: --check reports a missing ${missing} and a bump restores it`, () => {
     const root = copyOfRepo();

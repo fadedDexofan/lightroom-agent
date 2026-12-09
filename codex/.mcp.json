@@ -13,8 +13,7 @@
       "env_vars": [
         "LIGHTROOM_AGENT_REQUEST_PORT",
         "LIGHTROOM_AGENT_RESPONSE_PORT",
-        "LIGHTROOM_AGENT_READ_ONLY",
-        "LIGHTROOM_AGENT_ALLOWED_CATALOGS"
+        "LIGHTROOM_AGENT_READ_ONLY"
       ]
     }
   }

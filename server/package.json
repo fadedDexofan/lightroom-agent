@@ -15,7 +15,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/generate-skill.mjs && node scripts/generate-focus-release.mjs && tsc -p tsconfig.build.json && node scripts/build-measure-wasm.mjs && node scripts/generate-contract.mjs",
+    "build": "node scripts/clean-dist.mjs && node scripts/generate-skill.mjs && node scripts/generate-focus-release.mjs && tsc -p tsconfig.build.json && node scripts/build-measure-wasm.mjs && node scripts/generate-contract.mjs",
     "check": "tsc -p tsconfig.json",
     "lint": "oxlint --type-aware --deny-warnings src tests",
     "format": "cd .. && oxfmt",

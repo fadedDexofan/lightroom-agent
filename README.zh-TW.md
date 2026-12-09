@@ -96,7 +96,7 @@ Claude Code 與 Codex 外掛會載入它，伺服器也會以 MCP 提示詞 `lig
 
 ## 設定與參考資料
 
-伺服器啟動時會讀取 `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、`LIGHTROOM_AGENT_ALLOWED_CATALOGS`、兩個連接埠變數，以及 `LIGHTROOM_AGENT_TOKEN_PATH`。[docs/reference.md](docs/reference.md) 列出這些變數及其預設值，並說明工具集、唯讀模式、允許的編目、命令列與遮色片認證。
+伺服器啟動時會讀取 `LIGHTROOM_AGENT_TOOLSETS`、`LIGHTROOM_AGENT_READ_ONLY`、兩個連接埠變數，以及 `LIGHTROOM_AGENT_TOKEN_PATH`。[docs/reference.md](docs/reference.md) 列出這些變數及其預設值，並說明工具集、唯讀模式、命令列與遮色片認證。
 
 ## 安全性
 

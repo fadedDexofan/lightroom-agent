@@ -1,4 +1,3 @@
-import type { AllowedCatalogs } from "./allowed-catalogs.js";
 import type { ToolCaller } from "../bridge/broker.js";
 import { TOOL_CONTRACTS } from "./tool-contracts.js";
 import { listToolsHandler } from "./list-tools-handler.js";
@@ -8,12 +7,11 @@ import { refusedResponse, unknownToolResponse } from "./tool-result.js";
 export interface ToolAccessOptions {
   toolsets: readonly Toolset[];
   readOnly: boolean;
-  allowedCatalogs?: AllowedCatalogs;
 }
 
 export type ToolAccess = ReturnType<typeof createToolAccess>;
 
-export function createToolAccess({ toolsets, readOnly, allowedCatalogs }: ToolAccessOptions) {
+export function createToolAccess({ toolsets, readOnly }: ToolAccessOptions) {
   const enabledToolsets = new Set<Toolset>(toolsets);
   const tools = listToolsHandler(enabledToolsets, readOnly);
   const allowedTools = new Set(tools.tools.map((tool) => tool.name));
@@ -23,11 +21,7 @@ export function createToolAccess({ toolsets, readOnly, allowedCatalogs }: ToolAc
 
   return {
     tools,
-    summary: [
-      `Toolsets: ${[...enabledToolsets].join(", ")}`,
-      `read-only mode: ${readOnly ? "on" : "off"}`,
-      `allowed-catalogs check: ${allowedCatalogs ? "on" : "off"}`,
-    ].join("; "),
+    summary: [`Toolsets: ${[...enabledToolsets].join(", ")}`, `read-only mode: ${readOnly ? "on" : "off"}`].join("; "),
     restrict(callTool: ToolCaller): ToolCaller {
       return async (name, args, options) => {
         if (readOnly && !allowedTools.has(name)) {
@@ -42,7 +36,7 @@ export function createToolAccess({ toolsets, readOnly, allowedCatalogs }: ToolAc
           );
         }
         if (!allowedTools.has(name)) return unknownToolResponse(name);
-        return callTool(name, args, { ...options, allowedCatalogs });
+        return callTool(name, args, options);
       };
     },
   };

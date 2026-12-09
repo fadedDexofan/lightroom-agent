@@ -24,14 +24,14 @@ codex plugin add lightroom-agent@lightroom-agent
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
 env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
-env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY", "LIGHTROOM_AGENT_ALLOWED_CATALOGS"]
+env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"]
 ```
 
 <a id="claude-desktop"></a>
 
 ## Claude Desktop
 
-從[最新發行版本](https://github.com/fadedDexofan/lightroom-agent/releases)下載 `lightroom-agent-<version>.mcpb` 並開啟；Claude Desktop 會將它安裝為擴充功能。你可以在擴充功能的設定中選擇工具集、是否啟用唯讀模式，以及設定允許的編目。更新時開啟較新版本的 `.mcpb`；解除安裝則在 Claude Desktop 的設定中移除該擴充功能。
+從[最新發行版本](https://github.com/fadedDexofan/lightroom-agent/releases)下載 `lightroom-agent-<version>.mcpb` 並開啟；Claude Desktop 會將它安裝為擴充功能。你可以在擴充功能的設定中選擇工具集、是否啟用唯讀模式，以及設定外掛程式的請求與回應連接埠。更新時開啟較新版本的 `.mcpb`；解除安裝則在 Claude Desktop 的設定中移除該擴充功能。
 
 <a id="any-other-mcp-client"></a>
 
@@ -101,7 +101,7 @@ codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/
 
 ## 對焦元件
 
-`assess_focus` 以對焦執行檔（focus worker）與它的兩個模型，依眼睛的模糊程度為鳥類相片排序；這是 MIT 套件之外的選用元件。沒有它時，這個呼叫會失敗並指出下列指令；其他工具都不需要它。`npx -y lightroom-agent@<version> install-focus`（在原始碼目錄中則是 `node server/dist/index.js install-focus`）會從與伺服器同版本的 GitHub 發行版下載適用於這台電腦的執行檔（Apple 晶片的 macOS、Linux x64 或 Windows x64）、兩個模型、它們的授權文字與原始碼說明檔，逐一以發行版的 `focus-SHA256SUMS` 核對，全部通過後才以它們取代 `~/.config/lightroom-agent/focus`。新元件就位之前，舊元件會保留；中斷的安裝會由下一次安裝修復。輸出的最後一行會列出授權：執行檔本身的程式碼採 MIT 授權，並連結採 LGPL-2.1 授權的 rawler；模型採 AGPL-3.0 授權。執行檔的版本必須與伺服器相同，因此更新 lightroom-agent 後請再執行一次這個指令。兩個發行版之間的原始碼目錄沒有同版本的發行版可供下載。
+`assess_focus` 以對焦執行檔（focus worker）與它的兩個模型，依眼睛的模糊程度為鳥類相片排序；這是 MIT 套件之外的選用元件。沒有它時，這個呼叫會失敗並指出下列指令；其他工具都不需要它。`npx -y lightroom-agent@<version> install-focus`（在原始碼目錄中則是 `node server/dist/index.js install-focus`）會從與伺服器同版本的 GitHub 發行版下載適用於這台電腦的執行檔（Apple 晶片的 macOS 或 Windows x64）、兩個模型、它們的授權文字與原始碼說明檔，逐一以發行版的 `focus-SHA256SUMS` 核對，全部通過後才以它們取代 `~/.config/lightroom-agent/focus`。新元件就位之前，舊元件會保留；中斷的安裝會由下一次安裝修復。輸出的最後一行會列出授權：執行檔本身的程式碼採 MIT 授權，並連結採 LGPL-2.1 授權的 rawler；模型採 AGPL-3.0 授權。執行檔的版本必須與伺服器相同，因此更新 lightroom-agent 後請再執行一次這個指令。兩個發行版之間的原始碼目錄沒有同版本的發行版可供下載。
 
 <a id="install-plugin"></a>
 

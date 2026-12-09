@@ -14,16 +14,15 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { AllowedCatalogs } from "../tools/allowed-catalogs.js";
 import { configDir } from "./config-dir.js";
 import { sameIdentity } from "./build-identity.js";
 import { serverIdentityIn, type ServerIdentity } from "./server-identity.js";
 import { LineBuffer } from "./line-buffer.js";
-import { REQUEST_CANCELLED, type ToolCallOptions, type ToolProgress } from "./dispatcher.js";
+import { REQUEST_CANCELLED, type CallOptions, type ToolProgress } from "./dispatcher.js";
 import { isReadOnlyTool } from "../tools/tool-contracts.js";
 import { finishLost, refusedResponse, toolResponse, type ToolResponse } from "../tools/tool-result.js";
 
-export type ToolCaller = (name: string, args: unknown, options?: ToolCallOptions) => Promise<ToolResponse>;
+export type ToolCaller = (name: string, args: unknown, options?: CallOptions) => Promise<ToolResponse>;
 
 interface BrokerRequest {
   id: number;
@@ -31,7 +30,6 @@ interface BrokerRequest {
   name: string;
   args: unknown;
   reportProgress?: boolean;
-  allowedCatalogs?: AllowedCatalogs;
 }
 
 interface BrokerReply {
@@ -39,7 +37,7 @@ interface BrokerReply {
   result: ToolResponse;
 }
 
-/** macOS caps sun_path at 104 bytes, Linux at 108. */
+/** macOS caps sun_path at 104 bytes. */
 const MAX_UNIX_SOCKET_PATH = 100;
 
 /** Unterminated input past these sizes is a hostile or broken peer. */
@@ -92,15 +90,12 @@ function parseRequest(line: string): BrokerRequest | null {
   if (!req) return null;
   if (typeof req.id !== "number" || typeof req.name !== "string") return null;
   if (req.auth !== null && typeof req.auth !== "string") return null;
-  const { allowedCatalogs } = req;
-  if (allowedCatalogs !== undefined && !(Array.isArray(allowedCatalogs) && allowedCatalogs.length > 0)) return null;
   return {
     id: req.id,
     auth: req.auth,
     name: req.name,
     args: req.args,
     reportProgress: req.reportProgress === true,
-    allowedCatalogs: allowedCatalogs as AllowedCatalogs | undefined,
   };
 }
 
@@ -266,7 +261,6 @@ export class BrokerServer {
               if (!sock.destroyed) sock.write(JSON.stringify({ progressFor: req.id, progress }) + "\n");
             }
           : undefined,
-        allowedCatalogs: req.allowedCatalogs,
       });
     } catch (err) {
       calls.delete(req.id);
@@ -367,7 +361,7 @@ export class BrokerClient {
   private nextId = 0;
   private readonly pending = new Map<
     number,
-    { name: string; resolve: (resp: ToolResponse) => void; options?: ToolCallOptions; cleanup: () => void }
+    { name: string; resolve: (resp: ToolResponse) => void; options?: CallOptions; cleanup: () => void }
   >();
 
   constructor(private readonly opts: BrokerClientOptions) {}
@@ -443,7 +437,7 @@ export class BrokerClient {
     pending?.resolve((data as unknown as BrokerReply).result);
   }
 
-  callTool(name: string, args: unknown, options?: ToolCallOptions): Promise<ToolResponse> {
+  callTool(name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> {
     if (options?.signal?.aborted) return Promise.resolve(refusedResponse(REQUEST_CANCELLED));
     const sock = this.sock;
     if (!sock) return Promise.resolve(refusedResponse(NOT_CONNECTED_TO_OWNER_MESSAGE));
@@ -455,7 +449,6 @@ export class BrokerClient {
       name,
       args,
       reportProgress: Boolean(options?.onProgress),
-      allowedCatalogs: options?.allowedCatalogs,
     };
     return new Promise((resolve) => {
       const cancel = () => {

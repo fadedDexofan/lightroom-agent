@@ -100,11 +100,6 @@ function exited(pid: number): boolean {
   }
 }
 
-const HOST_WORKER = new Map([
-  ['darwin-arm64', 'focus-worker-darwin-arm64'],
-  ['linux-x64', 'focus-worker-linux-x64'],
-]).get(`${process.platform}-${process.arch}`);
-
 describe('assess_focus', () => {
   it('assess_focus_reports_every_worker_state: each worker answer, a crash and the batch limit reach the agent, and nothing is written', async () => {
     const photos: Record<number, Photo> = {
@@ -387,9 +382,10 @@ describe('assess_focus', () => {
     });
   });
 
-  it.skipIf(HOST_WORKER === undefined)(
+  it.skipIf(process.platform === 'win32')(
     'starts the installed worker with the detector and keypoint models in that order',
     async () => {
+      onHost('darwin', 'arm64');
       const home = scratchFolder();
       vi.spyOn(os, 'homedir').mockReturnValue(home);
       const folder = path.join(home, '.config', 'lightroom-agent', 'focus');
@@ -398,7 +394,7 @@ describe('assess_focus', () => {
       for (const model of models) fs.writeFileSync(model, 'model');
       const argsFile = path.join(home, 'args.txt');
       fs.writeFileSync(
-        path.join(folder, HOST_WORKER!),
+        path.join(folder, 'focus-worker-darwin-arm64'),
         `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexec '${process.execPath}' '${FAKE_WORKER}' '${VERSION}'\n`,
         { mode: 0o755 },
       );
@@ -414,16 +410,22 @@ describe('assess_focus', () => {
     },
   );
 
-  it('names the platforms that have a worker when this one has none, before reading the catalog', async () => {
-    onHost('darwin', 'x64');
-    const { actions, dispatcher } = catalog({ 1: { file: 'blur-0.5', capture_seconds: 0 } });
-    const handler = createCallToolHandler({ admitted: () => 0, dispatcher });
-    expect(envelopeOf(await handler('assess_focus', { photo_ids: [1] }))).toEqual({
-      outcome: 'failed',
-      error: 'No focus worker is built for darwin-x64, only for darwin-arm64, linux-x64, win32-x64',
-    });
-    expect(actions).toEqual([]);
-  });
+  it.each([
+    ['darwin', 'x64'],
+    ['linux', 'x64'],
+  ])(
+    'names the platforms that have a worker when %s-%s has none, before reading the catalog',
+    async (platform, arch) => {
+      onHost(platform, arch);
+      const { actions, dispatcher } = catalog({ 1: { file: 'blur-0.5', capture_seconds: 0 } });
+      const handler = createCallToolHandler({ admitted: () => 0, dispatcher });
+      expect(envelopeOf(await handler('assess_focus', { photo_ids: [1] }))).toEqual({
+        outcome: 'failed',
+        error: `No focus worker is built for ${platform}-${arch}, only for darwin-arm64, win32-x64`,
+      });
+      expect(actions).toEqual([]);
+    },
+  );
 
   it('bursts_measure_gaps_in_whole_seconds: capture times are cut to whole seconds before the 3 s gap is measured', async () => {
     const photos: Record<number, Photo> = {
@@ -446,7 +448,7 @@ describe('assess_focus', () => {
   });
 
   it('missing_or_mismatched_component_fails_the_call: the call names the install or reinstall command, and other tools are unaffected', async () => {
-    onHost('linux', 'x64');
+    onHost('darwin', 'arm64');
     vi.spyOn(os, 'homedir').mockReturnValue(scratchFolder());
     const { actions, dispatcher } = catalog({ 1: { file: 'blur-0.5', capture_seconds: 0 } });
     const handler = createCallToolHandler({ admitted: () => 0, dispatcher });

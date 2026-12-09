@@ -83,11 +83,9 @@ const jobOf = (workflow, job) => {
   return end === -1 ? rest : rest.slice(0, end);
 };
 
-const FOCUS_WORKERS = ["focus-worker-darwin-arm64", "focus-worker-linux-x64", "focus-worker-win32-x64.exe"];
+const FOCUS_WORKERS = ["focus-worker-darwin-arm64", "focus-worker-win32-x64.exe"];
 const FOCUS_MODELS = ["bird_detect_v1_dyn.onnx", "eye_pose_v0_dyn.onnx"];
-const HOST_WORKER = { "darwin-arm64": "focus-worker-darwin-arm64", "linux-x64": "focus-worker-linux-x64" }[
-  `${process.platform}-${process.arch}`
-];
+const HOST_WORKER = { "darwin-arm64": "focus-worker-darwin-arm64" }[`${process.platform}-${process.arch}`];
 
 const NO_RUNNABLE_WORKER = HOST_WORKER === undefined && "no shell-script worker fixture runs on this host";
 
@@ -118,7 +116,7 @@ test("focus_assets_are_attached_separately: the release attaches the worker bina
   assert.match(jobOf(workflow, "npm"), /^ {4}needs: \[verify, build, focus-assets\]$/m);
   const assets = jobOf(workflow, "focus-assets");
   assert.match(assets, /^ {4}needs: \[focus-worker, focus-models\]$/m);
-  assert.match(assets, /^ {4}runs-on: ubuntu-latest$/m);
+  assert.match(assets, /^ {4}runs-on: macos-15$/m);
   assert.match(assets, /pattern: focus-worker-\*\n {10}path: build\/focus\n {10}merge-multiple: true\n/);
   assert.match(assets, /name: \$\{\{ env\.MODELS_ARTIFACT \}\}\n {10}path: build\/focus\n/);
   assert.doesNotMatch(assets, /pattern: focus-\*/);
@@ -193,7 +191,7 @@ const refusals = (cases) => {
 
 test("focus_assets_refuse_an_incomplete_set: a missing worker or model attaches nothing", () => {
   refusals([
-    ["missing worker", { leaveOut: ["focus-worker-linux-x64"] }, /focus-worker-linux-x64/],
+    ["missing macOS worker", { leaveOut: ["focus-worker-darwin-arm64"] }, /focus-worker-darwin-arm64/],
     ["missing Windows worker", { leaveOut: ["focus-worker-win32-x64.exe"] }, /focus-worker-win32-x64\.exe/],
     ["missing model", { leaveOut: ["eye_pose_v0_dyn.onnx"] }, /eye_pose_v0_dyn\.onnx/],
   ]);

@@ -18,7 +18,6 @@ interface PluginRequest {
   id?: string;
   action?: string;
   params?: unknown;
-  allowed_catalogs?: unknown;
 }
 
 export interface FakePluginOptions {

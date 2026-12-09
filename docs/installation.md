@@ -22,12 +22,12 @@ If the plugin's tools do not appear, declare the server in `~/.codex/config.toml
 command = "npx"
 args = ["-y", "lightroom-agent@<version>"]
 env = { LIGHTROOM_AGENT_TOOLSETS = "all" }
-env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY", "LIGHTROOM_AGENT_ALLOWED_CATALOGS"]
+env_vars = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"]
 ```
 
 ## Claude Desktop
 
-Download `lightroom-agent-<version>.mcpb` from the [latest release](https://github.com/fadedDexofan/lightroom-agent/releases) and open it; Claude Desktop installs it as an extension. Its settings set the toolsets, read-only mode and allowed catalogs. To update, open the newer release's `.mcpb`; to uninstall, remove the extension in Claude Desktop's settings.
+Download `lightroom-agent-<version>.mcpb` from the [latest release](https://github.com/fadedDexofan/lightroom-agent/releases) and open it; Claude Desktop installs it as an extension. Its settings set the toolsets, read-only mode and the plug-in's request and response ports. To update, open the newer release's `.mcpb`; to uninstall, remove the extension in Claude Desktop's settings.
 
 ## Any other MCP client
 
@@ -87,7 +87,7 @@ After any update, restart all your clients first, then Lightroom, so that it loa
 
 ## The focus component
 
-`assess_focus` ranks bird photos by eye blur with the focus worker and its two models, an optional component outside the MIT packages. Without it the call fails and names the command below; every other tool works as before. `npx -y lightroom-agent@<version> install-focus` (or `node server/dist/index.js install-focus` in a checkout) downloads, from the GitHub release of the server's own version, the worker built for this computer (macOS on Apple silicon, Linux x64 or Windows x64), the two models, their licence texts and the source notice, checks each file against the release's `focus-SHA256SUMS`, and only then replaces `~/.config/lightroom-agent/focus` with them; the previous component stays until the new one is in place, and an install that was interrupted is put right by the next one. Its last line names the licences: the worker's own code is MIT and links rawler under LGPL-2.1, and the models are AGPL-3.0. The worker must be the server's version, so run the command again after updating lightroom-agent. A checkout between releases has no release of its own version to download from.
+`assess_focus` ranks bird photos by eye blur with the focus worker and its two models, an optional component outside the MIT packages. Without it the call fails and names the command below; every other tool works as before. `npx -y lightroom-agent@<version> install-focus` (or `node server/dist/index.js install-focus` in a checkout) downloads, from the GitHub release of the server's own version, the worker built for this computer (macOS on Apple silicon or Windows x64), the two models, their licence texts and the source notice, checks each file against the release's `focus-SHA256SUMS`, and only then replaces `~/.config/lightroom-agent/focus` with them; the previous component stays until the new one is in place, and an install that was interrupted is put right by the next one. Its last line names the licences: the worker's own code is MIT and links rawler under LGPL-2.1, and the models are AGPL-3.0. The worker must be the server's version, so run the command again after updating lightroom-agent. A checkout between releases has no release of its own version to download from.
 
 ## install-plugin and uninstalling
 

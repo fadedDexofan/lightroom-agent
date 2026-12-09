@@ -8,8 +8,7 @@ import jpeg from 'jpeg-js';
 import { pathToFileURL } from 'node:url';
 import { listToolsHandler } from '../../src/tools/list-tools-handler.js';
 import { FakePlugin, type FakePluginOptions } from '../helpers/fake-plugin.js';
-import { parseAllowedCatalogs } from '../../src/tools/allowed-catalogs.js';
-import { parseCli } from '../../src/cli/cli.js';
+import { parseCli, unsupportedSettings } from '../../src/cli/cli.js';
 import { brokerPath } from '../../src/bridge/broker.js';
 import { VERSION } from '../../src/version.js';
 import { serverIdentity } from '../../src/bridge/server-identity.js';
@@ -20,6 +19,26 @@ import type { ToolResponse } from '../../src/tools/tool-result.js';
 import { png } from '../helpers/reference-files.js';
 
 let BUILD = '';
+
+describe('unsupportedSettings', () => {
+  it.each([
+    ['darwin', 'lightroom-agent does not read LIGHTROOM_AGENT_READ_only;'],
+    ['win32', undefined],
+  ] as const)('compares setting names as %s does', (platform, notice) => {
+    const reported = unsupportedSettings(
+      { LIGHTROOM_AGENT_READ_only: 'true', LIGHTROOM_AGENT_TOOLSETS: 'all' },
+      platform,
+    );
+    if (notice === undefined) expect(reported).toBeUndefined();
+    else expect(reported?.startsWith(notice)).toBe(true);
+  });
+
+  it('keeps the spelling of an unknown name on win32', () => {
+    expect(unsupportedSettings({ Lightroom_Agent_Toolset: 'all' }, 'win32')).toMatch(
+      /^lightroom-agent does not read Lightroom_Agent_Toolset;/,
+    );
+  });
+});
 
 describe('parseCli', () => {
   function p(...args: string[]) {
@@ -150,7 +169,7 @@ describe('CLI process', () => {
   function processEnv({ state }: State, env: NodeJS.ProcessEnv): Record<string, string> {
     return Object.fromEntries(
       Object.entries({
-        ...process.env,
+        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LIGHTROOM_AGENT_/i.test(name))),
         APPDATA: path.join(state, 'appdata'),
         LIGHTROOM_AGENT_TOKEN_PATH: path.join(state, 'missing-token'),
         LIGHTROOM_AGENT_REQUEST_PORT: 'invalid',
@@ -219,9 +238,7 @@ describe('CLI process', () => {
 
   function modulesDir(home: State): string {
     if (process.platform === 'win32') return path.join(home.state, 'appdata', 'Adobe', 'Lightroom', 'Modules');
-    if (process.platform === 'darwin')
-      return path.join(home.testHome, 'Library', 'Application Support', 'Adobe', 'Lightroom', 'Modules');
-    return path.join(home.testHome, '.local', 'share', 'Adobe', 'Lightroom', 'Modules');
+    return path.join(home.testHome, 'Library', 'Application Support', 'Adobe', 'Lightroom', 'Modules');
   }
 
   function installedBuild(home: State): string | undefined {
@@ -398,6 +415,52 @@ describe('CLI process', () => {
       const result = await run(['tools'], { LIGHTROOM_AGENT_TOOLSETS: 'all', LIGHTROOM_AGENT_READ_ONLY: 'true' });
       expect(result.code).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(listToolsHandler(new Set(['core', 'develop', 'masks']), true));
+    },
+    CLI_TEST_MS,
+  );
+
+  const SUPPORTED_SETTINGS =
+    'LIGHTROOM_AGENT_REQUEST_PORT, LIGHTROOM_AGENT_RESPONSE_PORT, LIGHTROOM_AGENT_TOOLSETS, ' +
+    'LIGHTROOM_AGENT_READ_ONLY, LIGHTROOM_AGENT_TOKEN_PATH';
+  const UNSUPPORTED_NOTICE =
+    'lightroom-agent does not read LIGHTROOM_AGENT_READONLY, LIGHTROOM_AGENT_TOOLSET; ' +
+    `the settings it reads are ${SUPPORTED_SETTINGS}`;
+
+  it(
+    'unsupported_settings_reported_at_start: the CLI names each unknown setting and the supported ones, and runs on',
+    async () => {
+      const result = await run(['tools'], { LIGHTROOM_AGENT_TOOLSET: 'all', LIGHTROOM_AGENT_READONLY: 'secret' });
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(listToolsHandler(new Set(['core']), false));
+      expect(result.stderr.trim()).toBe(UNSUPPORTED_NOTICE);
+      expect(result.stderr).not.toContain('secret');
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'unsupported_settings_reported_at_start: the MCP server names them on stderr and keeps serving',
+    async () => {
+      const env = await startPlugin((action) =>
+        action === 'ping' ? { pong: true, version: VERSION, build: BUILD } : { collections: [] },
+      );
+      const server = await stdio(build, newState(), {
+        ...env,
+        LIGHTROOM_AGENT_TOOLSET: 'all',
+        LIGHTROOM_AGENT_READONLY: 'secret',
+      });
+      expect((await server.client.listTools()).tools.length).toBeGreaterThan(0);
+      expect(server.stderr()).toContain(UNSUPPORTED_NOTICE);
+      expect(server.stderr()).not.toContain('secret');
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
+    'reports nothing at start when every setting is supported',
+    async () => {
+      const result = await run(['tools']);
+      expect(result.stderr).not.toContain('does not read');
     },
     CLI_TEST_MS,
   );
@@ -657,74 +720,6 @@ describe('CLI process', () => {
       });
       expect(plugin?.events.some((event) => event.kind === 'request_connected')).toBe(false);
       expect(fs.readdirSync(result.testHome)).toEqual([]);
-    },
-    CLI_TEST_MS,
-  );
-
-  it.each([
-    ['an empty array', '[]'],
-    ['a relative path', '["Catalogs/Main.lrcat"]'],
-    ['a value that is not an array', '{"catalog":"/Main.lrcat"}'],
-    ['an invalid [', JSON.stringify([path.join(os.tmpdir(), 'Main[1].lrcat')])],
-  ])(
-    'allowed_catalogs_parsed_from_environment: stops at start on %s',
-    async (_what, value) => {
-      for (const command of [[], ['tools']]) {
-        const result = await run(command, { LIGHTROOM_AGENT_ALLOWED_CATALOGS: value });
-        expect(result.code).toBe(1);
-        expect(result.stdout).toBe('');
-        expect(result.stderr).toContain('LIGHTROOM_AGENT_ALLOWED_CATALOGS');
-        expect(result.stderr).toContain('Accepted form: a JSON array');
-      }
-    },
-    CLI_TEST_MS,
-  );
-
-  it.each([
-    ['unset', undefined, false],
-    ['empty', '', false],
-    ['a list', JSON.stringify([path.join(os.tmpdir(), 'lragent-missing', '*.lrcat')]), true],
-  ])(
-    'allowed_catalogs_parsed_from_environment: sends the plug-in what it parsed from %s',
-    async (_what, value, fenced) => {
-      const lists: unknown[] = [];
-      const env = await startPlugin((action, _params, request) => {
-        if (action === 'ping') return { pong: true, version: VERSION, build: BUILD };
-        lists.push(request.allowed_catalogs);
-        return { updated: 1 };
-      });
-      const result = await run(['call', 'set_rating_and_flag', '{"photo_ids":["914"],"rating":5}'], {
-        ...env,
-        LIGHTROOM_AGENT_ALLOWED_CATALOGS: value,
-      });
-      const seen = { code: result.code, stderr: result.stderr };
-      expect(seen).toEqual({ ...seen, code: 0 });
-      expect(lists).toEqual([fenced ? parseAllowedCatalogs(value) : undefined]);
-      expect(lists[0] !== undefined).toBe(fenced);
-    },
-    CLI_TEST_MS,
-  );
-
-  it(
-    'allowed_catalogs_sent_over_stdio: a write called over MCP carries the list, a read does not',
-    async () => {
-      const list = JSON.stringify([path.join(os.tmpdir(), 'lragent-missing', '*.lrcat')]);
-      const sent: [string, unknown][] = [];
-      const env = await startPlugin((action, _params, request) => {
-        if (action === 'ping') return { pong: true, version: VERSION, build: BUILD };
-        sent.push([action, request.allowed_catalogs]);
-        return {};
-      });
-      const { client } = await stdio(build, newState(), { ...env, LIGHTROOM_AGENT_ALLOWED_CATALOGS: list });
-
-      await client.callTool({ name: 'set_rating_and_flag', arguments: { photo_ids: ['914'], rating: 5 } });
-      await client.callTool({ name: 'list_collections', arguments: {} });
-
-      expect(sent).toEqual([
-        ['set_rating_and_flag', parseAllowedCatalogs(list)],
-        ['list_collections', undefined],
-      ]);
-      expect(sent[0][1]).toBeDefined();
     },
     CLI_TEST_MS,
   );

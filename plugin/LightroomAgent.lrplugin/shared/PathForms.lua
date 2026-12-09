@@ -964,7 +964,7 @@ function PathForms.toNfd(path)
     return (path:gsub(UTF8_CHARACTER, function(character) return TO_NFD[character] or decomposedHangul(character) end))
 end
 
-function PathForms.characters(path)
+local function utf8Characters(path)
     local characters = {}
     for character in path:gmatch(UTF8_CHARACTER) do
         characters[#characters + 1] = character
@@ -973,7 +973,7 @@ function PathForms.characters(path)
 end
 
 local function composedHangul(path)
-    local characters = PathForms.characters(path)
+    local characters = utf8Characters(path)
     local parts = {}
     local index = 1
     while index <= #characters do
@@ -1054,11 +1054,6 @@ local function namesIn(text)
         names[#names + 1] = name
     end
     return names
-end
-
-function PathForms.split(path)
-    local root = rootOf(path)
-    return root, namesIn(path:sub(#root + 1))
 end
 
 local function canonical(path, name)
