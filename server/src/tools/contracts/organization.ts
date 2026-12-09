@@ -1,5 +1,6 @@
 import { COLOR_LABEL_NAMES, PHOTO_FLAG_NAMES } from "../lightroom-tables.js";
 import type { ToolContract } from "./contract.js";
+import { aiReasonProperty } from "./metadata.js";
 import { anyGiven, stringArray, photoIdArray, pagingProperties } from "./shared.js";
 
 const MAX_KEYWORDS = 1000;
@@ -180,7 +181,7 @@ export const ORGANIZATION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     run: { plugin: "catalog/HandlerOrganization.setRatingAndFlag" },
     description:
-      "Set rating, flag, or both in one write. Returns updated (photos written); unknown IDs are not_found; get_photo_metadata and photo rows report rating (0 = unrated) and flag in the same values.",
+      "Set rating, flag, or both in one write, with an optional reason stored in the same write as set_ai_metadata stores it (private plug-in metadata; get_ai_metadata reads it; an empty string clears it; omitted, it stays). Returns updated (photos written); unknown IDs are not_found; get_photo_metadata and photo rows report rating (0 = unrated) and flag in the same values.",
     rules: [{ text: "give rating or flag", holds: anyGiven("rating", "flag") }],
     inputSchema: {
       type: "object",
@@ -197,6 +198,10 @@ export const ORGANIZATION_TOOLS: readonly ToolContract[] = [
           type: "string",
           enum: [...PHOTO_FLAG_NAMES],
           description: "pick, reject, or none (unflagged)",
+        },
+        reason: {
+          ...aiReasonProperty,
+          description: "Why, stored as set_ai_metadata's reason on every listed photo",
         },
       },
       required: ["photo_ids"],

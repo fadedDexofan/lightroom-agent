@@ -20,6 +20,7 @@ local DevelopBatch = PluginLoader.load "develop/DevelopBatch"
 local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
+local FileKind = PluginLoader.load "develop/FileKind"
 local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local HandlerEnhance = PluginLoader.load "develop/HandlerEnhance"
@@ -675,9 +676,7 @@ function DevelopHandler.profileChoices(args)
     return ProfileChoice.choices(args.profiles, facts)
 end
 
-function DevelopHandler.setProfile(args, context)
-    local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
+local function profilePhoto(context, catalog, photo, args)
     if args.candidates ~= nil then
         local before, chosen
         CatalogWrite.developSettings(context, catalog, photo, "Set Profile", function()
@@ -687,7 +686,7 @@ function DevelopHandler.setProfile(args, context)
         end)
         local after = DevelopReadBack.afterWrite(context, catalog, photo)
         ProfileLook.requireNamed(before, after, chosen.settings)
-        return ProfileLook.answer(photo, after)
+        return ProfileLook.answer(after)
     end
     local amount = args.amount / 100
     local before
@@ -697,7 +696,18 @@ function DevelopHandler.setProfile(args, context)
     end)
     local after = DevelopReadBack.afterWrite(context, catalog, photo)
     ProfileLook.requireAmount(before, after, amount)
-    return ProfileLook.answer(photo, after)
+    return ProfileLook.answer(after)
+end
+
+function DevelopHandler.setProfile(args, context)
+    local catalog = LrApplication.activeCatalog()
+    local batch = PhotoBatch.run(context, catalog, {
+        inputs = args.photo_ids,
+        progress = "Setting profiles",
+        reserveSeconds = batchReserve(1) + DevelopReadBack.WRITE_SETTLE_SECONDS,
+        each = function(photo) return profilePhoto(context, catalog, photo, args) end,
+    })
+    return PhotoBatch.reply(batch, function(results) return { results = results } end)
 end
 
 local function copyMasks(context, catalog, photo, masks, aiMasks)
@@ -1456,7 +1466,7 @@ local function sameAutoValues(first, second, keys)
     return true
 end
 
-local function autoOperation(context, catalog, photo, name, keys, controllerFunction)
+local function autoOperation(context, catalog, photo, name, keys, controllerFunction, unchangedText)
     local before = autoValues(catalog, photo, keys)
     CatalogWrite.develop(context, catalog, photo, controllerFunction)
     DevelopSession.commitPendingEdits()
@@ -1470,25 +1480,46 @@ local function autoOperation(context, catalog, photo, name, keys, controllerFunc
     end, AUTO_SETTLE_TIMEOUT_SECONDS)
     if settled then return end
     if sameAutoValues(before, previous, keys) then
-        error(
-            string.format(
-                "%s was requested but no change was observed within %d s; it may still be applied,"
-                    .. " so read this photo's settings before writing to it",
-                name,
-                AUTO_SETTLE_TIMEOUT_SECONDS
-            ),
-            0
-        )
+        error(string.format(unchangedText, name, AUTO_SETTLE_TIMEOUT_SECONDS), 0)
     end
     error("Auto settings did not settle; check this photo before retrying", 0)
 end
 
+local TONE_UNCHANGED = "%s was requested but Lightroom made no change within %d s: the tone may already equal its"
+    .. " Auto result, or the write may still land; read this photo's settings to judge before writing to it"
+local WHITE_BALANCE_UNCHANGED = "%s was requested but no change was observed within %d s; it may still be applied,"
+    .. " so read this photo's settings before writing to it"
+
+local function atAutoWhiteBalance(catalog, photo)
+    if FileKind.of(photo:getRawMetadata("fileFormat")) ~= "raw" then return false end
+    local settings = savedOf(catalog, photo)
+    return settings.WhiteBalance == "Auto" and settings.AutoWhiteVersion ~= nil
+end
+
 local function autoPhoto(context, catalog, photo, args)
-    if args.tone then autoOperation(context, catalog, photo, "Auto Tone", AUTO_TONE_KEYS, "setAutoTone") end
-    if args.white_balance then
-        autoOperation(context, catalog, photo, "Auto White Balance", Contract.WHITE_BALANCE_KEYS, "setAutoWhiteBalance")
+    local result = {}
+    if args.tone then
+        autoOperation(context, catalog, photo, "Auto Tone", AUTO_TONE_KEYS, "setAutoTone", TONE_UNCHANGED)
+        result.tone = "applied"
     end
-    return { status = "applied" }
+    if args.white_balance then
+        if atAutoWhiteBalance(catalog, photo) then
+            result.white_balance = "already_at_auto"
+        else
+            autoOperation(
+                context,
+                catalog,
+                photo,
+                "Auto White Balance",
+                Contract.WHITE_BALANCE_KEYS,
+                "setAutoWhiteBalance",
+                WHITE_BALANCE_UNCHANGED
+            )
+            result.white_balance = "applied"
+        end
+    end
+    result.status = (result.tone or result.white_balance) == "applied" and "applied" or "already_at_auto"
+    return result
 end
 
 function DevelopHandler.applyAutoAdjustments(args, context)

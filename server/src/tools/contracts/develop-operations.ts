@@ -59,20 +59,24 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     run: { server: serverTool(setProfile) },
-    description: `Set a raw photo's profile, or the amount of the profile it has. profile names a profile list_profiles lists for the photo, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses when no profile of that name fits the photo (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. Then one ordinary write, one history step: a Look writes the base CameraProfile its file names, if it names one, and the whole Look with its tables; a camera profile writes CameraProfile and removes the photo's Look. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after the write the photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is ${FILLED_IN_WHITE_BALANCE}. Any other difference is unknown and names it. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns photo_id, profile and amount (none for a camera profile).`,
+    description: `Set raw photos' profile, or the amount of the profile each has, photo by photo. profile names a profile list_profiles lists for the photos, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses a photo when no profile of that name fits it (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. Then one ordinary write per photo, one history step each: a Look writes the base CameraProfile its file names, if it names one, and the whole Look with its tables; a camera profile writes CameraProfile and removes the photo's Look. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after its write each photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is ${FILLED_IN_WHITE_BALANCE}. Any other difference makes that photo unknown and names it; a refused photo is failed; each photo has its own outcome. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns results, one per photo set: photo_id, profile and amount (none for a camera profile). A photo listed twice, also by id and path, is set once. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: singlePhotoIds("One photo ID or file path"),
-        profile: { type: "string", pattern: "\\S", description: "Name of a profile list_profiles lists for the photo" },
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
+        profile: {
+          type: "string",
+          pattern: "\\S",
+          description: "Name of a profile list_profiles lists for the photos",
+        },
         group: { type: "string", pattern: "\\S", description: "The profile's group, when two groups use its name" },
         uuid: { type: "string", pattern: "\\S", description: "uuid of a Look profile list_profiles lists" },
         amount: {
           type: "integer",
           minimum: 0,
           maximum: 200,
-          description: "Amount of the photo's profile, 100 = as made",
+          description: "Amount of each photo's profile, 100 = as made",
         },
       },
       required: ["photo_ids"],
@@ -155,12 +159,12 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     develop: "settings",
     run: { plugin: "develop/HandlerSnapshots.create" },
     description:
-      "Save the current develop settings as a named snapshot. Duplicate names are rejected unless replace is true.",
+      "Save each photo's current develop settings as a named snapshot, photo by photo, each with its own outcome. A name the photo already has is refused for that photo unless replace is true. Snapshots are stored per master, so a virtual copy and its master share them: the second and later photos of one master in a call are failed, naming the first. Returns results, one per photo: photo_id and snapshot {id, name}. A photo listed twice, also by id and path, gets one snapshot. Stops starting photos when one more would not fit its time budget; resend remaining.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: singlePhotoIds("One photo ID or file path"),
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
         name: { type: "string", pattern: "\\S", description: "Snapshot name" },
         replace: { type: "boolean", description: "Replace the existing snapshot with this name (default false)" },
       },
@@ -213,7 +217,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "develop/HandlerDevelop.applyAutoAdjustments" },
-    description: `Apply Auto Tone, Auto White Balance or both to up to 100 photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Returns results per photo, status applied once the changed values hold for a second. Lightroom gives no completion signal for Auto, so a photo where no change is seen within ${AUTO_CHANGE_WAIT_SECONDS} s is unknown: Auto may still land (or had nothing to change), so read its settings before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining.`,
+    description: `Apply Auto Tone, Auto White Balance or both to up to 100 photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Returns results per photo with tone and white_balance, each applied once the changed values hold for a second, and status applied when either was applied. A raw photo (a DNG counts as raw) whose saved white balance is Auto with Lightroom's AutoWhiteVersion (what Lightroom's Auto White Balance stores; a Temperature edit turns it to Custom and drops AutoWhiteVersion) gets white_balance already_at_auto with nothing sent, and status already_at_auto when that was all it asked. Every other photo is sent the write: on a JPEG the label Auto written alone stored AutoWhiteVersion too, so the saved settings cannot tell it from Lightroom's Auto there. Lightroom stores no mark of Auto Tone, so tone is always sent. Lightroom gives no completion signal for Auto, so a photo where no change is seen within ${AUTO_CHANGE_WAIT_SECONDS} s is unknown: for tone, Lightroom made no change, and the tone may already equal its Auto result or the write may still land; read its settings to judge before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     rules: [
       {
         text: "tone or white_balance must be true",

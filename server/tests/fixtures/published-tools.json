@@ -377,7 +377,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality 100, sRGB, output sharpening off, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, crop_jpeg_quality (95), per region its pixel box in the render and the image (JPEG 95), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string (\"export\" today); left_on_photo says what the render left on the photo, a list of phrases (\"one Export history step\", \"the exported mark\"). A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; nothing is scaled. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the export goes ahead with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo. Rules: every region must fit within the rendered frame (x + width and y + height at most 1).",
+      "description": "Cut 1-4 regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. The render is a temporary export (JPEG quality 100, sRGB, output sharpening off, no catalog add), deleted before the call returns (one left by a timed-out or cancelled call, by a later detail call); it takes seconds, and a render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, crop_jpeg_quality (95), per region its pixel box in the render and the image (JPEG 95), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string (\"export\" today); left_on_photo says what the render left on the photo, a list of phrases (\"one Export history step\", \"the exported mark\"). A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the export goes ahead with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo. Rules: every region must fit within the rendered frame (x + width and y + height at most 1).",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -439,6 +439,13 @@
             "minimum": 64,
             "maximum": 2048,
             "description": "Largest region edge in pixels (default 1024). Keep it within what your model receives without downscaling; the server cannot know that limit."
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "clamp"
+            ],
+            "description": "clamp: shrink a region larger than max_edge to the largest allowed size around its centre instead of refusing the call"
           }
         },
         "required": [
@@ -1852,7 +1859,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Set rating, flag, or both in one write. Returns updated (photos written); unknown IDs are not_found; get_photo_metadata and photo rows report rating (0 = unrated) and flag in the same values. Rules: give rating or flag.",
+      "description": "Set rating, flag, or both in one write, with an optional reason stored in the same write as set_ai_metadata stores it (private plug-in metadata; get_ai_metadata reads it; an empty string clears it; omitted, it stays). Returns updated (photos written); unknown IDs are not_found; get_photo_metadata and photo rows report rating (0 = unrated) and flag in the same values. Rules: give rating or flag.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1885,6 +1892,11 @@
               "none"
             ],
             "description": "pick, reject, or none (unflagged)"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Why, stored as set_ai_metadata's reason on every listed photo"
           }
         },
         "required": [
@@ -2367,7 +2379,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "Stop Lightroom's slideshow and bring back the module, source and selection start_slideshow captured, since Lightroom restores none of them itself; the module, source and selection are read back once everything is restored, so restored is true only while all three show as captured. The stop is sent, not confirmed: Lightroom reports no playing state; stop_sent is false when Lightroom raised on it, named in a warning, and the view is restored all the same. Returns stop_sent and restored; a part that could not be restored is named in a warning, and the capture is kept, so calling stop_slideshow again tries the restore again, while start_slideshow may already start a new slideshow. With no capture held (no start_slideshow since the plug-in started, or already restored), the view is left as it is, restored is false and a warning says so. Catalog unchanged. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment. While Develop shows the crop tool, or a Develop tool Lightroom does not report, a call that would open a photo or the masking or Remove tool in Develop is refused, failed with nothing written: finish or cancel the crop in Lightroom, then call again.",
+      "description": "Stop Lightroom's slideshow and bring back the module, source and selection start_slideshow captured, since Lightroom restores none of them itself; the module, source and selection are read back once everything is restored and watched for 3 s (a chosen window, not a measured bound), because after a stop Lightroom was seen to select a slideshow photo by itself after the restore; a view Lightroom changes in that time is restored once more and watched again, and restored is true only while all three still show as captured at the end, an empty captured selection as empty. The stop is sent, not confirmed: Lightroom reports no playing state; stop_sent is false when Lightroom raised on it, named in a warning, and the view is restored all the same. Returns stop_sent and restored; a part that could not be restored is named in a warning, and the capture is kept, so calling stop_slideshow again tries the restore again, while start_slideshow may already start a new slideshow. With no capture held (no start_slideshow since the plug-in started, or already restored), the view is left as it is, restored is false and a warning says so. Catalog unchanged. Runs one at a time with other Develop calls, and commits any slider change the user is making in Develop at that moment. While Develop shows the crop tool, or a Develop tool Lightroom does not report, a call that would open a photo or the masking or Remove tool in Develop is refused, failed with nothing written: finish or cancel the crop in Lightroom, then call again.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -7237,7 +7249,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Set a raw photo's profile, or the amount of the profile it has. profile names a profile list_profiles lists for the photo, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses when no profile of that name fits the photo (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. Then one ordinary write, one history step: a Look writes the base CameraProfile its file names, if it names one, and the whole Look with its tables; a camera profile writes CameraProfile and removes the photo's Look. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after the write the photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance \"As Shot\" or absent before and after). Any other difference is unknown and names it. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns photo_id, profile and amount (none for a camera profile). Rules: give one of profile, uuid and amount; give group only with profile.",
+      "description": "Set raw photos' profile, or the amount of the profile each has, photo by photo. profile names a profile list_profiles lists for the photos, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses a photo when no profile of that name fits it (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. Then one ordinary write per photo, one history step each: a Look writes the base CameraProfile its file names, if it names one, and the whole Look with its tables; a camera profile writes CameraProfile and removes the photo's Look. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after its write each photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the treatment unchanged and every setting outside the profile unchanged; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance \"As Shot\" or absent before and after). Any other difference makes that photo unknown and names it; a refused photo is failed; each photo has its own outcome. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns results, one per photo set: photo_id, profile and amount (none for a camera profile). A photo listed twice, also by id and path, is set once. Stops starting photos when one more would not fit its time budget; resend remaining. Rules: give one of profile, uuid and amount; give group only with profile.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -7253,13 +7265,13 @@
               "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
             },
             "minItems": 1,
-            "maxItems": 1,
-            "description": "One photo ID or file path"
+            "maxItems": 100,
+            "description": "Photo IDs or file paths"
           },
           "profile": {
             "type": "string",
             "pattern": "\\S",
-            "description": "Name of a profile list_profiles lists for the photo"
+            "description": "Name of a profile list_profiles lists for the photos"
           },
           "group": {
             "type": "string",
@@ -7275,7 +7287,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 200,
-            "description": "Amount of the photo's profile, 100 = as made"
+            "description": "Amount of each photo's profile, 100 = as made"
           }
         },
         "required": [
@@ -7423,7 +7435,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Save the current develop settings as a named snapshot. Duplicate names are rejected unless replace is true.",
+      "description": "Save each photo's current develop settings as a named snapshot, photo by photo, each with its own outcome. A name the photo already has is refused for that photo unless replace is true. Snapshots are stored per master, so a virtual copy and its master share them: the second and later photos of one master in a call are failed, naming the first. Returns results, one per photo: photo_id and snapshot {id, name}. A photo listed twice, also by id and path, gets one snapshot. Stops starting photos when one more would not fit its time budget; resend remaining.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -7439,8 +7451,8 @@
               "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
             },
             "minItems": 1,
-            "maxItems": 1,
-            "description": "One photo ID or file path"
+            "maxItems": 100,
+            "description": "Photo IDs or file paths"
           },
           "name": {
             "type": "string",
@@ -7553,7 +7565,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Apply Auto Tone, Auto White Balance or both to up to 100 photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Returns results per photo, status applied once the changed values hold for a second. Lightroom gives no completion signal for Auto, so a photo where no change is seen within 8 s is unknown: Auto may still land (or had nothing to change), so read its settings before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining. While Develop shows the crop tool, or a Develop tool Lightroom does not report, a call that would open a photo or the masking or Remove tool in Develop is refused, failed with nothing written: finish or cancel the crop in Lightroom, then call again. Rules: tone or white_balance must be true.",
+      "description": "Apply Auto Tone, Auto White Balance or both to up to 100 photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Returns results per photo with tone and white_balance, each applied once the changed values hold for a second, and status applied when either was applied. A raw photo (a DNG counts as raw) whose saved white balance is Auto with Lightroom's AutoWhiteVersion (what Lightroom's Auto White Balance stores; a Temperature edit turns it to Custom and drops AutoWhiteVersion) gets white_balance already_at_auto with nothing sent, and status already_at_auto when that was all it asked. Every other photo is sent the write: on a JPEG the label Auto written alone stored AutoWhiteVersion too, so the saved settings cannot tell it from Lightroom's Auto there. Lightroom stores no mark of Auto Tone, so tone is always sent. Lightroom gives no completion signal for Auto, so a photo where no change is seen within 8 s is unknown: for tone, Lightroom made no change, and the tone may already equal its Auto result or the write may still land; read its settings to judge before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining. While Develop shows the crop tool, or a Develop tool Lightroom does not report, a call that would open a photo or the masking or Remove tool in Develop is refused, failed with nothing written: finish or cancel the crop in Lightroom, then call again. Rules: tone or white_balance must be true.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

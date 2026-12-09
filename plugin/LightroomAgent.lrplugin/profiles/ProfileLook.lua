@@ -216,10 +216,9 @@ function ProfileLook.finalProblem(compare, before, after, written)
     if #problems > 0 then return table.concat(problems, "; ") end
 end
 
-function ProfileLook.answer(photo, settings)
+function ProfileLook.answer(settings)
     local look = type(settings.Look) == "table" and settings.Look or {}
     return {
-        photo_id = tostring(photo.localIdentifier),
         profile = ProfileLook.nameOf(settings),
         amount = type(look.Amount) == "number" and math.floor(look.Amount * 100 + 0.5) or nil,
     }

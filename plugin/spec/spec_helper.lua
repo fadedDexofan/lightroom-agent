@@ -160,6 +160,14 @@ function M.notFoundOf(fn)
     return require("shared/Reply").notFoundOf(err)
 end
 
+function M.onePhoto(reply)
+    if reply.data then return reply.data.results[1] end
+    local item = (reply.failed or {})[1] or (reply.unknown or {})[1]
+    if item then error(item.reason, 0) end
+    if reply.not_found and reply.not_found[1] then require("shared/Reply").notFound(reply.not_found[1]) end
+    error("the reply holds no photo", 0)
+end
+
 function M.catalogBusy(title)
     local aborting = { withWriteAccessDo = function() return "aborted" end }
     local _, err = pcall(require("catalog/CatalogWrite").run, M.requestContext(), aborting, title, function() end)

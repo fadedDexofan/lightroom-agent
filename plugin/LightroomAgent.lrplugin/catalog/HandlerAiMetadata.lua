@@ -8,6 +8,12 @@ local Reply = PluginLoader.load "shared/Reply"
 local Handler = {}
 local FIELD_IDS = { "aiScore", "aiReason" }
 
+function Handler.writeReason(call, reason)
+    local value
+    if reason ~= "" then value = reason end
+    call("setPropertyForPlugin", _PLUGIN, "aiReason", value)
+end
+
 function Handler.setAiMetadata(args, context)
     local score, reason = args.score, args.reason
 
@@ -20,11 +26,7 @@ function Handler.setAiMetadata(args, context)
                 if score ~= "" then value = DecimalText.number(score) end
                 call("setPropertyForPlugin", _PLUGIN, "aiScore", value)
             end
-            if reason ~= nil then
-                local value
-                if reason ~= "" then value = reason end
-                call("setPropertyForPlugin", _PLUGIN, "aiReason", value)
-            end
+            if reason ~= nil then Handler.writeReason(call, reason) end
         end,
     })
 end

@@ -2483,13 +2483,53 @@ describe("HandlerDevelop.setProfile", function()
     local function rawPhoto(settings) return photoOf(settings) end
 
     local function setProfile(Handler, candidates)
-        return Handler.setProfile(
-            { photo_ids = { "1" }, candidates = candidates, bases = basesOf(candidates) },
-            helper.requestContext()
+        return helper.onePhoto(
+            Handler.setProfile(
+                { photo_ids = { "1" }, candidates = candidates, bases = basesOf(candidates) },
+                helper.requestContext()
+            )
         )
     end
 
     local function setColor(Handler) return setProfile(Handler, { candidate("Adobe Color") }) end
+
+    it("sets the profile photo by photo, each photo with its own outcome", function()
+        local function raw(id, settings)
+            return helper.fakePhoto({
+                id = id,
+                path = "/" .. id .. ".cr3",
+                fileFormat = "RAW",
+                cameraMake = "Canon",
+                cameraModel = "Canon EOS R7",
+                developSettings = settings,
+            })
+        end
+        local color = { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) }
+        local photos = {
+            raw("1", deepCopy(color)),
+            raw("2", { CameraProfile = "Adobe Standard", ConvertToGrayscale = true, Look = deepCopy(COLOR) }),
+            raw("3", deepCopy(color)),
+        }
+        local _, Handler = setup({ photos = photos })
+        local candidates = { candidate("Artistic 01") }
+
+        local reply = Handler.setProfile(
+            { photo_ids = { "1", "2", "3" }, candidates = candidates, bases = basesOf(candidates) },
+            helper.requestContext()
+        )
+
+        assert.are.same({
+            results = {
+                { photo_id = "1", profile = "Artistic 01", amount = 100 },
+                { photo_id = "3", profile = "Artistic 01", amount = 100 },
+            },
+        }, reply.data)
+        assert.are.equal(1, #reply.failed)
+        assert.are.equal("2", reply.failed[1].photo_id)
+        assert.matches("set_treatment", reply.failed[1].reason)
+        assert.is_nil(photos[2]:getRawMetadata("__appliedSettings"))
+        assert.are.same(WRITES["Artistic 01"].Look, photos[3]:getDevelopSettings().Look)
+    end)
 
     it(
         "lists_the_profiles_a_photo_can_take: each photo gets its compatible profiles, settable or with the reason",
@@ -2664,7 +2704,9 @@ describe("HandlerDevelop.setProfile", function()
                 if case.amount then
                     assert.are.same(
                         { photo_id = "1", profile = case.name, amount = case.amount },
-                        Handler.setProfile({ photo_ids = { "1" }, amount = case.amount }, helper.requestContext())
+                        helper.onePhoto(
+                            Handler.setProfile({ photo_ids = { "1" }, amount = case.amount }, helper.requestContext())
+                        )
                     )
                     assert.are.equal(case.amount / 100, photo:getDevelopSettings().Look.Amount)
                 end
@@ -2794,7 +2836,9 @@ describe("HandlerDevelop.setProfile", function()
             local _, Handler = setup({ photos = { photo } })
 
             local reason = helper.unknownOf(
-                function() Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()) end
+                function()
+                    helper.onePhoto(Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()))
+                end
             )
 
             assert.truthy(reason:find(case.text, 1, true), reason)
@@ -2846,7 +2890,9 @@ describe("HandlerDevelop.setProfile", function()
         local _, Handler = setup({ photos = { cleared } })
 
         local reason = helper.unknownOf(
-            function() Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()) end
+            function()
+                helper.onePhoto(Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()))
+            end
         )
 
         assert.truthy(reason:find("Temperature (was 5200, now absent)", 1, true), reason)
@@ -2888,7 +2934,7 @@ describe("HandlerDevelop.setProfile", function()
     }
 
     local function amount(Handler)
-        return Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext())
+        return helper.onePhoto(Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, helper.requestContext()))
     end
 
     it("sets the amount of a creative Look, keeping the rest of the profile", function()
@@ -6257,7 +6303,12 @@ local function denoiseSetup(opts)
         for key, value in pairs(spec.settings or {}) do
             settings[key] = deepCopy(value)
         end
-        local p = helper.fakePhoto({ id = spec.id, path = "/" .. spec.id .. ".rw2", developSettings = settings })
+        local p = helper.fakePhoto({
+            id = spec.id,
+            path = "/" .. spec.id .. ".rw2",
+            fileFormat = spec.fileFormat,
+            developSettings = settings,
+        })
         settingsOf[p] = settings
         p.getDevelopSettings = function()
             reads[#reads + 1] = { kind = "read", id = spec.id, at = clock.now }
@@ -7372,17 +7423,63 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
                 local reply = Handler.applyAutoAdjustments(args)
                 assert.are.same({}, statuses(reply))
                 assert.are.equal("1", reply.unknown[1].photo_id)
-                assert.are.equal(
-                    case.names
-                        .. " was requested but no change was observed within 8 s; it may still be"
-                        .. " applied, so read this photo's settings before writing to it; written before this stopped: "
-                        .. (case.args.tone and "setAutoTone" or "setAutoWhiteBalance"),
-                    reply.unknown[1].reason
-                )
+                local reason = case.args.tone
+                        and "Auto Tone was requested but Lightroom made no change within 8 s: the tone may already" .. " equal its Auto result, or the write may still land; read this photo's settings to judge" .. " before writing to it; written before this stopped: setAutoTone"
+                    or "Auto White Balance was requested but no change was observed within 8 s; it may still be"
+                        .. " applied, so read this photo's settings before writing to it; written before this stopped:"
+                        .. " setAutoWhiteBalance"
+                assert.are.equal(reason, reply.unknown[1].reason)
                 assert.are.same({ "404" }, reply.not_found)
             end
         )
     end
+
+    it("answers a photo already at Auto White Balance without calling the controller", function()
+        local Handler, calls = denoiseSetup({
+            photos = {
+                {
+                    id = "1",
+                    fileFormat = "RAW",
+                    settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, Temperature = 5650 },
+                },
+                { id = "2", fileFormat = "RAW", settings = { WhiteBalance = "Auto", Temperature = 5650 } },
+                { id = "3", fileFormat = "RAW", settings = { WhiteBalance = "Custom", Temperature = 5950 } },
+                {
+                    id = "4",
+                    fileFormat = "JPG",
+                    settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, IncrementalTemperature = 20 },
+                },
+            },
+        })
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1", "2", "3", "4" }, white_balance = true })
+
+        assert.are.same({ "1:already_at_auto", "2:applied", "3:applied", "4:applied" }, statuses(reply))
+        assert.are.same({ white_balance = "already_at_auto" }, {
+            white_balance = reply.data.results[1].white_balance,
+        })
+        assert.are.equal("applied", reply.data.results[2].white_balance)
+        assert.are.equal("applied", reply.data.results[4].white_balance)
+        assert.are.equal(3, calls.autoWhiteBalance)
+    end)
+
+    it("still applies Auto Tone beside a white balance already at Auto", function()
+        local Handler, calls = denoiseSetup({
+            photos = {
+                { id = "1", fileFormat = "RAW", settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800 } },
+            },
+        })
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true, white_balance = true })
+
+        assert.are.same({ "1:applied" }, statuses(reply))
+        assert.are.same(
+            { photo_id = "1", status = "applied", tone = "applied", white_balance = "already_at_auto" },
+            reply.data.results[1]
+        )
+        assert.are.equal(1, calls.autoTone)
+        assert.is_nil(calls.autoWhiteBalance)
+    end)
 
     it("lists the unreached inputs as remaining when the request's budget runs out after the first photo", function()
         local Handler = denoiseSetup({

@@ -2589,3 +2589,40 @@ describe('a call bound to the connection admitted on its arrival', () => {
     expect(c.frames.filter((frame) => frame.action === 'render_preview')).toHaveLength(1);
   });
 });
+
+describe('photo-by-photo profile and snapshot writes', () => {
+  it.each([
+    {
+      tool: 'set_profile',
+      args: { amount: 70 },
+      action: 'write_profile',
+      results: [
+        { photo_id: '1', profile: 'Artistic 01', amount: 70 },
+        { photo_id: '3', profile: 'Artistic 01', amount: 70 },
+      ],
+    },
+    {
+      tool: 'create_develop_snapshot',
+      args: { name: 'pick' },
+      action: 'create_develop_snapshot',
+      results: [
+        { photo_id: '1', snapshot: { id: '7', name: 'pick' } },
+        { photo_id: '3', snapshot: { id: '8', name: 'pick' } },
+      ],
+    },
+  ])('$tool gives each of three photos its own outcome', async ({ tool, args, action, results }) => {
+    const failed = [{ photo_id: '2', reason: 'refused for this photo' }];
+    const calls: [string, unknown][] = [];
+    const handler = makeHandler({
+      call: async (sent, params) => {
+        calls.push([sent, params]);
+        return { id: '1', result: { data: { results }, failed } };
+      },
+    });
+
+    const envelope = envelopeOf(await handler(tool, { photo_ids: ['1', '2', '3'], ...args }));
+
+    expect(calls).toEqual([[action, expect.objectContaining({ photo_ids: ['1', '2', '3'] })]]);
+    expect(envelope).toMatchObject({ outcome: 'partial', data: { results }, failed });
+  });
+});

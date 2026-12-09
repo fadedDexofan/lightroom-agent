@@ -13,6 +13,8 @@ local Reply = PluginLoader.load "shared/Reply"
 local HandlerModules = {}
 
 local MODULE_WAIT_SECONDS = 10
+local STOP_HOLD_SECONDS = Contract.SLIDESHOW_STOP_HOLD_SECONDS
+local STOP_RESTORE_ATTEMPTS = 2
 local PEOPLE_VIEW_MODULE = "library"
 local NEXT_CALL =
     "call stop_slideshow before any other call: Lightroom reports no playing state, so nothing refuses a call while the slideshow plays"
@@ -64,14 +66,47 @@ local function idsOf(photos)
     return ids
 end
 
-local function restoring(context, catalog, view, state)
+local function viewProblem(catalog, view)
+    local read, problem = LrTasks.pcall(DevelopSession.viewProblem, catalog, view)
+    if not read then return Reply.messageOf(problem) end
+    return problem
+end
+
+local function restoreProblems(catalog, view, state)
     local restored, problems =
         LrTasks.pcall(DevelopSession.restoreView, catalog, view, state, DevelopSession.VIEW_RESTORE)
-    if not restored then problems = { Reply.messageOf(problems) } end
-    if #problems == 0 then
+    if not restored then return { Reply.messageOf(problems) } end
+    if #problems == 0 then return { viewProblem(catalog, view) } end
+    return problems
+end
+
+local function restoring(context, catalog, view, state)
+    local problems = restoreProblems(catalog, view, state)
+    DevelopSession.warnUnrestored(context, problems)
+    return #problems == 0
+end
+
+local function heldProblem(catalog, view)
+    local observed
+    DevelopSession.waitFor(function()
         local read, problem = LrTasks.pcall(DevelopSession.viewProblem, catalog, view)
-        if not read then problem = Reply.messageOf(problem) end
-        problems = { problem }
+        if read then observed = problem end
+        return observed ~= nil
+    end, STOP_HOLD_SECONDS)
+    return observed or viewProblem(catalog, view)
+end
+
+local function restoringHeld(context, catalog, view, state)
+    local problems = restoreProblems(catalog, view, state)
+    local attempts = 1
+    while #problems == 0 do
+        local problem = heldProblem(catalog, view)
+        if problem == nil then break end
+        problems = { problem .. " after Lightroom changed the view following the restore" }
+        if attempts == STOP_RESTORE_ATTEMPTS then break end
+        attempts = attempts + 1
+        state.switchedSource = not (view.sources and PhotoSources.showing(catalog, view.sources))
+        problems = restoreProblems(catalog, view, state)
     end
     DevelopSession.warnUnrestored(context, problems)
     return #problems == 0
@@ -121,7 +156,7 @@ function HandlerModules.stopSlideshow(_, context)
         held.stopped = true
         local view = held.view
         local state = { switchedSource = not (view.sources and PhotoSources.showing(catalog, view.sources)) }
-        local restored = restoring(context, catalog, view, state)
+        local restored = restoringHeld(context, catalog, view, state)
         if restored then captured = nil end
         return { stop_sent = stopSent, restored = restored }
     end)

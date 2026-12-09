@@ -843,3 +843,66 @@ describe("HandlerOrganization writes when no photo_id is known", function()
         end)
     end
 end)
+
+describe("HandlerOrganization.setRatingAndFlag reason", function()
+    local function withPluginProperties(catalog, photos)
+        _G._PLUGIN = { id = "io.github.fadeddexofan.lightroomagent" }
+        local stored, gates = {}, {}
+        for _, photo in ipairs(photos) do
+            stored[photo] = {}
+            photo.setPropertyForPlugin = function(self, plugin, field, value)
+                assert.are.equal(_PLUGIN, plugin)
+                gates[#gates + 1] = catalog.getWriteAccessCount()
+                stored[self][field] = value
+            end
+        end
+        catalog.batchGetPropertyForPlugin = function(_, _, plugin)
+            assert.are.equal(_PLUGIN, plugin)
+            return stored
+        end
+        package.loaded["catalog/HandlerAiMetadata"] = nil
+        return stored, gates, require "catalog/HandlerAiMetadata"
+    end
+
+    it("writes the flag, the rating and the reason in one gate and get_ai_metadata reads the reason", function()
+        local p1 = helper.fakePhoto({ id = "1", rating = 1, pickStatus = 0 })
+        local p2 = helper.fakePhoto({ id = "2", rating = 2, pickStatus = 0 })
+        local catalog, Handler = setup({ photos = { p1, p2 } })
+        local stored, gates, AiMetadata = withPluginProperties(catalog, { p1, p2 })
+
+        local result = Handler.setRatingAndFlag({
+            photo_ids = { "1", "2", "missing" },
+            rating = 4,
+            flag = "reject",
+            reason = "eye out of focus",
+        })
+
+        assert.are.same({ data = { updated = 2 }, not_found = { "missing" } }, result)
+        assert.are.equal(1, catalog.getWriteAccessCount())
+        assert.are.same({ 1, 1 }, gates)
+        for _, photo in ipairs({ p1, p2 }) do
+            assert.are.equal(4, photo:getRawMetadata("rating"))
+            assert.are.equal(-1, photo:getRawMetadata("pickStatus"))
+        end
+        local read = AiMetadata.getAiMetadata({ photo_ids = { "1", "2" } })
+        assert.are.same({
+            { photo_id = "1", reason = "eye out of focus" },
+            { photo_id = "2", reason = "eye out of focus" },
+        }, read.data.photos)
+        assert.is_nil(stored[p1].aiScore)
+    end)
+
+    it("clears the reason with an empty string and leaves it alone when omitted", function()
+        local photo = helper.fakePhoto({ id = "1", pickStatus = 0 })
+        local catalog, Handler = setup({ photos = { photo } })
+        local stored = withPluginProperties(catalog, { photo })
+
+        Handler.setRatingAndFlag({ photo_ids = { "1" }, flag = "pick", reason = "sharp eye" })
+        assert.are.equal("sharp eye", stored[photo].aiReason)
+        Handler.setRatingAndFlag({ photo_ids = { "1" }, rating = 3 })
+        assert.are.equal("sharp eye", stored[photo].aiReason)
+        Handler.setRatingAndFlag({ photo_ids = { "1" }, flag = "none", reason = "" })
+        assert.is_nil(stored[photo].aiReason)
+        assert.are.equal(0, photo:getRawMetadata("pickStatus"))
+    end)
+end)

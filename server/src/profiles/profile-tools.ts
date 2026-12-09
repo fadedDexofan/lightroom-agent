@@ -1,5 +1,5 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
-import type { OnePhoto, PluginReply } from "../tools/tool-result.js";
+import type { Input, OnePhoto, PluginReply } from "../tools/tool-result.js";
 import { readProfiles, type ProfileFile, type ReadProfile } from "./profile-files.js";
 
 export interface ListProfilesArgs {
@@ -7,9 +7,9 @@ export interface ListProfilesArgs {
 }
 
 export type SetProfileArgs =
-  | { photo_ids: OnePhoto; amount: number }
-  | { photo_ids: OnePhoto; profile: string; group?: string }
-  | { photo_ids: OnePhoto; uuid: string };
+  | { photo_ids: readonly Input[]; amount: number }
+  | { photo_ids: readonly Input[]; profile: string; group?: string }
+  | { photo_ids: readonly Input[]; uuid: string };
 
 interface Choices {
   photo_id: string;

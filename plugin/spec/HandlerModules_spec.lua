@@ -23,7 +23,15 @@ local function setup(opts)
         selected = { photos.a, photos.a2 },
         events = {},
         slideshow = nil,
+        clock = now,
     }
+    local function settle()
+        if ui.late and now.t >= ui.late then
+            ui.late = nil
+            ui.active, ui.selected = photos.b, { photos.b }
+        end
+    end
+    ui.settle = settle
     local function event(text) ui.events[#ui.events + 1] = text end
     local function shows(photo)
         for _, source in ipairs(ui.sources) do
@@ -41,8 +49,18 @@ local function setup(opts)
         return true
     end
     catalog.getFolderByPath = function(_, path) return folders[path] end
-    catalog.getTargetPhoto = function() return ui.active end
-    catalog.getTargetPhotos = function() return ui.selected end
+    catalog.getTargetPhoto = function()
+        if ui.raiseAt and now.t >= ui.raiseAt then
+            ui.raiseAt = nil
+            error("AgLibrarySelection read failed", 0)
+        end
+        settle()
+        return ui.active
+    end
+    catalog.getTargetPhotos = function()
+        settle()
+        return ui.selected
+    end
     catalog.setSelectedPhotos = function(_, photo, selection)
         if opts.selectRaisesIn == ui.sources[1]:getPath() then error("AgLibrarySelection assertion", 0) end
         if ui.selectBlocked then return end
@@ -83,6 +101,8 @@ local function setup(opts)
                 ui.slideshow = false
                 ui.module = "library"
                 ui.active, ui.selected = photos.c, { photos.c }
+                if opts.lateSelect then ui.late = now.t + opts.lateSelect end
+                if opts.raiseReadAfter then ui.raiseAt = now.t + opts.raiseReadAfter end
             end,
         },
         LrDate = { currentTime = function() return now.t end },
@@ -92,6 +112,7 @@ local function setup(opts)
         LrSelection = {
             selectNone = function()
                 if opts.onSelectNone then opts.onSelectNone(ui, folders) end
+                if opts.reselectsAfterClear then ui.late = now.t + opts.lateSelect end
                 if not ui.selectBlocked then
                     ui.active, ui.selected = nil, {}
                 end
@@ -290,6 +311,48 @@ describe("start_slideshow and stop_slideshow", function()
         local second = answered(function(context) return Handler.stopSlideshow({}, context) end)
         assert.is_true(second.data.restored)
         assert.are.same({ photos.a, photos.a2 }, ui.selected)
+    end)
+
+    it("keeps an empty captured selection empty when Lightroom selects a photo late after the stop", function()
+        local Handler, ui = setup({ lateSelect = 2 })
+        answered(function(context) return Handler.showModule({ module = "library", view = "people" }, context) end)
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "1", "2" } }, context) end)
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        ui.clock.t = ui.clock.t + 10
+        ui.settle()
+        assert.is_true(stopped.data.restored)
+        assert.is_nil(ui.active)
+        assert.are.same({}, ui.selected)
+    end)
+
+    it("keeps watching through a failed read and restores a selection Lightroom makes later in the window", function()
+        local Handler, ui = setup({ lateSelect = 2, raiseReadAfter = 1.5 })
+        answered(function(context) return Handler.showModule({ module = "library", view = "people" }, context) end)
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "1", "2" } }, context) end)
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.is_nil(ui.raiseAt)
+        assert.is_true(stopped.data.restored)
+        assert.is_nil(stopped.warnings)
+        ui.clock.t = ui.clock.t + 10
+        ui.settle()
+        assert.is_nil(ui.active)
+        assert.are.same({}, ui.selected)
+    end)
+
+    it("answers restored false, with the reason, when Lightroom keeps selecting a photo after the clear", function()
+        local Handler, ui = setup({ lateSelect = 2, reselectsAfterClear = true })
+        answered(function(context) return Handler.showModule({ module = "library", view = "people" }, context) end)
+        answered(function(context) return Handler.startSlideshow({ photo_ids = { "1", "2" } }, context) end)
+
+        local stopped = answered(function(context) return Handler.stopSlideshow({}, context) end)
+
+        assert.is_false(stopped.data.restored)
+        assert.matches("the selection is not cleared", table.concat(stopped.warnings or {}, "; "), 1, true)
+        assert.is_not_nil(ui.late or ui.active)
     end)
 
     it("lets a new slideshow start after a stop whose restore failed", function()

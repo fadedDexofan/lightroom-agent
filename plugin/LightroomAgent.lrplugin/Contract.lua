@@ -478,6 +478,7 @@ return {
     REFLECTION_REMOVAL_WAIT_SECONDS = 40,
     GENERATIVE_REMOVE_SECONDS = 30,
     SLIDESHOW_MINIMUM_TEXT = "start_slideshow takes at least two different photos: with one photo selected, Lightroom plays the whole filmstrip",
+    SLIDESHOW_STOP_HOLD_SECONDS = 3,
     STORED_MASK_DECIMAL_PLACES = 6,
     STYLE_SUMMARY_MIN_RATING = 4,
     STYLE_SUMMARY_PHOTO_LIMIT = 200,
@@ -486,5 +487,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.5.0",
-    BUILD = "ead55a3c8de18c6c",
+    BUILD = "169c85515e8b9735",
 }
