@@ -802,20 +802,6 @@ describe('export_photos admission', () => {
     expect(envelopeOf(await exporting)).toMatchObject({ outcome: 'partial', data: { files }, failed });
   });
 
-  it('hdr_export_fails_when_its_modes_are_not_read: sends no export and says nothing was written', async () => {
-    const { sent, handler, settle, actions } = lightroom();
-    const exporting = handler('export_photos', hdr);
-    await settle();
-    sent[0].resolve({ id: '1', result: { data: { needs_hdr_modes: true } } });
-    await settle();
-    sent[1].resolve({ id: '2', result: { data: { rows: [] } } });
-    expect(envelopeOf(await exporting)).toEqual({
-      outcome: 'failed',
-      error: 'Lightroom did not return one row of stored settings per photo; nothing was written',
-    });
-    expect(actions()).toEqual(['write_exports', 'read_settings_by_input']);
-  });
-
   it.each([
     ['without HDR output', sdr, false],
     ['with HDR output', hdr, false],

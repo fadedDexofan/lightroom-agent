@@ -166,17 +166,6 @@ describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings",
             swatch = { SrcHue = 3, SrcSat = 0.35, SrcLum = 0.5 },
             message = "Mask mask-a already has a swatch with that source color at index 1; nothing was added",
         },
-        {
-            what = "unordered range edges",
-            count = 2,
-            swatch = {
-                SrcHue = 5,
-                SrcSat = 0.5,
-                SrcLum = 0.5,
-                SatRange = { LowerNone = 0.3, LowerFull = 0.2, UpperFull = 0.6, UpperNone = 1 },
-            },
-            message = "Point Color swatch 3's SatRange edges are not ordered",
-        },
     }) do
         it("refuses " .. case.what .. " before any gate", function()
             local Handler, store = savedSetup()

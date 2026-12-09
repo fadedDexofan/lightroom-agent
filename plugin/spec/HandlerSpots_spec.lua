@@ -196,10 +196,12 @@ describe("Remove spots", function()
             end
         )
 
-        assert.are.same(
-            { "failed", "Develop's crop tool is open: close it, then call again", 0, 0 },
-            { class, message, calls.opens, calls.writes }
-        )
+        assert.are.same({
+            "failed",
+            "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again",
+            0,
+            0,
+        }, { class, message, calls.opens, calls.writes })
         assert.are.same(before, spots())
     end)
 
@@ -498,7 +500,7 @@ describe("Remove spots", function()
         {
             what = "an Opacity that changed again next to another changed spot",
             options = { opacityOnceListed = 0.65, changeOther = true },
-            states = { "Opacity write was not confirmed", "Lightroom changed spot_id second" },
+            states = { "Opacity write was not confirmed", "spot_id second reads differently at Opacity" },
         },
         {
             what = "a last read that raises without a message",
@@ -735,8 +737,8 @@ describe("Remove spots", function()
     end)
 
     for _, case in ipairs({
-        { fake = "changeOther", names = "Lightroom changed spot_id second" },
-        { fake = "addSpot", names = "Lightroom shows 2 spots where 1 were expected" },
+        { fake = "changeOther", names = "spot_id second reads differently at Opacity" },
+        { fake = "addSpot", names = "Develop's spot list holds 2 entries, not 1" },
     }) do
         it(
             "answers unknown and writes nothing back when Lightroom changed other spots (" .. case.fake .. ")",
@@ -886,7 +888,7 @@ describe("Remove spots", function()
         )
         assert.are.equal("unknown", class)
         assert.truthy(message:find("SDK failure", 1, true), message)
-        assert.truthy(message:find("Lightroom changed spot_id second", 1, true), message)
+        assert.truthy(message:find("spot_id second reads differently at Opacity", 1, true), message)
         assert.are.equal(0.1, spots()[2].Opacity)
     end)
 end)

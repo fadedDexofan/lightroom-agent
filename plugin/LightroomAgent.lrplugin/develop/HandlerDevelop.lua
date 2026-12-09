@@ -47,11 +47,6 @@ local function batchReserve(gates, computesAIMasks)
         + (computesAIMasks and Contract.AI_MASK_COMPUTE_WAIT_SECONDS or 0)
 end
 
-local function savedOf(catalog, photo)
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return settings
-end
 local STYLE_KEYS = {}
 for _, key in ipairs(Contract.DEVELOP_KEYS) do
     if key.style then STYLE_KEYS[key.name] = true end
@@ -120,10 +115,6 @@ local function findPreset(args)
         if uuidMatches and nameMatches and folderMatches and scopeMatches then table.insert(matches, entry) end
     end
     if #matches == 0 then Reply.refuse("Preset not found") end
-    -- Lightroom can expose the same preset more than once (for example, as a
-    -- favourite and in its original group). Those aliases share one UUID, so
-    -- a UUID selector is still exact even when the flattened folder list has
-    -- multiple entries for it.
     if #matches > 1 and args.preset_uuid == nil and not sharesOneUuid(matches) then
         Reply.refuse("Preset selector is ambiguous; provide preset_uuid or preset_folder")
     end
@@ -173,9 +164,6 @@ local function normalizedPresetSettings(preset, maxEntries)
     return serializableSettings(settings, maxEntries)
 end
 
--- Lightroom mints a fresh CorrectionID/MaskID on every getSetting() call, so
--- they identify a read rather than the preset. Comparing them made every
--- masked preset (all the Adaptive/AI ones) differ from itself.
 local VOLATILE_SETTING_KEYS = {
     CorrectionID = true,
     MaskID = true,
@@ -306,9 +294,8 @@ end
 
 local function settingsOfSource(args)
     local catalog = LrApplication.activeCatalog()
-    -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local sourceSettings = savedOf(catalog, photo)
+    local sourceSettings = DevelopReadBack.savedIn(catalog, photo)
     local keys = args.settings or {}
     UprightMode.refuseWithoutGuides(sourceSettings, keys, ": leave " .. UprightMode.KEY .. " out")
 
@@ -560,7 +547,7 @@ local function previewDevelopSettings(catalog, entries, resolved, targetOf, list
         end
     end
     for _, entry in ipairs(entries) do
-        local current = withoutVolatileIds(withoutComputedAIMaskData(savedOf(catalog, entry.photo)))
+        local current = withoutVolatileIds(withoutComputedAIMaskData(DevelopReadBack.savedIn(catalog, entry.photo)))
         local target = targetOf(entry.photo, current)
         if list(tostring(entry.photo.localIdentifier), target) then
             countTarget(entry, current, target)
@@ -615,7 +602,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
     end
 
     local function applyOne(photo)
-        local before = DevelopReadBack.before(savedOf(catalog, photo))
+        local before = DevelopReadBack.before(DevelopReadBack.savedIn(catalog, photo))
         local stage, replaced = {}, nil
         local written = DevelopReadBack.attempt(context, photo, presetSettings, before, function(entry)
             stage.admitted = function(admitted)
@@ -846,9 +833,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local catalog = LrApplication.activeCatalog()
     local sourceSettings
 
-    -- Resolved OUTSIDE the read gate: the lookup runs catalog queries.
     local source = PhotoLookup.requireOne(catalog, args.source_photo_id)
-    sourceSettings = savedOf(catalog, source)
+    sourceSettings = DevelopReadBack.savedIn(catalog, source)
 
     local named = args.settings ~= nil
     local profileUnit = not named
@@ -978,7 +964,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         if decision.disposition == "refused" then Reply.refuse(decision.reason) end
         local payload = payloadOf(photo)
         local photoId = tostring(photo.localIdentifier)
-        local settings = savedOf(catalog, photo)
+        local settings = DevelopReadBack.savedIn(catalog, photo)
         local before = DevelopReadBack.before(settings)
         local snapshot = JsonValue.of(settings)
         local target = identityOf(photo, snapshot)
@@ -1117,7 +1103,6 @@ function DevelopHandler.matchPhotoStyle(args, context)
     local settings, grayscale
 
     local function readReference()
-        if settings then return end
         local style = {}
         catalog:withReadAccessDo(function()
             local reference = DevelopReadBack.saved(source)
@@ -1130,7 +1115,7 @@ function DevelopHandler.matchPhotoStyle(args, context)
     end
 
     local function matchOne(photo)
-        local current = savedOf(catalog, photo)
+        local current = DevelopReadBack.savedIn(catalog, photo)
         if (current.ConvertToGrayscale == true) ~= grayscale then
             Reply.refuse("treatment differs from the reference; convert it with set_treatment, then match")
         end
@@ -1185,7 +1170,6 @@ function DevelopHandler.matchPhotoStyle(args, context)
         each = matchOne,
         confirm = DevelopReadBack.confirm(context, catalog),
     })
-    readReference()
     return PhotoBatch.reply(batch, function(results)
         local matched = {}
         for index, result in ipairs(results) do
@@ -1263,29 +1247,15 @@ function DevelopHandler.setDevelopSettingsBatch(args, context)
     })
 end
 
--- AI Denoise is not a plain develop key: Lightroom stores it as an "Enhance"
--- filter carrying data computed for that one image, so applyDevelopSettings
--- cannot create it and copying it between photos breaks it. LrC 15 exposes
--- the Develop panel's own path instead (LrDevelopController.setEnhance /
--- changeDenoiseAmount), which only acts on the photo active in Develop.
--- So the handler drives Develop: select one photo, let the panel catch up,
--- apply, move on. Lightroom computes the denoise itself in the background.
--- The Enhance panel updates asynchronously after the active photo changes:
--- right after a switch it can still describe the previous photo, or report
--- Denoise unavailable until the new image has loaded.
 local DENOISE_CONFIRM_TIMEOUT_SECONDS = 1.5
 local DENOISE_SAVE_TIMEOUT_SECONDS = 5
 local DENOISE_LAST_PHOTO_AND_RESTORE_SECONDS = 60
 
 local waitFor = DevelopSession.waitFor
 
--- Ground truth for "already has Denoise", independent of the panel, which may
--- still describe the previously active photo. Any Enhance filter counts.
-local function enhanceDigest(catalog, photo) return HandlerEnhance.savedDigest(catalog, photo) end
-
 local function waitForSavedChange(catalog, photo, before)
     return waitFor(function()
-        local now = enhanceDigest(catalog, photo)
+        local now = HandlerEnhance.savedDigest(catalog, photo)
         return now ~= nil and now ~= before
     end, DENOISE_SAVE_TIMEOUT_SECONDS)
 end
@@ -1316,7 +1286,7 @@ end
 
 local function denoisePhoto(context, catalog, photo, amount)
     local panel = HandlerEnhance.panelEnabling(context, catalog, photo, "denoise")
-    local digestBefore = enhanceDigest(catalog, photo)
+    local digestBefore = HandlerEnhance.savedDigest(catalog, photo)
     local hasDenoise = digestBefore ~= nil
     if not panel.denoiseEnabled then
         Reply.refuse("Denoise is not available for this photo")
@@ -1377,9 +1347,6 @@ function DevelopHandler.applyDenoise(args, context)
         progress = "Applying Denoise",
         restoreView = args.restore_selection ~= false,
         reserveSeconds = DENOISE_LAST_PHOTO_AND_RESTORE_SECONDS,
-        prepare = function()
-            DevelopSession.openDevelop(function() return LrDevelopController.getEnhancePanelState() ~= nil end)
-        end,
         each = function(photo, state)
             DevelopSession.openPhoto(catalog, photo, state)
             return denoisePhoto(context, catalog, photo, amount)
@@ -1397,7 +1364,7 @@ for rank, version in ipairs(Contract.PROCESS_VERSIONS) do
 end
 
 local function refuseMaskedDowngrade(catalog, photo)
-    local masks = savedOf(catalog, photo).MaskGroupBasedCorrections
+    local masks = DevelopReadBack.savedIn(catalog, photo).MaskGroupBasedCorrections
     if masks and next(masks) ~= nil then
         Reply.refuse(
             "Process-version downgrades are refused on photos with masks;"
@@ -1447,15 +1414,14 @@ local AUTO_TONE_KEYS = {
 }
 local AUTO_PHOTO_AND_RESTORE_SECONDS = 60
 local AUTO_SETTLE_TIMEOUT_SECONDS = Contract.AUTO_CHANGE_WAIT_SECONDS
+local AUTO_MINIMUM_WAIT_SECONDS = 2
+local AUTO_STEADY_SECONDS = 1
 
 local function autoValues(catalog, photo, keys)
-    local values = {}
-    catalog:withReadAccessDo(function()
-        local settings = DevelopReadBack.saved(photo)
-        for _, key in ipairs(keys) do
-            values[key] = settings[key]
-        end
-    end)
+    local settings, values = DevelopReadBack.savedIn(catalog, photo), {}
+    for _, key in ipairs(keys) do
+        values[key] = settings[key]
+    end
     return values
 end
 
@@ -1470,13 +1436,13 @@ local function autoOperation(context, catalog, photo, name, keys, controllerFunc
     local before = autoValues(catalog, photo, keys)
     CatalogWrite.develop(context, catalog, photo, controllerFunction)
     DevelopSession.commitPendingEdits()
-    local previous, stable, elapsed = before, 0, 0
+    local previous, startedAt = before, LrDate.currentTime()
+    local held = DevelopSession.heldFor(function(first, second) return sameAutoValues(first, second, keys) end)
     local settled = waitFor(function()
-        local current = DevelopSession.readBack(catalog, photo, autoValues, catalog, photo, keys)
-        stable = sameAutoValues(previous, current, keys) and stable + 0.1 or 0
-        previous = current
-        elapsed = elapsed + 0.1
-        return elapsed >= 2 and stable >= 1 and not sameAutoValues(before, current, keys)
+        previous = DevelopSession.readBack(catalog, photo, autoValues, catalog, photo, keys)
+        return held(previous) >= AUTO_STEADY_SECONDS
+            and LrDate.currentTime() - startedAt >= AUTO_MINIMUM_WAIT_SECONDS
+            and not sameAutoValues(before, previous, keys)
     end, AUTO_SETTLE_TIMEOUT_SECONDS)
     if settled then return end
     if sameAutoValues(before, previous, keys) then
@@ -1492,7 +1458,7 @@ local WHITE_BALANCE_UNCHANGED = "%s was requested but no change was observed wit
 
 local function atAutoWhiteBalance(catalog, photo)
     if FileKind.of(photo:getRawMetadata("fileFormat")) ~= "raw" then return false end
-    local settings = savedOf(catalog, photo)
+    local settings = DevelopReadBack.savedIn(catalog, photo)
     return settings.WhiteBalance == "Auto" and settings.AutoWhiteVersion ~= nil
 end
 
@@ -1540,11 +1506,11 @@ local RESET_PHOTO_AND_RESTORE_SECONDS = 60
 local RESET_LANDING_WAIT_SECONDS = Contract.RESET_LANDING_WAIT_SECONDS
 
 local function resetPhoto(context, catalog, photo)
-    local before = savedOf(catalog, photo)
+    local before = DevelopReadBack.savedIn(catalog, photo)
     CatalogWrite.develop(context, catalog, photo, "resetAllDevelopAdjustments")
     DevelopSession.commitPendingEdits()
     LrTasks.sleep(RESET_LANDING_WAIT_SECONDS)
-    if #DevelopReadBack.changedEdits(before, savedOf(catalog, photo)) == 0 then
+    if #DevelopReadBack.changedEdits(before, DevelopReadBack.savedIn(catalog, photo)) == 0 then
         error(
             string.format(
                 "no edit a reset clears (develop sliders, crop, Upright, profile, masks, spots, Enhance)"

@@ -107,18 +107,16 @@ function AiMaskParts.partOf(component)
     return { kind = kind, name = name }
 end
 
+function AiMaskParts.recognised(component)
+    return MaskTypes.nameOf(component) ~= nil or AiMaskParts.partOf(component) ~= nil
+end
+
 function AiMaskParts.newEntry(spec, request)
     local component, name = newComponent(spec, request)
-    local entry = {
-        What = "Correction",
-        CorrectionName = name,
-        CorrectionActive = true,
-        CorrectionAmount = 1,
-        CorrectionMasks = { component },
-        CorrectionReferenceX = 0.5,
-        CorrectionReferenceY = 0.5,
-        LocalCurveRefineSaturation = 100,
-    }
+    local entry = MaskTypes.newCorrection(name, { component })
+    entry.CorrectionReferenceX = 0.5
+    entry.CorrectionReferenceY = 0.5
+    entry.LocalCurveRefineSaturation = 100
     for _, field in ipairs(ZEROED_LOCAL_FIELDS) do
         entry[field] = 0
     end

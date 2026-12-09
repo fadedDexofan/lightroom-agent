@@ -107,7 +107,6 @@ function PhotoBatch.run(context, catalog, operation)
                 batch.remaining[#batch.remaining + 1] = entry.id
             else
                 if title then context:report(started, #entries, captions[entry.photo], title) end
-                if operation.prepare and started == 0 then operation.prepare(entry.photo) end
                 stopped = not attempt(entry)
                 started = started + 1
             end

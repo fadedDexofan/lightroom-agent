@@ -12,7 +12,7 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local CropTool = {}
 
-local CROP_TOOL = "crop"
+local CROP_TOOL = DevelopSession.CROP_TOOL
 local CLOSED_TOOL = "loupe"
 local LANDING_SECONDS = 4
 local STEADY_SECONDS = 1
@@ -43,12 +43,9 @@ local function describe(crop)
 end
 
 local function openTool()
-    if not DevelopSession.developModuleShowing() then return nil end
-    local ok, tool = LrTasks.pcall(LrDevelopController.getSelectedTool)
-    return ok and tool or nil
+    local _, tool = DevelopSession.openTool()
+    return tool
 end
-
-local function commitPendingEdits() DevelopSession.commitPendingEdits() end
 
 local function idOf(photo) return tostring(photo.localIdentifier) end
 
@@ -87,16 +84,13 @@ local function closed(tool) return type(tool) == "string" and tool ~= CROP_TOOL 
 
 local function settledCrop(photo, closedAt)
     LrTasks.sleep(math.max(0, closedAt + LANDING_SECONDS - LrDate.currentTime()))
-    local reference, since
+    local latest
+    local held = DevelopSession.heldFor(JsonValue.equal)
     local settled = DevelopSession.waitFor(function()
-        local read = cropOf(photo)
-        local now = LrDate.currentTime()
-        if since == nil or not JsonValue.equal(reference, read) then
-            reference, since = read, now
-        end
-        return now - since >= STEADY_SECONDS
+        latest = cropOf(photo)
+        return held(latest) >= STEADY_SECONDS
     end, closedAt + LIMIT_SECONDS - LrDate.currentTime(), POLL_SECONDS)
-    return settled, reference
+    return settled, latest
 end
 
 local function unsettled(id) return { photo_id = id, crop_changed = JSON.null } end
@@ -105,13 +99,13 @@ function CropTool.close(context, catalog, reserveSeconds)
     local photo = openTool() == CROP_TOOL and catalog:getTargetPhoto() or nil
     local recorded = {}
     if photo == nil then
-        commitPendingEdits()
+        DevelopSession.commitPendingEdits()
         return nil
     end
     local id = idOf(photo)
     if context:stopping(reserveSeconds + CONFIRM_SECONDS + LIMIT_SECONDS + REPLY_SECONDS) then
         recordCrop(context, photo, recorded)
-        commitPendingEdits()
+        DevelopSession.commitPendingEdits()
         switchSince(context, catalog, photo, recorded)
         context:warn(
             string.format(
@@ -127,7 +121,7 @@ function CropTool.close(context, catalog, reserveSeconds)
     local mark = context.ledger:mark()
     recordCrop(context, photo, recorded)
     local switched = switchSince(context, catalog, photo, recorded)
-    commitPendingEdits()
+    DevelopSession.commitPendingEdits()
     switched = switchSince(context, catalog, photo, recorded) or switched
     if switched then
         context:warn(switchWarning(photo, switched, recorded))

@@ -401,10 +401,12 @@ describe("HandlerRotate", function()
         assert.are.equal("answered", class)
         assert.is_nil(reply.data)
         assert.are.same({ "the crop of photo 3" }, reply.written)
-        assert.are.same(
-            { { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" } },
-            reply.failed
-        )
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again",
+            },
+        }, reply.failed)
         assert.are.same({
             "Lightroom did not confirm that Develop's crop tool closed on photo 3; its crop may have been saved:"
                 .. " read its crop before relying on it",
@@ -445,10 +447,12 @@ describe("HandlerRotate", function()
                 assert.are.same({ "the crop of photo 3", "the crop of photo 2" }, reply.written)
                 assert.are.equal(0.8, crops[photos[2]].CropRight)
                 assert.are.equal(0, count("select loupe"))
-                assert.are.same(
-                    { { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" } },
-                    reply.failed
-                )
+                assert.are.same({
+                    {
+                        photo_id = "1",
+                        reason = "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again",
+                    },
+                }, reply.failed)
                 assert.are.same({
                     "Develop's crop tool was not closed: photo 3 was active with the crop tool when its crop was read,"
                         .. " and photo 2 with the crop tool is now; the crops of photos 3 and 2 may have been saved",
@@ -562,10 +566,12 @@ describe("HandlerRotate", function()
             if case.cancelled then
                 assert.are.same({ "1" }, reply.remaining)
             else
-                assert.are.same(
-                    { { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" } },
-                    reply.failed
-                )
+                assert.are.same({
+                    {
+                        photo_id = "1",
+                        reason = "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again",
+                    },
+                }, reply.failed)
             end
         end)
     end
@@ -596,7 +602,10 @@ describe("HandlerRotate", function()
         local reply = rotate({ "1" }, "left")
 
         assert.are.same({
-            { photo_id = "1", reason = "Develop's crop tool is open: close it, then call again" },
+            {
+                photo_id = "1",
+                reason = "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again",
+            },
         }, reply.failed)
         assert.are.same({}, sent)
         assertRestored()
@@ -687,13 +696,13 @@ describe("HandlerRotate", function()
         {
             name = "Lightroom does not say which tool is open",
             opts = { module = "develop" },
-            reason = "Lightroom did not report which Develop tool is open",
+            reason = "Lightroom did not report which Develop tool is open, so the crop tool may be open: finish or cancel any crop in Lightroom, then call again",
             selectsNothing = true,
         },
         {
             name = "reading the open tool raises",
             opts = { module = "develop", toolRaises = true },
-            reason = "the tool read raised",
+            reason = "Lightroom did not report which Develop tool is open, so the crop tool may be open: finish or cancel any crop in Lightroom, then call again",
             selectsNothing = true,
         },
         {

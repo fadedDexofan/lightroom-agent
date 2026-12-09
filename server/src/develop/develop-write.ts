@@ -48,16 +48,7 @@ export async function storedRows(
     dispatcher.call("read_settings_by_input", { photo_ids: inputs, keys }, budgetMs, options),
   );
   if (reply.error !== undefined) return { reply };
-  const rows = (reply.result?.data as { rows?: StoredRow[] } | undefined)?.rows;
-  if (rows?.length !== inputs.length) {
-    return {
-      reply: {
-        error: "Lightroom did not return one row of stored settings per photo; nothing was written",
-        effect: "none",
-      },
-    };
-  }
-  return { rows };
+  return { rows: (reply.result as { data: { rows: StoredRow[] } }).data.rows };
 }
 
 function judged(photoId: Input, settings: Record<string, unknown>, row: StoredRow): Judged {

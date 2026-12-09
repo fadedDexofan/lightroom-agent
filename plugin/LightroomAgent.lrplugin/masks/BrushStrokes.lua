@@ -11,9 +11,7 @@ local AGGREGATE_WHAT = "Mask/Aggregate"
 BrushStrokes.PAINT_WHAT = "Mask/Paint"
 local PAINT_WHAT = BrushStrokes.PAINT_WHAT
 
-local DEFAULT_RADIUS = 0.14
-local DEFAULT_FLOW = 1
-local DEFAULT_DENSITY = 1
+local DEFAULTS = Contract.MASK_ARGUMENT_DEFAULTS.brush
 local MAX_DABS_PER_STROKE = 2000
 local DAB_SPACING_IN_RADII = 0.5
 local FLOW_TOKEN_DECIMALS = 10000
@@ -55,14 +53,16 @@ local function requireDabBudget(field, dabCount, radius)
 end
 
 local function parseStroke(stroke)
-    local feather = stroke.feather == nil and BrushFeather.SOFT or BrushFeather.fromPercent(stroke.feather)
+    local feather = BrushFeather.fromPercent(stroke.feather == nil and DEFAULTS.feather or stroke.feather)
+    local erase = stroke.erase
+    if erase == nil then erase = DEFAULTS.erase end
     return {
         points = stroke.points,
-        radius = (stroke.radius or DEFAULT_RADIUS) * BrushFeather.radiusScale(feather),
-        flow = roundFlow(stroke.flow or DEFAULT_FLOW),
+        radius = (stroke.radius or DEFAULTS.radius) * BrushFeather.radiusScale(feather),
+        flow = roundFlow(stroke.flow or DEFAULTS.flow),
         centerWeight = roundStored(BrushFeather.centerWeight(feather)),
-        density = roundStored(stroke.density or DEFAULT_DENSITY),
-        erase = stroke.erase == true,
+        density = roundStored(stroke.density or DEFAULTS.density),
+        erase = erase,
     }
 end
 
@@ -129,7 +129,7 @@ local function dabsAlong(stroke)
     return dabs
 end
 
-function BrushStrokes.newPaint(stroke)
+local function newPaint(stroke)
     return {
         What = PAINT_WHAT,
         MaskActive = true,
@@ -146,7 +146,7 @@ end
 function BrushStrokes.newAggregate(strokes)
     local paints = {}
     for index, stroke in ipairs(strokes) do
-        paints[index] = BrushStrokes.newPaint(stroke)
+        paints[index] = newPaint(stroke)
     end
     return MaskTypes.encode({
         What = AGGREGATE_WHAT,
@@ -166,7 +166,7 @@ end
 
 function BrushStrokes.appendStrokes(aggregate, strokes)
     for _, stroke in ipairs(strokes) do
-        aggregate.Masks[#aggregate.Masks + 1] = BrushStrokes.newPaint(stroke)
+        aggregate.Masks[#aggregate.Masks + 1] = newPaint(stroke)
     end
     return #aggregate.Masks
 end

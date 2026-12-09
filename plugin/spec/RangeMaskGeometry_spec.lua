@@ -391,3 +391,20 @@ describe("RangeMaskGeometry number text", function()
         assert.are.equal("0.000001 0.500000 0.100000 0.200000 0.800000 0", color.PointModels[1])
     end)
 end)
+
+describe("RangeMaskGeometry defaults", function()
+    it("takes an omitted invert from the contract defaults and keeps an explicit false", function()
+        RangeMaskGeometry = require "masks/RangeMaskGeometry"
+        local defaults = require("Contract").MASK_ARGUMENT_DEFAULTS.range
+        local invert = defaults.invert
+        defaults.invert = true
+        local ok, err = pcall(function()
+            local args = { photo_ids = { "1" }, type = "luminance", luminance = { min = 0.3, max = 0.6 } }
+            assert.is_true(RangeMaskGeometry.parseCreate(args).invert)
+            args.invert = false
+            assert.is_false(RangeMaskGeometry.parseCreate(args).invert)
+        end)
+        defaults.invert = invert
+        assert(ok, err)
+    end)
+end)

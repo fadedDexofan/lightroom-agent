@@ -24,6 +24,7 @@ import {
   GENERATIVE_REMOVE_SECONDS,
   REFLECTION_REMOVAL_WAIT_SECONDS,
 } from "../tools/contracts/spots.js";
+import { MASK_ARGUMENT_DEFAULTS } from "../tools/contracts/masks.js";
 import { STYLE_SUMMARY_MIN_RATING, STYLE_SUMMARY_PHOTO_LIMIT } from "../tools/contracts/style-summary.js";
 import { SLIDESHOW_MINIMUM_TEXT, SLIDESHOW_STOP_HOLD_SECONDS } from "../tools/contracts/views.js";
 import {
@@ -102,6 +103,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     HDR_OUTPUTS: HDR_OUTPUTS.map((output): LuaValue => ({ ...output })),
     HDR_OUTPUTS_TEXT,
     MASK_TYPES,
+    MASK_ARGUMENT_DEFAULTS,
     PEOPLE_MASK_PARTS,
     LANDSCAPE_MASK_CATEGORIES,
     MASK_CURVE_CHANNELS,

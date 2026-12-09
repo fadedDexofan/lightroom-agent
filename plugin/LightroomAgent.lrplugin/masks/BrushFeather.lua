@@ -29,8 +29,7 @@ local FEATHER_AT = 1
 local RADIUS_SCALE_AT = 2
 local CENTER_WEIGHT_AT = 3
 
-BrushFeather.MAX_PERCENT = 100
-BrushFeather.SOFT = 1
+local MAX_PERCENT = 100
 
 local function interpolate(feather, column)
     for index = 2, #FEATHER_SAMPLES do
@@ -45,7 +44,7 @@ local function interpolate(feather, column)
     return FEATHER_SAMPLES[#FEATHER_SAMPLES][column]
 end
 
-function BrushFeather.fromPercent(percent) return percent / BrushFeather.MAX_PERCENT end
+function BrushFeather.fromPercent(percent) return percent / MAX_PERCENT end
 
 function BrushFeather.radiusScale(feather) return interpolate(feather, RADIUS_SCALE_AT) end
 

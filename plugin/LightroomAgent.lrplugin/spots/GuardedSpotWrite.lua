@@ -250,7 +250,7 @@ local function autoSourced(entry)
     return GuardedSpotWrite.hasSourcePosition(entry) and entry.SourceState == "sourceAutoComputed"
 end
 
-function GuardedSpotWrite.computed(entry) return type(entry.pm_patch) == "string" and entry.pm_patch ~= "" end
+local function computed(entry) return type(entry.pm_patch) == "string" and entry.pm_patch ~= "" end
 
 local function ellipse(stored)
     return {
@@ -508,7 +508,7 @@ local function settledProblems(request, state, spots)
         if state.maskId and tostring(ellipseOf(final).MaskID) ~= state.maskId then
             problems[#problems + 1] = "the new spot's id changed after the write"
         end
-        if request.type == "remove" and not GuardedSpotWrite.computed(final) then
+        if request.type == "remove" and not computed(final) then
             problems[#problems + 1] = "Lightroom gave the new Remove no patch"
         end
     end
@@ -629,7 +629,7 @@ local function conversionProblems(state, maskId, patch, spots)
     if converted.fill_method ~= "firefly" then
         problems[#problems + 1] = "its fill_method reads " .. tostring(converted.fill_method)
     end
-    if not GuardedSpotWrite.computed(converted) or converted.pm_patch == patch then
+    if not computed(converted) or converted.pm_patch == patch then
         problems[#problems + 1] = "its patch has not changed"
     end
     return problems
@@ -880,18 +880,17 @@ local function editedPair(previous, index, change)
 end
 
 local function sameOpacity(expected, actual, path)
-    if path == "Opacity" and type(expected) == "number" and type(actual) == "number" then
-        return closeEnough(expected, actual)
-    end
+    if path == "Opacity" then return GuardedSettingsWrite.sameLeaf(expected, actual) end
     return expected == actual
 end
 
-local function listProblems(key, expected, actual, sameLeafAt, nameOf)
+function GuardedSpotWrite.listProblems(key, expected, actual, sameLeafAt, nameOf)
     local wanted, got = expected or {}, actual or {}
     if #wanted ~= #got then return { string.format("%s holds %d entries, not %d", key, #got, #wanted) } end
+    nameOf = nameOf or spotName
     local problems = {}
     for index, entry in ipairs(wanted) do
-        local paths = JsonValue.differences(entry, got[index], sameLeafAt(index))
+        local paths = JsonValue.differences(entry, got[index], sameLeafAt and sameLeafAt(index))
         if #paths > 0 then
             problems[#problems + 1] =
                 string.format("%s reads differently at %s", nameOf(index, entry), table.concat(paths, ", "))
@@ -902,14 +901,15 @@ end
 
 local function editProblems(expected, actual, edited)
     local function sameLeafAt(index) return index == edited and sameOpacity or nil end
-    local problems = listProblems("RetouchAreas", expected.RetouchAreas, actual.RetouchAreas, sameLeafAt, spotName)
+    local problems =
+        GuardedSpotWrite.listProblems("RetouchAreas", expected.RetouchAreas, actual.RetouchAreas, sameLeafAt)
     for _, problem in
         ipairs(
-            listProblems(
+            GuardedSpotWrite.listProblems(
                 "RetouchInfo",
                 expected.RetouchInfo,
                 actual.RetouchInfo,
-                function() return nil end,
+                nil,
                 function(index) return string.format("RetouchInfo[%d]", index) end
             )
         )
@@ -934,7 +934,6 @@ function GuardedSpotWrite.edit(context, catalog, photo, spotId, change)
                         .. " catalog; call again"
                 )
             end
-            requireNoDerivedRowsAlone(previous)
             state.index = requireSavedOnce(previous.RetouchAreas or {}, spotId)
             local payload = editedPair(previous, state.index, change)
             if payload then

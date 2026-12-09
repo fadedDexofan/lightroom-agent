@@ -20,8 +20,7 @@ local NAME_OF_KIND = { [LUMINANCE] = "Luminance Range", [COLOR] = "Color Range",
 local RANGE_VERSION = 3
 local RANGE_SAMPLE_TYPE = 0
 local POINT_MODEL_TRAILER = 0
-local DEFAULT_FALLOFF = 0.1
-local DEFAULT_COLOR_AMOUNT = 0.5
+local DEFAULTS = Contract.MASK_ARGUMENT_DEFAULTS
 local STORED_PLACES = Contract.STORED_MASK_DECIMAL_PLACES
 local STORED_SCALE = 10 ^ STORED_PLACES
 
@@ -30,7 +29,7 @@ local SAMPLE_FIELDS = { "x", "y", "l", "a", "b" }
 local function round(value) return math.floor(value * STORED_SCALE + 0.5) / STORED_SCALE end
 
 local function parseTrapezoid(value)
-    return { min = value.min, max = value.max, falloff = value.falloff or DEFAULT_FALLOFF }
+    return { min = value.min, max = value.max, falloff = value.falloff or DEFAULTS.range.falloff }
 end
 
 local function parseColor(value)
@@ -38,7 +37,7 @@ local function parseColor(value)
     for _, field in ipairs(SAMPLE_FIELDS) do
         sample[field] = value.sample[field]
     end
-    return { sample = sample, amount = value.amount or DEFAULT_COLOR_AMOUNT }
+    return { sample = sample, amount = value.amount or DEFAULTS.range.amount }
 end
 
 local function parseCopy(value)
@@ -55,6 +54,8 @@ local PARSER_OF_KIND = {
 
 function RangeMaskGeometry.parseCreate(args)
     local kind = args.type
+    local invert = args.invert
+    if invert == nil then invert = DEFAULTS.range.invert end
     local copy, range
     if args.copy_sample_from ~= nil then
         copy = parseCopy(args.copy_sample_from)
@@ -66,9 +67,9 @@ function RangeMaskGeometry.parseCreate(args)
         kind = kind,
         range = range,
         maskId = args.mask_id,
-        mode = args.mode or "add",
+        mode = args.mode or DEFAULTS.mode,
         name = args.name,
-        invert = args.invert == true,
+        invert = invert,
         copy = copy,
     }
 end

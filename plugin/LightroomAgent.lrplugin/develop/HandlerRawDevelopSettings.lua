@@ -30,7 +30,7 @@ local function keyList(settings)
     return keys
 end
 
-function DevelopSettingsRead.values(settings, keys)
+local function valuesOf(settings, keys)
     local values, absent = {}, {}
     for _, key in ipairs(keys) do
         local value = DevelopCurves.read(settings, key)
@@ -50,7 +50,7 @@ local function photoReply(photo, settings, keys)
     if keys == nil then
         reply.keys = keyList(settings)
     else
-        reply.settings, reply.absent = DevelopSettingsRead.values(settings, keys)
+        reply.settings, reply.absent = valuesOf(settings, keys)
     end
     return reply
 end
@@ -62,9 +62,7 @@ function DevelopSettingsRead.get(args, context)
         inputs = args.photo_ids,
         reserveSeconds = REPLY_RESERVE_SECONDS,
         each = function(photo)
-            local settings
-            catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-            local reply = photoReply(photo, settings, args.keys)
+            local reply = photoReply(photo, DevelopReadBack.savedIn(catalog, photo), args.keys)
             local size = #JSON:encode(reply)
             if dataBytes(size, 1) > MAX_DATA_BYTES then
                 Reply.refuse(
@@ -104,8 +102,7 @@ function DevelopSettingsRead.byInput(args, context)
                     else
                         local photoId = tostring(photo.localIdentifier)
                         local read, settings = LrTasks.pcall(DevelopReadBack.saved, photo)
-                        rowOf[photo] = read
-                                and { photo_id = photoId, settings = (DevelopSettingsRead.values(settings, args.keys)) }
+                        rowOf[photo] = read and { photo_id = photoId, settings = (valuesOf(settings, args.keys)) }
                             or { photo_id = photoId, failed = Reply.messageOf(settings) }
                     end
                 end

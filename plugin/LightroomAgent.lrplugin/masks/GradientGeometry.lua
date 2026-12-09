@@ -20,8 +20,7 @@ local OTHER_SHAPE = { [LINEAR] = RADIAL, [RADIAL] = LINEAR }
 local AREA_INSIDE = "inside"
 local AREA_OUTSIDE = "outside"
 
-local DEFAULT_ROTATION_DEGREES = 0
-local DEFAULT_FEATHER = 50
+local DEFAULTS = Contract.MASK_ARGUMENT_DEFAULTS
 local MAX_STORED_TURN_DEGREES = 45
 local QUARTER_TURN_DEGREES = 90
 local HALF_TURN_DEGREES = 180
@@ -73,13 +72,19 @@ function GradientGeometry.parseCreate(args)
             center = args.center,
             width = args.width,
             height = args.height,
-            rotation = args.rotation or DEFAULT_ROTATION_DEGREES,
-            feather = args.feather or DEFAULT_FEATHER,
-            area = args.area or AREA_INSIDE,
+            rotation = args.rotation or DEFAULTS.radial.rotation,
+            feather = args.feather or DEFAULTS.radial.feather,
+            area = args.area or DEFAULTS.radial.area,
         }
     end
     validateGeometry(shape, geometry)
-    return { shape = shape, geometry = geometry, maskId = args.mask_id, mode = args.mode or "add", name = args.name }
+    return {
+        shape = shape,
+        geometry = geometry,
+        maskId = args.mask_id,
+        mode = args.mode or DEFAULTS.mode,
+        name = args.name,
+    }
 end
 
 local ALL_FIELDS = {}

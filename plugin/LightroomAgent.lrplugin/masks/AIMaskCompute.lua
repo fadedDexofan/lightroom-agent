@@ -6,14 +6,12 @@ local Contract = PluginLoader.load "Contract"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
+local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
 local AIMaskCompute = {}
 
--- applyDevelopSettings has no AI flag and the applyDevelopPreset one reportedly
--- reopens the modal-dialog lockup, so recompute in a second write transaction
--- (same-transaction calls do not see the new settings).
 local function updateAISettings(context, catalog, photo)
     local entered, raised = false, nil
     local _, gateError = LrTasks.pcall(CatalogWrite.run, context, catalog, "Update AI Settings", function()
@@ -36,13 +34,6 @@ end
 local POLL_SECONDS = 0.1
 
 local function idOf(entry) return entry.CorrectionID ~= nil and tostring(entry.CorrectionID) or nil end
-
-local function errorReasonOf(entry)
-    for _, component in ipairs(entry.CorrectionMasks or {}) do
-        if (component.ErrorReason or 0) ~= 0 then return component.ErrorReason end
-    end
-    return nil
-end
 
 local function anyPending(entries)
     for _, entry in ipairs(entries) do
@@ -89,9 +80,7 @@ function AIMaskCompute.changesBetween(settings, now, excluded)
 end
 
 function AIMaskCompute.changesSince(catalog, photo, settings, excluded)
-    local now
-    catalog:withReadAccessDo(function() now = DevelopReadBack.saved(photo) end)
-    return AIMaskCompute.changesBetween(settings, now, excluded)
+    return AIMaskCompute.changesBetween(settings, DevelopReadBack.savedIn(catalog, photo), excluded)
 end
 
 local function requireSettled(context, compute, photoId, computeError, unsettled, waitFor)
@@ -124,8 +113,7 @@ function AIMaskCompute.pending(settings) return anyPending(settings.MaskGroupBas
 function AIMaskCompute.sample(catalog, photo)
     local state, detail = AIMaskCompute.freshness(photo)
     if state ~= "current" and state ~= "outdated" then return { state = state, detail = detail } end
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
+    local settings = DevelopReadBack.savedIn(catalog, photo)
     local pending = AIMaskCompute.pending(settings)
     return { state = state, settings = settings, pending = pending, settled = state == "current" and not pending }
 end
@@ -184,7 +172,7 @@ end
 
 function AIMaskCompute.changedMoreText(changes) return AIMaskCompute.changedByText("Update AI Settings", changes) end
 
-function AIMaskCompute.restoreAndRefuse(context, catalog, photo, write, reason)
+local function restoreAndRefuse(context, catalog, photo, write, reason)
     if not write.restore() then error(reason .. "; " .. write.unconfirmed, 0) end
     if #context.ledger:since(write.to) > 0 then
         local changed = AIMaskCompute.changesSince(catalog, photo, write.settings, AIMaskCompute.MASK_KEYS)
@@ -227,7 +215,7 @@ end
 local function warnAboutExisting(context, photoId, before, after)
     local beforeById = entriesById(before)
     for _, entry in ipairs(before) do
-        local reason = AIMaskData.computeState(entry) == "failed" and errorReasonOf(entry)
+        local reason = AIMaskData.failureOf(entry)
         if reason then
             context:warn(
                 string.format(
@@ -256,8 +244,8 @@ end
 local function ownOf(spec, existing, after)
     local own, components = {}, {}
     if spec.target then
-        local _, held = GuardedMaskWrite.findCorrection(existing, spec.target)
-        local _, entry = GuardedMaskWrite.findCorrection(after, spec.target)
+        local _, held = MaskAddressing.findMask(existing, spec.target)
+        local _, entry = MaskAddressing.findMask(after, spec.target)
         local known = aiComponentsById(held)
         if entry then
             own[1] = entry
@@ -302,7 +290,7 @@ local function warnFoundNothing(context, spec, after, own, photoId)
         list[#list + 1] = label
     end
     for index, entry in ipairs(after) do
-        if owned[entry] and AIMaskData.computeState(entry) == "failed" then
+        if owned[entry] and AIMaskData.failureOf(entry) then
             local mask = labelOf(
                 entry.CorrectionID,
                 entry.CorrectionName,
@@ -380,7 +368,7 @@ function AIMaskCompute.run(context, catalog, photo, spec)
         }
     end
     local function fail(reason)
-        if write then AIMaskCompute.restoreAndRefuse(context, catalog, photo, write, reason) end
+        if write then restoreAndRefuse(context, catalog, photo, write, reason) end
         error(reason, 0)
     end
     local compute = AIMaskCompute.settle(context, catalog, photo, function()

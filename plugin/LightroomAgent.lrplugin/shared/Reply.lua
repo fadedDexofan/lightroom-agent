@@ -13,7 +13,7 @@ function Reply.parts(parts)
     return setmetatable(parts, PARTS)
 end
 
-function Reply.isParts(value) return type(value) == "table" and getmetatable(value) == PARTS end
+local function isParts(value) return type(value) == "table" and getmetatable(value) == PARTS end
 
 function Reply.refuse(message, cause) error(setmetatable({ message = message, cause = cause }, REFUSAL), 0) end
 
@@ -69,7 +69,7 @@ function Reply.outcome(ok, value, context)
         ok, value = true, Reply.parts({ not_found = { missing } })
     end
     if ok then
-        local parts = Reply.isParts(value) and value or { data = value }
+        local parts = isParts(value) and value or { data = value }
         if parts.data == nil and parts.unknown == nil and #written > 0 then parts.written = written end
         if #context.warnings > 0 then
             parts.warnings = parts.warnings or {}

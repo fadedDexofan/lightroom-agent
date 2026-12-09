@@ -28,8 +28,7 @@ function Handler.ranges(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
     local photoId = tostring(photo.localIdentifier)
-    local processVersion
-    catalog:withReadAccessDo(function() processVersion = DevelopReadBack.saved(photo).ProcessVersion end)
+    local processVersion = DevelopReadBack.savedIn(catalog, photo).ProcessVersion
     local lightroom = RunningLightroom.versionAndBuild()
     return DevelopSession.withPhoto(context, catalog, photo, function()
         local result = {

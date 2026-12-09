@@ -6361,7 +6361,8 @@ local function denoiseSetup(opts)
             if opts.onReset then opts.onReset(clock) end
         end,
         getEnhancePanelState = function()
-            if module ~= "develop" or opts.panelUnavailable then return nil end
+            if module ~= "develop" or opts.panelUnavailable == true then return nil end
+            if active and (opts.panelUnavailable or {})[active.localIdentifier] then return nil end
             if not active then return { denoiseEnabled = false } end
             if opts.revertPanelError and #calls.amounts > 1 then error(opts.revertPanelError, 0) end
             -- Lightroom returns a fresh copy of the panel state on every call.
@@ -6938,18 +6939,34 @@ describe("HandlerDevelop.applyDenoise", function()
         assert.are.equal(2, calls.selectNone)
     end)
 
-    it("refuses without effect, restores the view and releases the run when Develop fails to open", function()
-        local Handler, calls = denoiseSetup({ photos = { { id = "1" } }, panelUnavailable = true })
+    it(
+        "fails each photo without effect, restores the view and releases the run when the panel is unavailable",
+        function()
+            local Handler, calls = denoiseSetup({ photos = { { id = "1" } }, panelUnavailable = true })
 
-        local refusal = helper.failedOf(function() Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }) end)
+            local reply = Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 })
 
-        assert.are.equal("Develop module did not open", refusal)
-        assert.are.same({ "develop", "library" }, calls.modules)
-        assert.is_nil(
-            helper
-                .failedOf(function() Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }) end)
-                :find("already running", 1, true)
-        )
+            assert.is_nil(reply.data)
+            assert.are.same({ { photo_id = "1", reason = "Develop panel state unavailable" } }, reply.failed)
+            assert.are.same({ "develop", "library" }, calls.modules)
+            assert.are.same(
+                { { photo_id = "1", reason = "Develop panel state unavailable" } },
+                Handler.applyDenoise({ photo_ids = { "1" }, amount = 30 }).failed
+            )
+        end
+    )
+
+    it("denoise_opens_each_target_first: one photo's missing panel leaves the next photo applied", function()
+        local Handler = denoiseSetup({
+            photos = { { id = "1" }, { id = "2" }, { id = "3" } },
+            panelUnavailable = { ["2"] = true },
+        })
+
+        local reply = Handler.applyDenoise({ photo_ids = { "2", "3" }, amount = 30 })
+
+        assert.are.same({ "3:applied" }, statuses(reply))
+        assert.are.equal("2", reply.failed[1].photo_id)
+        assert.are.equal(1, #reply.failed)
     end)
 
     it("refuses on a Lightroom without the Enhance panel calls before touching Develop", function()
@@ -7385,6 +7402,19 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
             statuses(Handler.applyAutoAdjustments({ photo_ids = { "1" }, white_balance = true }))
         )
         assert.is_nil(calls.autoTone)
+    end)
+
+    it("auto_settles_by_elapsed_time: a slow saved read still settles within the wait", function()
+        local Handler, _, photos, clock = denoiseSetup({ photos = { { id = "1" } } })
+        local read = photos[1].getDevelopSettings
+        photos[1].getDevelopSettings = function(self)
+            clock.now = clock.now + 0.4
+            return read(self)
+        end
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+
+        assert.are.same({ "1:applied" }, statuses(reply))
     end)
 
     it("waits for a delayed Auto result before selecting another photo", function()

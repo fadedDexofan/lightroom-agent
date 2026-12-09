@@ -23,11 +23,11 @@ end
 local function rotate(context, catalog, photo, state, direction)
     local command = COMMANDS[direction]
     DevelopSession.requireFunctions("rotate_photos", "photo", photo, { command })
-    DevelopSession.requireCropToolClosed()
+    DevelopSession.refuseWhileCropping()
     DevelopSession.requireAlone(catalog, photo, state)
     local before = readOrientation(catalog, photo)
     local expected = ImageFrame.turned(before, direction)
-    DevelopSession.requireCropToolClosed()
+    DevelopSession.refuseWhileCropping()
     CatalogWrite.invokeAlone(context, catalog, photo, command, photo[command], photo)
     local after
     local turned = DevelopSession.waitFor(function()

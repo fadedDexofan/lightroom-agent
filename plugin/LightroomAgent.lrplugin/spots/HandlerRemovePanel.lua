@@ -1,5 +1,4 @@
 local LrApplication = import "LrApplication"
-local LrDate = import "LrDate"
 local LrDevelopController = import "LrDevelopController"
 
 local PluginLoader = require "PluginLoader"
@@ -39,12 +38,6 @@ local REFLECTION_FUNCTIONS = {
     "changeReflectionRemovalQuality",
 }
 
-local function savedSettings(catalog, photo)
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return settings
-end
-
 local function savedFilter(settings, filterId)
     for _, filter in ipairs(DevelopReadBack.filtersOf(settings)) do
         if type(filter) == "table" and filter.FilterID == filterId then return filter end
@@ -53,7 +46,7 @@ local function savedFilter(settings, filterId)
 end
 
 local function readPeopleFilter(catalog, photo)
-    local settings = savedSettings(catalog, photo)
+    local settings = DevelopReadBack.savedIn(catalog, photo)
     return {
         saved = savedFilter(settings, PEOPLE_FILTER_ID) ~= nil,
         shown = DevelopSession.readBack(catalog, photo, LrDevelopController.hasFilterWithName, PEOPLE_FILTER),
@@ -92,14 +85,12 @@ local function waitForPeopleFilter(catalog, photo, present, seconds)
 end
 
 local function settledDetections(context, catalog, photo)
-    local count, since
+    local count
+    local held = DevelopSession.heldFor(function(previous, read) return previous == read end)
     local settled = DevelopSession.waitFor(function()
         DevelopSession.requireRoomFor(context, "the removal", PEOPLE_SECONDS.removal, AFTER_COMMAND_SECONDS)
-        local read = DevelopSession.readBack(catalog, photo, LrDevelopController.countAllSpots, PEOPLE_PANEL)
-        if read ~= count then
-            count, since = read, LrDate.currentTime()
-        end
-        return type(count) == "number" and count > 0 and LrDate.currentTime() - since >= PEOPLE_SECONDS.steady
+        count = DevelopSession.readBack(catalog, photo, LrDevelopController.countAllSpots, PEOPLE_PANEL)
+        return held(count) >= PEOPLE_SECONDS.steady and type(count) == "number" and count > 0
     end, PEOPLE_SECONDS.detection)
     return settled, count
 end
@@ -179,7 +170,7 @@ function HandlerRemovePanel.removeDistractingPeople(args, context)
         LrDevelopController,
         undo and PEOPLE_FUNCTIONS.undo or PEOPLE_FUNCTIONS.removal
     )
-    local holdsFilter = savedFilter(savedSettings(catalog, photo), PEOPLE_FILTER_ID) ~= nil
+    local holdsFilter = savedFilter(DevelopReadBack.savedIn(catalog, photo), PEOPLE_FILTER_ID) ~= nil
     if undo and not holdsFilter then Reply.refuse("Photo " .. photoId .. " holds no people filter to undo") end
     if not undo and holdsFilter then refuseHeldFilter(photoId) end
     return inRemovePanel(context, catalog, photo, PEOPLE_PANEL, function()
@@ -192,7 +183,7 @@ local function readReflection(catalog, photo)
     local panel = DevelopSession.readBack(catalog, photo, LrDevelopController.getReflectionRemovalPanelState)
     return {
         panel = type(panel) == "table" and panel or nil,
-        filter = savedFilter(savedSettings(catalog, photo), REFLECTION_FILTER_ID),
+        filter = savedFilter(DevelopReadBack.savedIn(catalog, photo), REFLECTION_FILTER_ID),
     }
 end
 

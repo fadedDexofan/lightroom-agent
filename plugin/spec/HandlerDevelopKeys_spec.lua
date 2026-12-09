@@ -127,7 +127,7 @@ describe("HandlerDevelopKeys.ranges", function()
         )
 
         assert.are.same(
-            { "Develop's crop tool is open: close it, then call again", 0 },
+            { "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again", 0 },
             { message, ctx.calls.goToMasking }
         )
     end)

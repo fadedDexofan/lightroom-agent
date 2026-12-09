@@ -1,4 +1,3 @@
--- Simple JSON encoder/decoder for Lightroom
 local PluginLoader = require "PluginLoader"
 local DecimalText = PluginLoader.load "shared/DecimalText"
 
@@ -14,9 +13,6 @@ local SHORT_ESCAPES = {
     ['\f'] = '\\f',
 }
 
--- Control characters are illegal raw inside a JSON string, so anything without
--- a short escape has to go out as \u00XX. Emitting them raw produced responses
--- the MCP server could not parse.
 local function escapeString(s)
     local escaped = s:gsub('[\\"]', '\\%0'):gsub('%c', function(c)
         return SHORT_ESCAPES[c] or string.format('\\u%04x', c:byte())
@@ -24,7 +20,6 @@ local function escapeString(s)
     return escaped
 end
 
--- Lightroom runs Lua 5.1: no utf8 library, so encode the code point by hand.
 local function codepointToUtf8(cp)
     if cp < 0x80 then
         return string.char(cp)
@@ -43,10 +38,6 @@ local function codepointToUtf8(cp)
         0x80 + (cp % 0x40))
 end
 
--- Reads one \uXXXX escape at `pos` (which points at the backslash), pairing a
--- high surrogate with the low surrogate that follows. A lone surrogate becomes
--- U+FFFD rather than an error: JSON.stringify emits those for unpaired code
--- units, and erroring would drop the whole request.
 local function decodeUnicodeEscape(str, pos)
     local hex = str:sub(pos + 2, pos + 5)
     if not hex:match('^%x%x%x%x$') then
@@ -90,10 +81,6 @@ function JSON:encode(obj)
         elseif t == "boolean" then
             return tostring(v)
         elseif t == "table" then
-            -- An empty Lua table is ambiguous. Encoding it as {} broke every
-            -- client iterating an empty result list (changes.map is not a
-            -- function); an empty object rendered as [] is harmless by
-            -- comparison, so empty means array here.
             local count, highest, positional = 0, 0, 0
             for k in pairs(v) do
                 count = count + 1
@@ -144,7 +131,6 @@ function JSON:decode(str)
         local char = str:sub(pos, pos)
 
         if char == '"' then
-            -- String
             pos = pos + 1
             local chars = {}
             while pos <= #str do
@@ -183,7 +169,6 @@ function JSON:decode(str)
             end
             error("Unterminated string")
         elseif char == '{' then
-            -- Object
             pos = pos + 1
             local obj = {}
             skip_whitespace()
@@ -214,7 +199,6 @@ function JSON:decode(str)
             end
             return obj
         elseif char == '[' then
-            -- Array
             pos = pos + 1
             local arr = {}
             local length = 0
@@ -248,7 +232,6 @@ function JSON:decode(str)
             pos = pos + 4
             return nil
         elseif char:match("[%-0-9]") then
-            -- Number
             local start = pos
             if char == '-' then
                 pos = pos + 1
@@ -262,9 +245,6 @@ function JSON:decode(str)
                     pos = pos + 1
                 end
             end
-            -- Exponent form is core JSON and JSON.stringify emits it for
-            -- magnitudes past 1e21. Without this the scanner stopped at the
-            -- 'e', and the whole request failed to decode.
             local exponent = str:sub(pos, pos)
             if exponent == 'e' or exponent == 'E' then
                 pos = pos + 1
@@ -276,9 +256,6 @@ function JSON:decode(str)
                     pos = pos + 1
                 end
             end
-            -- tonumber returns nil for a malformed number such as "1e", "1e+"
-            -- or a lone "-". Returning that nil would drop the field silently
-            -- and read as null; a malformed number is a parse error.
             local numberText = str:sub(start, pos - 1)
             local value = DecimalText.parse(numberText)
             if value == nil then

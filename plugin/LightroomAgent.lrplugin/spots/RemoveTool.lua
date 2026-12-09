@@ -10,42 +10,34 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local RemoveTool = {}
 
-RemoveTool.TOOL = "dust"
+local TOOL = "dust"
 
-RemoveTool.SWITCH_SECONDS = 5
+local SWITCH_SECONDS = 5
 
 RemoveTool.AFTER_COMMAND_SECONDS = DevelopReadBack.REPLY_SECONDS
     + DevelopSession.VIEW_RESTORE.timeoutSeconds
-    + RemoveTool.SWITCH_SECONDS
+    + SWITCH_SECONDS
 
 function RemoveTool.current() return MaskSelection.selectableTool(LrDevelopController.getSelectedTool()) end
 
 function RemoveTool.open(panel)
-    DevelopSession.requireCropToolClosed()
+    DevelopSession.refuseWhileCropping()
     if panel then
         LrDevelopController.goToRemove(nil, panel)
     else
         LrDevelopController.goToRemove()
     end
     if
-        not DevelopSession.waitFor(
-            function() return LrDevelopController.getSelectedTool() == RemoveTool.TOOL end,
-            RemoveTool.SWITCH_SECONDS
-        )
+        not DevelopSession.waitFor(function() return LrDevelopController.getSelectedTool() == TOOL end, SWITCH_SECONDS)
     then
         Reply.refuse("Lightroom did not open Remove")
     end
 end
 
 function RemoveTool.restore(previousTool)
-    if previousTool == RemoveTool.TOOL then return end
+    if previousTool == TOOL then return end
     LrDevelopController.selectTool(previousTool)
-    if
-        not DevelopSession.waitFor(
-            function() return RemoveTool.current() == previousTool end,
-            RemoveTool.SWITCH_SECONDS
-        )
-    then
+    if not DevelopSession.waitFor(function() return RemoveTool.current() == previousTool end, SWITCH_SECONDS) then
         error("Lightroom did not restore tool " .. tostring(previousTool))
     end
 end
@@ -157,12 +149,12 @@ end
 function RemoveTool.withSpots(context, catalog, photo, body)
     local previousTool = RemoveTool.current()
     local previousSpot
-    if previousTool == RemoveTool.TOOL then previousSpot = selectedSpot() end
+    if previousTool == TOOL then previousSpot = selectedSpot() end
     return RemoveTool.restoring(context, function()
-        if previousTool ~= RemoveTool.TOOL then RemoveTool.open() end
+        if previousTool ~= TOOL then RemoveTool.open() end
         return body(DevelopSession.readBack(catalog, photo, RemoveTool.readSpots))
     end, function()
-        if previousTool == RemoveTool.TOOL then
+        if previousTool == TOOL then
             restoreSelection(catalog, photo, previousSpot)
         else
             RemoveTool.restore(previousTool)

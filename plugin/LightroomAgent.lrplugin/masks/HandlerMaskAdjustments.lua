@@ -2,7 +2,6 @@ local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
-local LocalSliders = PluginLoader.load "masks/LocalSliders"
 local Log = PluginLoader.load "shared/Log"
 local MaskValues = PluginLoader.load "masks/MaskValues"
 
@@ -16,18 +15,7 @@ function MaskAdjustmentsHandler.setMaskAdjustments(args, context)
 
     local result = MaskValues.write(context, catalog, photo, maskId, { adjustments = args.adjustments })
 
-    local adjustments, changed, unchanged = {}, {}, {}
-    for _, slider in ipairs(LocalSliders.list) do
-        if args.adjustments[slider.name] ~= nil then
-            local from, to = result.before.adjustments[slider.name], result.after.adjustments[slider.name]
-            adjustments[slider.name] = to
-            if from == to then
-                unchanged[#unchanged + 1] = slider.name
-            else
-                changed[#changed + 1] = { slider = slider.name, from = from, to = to }
-            end
-        end
-    end
+    local adjustments, changed, unchanged = MaskValues.changes(result, "adjustments", args.adjustments, "slider")
 
     Log.info(
         string.format(

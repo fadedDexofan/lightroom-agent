@@ -16,12 +16,6 @@ local TREATMENTS = {
     black_and_white = { command = "grayscale", grayscale = true },
 }
 
-local function readSettings(catalog, photo)
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
-    return settings
-end
-
 local function dispatchAndRead(context, catalog, photo, wanted)
     CatalogWrite.invokeAlone(
         context,
@@ -34,7 +28,7 @@ local function dispatchAndRead(context, catalog, photo, wanted)
     )
     local settings
     local changed = DevelopSession.waitFor(function()
-        settings = readSettings(catalog, photo)
+        settings = DevelopReadBack.savedIn(catalog, photo)
         return settings.ConvertToGrayscale == wanted.grayscale
     end, SETTLE_SECONDS)
     return changed, settings
@@ -42,7 +36,7 @@ end
 
 local function convert(context, catalog, photo, state, name)
     local wanted = TREATMENTS[name]
-    local before = ProfileLook.nameOf(readSettings(catalog, photo))
+    local before = ProfileLook.nameOf(DevelopReadBack.savedIn(catalog, photo))
     DevelopSession.requireAlone(catalog, photo, state)
     local changed, settings = dispatchAndRead(context, catalog, photo, wanted)
     if not changed then

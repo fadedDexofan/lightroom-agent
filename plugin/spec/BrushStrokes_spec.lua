@@ -305,15 +305,39 @@ describe("BrushStrokes.toStoredFrame", function()
     end)
 end)
 
+describe("BrushStrokes defaults", function()
+    before_each(load)
+
+    it("takes an omitted feather and erase from the contract defaults and keeps explicit ones", function()
+        local defaults = require("Contract").MASK_ARGUMENT_DEFAULTS.brush
+        local feather, erase = defaults.feather, defaults.erase
+        defaults.feather, defaults.erase = 0, true
+        local ok, err = pcall(function()
+            local omitted, explicit = unpack(BrushStrokes.parseStrokes({
+                stroke(),
+                stroke({ feather = 100, erase = false }),
+            }))
+            local hard = BrushStrokes.parseStrokes({ stroke({ feather = 0 }) })[1]
+
+            assert.are.equal(hard.centerWeight, omitted.centerWeight)
+            assert.is_true(omitted.erase)
+            assert.are_not.equal(hard.centerWeight, explicit.centerWeight)
+            assert.is_false(explicit.erase)
+        end)
+        defaults.feather, defaults.erase = feather, erase
+        assert(ok, err)
+    end)
+end)
+
 describe("BrushStrokes number text", function()
     after_each(function() os.setlocale("C", "numeric") end)
 
     it("writes dabs, flow and hardness with a decimal point under a comma-decimal locale", function()
         load()
         assert.truthy(os.setlocale("ru_RU.UTF-8", "numeric"))
-        local paint = BrushStrokes.newPaint(BrushStrokes.parseStrokes({
+        local paint = BrushStrokes.newAggregate(BrushStrokes.parseStrokes({
             stroke({ points = { point(0.25, 0.5) }, flow = 0.3, feather = 0.5 }),
-        })[1])
+        })).Masks[1]
 
         for _, token in ipairs(paint.Dabs) do
             assert.is_nil(token:find(",", 1, true), token)

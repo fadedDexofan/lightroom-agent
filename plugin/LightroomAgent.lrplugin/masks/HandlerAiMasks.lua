@@ -9,20 +9,18 @@ local Log = PluginLoader.load "shared/Log"
 
 local AiMaskHandler = {}
 
-local stateOf = AIMaskData.computeState
-
 local function labelOf(request, index) return request.specs[index].name end
 
-local function listNames(request, fresh, wantedState)
+local function failedNames(request, fresh)
     local names = {}
     for index, entry in ipairs(fresh) do
-        if stateOf(entry) == wantedState then names[#names + 1] = labelOf(request, index) end
+        if AIMaskData.failureOf(entry) then names[#names + 1] = labelOf(request, index) end
     end
     return table.concat(names, ", ")
 end
 
 local function missingMessage(request, photoId, fresh)
-    local missing = listNames(request, fresh, "failed")
+    local missing = failedNames(request, fresh)
     if request.kind == "people" then
         return string.format("Lightroom found no %s on any person in photo %s", missing, photoId)
     end

@@ -7,17 +7,17 @@ local MIN_PAIRS = 2
 
 MaskCurves.channels = Contract.MASK_CURVE_CHANNELS
 
-MaskCurves.LINEAR = { 0, 0, 255, 255 }
+local LINEAR = { 0, 0, 255, 255 }
 
 local function isLinear(points)
-    if #points ~= #MaskCurves.LINEAR then return false end
-    for index, value in ipairs(MaskCurves.LINEAR) do
+    if #points ~= #LINEAR then return false end
+    for index, value in ipairs(LINEAR) do
         if points[index] ~= value then return false end
     end
     return true
 end
 
-function MaskCurves.fromStored(strings)
+local function fromStored(strings)
     if type(strings) ~= "table" or #strings < MIN_PAIRS then return nil end
     local points = {}
     for _, pair in ipairs(strings) do
@@ -40,10 +40,10 @@ function MaskCurves.toStored(points)
 end
 
 function MaskCurves.ofEntry(entry, channel)
-    local points = MaskCurves.fromStored(entry[channel.extended]) or MaskCurves.fromStored(entry[channel.stored])
+    local points = fromStored(entry[channel.extended]) or fromStored(entry[channel.stored])
     if points then return points end
     local linear = {}
-    for index, value in ipairs(MaskCurves.LINEAR) do
+    for index, value in ipairs(LINEAR) do
         linear[index] = value
     end
     return linear

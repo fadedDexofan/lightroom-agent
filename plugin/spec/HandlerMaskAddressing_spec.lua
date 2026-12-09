@@ -241,3 +241,38 @@ describe("mask addressing", function()
         end)
     end
 end)
+
+describe("MaskAddressing finders", function()
+    local Addressing = setup("masks/MaskAddressing", {})
+    local entries = {
+        correction(
+            "A",
+            { Store.linearComponent({ MaskID = "T1" }), Store.radialComponent({ MaskID = "T2" }) },
+            { CorrectionID = "C1" }
+        ),
+        correction("B", { Store.linearComponent({ MaskID = "T3" }) }, { CorrectionID = "C2" }),
+    }
+
+    it("finds a mask by its id", function()
+        local index, entry = Addressing.findMask(entries, "C2")
+
+        assert.are.equal(2, index)
+        assert.are.equal("B", entry.CorrectionName)
+        assert.is_nil(Addressing.findMask(entries, "C9"))
+    end)
+
+    it("finds a tool by its id and reports where it is", function()
+        local entryIndex, componentIndex, component = Addressing.findTool(entries, "T2")
+
+        assert.are.equal(1, entryIndex)
+        assert.are.equal(2, componentIndex)
+        assert.are.equal("Mask/CircularGradient", component.What)
+        assert.is_nil(Addressing.findTool(entries, "T9"))
+    end)
+
+    it("find_tool_needs_a_present_tool_id: an unnamed component matches no tool id", function()
+        local unnamed = { correction("A", { Store.linearComponent() }, { CorrectionID = "C1" }) }
+
+        assert.is_nil(Addressing.findTool(unnamed, "nil"))
+    end)
+end)

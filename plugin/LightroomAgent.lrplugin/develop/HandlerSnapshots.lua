@@ -46,7 +46,6 @@ function Handler.createVerified(context, catalog, photo, name, replace)
             Reply.refuse("Snapshot name already exists: " .. name)
         end
     end)
-    -- Lightroom publishes the new snapshot only after the write gate returns.
     for _, snapshot in ipairs(snapshots(photo)) do
         if snapshot.name == name then return snapshot end
     end

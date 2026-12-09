@@ -3,7 +3,6 @@ local AIMaskData = PluginLoader.load "masks/AIMaskData"
 local AiMaskParts = PluginLoader.load "masks/AiMaskParts"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
-local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -13,15 +12,11 @@ local TEMPLATE_IDENTITY_KEY = "MaskSyncID"
 
 local function maskLabel(index, name) return string.format('mask %d ("%s")', index, tostring(name)) end
 
-local function namesACategory(component)
-    return MaskTypes.nameOf(component) ~= nil or AiMaskParts.partOf(component) ~= nil
-end
-
 local function requireCategories(entries)
     local unknown = {}
     for index, entry in ipairs(entries) do
         for componentIndex, component in ipairs(entry.CorrectionMasks) do
-            if component.What == AIMaskData.KIND and not namesACategory(component) then
+            if component.What == AIMaskData.KIND and not AiMaskParts.recognised(component) then
                 unknown[#unknown + 1] = string.format(
                     "tool %d of %s (MaskSubType %s and MaskSubCategoryID %s)",
                     componentIndex,

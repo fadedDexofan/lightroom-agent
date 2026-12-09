@@ -165,7 +165,7 @@ describe("Committing Develop's pending edits", function()
                 commit = {
                     PluginInfoProvider = 1,
                     ["catalog/CatalogWrite"] = 3,
-                    ["develop/CropTool"] = 1,
+                    ["develop/CropTool"] = 3,
                     ["develop/HandlerDevelop"] = 2,
                     ["develop/HandlerGuidedUpright"] = 1,
                     ["develop/DevelopSession"] = 1,
