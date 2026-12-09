@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -77,6 +77,29 @@ describe('render_photo', () => {
       expect(calls).toEqual([['render_source', { photo_id: '/p/a.arw', long_edge: edge, tool: 'render_photo' }]]);
     },
   );
+
+  it("takes the rendition's size from its JPEG header without decoding it", async () => {
+    const file = jpegOf(48, 32);
+    const { handler } = handlerFor(async () => source(renderedFile(file)));
+    const decode = vi.spyOn(jpeg, 'decode');
+    try {
+      const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
+
+      expect(decode).not.toHaveBeenCalled();
+      expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { width: 48, height: 32 } });
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it('answers a rendition cut inside its image data as its decoder does, naming what the render left', async () => {
+    const whole = jpegOf(48, 32);
+    const { handler } = handlerFor(async () => source(renderedFile(whole.subarray(0, whole.length - 30))));
+
+    const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
+
+    expect(envelopeOf(response)).toMatchObject({ outcome: 'unknown', error: `marker was not found${LEFT}` });
+  });
 
   it("returns Lightroom's JPEG byte for byte with the canonical photo id and what the render left, and removes the folder", async () => {
     const file = jpegOf(48, 32);

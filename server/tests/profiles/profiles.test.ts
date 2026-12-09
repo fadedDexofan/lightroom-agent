@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { envelopeOf } from '../helpers/envelope.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
@@ -108,6 +109,91 @@ describe('list_profiles', () => {
         path.join(FIXTURES, 'Nowhere', 'Adobe', 'Adobe Lightroom Classic', 'Resources'),
       ) as unknown,
     });
+  });
+});
+
+describe('the profile cache', () => {
+  function profileReads(root: string): string[] {
+    const reads: string[] = [];
+    const readFile = fs.readFileSync;
+    const open = fs.openSync;
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, options?: unknown) => {
+      if (String(file).startsWith(root)) reads.push(path.basename(String(file)));
+      return readFile(file, options as BufferEncoding);
+    }) as typeof fs.readFileSync);
+    vi.spyOn(fs, 'openSync').mockImplementation(((file: fs.PathLike, flags: fs.OpenMode) => {
+      if (String(file).startsWith(root)) reads.push(path.basename(String(file)));
+      return open(file, flags);
+    }) as typeof fs.openSync);
+    return reads;
+  }
+
+  it('parses no profile file again until one changes, is added or is removed', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lragent-profiles-'));
+    try {
+      fs.cpSync(FIXTURES, root, { recursive: true });
+      process.env.ProgramFiles = path.join(root, 'ProgramFiles');
+      process.env.APPDATA = path.join(root, 'AppData');
+      const looks = path.join(root, 'AppData', 'Adobe', 'CameraRaw', 'Settings', 'My Looks');
+      const warm = path.join(looks, 'Warm Base.xmp');
+      const artistic = path.join(
+        root,
+        'ProgramFiles',
+        'Adobe',
+        'Adobe Lightroom Classic',
+        'Resources',
+        'Settings',
+        'Adobe',
+        'Profiles',
+        'Artistic',
+        'Artistic 01.xmp',
+      );
+      const listedTime = new Date(Date.UTC(2029, 0, 1));
+      for (const file of [warm, artistic]) fs.utimesSync(file, listedTime, listedTime);
+      const { handler, call } = handlerWith(() => ({
+        id: '1',
+        result: { data: { photo_id: '7', camera: 'X', choices: [] } },
+      }));
+      const names = (index: number) =>
+        (call.mock.calls[index][1] as { profiles: { name: string }[] }).profiles.map(({ name }) => name);
+      await handler('list_profiles', { photo_ids: [7] });
+      const reads = profileReads(root);
+
+      await handler('list_profiles', { photo_ids: [7] });
+
+      expect(reads).toEqual([]);
+      expect(call.mock.calls[1][1]).toEqual(call.mock.calls[0][1]);
+
+      const sameSize = fs.readFileSync(warm, 'utf8').replace('Warm &#x42;ase', 'Warm Base Edit');
+      expect(Buffer.byteLength(sameSize)).toBe(fs.statSync(warm).size);
+      fs.writeFileSync(warm, sameSize);
+      fs.utimesSync(warm, new Date(Date.UTC(2030, 0, 1)), new Date(Date.UTC(2030, 0, 1)));
+      fs.writeFileSync(artistic, fs.readFileSync(artistic, 'utf8').replaceAll('Artistic 01', 'Artistic 01 Renamed'));
+      fs.utimesSync(artistic, listedTime, listedTime);
+      fs.writeFileSync(
+        path.join(looks, 'Cool Base.xmp'),
+        sameSize
+          .replace('Warm Base Edit', 'Cool Base')
+          .replace('11112222333344445555666677778888', '99992222333344445555666677778888'),
+      );
+      fs.rmSync(path.join(root, 'AppData', 'Adobe', 'CameraRaw', 'CameraProfiles', 'Canon EOS R7 ND Filter.dcp'));
+      reads.length = 0;
+
+      await handler('list_profiles', { photo_ids: [7] });
+
+      expect(reads.sort()).toEqual(['Artistic 01.xmp', 'Cool Base.xmp', 'Warm Base.xmp']);
+      const renamed: Record<string, string[]> = {
+        'Artistic 01': ['Artistic 01 Renamed'],
+        'Warm Base': ['Cool Base', 'Warm Base Edit'],
+      };
+      expect(names(2)).toEqual(
+        names(0)
+          .filter((name) => name !== 'ND Filter')
+          .flatMap((name) => renamed[name] ?? [name]),
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
