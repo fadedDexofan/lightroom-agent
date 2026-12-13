@@ -605,6 +605,40 @@ describe("rendering a photo with its saved settings", function()
         }
     end
 
+    it("uses the B&W profile treatment for Gray Mixer before requiring the temporary copy route", function()
+        local photo = helper.fakePhoto({
+            id = "7",
+            path = "/a.cr3",
+            fileFormat = "RAW",
+            developSettings = { CameraProfile = "Adobe Standard", ConvertToGrayscale = false },
+        })
+        local catalog = helper.fakeCatalog({ photos = { photo } })
+        helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
+        package.loaded["export/HandlerPreview"] = nil
+        local preview = require "export/HandlerPreview"
+        local profile = {
+            name = "B&W 01",
+            group = "B&W",
+            kind = "look",
+            uuid = "484F0802EF53449FBAC5858BC9D17B5E",
+            raw = true,
+            monochrome = true,
+            settings = { Look = { Name = "B&W 01" }, ConvertToGrayscale = true },
+        }
+        local prepared = preview.prepareRenders({
+            photo_ids = { "7" },
+            developments = { { profile = { candidates = { profile }, bases = {} }, keys = { "ConvertToGrayscale" } } },
+        })
+        assert.are.same({
+            { photo_id = "7", copy = true, companions = { { key = "ConvertToGrayscale", value = true } } },
+        }, prepared.rows)
+        assert.matches(
+            "temporary copy route",
+            helper.failedOf(function() preview.privateRender(photo, 864, 80, prepared.rows[1]) end)
+        )
+        assert.is_false(photo:getDevelopSettings().ConvertToGrayscale)
+    end)
+
     for _, item in ipairs({
         { "Preset not found", { preset = film } },
         { "ambiguous", { preset = film }, { {}, {} } },

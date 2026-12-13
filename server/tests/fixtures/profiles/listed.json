@@ -14,6 +14,19 @@
   },
   {
     "kind": "look",
+    "group": "Adobe Raw",
+    "name": "Adobe Monochrome",
+    "uuid": "0CFE8F8AB5F63B2A73CE0B0077D20817",
+    "restriction": null,
+    "raw": true,
+    "rendered": false,
+    "base": "Adobe Standard",
+    "monochrome": true,
+    "adaptive": false,
+    "unbuilt": null
+  },
+  {
+    "kind": "look",
     "group": "Artistic",
     "name": "Artistic 01",
     "uuid": "DEA6FAEE53043AC17C1EB384D11F32F7",

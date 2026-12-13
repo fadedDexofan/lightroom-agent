@@ -43,6 +43,12 @@ const B_AND_W_DEFRINGE = "While the photo is black and white, Defringe reads bac
 const LENS_PROFILE_SCALE =
   "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)";
 const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
+const COLOR_SLIDERS = ["Vibrance", "Saturation"];
+const HSL = ["Saturation", "Hue", "Luminance"].flatMap((part) => COLORS.map((color) => `${part}Adjustment${color}`));
+export const TREATMENT_KEYS = {
+  color: [...COLOR_SLIDERS, ...HSL],
+  black_and_white: COLORS.map((color) => `GrayMixer${color}`),
+};
 const CUSTOM_WHITE_BALANCE: WrittenWith = { key: "WhiteBalance", value: "Custom" };
 const WHITE_BALANCE_INCREMENTS: readonly DevelopKey[] = [
   slider("IncrementalTemperature", [-150, 100]),
@@ -100,8 +106,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
     "Texture",
     "Clarity2012",
     "Dehaze",
-    "Vibrance",
-    "Saturation",
+    ...COLOR_SLIDERS,
   ].map((name) => slider(name)),
   {
     name: "HDREditMode",
@@ -118,7 +123,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
     "its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)",
   ),
   ...SDR_SLIDERS.map((name) => hdrSlider(`SDR${name}`, SLIDER, "adjusts its SDR rendition, not the HDR one")),
-  ...["Saturation", "Hue", "Luminance"].flatMap((part) => COLORS.map((color) => slider(`${part}Adjustment${color}`))),
+  ...HSL.map((name) => slider(name)),
   ...["ParametricShadows", "ParametricDarks", "ParametricLights", "ParametricHighlights"].map((name) => slider(name)),
   slider("ParametricShadowSplit", [10, 70]),
   slider("ParametricMidtoneSplit", [20, 80]),
@@ -132,7 +137,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
   { name: "ToneCurveName2012", kind: "text" },
   slider("CurveRefineSaturation", AMOUNT),
   { name: "ConvertToGrayscale", kind: "boolean", writtenBy: "set_treatment" },
-  ...COLORS.map((color) => slider(`GrayMixer${color}`)),
+  ...TREATMENT_KEYS.black_and_white.map((name) => slider(name)),
   slider("Sharpness", [0, 150]),
   slider("SharpenRadius", [0.5, 3], 0.1),
   ...[
@@ -427,7 +432,7 @@ export const DEVELOP_RULES: readonly DevelopRule[] = [
   {
     text: "GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo)",
     onPhoto: "set_treatment black_and_white first",
-    triggers: COLORS.map((color) => `GrayMixer${color}`),
+    triggers: TREATMENT_KEYS.black_and_white,
     reads: ["ConvertToGrayscale"],
     holds: (values) => values.ConvertToGrayscale === true,
   },

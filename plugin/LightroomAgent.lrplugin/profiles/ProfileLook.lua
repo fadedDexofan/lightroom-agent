@@ -1,4 +1,5 @@
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local FileKind = PluginLoader.load "develop/FileKind"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
@@ -19,10 +20,19 @@ local FAMILY = {
 }
 
 local AMOUNT_TOLERANCE = 1e-6
+ProfileLook.ADAPTIVE_REASON = "requires per-photo AI data that set_profile cannot build"
 
 function ProfileLook.inFamily(key) return FAMILY[key] == true or (type(key) == "string" and key:match("^Table_") ~= nil) end
 
-function ProfileLook.isAdaptive(look) return type(look) == "table" and look.isAdobeAdaptive == true end
+local function isAdaptive(look) return type(look) == "table" and look.isAdobeAdaptive == true end
+
+function ProfileLook.adaptiveProblem(look)
+    if isAdaptive(look) then
+        return "the photo's Adaptive profile " .. tostring(look.Name) .. " " .. ProfileLook.ADAPTIVE_REASON
+    end
+end
+
+function ProfileLook.treatment(grayscale) return grayscale and "black_and_white" or "color" end
 
 local function filled(value) return type(value) == "string" and value ~= "" end
 
@@ -40,9 +50,8 @@ end
 function ProfileLook.requireAmountTarget(settings)
     local look = settings.Look
     if type(look) ~= "table" then Reply.refuse("The photo has no profile Look whose amount could be set") end
-    if ProfileLook.isAdaptive(look) then
-        Reply.refuse("The Adaptive profile " .. tostring(look.Name) .. " has no amount set_profile sets")
-    end
+    local problem = ProfileLook.adaptiveProblem(look)
+    if problem then Reply.refuse(problem) end
     if not expanded(look) then
         Reply.refuse(
             "The photo's Look "
@@ -61,11 +70,11 @@ function ProfileLook.withAmount(look, amount)
     return written
 end
 
-local function outsideProblem(compare, before, after, written, label)
+local function outsideProblem(compare, before, after, excluded, label)
     local changed = compare(
         before,
         after,
-        function(key) return ProfileLook.inFamily(key) or (written ~= nil and written[key] ~= nil) end
+        function(key) return ProfileLook.inFamily(key) or (excluded ~= nil and excluded[key] ~= nil) end
     )
     if #changed > 0 then
         return (label or "settings outside the profile changed") .. ": " .. SettingsChanges.listed(changed)
@@ -83,6 +92,18 @@ end
 
 local function settle(problems)
     if #problems > 0 then Reply.refuse(table.concat(problems, "; ")) end
+end
+
+local function mixerSwitch(before, after)
+    if before.ConvertToGrayscale == true or after.ConvertToGrayscale ~= true then return nil end
+    local switched = {}
+    for _, key in ipairs(Contract.TREATMENT_KEYS.color) do
+        if after[key] == nil then switched[key] = true end
+    end
+    for _, key in ipairs(Contract.TREATMENT_KEYS.black_and_white) do
+        if before[key] == nil then switched[key] = true end
+    end
+    return switched
 end
 
 function ProfileLook.requireNamed(before, after, written)
@@ -105,8 +126,15 @@ function ProfileLook.requireNamed(before, after, written)
             .. ", not "
             .. tostring(name)
     end
-    if after.ConvertToGrayscale ~= before.ConvertToGrayscale then problems[#problems + 1] = "the treatment changed" end
-    problems[#problems + 1] = outsideProblem(SettingsChanges.between, before, after)
+    local expected = written.ConvertToGrayscale
+    if expected == nil then expected = before.ConvertToGrayscale end
+    if after.ConvertToGrayscale ~= expected then
+        problems[#problems + 1] = "the treatment flag ConvertToGrayscale reads "
+            .. tostring(after.ConvertToGrayscale)
+            .. ", expected "
+            .. tostring(expected)
+    end
+    problems[#problems + 1] = outsideProblem(SettingsChanges.between, before, after, mixerSwitch(before, after))
     settle(problems)
 end
 
@@ -149,7 +177,7 @@ function ProfileLook.leftReason(source, target)
                 .. "): a raw profile is copied only within one camera model"
         end
     end
-    if ProfileLook.isAdaptive(source.settings.Look) or ProfileLook.isAdaptive(target.settings.Look) then
+    if isAdaptive(source.settings.Look) or isAdaptive(target.settings.Look) then
         return "an Adaptive profile is neither copied nor replaced"
     end
     if (source.settings.ConvertToGrayscale == true) ~= (target.settings.ConvertToGrayscale == true) then
@@ -220,6 +248,7 @@ function ProfileLook.answer(settings)
     local look = type(settings.Look) == "table" and settings.Look or {}
     return {
         profile = ProfileLook.nameOf(settings),
+        treatment = ProfileLook.treatment(settings.ConvertToGrayscale),
         amount = type(look.Amount) == "number" and math.floor(look.Amount * 100 + 0.5) or nil,
     }
 end

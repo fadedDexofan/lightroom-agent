@@ -14,12 +14,15 @@ interface Choices {
   photo_id: string;
   camera: string;
   camera_matched?: boolean;
-  choices: { index: number; settable: boolean; reason?: string }[];
+  choices: { index: number; treatment: Treatment; settable: boolean; reason?: string }[];
 }
+
+type Treatment = "color" | "black_and_white";
 
 interface ListedProfile {
   name: string;
   uuid?: string;
+  treatment: Treatment;
   settable: boolean;
   why_not?: string;
 }
@@ -34,11 +37,12 @@ function installedProfiles(): ReadProfile[] | PluginReply {
 
 function grouped(profiles: ProfileFile[], choices: Choices["choices"]): { group: string; profiles: ListedProfile[] }[] {
   const groups = new Map<string, ListedProfile[]>();
-  for (const { index, settable, reason } of choices) {
+  for (const { index, treatment, settable, reason } of choices) {
     const profile = profiles[index - 1];
     const listed: ListedProfile = {
       name: profile.name,
       ...(profile.kind === "look" ? { uuid: profile.uuid } : {}),
+      treatment,
       settable,
       ...(reason ? { why_not: reason } : {}),
     };

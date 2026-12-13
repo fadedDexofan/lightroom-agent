@@ -69,16 +69,12 @@ local function unsettable(profile, photo, bases)
     local settings = photo.settings
     local notRaw = notRawForProfiles(photo)
     if notRaw then return notRaw end
-    if settings.ConvertToGrayscale == true then
-        return "the photo is black and white: convert it with set_treatment first, then set its profile"
+    if profile.adaptive then return "an Adaptive profile " .. ProfileLook.ADAPTIVE_REASON end
+    local adaptive = ProfileLook.adaptiveProblem(settings.Look)
+    if adaptive then return adaptive end
+    if settings.ConvertToGrayscale == true and not profile.monochrome then
+        return "the photo is black and white: switch to color with set_treatment first, then set its profile"
     end
-    if ProfileLook.isAdaptive(settings.Look) then
-        return "the photo has the Adaptive profile "
-            .. tostring(settings.Look.Name)
-            .. ", which set_profile leaves as it is"
-    end
-    if profile.adaptive then return "an Adaptive profile is not settable yet" end
-    if profile.monochrome then return "a black and white profile is not settable yet" end
     if profile.kind == "dcp" then return nil end
     if profile.unbuilt then return profile.unbuilt end
     if profile.base then
@@ -128,7 +124,12 @@ function ProfileChoice.choices(profiles, photo)
         then
             reason = "another profile listed for this photo has the same name and group, so set_profile cannot pick it"
         end
-        choices[#choices + 1] = { index = entry.index, settable = reason == nil, reason = reason }
+        choices[#choices + 1] = {
+            index = entry.index,
+            treatment = ProfileLook.treatment(profile.monochrome),
+            settable = reason == nil,
+            reason = reason,
+        }
     end
     local reply = { photo_id = photo.id, camera = photo.shownCamera, choices = choices }
     if photo.kind == "raw" then reply.camera_matched = matched end

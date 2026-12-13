@@ -33,6 +33,11 @@ export interface ReadProfile {
   settings: ProfileSettings;
 }
 
+function withSettings(profile: ProfileFile, settings: ProfileSettings): ReadProfile {
+  if (profile.monochrome) settings.ConvertToGrayscale = true;
+  return { profile, settings };
+}
+
 export function cameraRawDir(): string {
   if (process.platform === "win32") {
     const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
@@ -190,8 +195,8 @@ function parseLook(text: string): ReadProfile | null {
       : other.length > 0
         ? `its file holds ${other.join(", ")}, which set_profile does not build`
         : null;
-  return {
-    profile: {
+  return withSettings(
+    {
       kind: "look",
       group: lookGroup(xmpGroup, restriction),
       name: look.Name,
@@ -204,8 +209,8 @@ function parseLook(text: string): ReadProfile | null {
       adaptive: "ProfileGainTableMap" in attributes,
       unbuilt,
     },
-    settings: { ...(base ? { CameraProfile: base } : {}), Look: look, ...tables },
-  };
+    { ...(base ? { CameraProfile: base } : {}), Look: look, ...tables },
+  );
 }
 
 function readAt(fd: number, length: number, position: number): Buffer {
@@ -242,16 +247,16 @@ function parseCameraProfile(file: string, bundled: boolean): ReadProfile | null 
     const camera = texts.get(UNIQUE_CAMERA_MODEL);
     const name = texts.get(PROFILE_NAME);
     if (!camera || !name) return null;
-    return {
-      profile: {
+    return withSettings(
+      {
         kind: "dcp",
         group: cameraProfileGroup(name),
         name,
         camera,
         monochrome: monochromeCameraProfile(name, bundled),
       },
-      settings: { CameraProfile: name, Look: {} },
-    };
+      { CameraProfile: name, Look: {} },
+    );
   } finally {
     fs.closeSync(fd);
   }
