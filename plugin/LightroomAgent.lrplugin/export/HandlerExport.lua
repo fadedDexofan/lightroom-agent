@@ -244,49 +244,74 @@ end
 
 ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
 
-local function exportRenditions(context, exportSession, plan, photoId, files)
-    CatalogWrite.invoke(
-        context,
-        "Export photo " .. photoId .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")",
-        function() exportSession:doExportOnCurrentTask() end
-    )
-    local outcome = { failures = {} }
-    local renditionCount = 0
-    for _, rendition in exportSession:renditions() do
-        renditionCount = renditionCount + 1
-        local rendered, pathOrMessage = rendition:waitForRender()
-        if rendered and LrFileUtils.exists(pathOrMessage) then
-            local file = { photo_id = photoId, path = pathOrMessage }
-            files[#files + 1] = file
-            local relative = plan.destination and PathForms.relative(plan.destination, pathOrMessage)
-            if relative then file.path = LrPathUtils.child(plan.destination, relative) end
-        else
-            outcome.failures[#outcome.failures + 1] = rendered and "Lightroom wrote no file" or tostring(pathOrMessage)
-        end
-    end
-    if renditionCount == 0 then
-        if plan.collisionHandling == "skip" then
-            outcome.skipped = true
-        else
-            outcome.failures[#outcome.failures + 1] = "Lightroom rendered no file"
-        end
-    end
-    return outcome
+local function confirmFile(plan, photoId, rendition)
+    local rendered, pathOrMessage = rendition:waitForRender()
+    if not rendered then error(pathOrMessage or "Lightroom did not confirm the render", 0) end
+    if LrFileUtils.exists(pathOrMessage) ~= "file" then error("Lightroom wrote no file", 0) end
+    local file = { photo_id = photoId, path = pathOrMessage }
+    plan.files[#plan.files + 1] = file
+    local relative = plan.destination and PathForms.relative(plan.destination, pathOrMessage)
+    if relative then file.path = LrPathUtils.child(plan.destination, relative) end
 end
 
-local function renderSession(context, exportSession, plan, photoId, files)
-    return context:timed("render", "photo " .. photoId, exportRenditions, context, exportSession, plan, photoId, files)
+local function exportRenditions(context, run, plan, items, reserve)
+    local photos, byId = {}, {}
+    for index, item in ipairs(items) do
+        photos[index] = item.photo
+        local id = tostring(item.photo.localIdentifier)
+        byId[id] = item
+        item.write = "Export photo " .. id .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")"
+        item.renditions = {}
+    end
+    local session = LrExportSession { photosToExport = photos, exportSettings = items[1].settings }
+    if plan.collisionHandling == "skip" then
+        for _, rendition in session:renditions() do
+            byId[tostring(rendition.photo.localIdentifier)].allocated = true
+        end
+    end
+    local sent = CatalogWrite.invokeGroup(context, items, reserve, function()
+        run.startedAt, run.size = LrDate.currentTime(), #items
+        session:doExportOnCurrentTask()
+    end)
+    if not sent then return false end
+    local collected, problem = LrTasks.pcall(function()
+        for _, rendition in session:renditions() do
+            local renditions = byId[tostring(rendition.photo.localIdentifier)].renditions
+            renditions[#renditions + 1] = rendition
+        end
+    end)
+    for _, item in ipairs(items) do
+        local id = tostring(item.photo.localIdentifier)
+        if #item.renditions == 0 then
+            if plan.collisionHandling == "skip" and not item.allocated then
+                plan.skipped[#plan.skipped + 1] = id
+            else
+                item.problem = collected and "Lightroom rendered no file" or problem
+            end
+        else
+            local failures = {}
+            for _, rendition in ipairs(item.renditions) do
+                local ok, issue = LrTasks.pcall(confirmFile, plan, id, rendition)
+                if not ok then failures[#failures + 1] = Reply.messageOf(issue) end
+            end
+            if #failures > 0 then item.problem = table.concat(failures, "; ") end
+        end
+    end
+    return true
 end
 
-local function requireCurrentAISettings(context, photo)
+local function renderSession(context, run, plan, items, reserve)
+    local detail = "photo " .. tostring(items[1].photo.localIdentifier)
+    return context:timed("render", detail, exportRenditions, context, run, plan, items, reserve)
+end
+
+local function requireCurrentAISettings(photo)
     local state, detail = AIMaskCompute.freshness(photo)
     if state == "raised" then
-        context:warn(
-            string.format(
-                "Could not check whether the AI settings of photo %s are out of date: %s",
-                tostring(photo.localIdentifier),
-                detail
-            )
+        return string.format(
+            "Could not check whether the AI settings of photo %s are out of date: %s",
+            tostring(photo.localIdentifier),
+            detail
         )
     elseif state == "outdated" then
         Reply.refuse(
@@ -297,24 +322,24 @@ local function requireCurrentAISettings(context, photo)
     end
 end
 
-local function exporterFor(context, photo)
-    requireCurrentAISettings(context, photo)
-    return function(plan, exportSettings, files)
-        local exportSession = LrExportSession {
-            photosToExport = { photo },
-            exportSettings = exportSettings,
-        }
-        return renderSession(context, exportSession, plan, tostring(photo.localIdentifier), files)
+local function matchesSettings(left, right)
+    for key, value in pairs(left) do
+        if key ~= "LR_initialSequenceNumber" and right[key] ~= value then return false end
     end
+    return true
 end
 
-local function namedSettingsFor(plan, photo, index, total)
+local function compatible(left, right)
+    return left == right or (matchesSettings(left, right) and matchesSettings(right, left))
+end
+
+local function namedSettingsFor(plan, photo, index, total, items)
     local photoSettings, settingsError = plan.exportSettings, nil
     if plan.preset or plan.exportSettings.LR_renamingTokensOn then
         photoSettings, settingsError = settingsForPhoto(plan.exportSettings, photo, index, total)
     end
     if not photoSettings then error(settingsError, 0) end
-    if plan.names then photoSettings = plan.names:settle(photo, photoSettings) end
+    if plan.names then return plan.names:settle(photo, photoSettings, items) end
     return photoSettings
 end
 
@@ -340,7 +365,9 @@ end
 local function runExport(args, plan, context, run)
     local catalog = LrApplication.activeCatalog()
 
-    local files, skipped, started, total, holds = {}, {}, 0, 0, {}
+    local files, skipped, total, holds = {}, {}, 0, {}
+    plan.files, plan.skipped = files, skipped
+    local template = plan.exportSettings.LR_renamingTokensOn and plan.exportSettings.LR_tokens
     local destinationProblem, heldRows = nil, { failed = {}, remaining = {} }
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
@@ -378,15 +405,19 @@ local function runExport(args, plan, context, run)
             if total > 1 then plan.names = ExportNames.new() end
             return body()
         end,
-        each = function(photo)
-            run.lastPhotoAt = LrDate.currentTime()
-            started = started + 1
-            local export = exporterFor(context, photo)
-            local outcome = export(plan, namedSettingsFor(plan, photo, started, total), files)
-            if outcome.skipped then skipped[#skipped + 1] = tostring(photo.localIdentifier) end
-            if #outcome.failures > 0 then error(table.concat(outcome.failures, "; "), 0) end
-            return {}
-        end,
+        group = {
+            limit = template and template:find("{{naming_sequence", 1, true) and 1 or 10,
+            prepare = function(item, index, items)
+                item.warning = requireCurrentAISettings(item.photo)
+                item.settings, item.nameKey = namedSettingsFor(plan, item.photo, index, total, items)
+            end,
+            retain = function(item)
+                if item.nameKey then plan.names:retain(item.nameKey) end
+                if item.warning then context:warn(item.warning) end
+            end,
+            compatible = compatible,
+            run = function(items, reserve) return renderSession(context, run, plan, items, reserve) end,
+        },
     })
 
     Log.info(
@@ -432,7 +463,9 @@ local currentRun = nil
 local STALE_PHOTO_SECONDS = 300
 
 local function refuseWhileRunning(now)
-    if currentRun and now - currentRun.lastPhotoAt < STALE_PHOTO_SECONDS then
+    if not currentRun then return end
+    local allowance = STALE_PHOTO_SECONDS + (currentRun.size - 1) * ExportHandler.PHOTO_RESERVE_SECONDS
+    if now - currentRun.startedAt < allowance then
         Reply.refuse(currentRun.tool .. " is already running; wait for it to finish, then call again")
     end
 end
@@ -440,7 +473,7 @@ end
 function ExportHandler.withExportLock(tool, body)
     local now = LrDate.currentTime()
     refuseWhileRunning(now)
-    local run = { lastPhotoAt = now, tool = tool }
+    local run = { startedAt = now, size = 1, tool = tool }
     currentRun = run
     local ok, result = LrTasks.pcall(body, run)
     if currentRun == run then currentRun = nil end
@@ -555,32 +588,37 @@ function ExportHandler.discardRender(context, render)
     )
 end
 
-local function renderFile(context, run, rendition, export)
+local function checkRenderAI(context, photo)
+    local ready, issue = LrTasks.pcall(requireCurrentAISettings, photo)
+    if ready and issue then context:warn(issue) end
+    return ready, issue
+end
+
+local function renderFile(context, photo, run, rendition)
     local beforeFolder = context.ledger:mark()
     local render = { directory = newDetailDirectory(), beforeFolder = beforeFolder }
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
-    run.lastPhotoAt = LrDate.currentTime()
     local exportSettings = exportSettingsFor(render.directory, rendition)
-    local plan = { collisionHandling = "overwrite" }
-    local files = {}
+    local plan = { collisionHandling = "overwrite", files = {} }
     local beforeExport = context.ledger:mark()
-    local rendered, outcome = LrTasks.pcall(export, plan, exportSettings, files)
-    if rendered and #files == 1 and #outcome.failures == 0 then
-        render.path = files[1].path
+    local item = { photo = photo, settings = exportSettings }
+    local rendered, outcome = LrTasks.pcall(renderSession, context, run, plan, { item })
+    if rendered and #plan.files == 1 and not item.problem then
+        render.path = plan.files[1].path
         return render
     end
     ExportHandler.discardRender(context, render)
     return nil,
-        not rendered and outcome or outcome.failures[1] or "Lightroom rendered no file",
+        not rendered and outcome or item.problem or "Lightroom rendered no file",
         render.beforeFolder,
         context.ledger:mark() > beforeExport and "attempted" or "prepared"
 end
 
 function ExportHandler.render(context, photo, run, rendition)
-    local ready, export = LrTasks.pcall(exporterFor, context, photo)
-    if not ready then return nil, export, context.ledger:mark(), "refused" end
-    return renderFile(context, run, rendition, export)
+    local ready, issue = checkRenderAI(context, photo)
+    if not ready then return nil, issue, context.ledger:mark(), "refused" end
+    return renderFile(context, photo, run, rendition)
 end
 
 local function sourceFor(args, context, serve)
@@ -591,10 +629,10 @@ local function sourceFor(args, context, serve)
         local class, reason = Reply.stopped(problem, context.ledger:since(mark))
         return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })
     end
-    local ready, export = LrTasks.pcall(exporterFor, context, photo)
-    if not ready then return stopped(export, context.ledger:mark()) end
+    local ready, issue = checkRenderAI(context, photo)
+    if not ready then return stopped(issue, context.ledger:mark()) end
     local function exported(run)
-        local render, problem, mark = renderFile(context, run, { long_edge = args.long_edge }, export)
+        local render, problem, mark = renderFile(context, photo, run, { long_edge = args.long_edge })
         if not render then return stopped(problem, mark) end
         return {
             photo_id = photoId,

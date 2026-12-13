@@ -432,16 +432,18 @@ describe("HandlerExport.exportPhotos with export_preset", function()
         end
 
         it("continues the sequence from the preset's start number", function()
-            local calls = exportThree("initialSequenceNumber = 5")
+            local calls = exportThree(
+                'initialSequenceNumber = 5, renamingTokensOn = true, tokens = "{{naming_sequenceNumber_2Digits}}"'
+            )
             assert.are.equal(5, calls[1].exportSettings.LR_initialSequenceNumber)
             assert.are.equal(6, calls[2].exportSettings.LR_initialSequenceNumber)
             assert.are.equal(7, calls[3].exportSettings.LR_initialSequenceNumber)
         end)
 
-        it(
-            "starts at 1 without a start number",
-            function() assert.are.equal(3, exportThree("")[3].exportSettings.LR_initialSequenceNumber) end
-        )
+        it("starts at 1 without a start number", function()
+            local calls = exportThree('renamingTokensOn = true, tokens = "{{naming_sequenceNumber_2Digits}}"')
+            assert.are.equal(3, calls[3].exportSettings.LR_initialSequenceNumber)
+        end)
 
         it("writes the total the sessions cannot know", function()
             local calls = exportThree('tokens = "x_{{naming_sequenceNumber_3Digits}}_{{naming_sequenceTotal_2Digits}}"')

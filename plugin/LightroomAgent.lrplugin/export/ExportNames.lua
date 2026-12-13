@@ -40,16 +40,21 @@ end
 
 local function folderKey(path) return PathForms.fileKey(LrPathUtils.parent(path)) end
 
-local function claim(claimed, path)
+local function available(claimed, items, path)
     local key = PathForms.fileKey(path)
-    if claimed[key] then return false end
-    claimed[key] = true
-    return true
+    if claimed[key] then return nil end
+    for _, item in ipairs(items) do
+        if item.nameKey == key then return nil end
+    end
+    return key
 end
 
-function ExportNames:settle(photo, settings)
+function ExportNames:retain(key) self.claimed[key] = true end
+
+function ExportNames:settle(photo, settings, items)
     local own = candidateOf(photo, settings)
-    if claim(self.claimed, own) then return settings end
+    local key = available(self.claimed, items, own)
+    if key then return settings, key end
     local template = settings.LR_renamingTokensOn and settings.LR_tokens or FILE_NAME
     for _, suffix in ipairs(suffixesOf(photo)) do
         local suffixed =
@@ -58,7 +63,8 @@ function ExportNames:settle(photo, settings)
         if folderKey(path) ~= folderKey(own) then
             Reply.refuse("A suffix would move this photo's file to another folder, so it was not exported")
         end
-        if claim(self.claimed, path) then return suffixed end
+        key = available(self.claimed, items, path)
+        if key then return suffixed, key end
     end
     Reply.refuse(
         "Other photos of this call already have this photo's file name, even with its photo id added,"

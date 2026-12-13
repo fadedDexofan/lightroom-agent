@@ -112,11 +112,27 @@ function CatalogWrite.nativeDevelopSettings(...) nativeSettingsWrite(CatalogWrit
 
 function CatalogWrite.restoreNativeSettings(...) nativeSettingsWrite(throughGate, ...) end
 
-function CatalogWrite.invoke(context, what, fn, ...)
+local function prepareInvocation(context, what)
     local again = unlessStopped(context, what)
     DevelopSession.commitPendingEdits()
     again()
+end
+
+function CatalogWrite.invoke(context, what, fn, ...)
+    prepareInvocation(context, what)
     return recordAndCall(context, what, fn, ...)
+end
+
+function CatalogWrite.invokeGroup(context, items, reserve, fn)
+    prepareInvocation(context, items[1].write)
+    if reserve and context:timeLeft() < reserve then return false end
+    for _, item in ipairs(items) do
+        local mark = context.ledger:mark()
+        context.ledger:record(item.write)
+        item.written = context.ledger:since(mark)
+    end
+    fn()
+    return true
 end
 
 function CatalogWrite.recordPending(context, what) context.ledger:record(what) end

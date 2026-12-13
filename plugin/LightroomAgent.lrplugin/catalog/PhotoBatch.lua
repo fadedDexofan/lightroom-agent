@@ -60,6 +60,41 @@ local function reserveFor(operation, started)
     return operation.reserveSeconds
 end
 
+local function groupReserve(operation, size) return operation.reserveSeconds + (size - 1) * 5 end
+
+local function groupStep(context, operation, entries, at, started, blocked, finish)
+    local group, items = operation.group, {}
+    for index = at, math.min(#entries, at + group.limit - 1) do
+        local entry = entries[index]
+        if index > at and (entry.index ~= entries[at].index + #items or blocked(entry)) then break end
+        if context:stopping(groupReserve(operation, #items + 1)) then break end
+        local item = { photo = entry.photo }
+        local ok, problem = LrTasks.pcall(group.prepare, item, started + #items + 1, items)
+        if not ok then
+            if #items > 0 then break end
+            group.retain(item)
+            finish(entry, false, problem, {})
+            return 1
+        end
+        if #items > 0 and not group.compatible(items[1].settings, item.settings) then break end
+        items[#items + 1] = item
+    end
+    if #items == 0 then return 0, true end
+    local ok, result = LrTasks.pcall(group.run, items, groupReserve(operation, #items))
+    if ok and not result then return 0 end
+    if not ok and not items[1].written and context:stopping(operation.reserveSeconds) then return 0, true end
+    for offset, item in ipairs(items) do
+        local entry = entries[at + offset - 1]
+        group.retain(item)
+        if ok and not item.problem then
+            finish(entry, true, {})
+        else
+            finish(entry, false, item.problem or result, item.written or {})
+        end
+    end
+    return #items
+end
+
 function PhotoBatch.run(context, catalog, operation)
     local entries, notFound, resolved = PhotoLookup.resolveDistinct(catalog, operation.inputs)
     for index, entry in ipairs(resolved) do
@@ -70,9 +105,8 @@ function PhotoBatch.run(context, catalog, operation)
     local listedTwice = operation.duplicates == "refuse" and aliasesOf(resolved) or {}
     local title = operation.progress
 
-    local function attempt(entry)
+    local function finish(entry, ok, value, written)
         local photoId = tostring(entry.photo.localIdentifier)
-        local ok, value, written = context.ledger:attempt(operation.each, entry.photo, entry)
         if ok and operation.fits and not operation.fits(value) then
             batch.remaining[#batch.remaining + 1] = entry.id
             return false
@@ -88,12 +122,15 @@ function PhotoBatch.run(context, catalog, operation)
         return true
     end
 
+    local function blocked(entry) return listedTwice[entry.photo] or (operation.held and operation.held(entry)) end
+
     local function loop()
         local captions = title and captionsOf(catalog, entries)
-        local started, stopped = 0, false
-        for _, entry in ipairs(entries) do
+        local started, stopped, at = 0, false, 1
+        while at <= #entries do
+            local entry, count = entries[at], 1
             local photoId = tostring(entry.photo.localIdentifier)
-            local held = not listedTwice[entry.photo] and operation.held and operation.held(entry)
+            local held = blocked(entry)
             if listedTwice[entry.photo] then
                 for _, reason in ipairs(listedTwice[entry.photo]) do
                     batch.failed[#batch.failed + 1] = { photo_id = photoId, reason = reason }
@@ -107,9 +144,14 @@ function PhotoBatch.run(context, catalog, operation)
                 batch.remaining[#batch.remaining + 1] = entry.id
             else
                 if title then context:report(started, #entries, captions[entry.photo], title) end
-                stopped = not attempt(entry)
-                started = started + 1
+                if operation.group then
+                    count, stopped = groupStep(context, operation, entries, at, started, blocked, finish)
+                else
+                    stopped = not finish(entry, context.ledger:attempt(operation.each, entry.photo, entry))
+                end
+                started = started + count
             end
+            at = at + count
         end
         if title and started > 0 then context:report(started, #entries, "Done", title) end
         return batch.results
