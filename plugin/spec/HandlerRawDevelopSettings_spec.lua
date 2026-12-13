@@ -41,7 +41,7 @@ local POINT_COLORS = {
     },
 }
 
-local function setup(settingsById)
+local function setup(settingsById, onSleep)
     local inside = {}
     local photos = {}
     local catalog
@@ -58,13 +58,48 @@ local function setup(settingsById)
     catalog = helper.fakeCatalog({ photos = photos })
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
+        LrTasks = { pcall = pcall, sleep = onSleep and function(seconds) onSleep(seconds, catalog) end },
     })
     package.loaded["develop/HandlerRawDevelopSettings"] = nil
+    package.loaded["develop/SavedSettingsBatch"] = nil
     package.loaded["shared/JSON"] = nil
     return require "develop/HandlerRawDevelopSettings", inside
 end
 
 describe("HandlerRawDevelopSettings.get", function()
+    it("waits outside read access and returns only the fresh settings after Auto Tone", function()
+        local settings = { Exposure2012 = -999999, Highlights2012 = -999999 }
+        local Handler, inside = setup({ ["7"] = settings }, function(seconds, catalog)
+            assert.is_false(catalog.isInsideReadAccess())
+            assert.is_true(seconds > 0)
+            settings.Exposure2012, settings.Highlights2012 = 1.21, -53
+        end)
+
+        local reply =
+            Handler.get({ photo_ids = { "7" }, keys = { "Exposure2012", "Highlights2012" } }, helper.requestContext())
+
+        assert.are.same({ Exposure2012 = 1.21, Highlights2012 = -53 }, reply.data.photos[1].settings)
+        assert.are.same({ true, true }, inside)
+    end)
+
+    for _, case in ipairs({
+        { name = "only the reply reserve remains", budget = 5, reads = 1 },
+        { name = "the wait overruns its budget", budget = 6, elapsed = 2, reads = 1 },
+        { name = "the retry also sees the sentinel", budget = 60, reads = 2 },
+    }) do
+        it("names the unsettled key when " .. case.name, function()
+            local Handler, inside = setup({ ["7"] = { Saturation = -999999 } }, function()
+                if case.elapsed then helper.clock = case.elapsed end
+            end)
+            local reply =
+                Handler.get({ photo_ids = { "7" }, keys = { "Saturation" } }, helper.requestContext(case.budget))
+
+            assert.are.same({ { photo_id = "7", reason = "Saturation has not settled for photo 7" } }, reply.failed)
+            assert.is_nil(reply.data)
+            assert.are.equal(case.reads, #inside)
+        end)
+    end
+
     it("fails a photo whose saved settings Lightroom does not return and keeps the others' rows", function()
         local Handler = setup({ ["1"] = { Exposure2012 = 1 }, ["2"] = false, ["3"] = { Exposure2012 = 3 } })
 

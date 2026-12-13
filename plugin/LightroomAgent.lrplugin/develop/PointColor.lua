@@ -23,12 +23,12 @@ local RANGES = Contract.POINT_COLOR.ranges
 local RANGE_EDGES = Contract.POINT_COLOR.range_edges
 
 PointColor.DEFAULT_VARIANCE = 0
+PointColor.WRITE_PLACES = 2
 local DEFAULT_RANGE_AMOUNT = 0.5
 local DEFAULT_HUE_RANGE = { LowerNone = 0, LowerFull = 1 / 3, UpperFull = 2 / 3, UpperNone = 1 }
 local FULL_HALF_WIDTH = 0.18
 local FADE_WIDTH = 0.55
 local SRGB_LINEAR_LIMIT = 0.0031308
-local SOURCE_STEP = 0.01
 
 local function copyRange(range)
     local copied = {}
@@ -86,7 +86,7 @@ end
 
 local function sameSource(left, right, places)
     for _, name in ipairs(SOURCES) do
-        if DecimalText.fixed(left[name], places) ~= DecimalText.fixed(right[name], places) then return false end
+        if DecimalText.round(left[name], places) ~= DecimalText.round(right[name], places) then return false end
     end
     return true
 end
@@ -120,12 +120,11 @@ local function rangeAround(centre)
     }
 end
 
-local function sourceOf(value) return math.floor(value / SOURCE_STEP + 0.5) * SOURCE_STEP end
-
 function PointColor.newSwatch(fields)
-    local srcSat, srcLum = sourceOf(fields.SrcSat), sourceOf(fields.SrcLum)
+    local srcSat = DecimalText.round(fields.SrcSat, PointColor.WRITE_PLACES)
+    local srcLum = DecimalText.round(fields.SrcLum, PointColor.WRITE_PLACES)
     return {
-        SrcHue = sourceOf(fields.SrcHue),
+        SrcHue = DecimalText.round(fields.SrcHue, PointColor.WRITE_PLACES),
         SrcSat = srcSat,
         SrcLum = srcLum,
         HueShift = fields.HueShift or 0,
