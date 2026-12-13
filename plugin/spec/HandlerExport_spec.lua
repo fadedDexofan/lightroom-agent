@@ -158,25 +158,81 @@ describe("HandlerExport.exportPhotos", function()
         }, mapped)
     end)
 
-    it("keeps a sequence template in single sessions with the preset's numbering", function()
-        local photos = numbered(3)
+    it("exports a numbered preset in one session starting at the preset's number", function()
+        local photos = numbered(5)
         local _, Handler, calls = FakeExportPresets.setup({
             photos = photos,
             files = {
                 [FakeExportPresets.ROOT .. "/F/Seq.lrtemplate"] = 's = { title = "Seq", type = "Export", value = { '
-                    .. 'renamingTokensOn = true, tokens = "x{{naming_sequenceNumber_2Digits}}", initialSequenceNumber = 7 } }',
+                    .. 'renamingTokensOn = true, tokens = "{{naming_sequenceNumber_3Digits}}", initialSequenceNumber = 7 } }',
             },
         })
         local reply = Handler.exportPhotos(requestFor(photos, { export_preset = "Seq" }))
-        assert.are.same({ { "1" }, { "2" }, { "3" } }, sessionPhotos(calls))
+        assert.are.same({ { "1", "2", "3", "4", "5" } }, sessionPhotos(calls))
+        assert.are.equal(7, calls[1].exportSettings.LR_initialSequenceNumber)
         assert.are.same({
-            { photo_id = "1", path = "/out/x07.jpg" },
-            { photo_id = "2", path = "/out/x08.jpg" },
-            { photo_id = "3", path = "/out/x09.jpg" },
+            { photo_id = "1", path = "/out/007.jpg" },
+            { photo_id = "2", path = "/out/008.jpg" },
+            { photo_id = "3", path = "/out/009.jpg" },
+            { photo_id = "4", path = "/out/010.jpg" },
+            { photo_id = "5", path = "/out/011.jpg" },
         }, reply.data.files)
     end)
 
-    it("groups a preset only across consecutive equal long edges", function()
+    local sequence = { renamingTokensOn = true, tokens = "{{naming_sequenceNumber_3Digits}}" }
+
+    for _, case in ipairs({
+        {
+            handling = "skip",
+            groups = { { "1" }, { "2" }, { "3" } },
+            skipped = { "2" },
+            files = { { photo_id = "1", path = "/out/001.jpg" }, { photo_id = "3", path = "/out/003.jpg" } },
+        },
+        {
+            handling = "rename",
+            groups = { { "1" }, { "2" }, { "3" } },
+            files = {
+                { photo_id = "1", path = "/out/001.jpg" },
+                { photo_id = "2", path = "/out/002-2.jpg" },
+                { photo_id = "3", path = "/out/003.jpg" },
+            },
+        },
+        {
+            handling = "overwrite",
+            groups = { { "1", "2", "3" } },
+            files = {
+                { photo_id = "1", path = "/out/001.jpg" },
+                { photo_id = "2", path = "/out/002.jpg" },
+                { photo_id = "3", path = "/out/003.jpg" },
+            },
+        },
+    }) do
+        it("groups numbered photos around an existing path under " .. case.handling, function()
+            local photos = numbered(3)
+            local _, Handler, calls, _, sessions = setup({
+                photos = photos,
+                paths = { ["/out/001.jpg"] = false, ["/out/002.jpg"] = "file", ["/out/003.jpg"] = false },
+            })
+            local reply = Handler.exportPhotos(requestFor(photos, { on_existing = case.handling, settings = sequence }))
+            local groups = calls
+            if case.handling ~= "overwrite" then
+                groups = {}
+                for _, session in ipairs(sessions) do
+                    if session.exportSettings.LR_collisionHandling == case.handling then
+                        groups[#groups + 1] = session
+                    end
+                end
+            end
+            assert.are.same(case.groups, sessionPhotos(groups))
+            if groups[2] then assert.are.equal(2, groups[2].exportSettings.LR_initialSequenceNumber) end
+            assert.are.same(case.files, reply.data.files)
+            assert.are.same(case.skipped, reply.data.skipped)
+            assert.is_nil(reply.unknown)
+            assert.is_nil(reply.failed)
+        end)
+    end
+
+    it("continues numbering across groups of consecutive equal long edges", function()
         local photos = numbered(5)
         for i, width in ipairs({ 6000, 6000, 4000, 6000, 6000 }) do
             photos[i]:setRawMetadata("croppedDimensions", { width = width, height = 3000 })
@@ -185,13 +241,21 @@ describe("HandlerExport.exportPhotos", function()
             photos = photos,
             files = {
                 [FakeExportPresets.ROOT .. "/F/Half.lrtemplate"] = 's = { title = "Half", type = "Export", value = { '
-                    .. 'size_doConstrain = true, size_resizeType = "percentage", size_percentage = 50 } }',
+                    .. 'size_doConstrain = true, size_resizeType = "percentage", size_percentage = 50, '
+                    .. 'renamingTokensOn = true, tokens = "x{{naming_sequenceNumber_2Digits}}", initialSequenceNumber = 7 } }',
             },
         })
-        Handler.exportPhotos(requestFor(photos, { export_preset = "Half" }))
+        local reply = Handler.exportPhotos(requestFor(photos, { export_preset = "Half" }))
         assert.are.same({ { "1", "2" }, { "3" }, { "4", "5" } }, sessionPhotos(calls))
         assert.are.equal(3000, calls[1].exportSettings.LR_size_maxHeight)
         assert.are.equal(2000, calls[2].exportSettings.LR_size_maxHeight)
+        assert.are.same({
+            { photo_id = "1", path = "/out/x07.jpg" },
+            { photo_id = "2", path = "/out/x08.jpg" },
+            { photo_id = "3", path = "/out/x09.jpg" },
+            { photo_id = "4", path = "/out/x10.jpg" },
+            { photo_id = "5", path = "/out/x11.jpg" },
+        }, reply.data.files)
     end)
 
     it("leaves a whole group remaining on cancellation during session construction", function()
@@ -348,28 +412,48 @@ describe("HandlerExport.exportPhotos", function()
         assert.are.same({ { "1", "2", "3" } }, sessionPhotos(calls))
     end)
 
-    it("keeps a proven skip when dispatch of the other photo raises after cancellation", function()
-        local photos = numbered(2)
-        local context
-        local _, Handler = setup({
-            photos = photos,
+    for _, case in ipairs({
+        {
+            when = "after cancellation",
             paths = { ["/out/1.jpg"] = "file" },
-            onExport = function()
-                context.cancelled = true
-                error("session lost", 0)
-            end,
-        })
-        context = helper.requestContext()
-        local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }), context)
-        assert.are.same({
-            {
-                photo_id = "2",
-                reason = "session lost; written before this stopped: Export photo 2 (one Export history step and the exported mark)",
-            },
-        }, reply.unknown)
-        assert.are.same({ "1" }, reply.data.skipped)
-        assert.is_nil(reply.remaining)
-    end)
+            cancel = true,
+        },
+        {
+            when = "after a late numbered collision",
+            paths = { ["/out/001.jpg"] = false, ["/out/002.jpg"] = false },
+            settings = sequence,
+            late = "/out/001.jpg",
+        },
+    }) do
+        it("keeps a proven skip when dispatch of the other photo raises " .. case.when, function()
+            local photos = numbered(2)
+            local context
+            local _, Handler, calls = setup({
+                photos = photos,
+                paths = case.paths,
+                onSession = function(session)
+                    if case.late and #session.photosToExport == 2 then case.paths[case.late] = "file" end
+                end,
+                onExport = function()
+                    if case.cancel then context.cancelled = true end
+                    error("session lost", 0)
+                end,
+            })
+            context = helper.requestContext()
+            local request = requestFor(photos, { on_existing = "skip", settings = case.settings })
+            local reply = Handler.exportPhotos(request, context)
+            assert.are.same({ { "1", "2" } }, sessionPhotos(calls))
+            assert.are.same({
+                {
+                    photo_id = "2",
+                    reason = "session lost; written before this stopped: Export photo 2 (one Export history step and the exported mark)",
+                },
+            }, reply.unknown)
+            assert.are.same({ "1" }, reply.data.skipped)
+            assert.is_nil(reply.remaining)
+            assert.are.same({ "Export photo 2 (one Export history step and the exported mark)" }, context.ledger:live())
+        end)
+    end
 
     it("distinguishes skipped photos from missing results after dispatch", function()
         local photos = numbered(4)
@@ -629,9 +713,9 @@ describe("HandlerExport.exportPhotos", function()
                     .. " written",
                 function()
                     local photos = {
-                        helper.fakePhoto({ id = "1", path = "/a.jpg" }),
-                        helper.fakePhoto({ id = "2", path = "/b.jpg" }),
-                        helper.fakePhoto({ id = "3", path = "/c.jpg" }),
+                        photoOf("1", nil, "/a.jpg"),
+                        photoOf("2", "warm", "/a.jpg"),
+                        photoOf("3", nil, "/c.jpg"),
                     }
                     local function failOnSecond(photo)
                         if photo.localIdentifier == "2" then error("render engine failed", 0) end
@@ -647,15 +731,10 @@ describe("HandlerExport.exportPhotos", function()
                         end,
                     })
 
-                    local r = Handler.exportPhotos(requestFor(photos, {
-                        settings = {
-                            renamingTokensOn = true,
-                            tokens = "{{image_name}}_{{naming_sequenceNumber_1Digit}}",
-                        },
-                    }))
+                    local r = Handler.exportPhotos(requestFor(photos))
 
                     assert.are.same(
-                        { { photo_id = "1", path = "/out/a_1.jpg" }, { photo_id = "3", path = "/out/c_3.jpg" } },
+                        { { photo_id = "1", path = "/out/a.jpg" }, { photo_id = "3", path = "/out/c.jpg" } },
                         r.data.files
                     )
                     local other = case.outcome == "failed" and "unknown" or "failed"
@@ -1119,16 +1198,6 @@ describe("HandlerExport.exportPhotos session settings", function()
         end
     )
 
-    it("settings_template_numbers_photos: numbers a naming template from settings across the photos", function()
-        local naming = {
-            renamingTokensOn = true,
-            tokens = "web_{{naming_sequenceNumber_3Digits}}_of_{{naming_sequenceTotal_2Digits}}",
-        }
-        local first, second = sessionSettingsOf({ settings = naming })
-        assert.are.same({ 1, 2 }, { first.LR_initialSequenceNumber, second.LR_initialSequenceNumber })
-        assert.are.equal("web_{{naming_sequenceNumber_3Digits}}_of_02", second.LR_tokens)
-    end)
-
     local function masterAndCopies(...)
         local photos = { helper.fakePhoto({ id = "46891", path = "/p/IMG_1.CR2" }) }
         for index, copyName in ipairs({ ... }) do
@@ -1163,29 +1232,27 @@ describe("HandlerExport.exportPhotos session settings", function()
         assert.are.same(DEFAULT_JPEG, exported[3].exportSettings)
     end)
 
-    it("candidate_sees_the_export_settings: reads each name with the photo's own settings under overwrite", function()
+    it("reads numbered candidates under overwrite and exports the group with the requested handling", function()
+        local naming = with(DEFAULT_JPEG, {
+            LR_renamingTokensOn = true,
+            LR_tokens = "web_{{naming_sequenceNumber_3Digits}}_of_02",
+            LR_initialSequenceNumber = 1,
+        })
         for _, handling in ipairs({ "rename", "skip", "overwrite" }) do
             local exported, sessions = exportAll(masterAndCopies("warm"), {
                 on_existing = handling,
                 settings = {
                     renamingTokensOn = true,
-                    tokens = "{{naming_sequenceNumber_3Digits}}_of_{{naming_sequenceTotal_2Digits}}",
+                    tokens = "web_{{naming_sequenceNumber_3Digits}}_of_{{naming_sequenceTotal_2Digits}}",
                 },
             })
-            assert.are.equal(2, #exported)
-            assert.are.equal(4, #sessions)
-            for index, session in ipairs(exported) do
-                assert.are.equal(handling, session.exportSettings.LR_collisionHandling)
-                assert.are.equal(index, session.exportSettings.LR_initialSequenceNumber)
-                assert.are.equal("{{naming_sequenceNumber_3Digits}}_of_02", session.exportSettings.LR_tokens)
-                local candidate = sessions[2 * index - 1]
-                assert.are.equal(session.photosToExport[1], candidate.photosToExport[1])
-                assert.are.equal(1, #candidate.photosToExport)
-                assert.are.same(
-                    with(session.exportSettings, { LR_collisionHandling = "overwrite" }),
-                    candidate.exportSettings
-                )
-            end
+            assert.are.same({ { "46891", "47832" } }, sessionPhotos(exported))
+            local candidate = with(naming, { LR_collisionHandling = "overwrite" })
+            assert.are.same({
+                { photos = { "46891" }, settings = candidate },
+                { photos = { "47832" }, settings = with(candidate, { LR_initialSequenceNumber = 2 }) },
+                { photos = { "46891", "47832" }, settings = with(naming, { LR_collisionHandling = handling }) },
+            }, plainSessions(sessions))
         end
     end)
 
@@ -1288,6 +1355,11 @@ describe("HandlerExport.exportPhotos session settings", function()
 end)
 
 describe("HandlerExport.exportPhotos file names in one call", function()
+    local function setTitle(id, title)
+        package.loaded["catalog/HandlerMetadata"] = nil
+        require("catalog/HandlerMetadata").setMetadata({ photo_ids = { id }, title = title })
+    end
+
     local function master() return photoOf("46891") end
 
     local function export(photos, args, opts)
@@ -1325,10 +1397,7 @@ describe("HandlerExport.exportPhotos file names in one call", function()
                     if case.budget and #session.photosToExport == 3 then now = 5 end
                 end,
                 onExport = function(photo)
-                    if photo.localIdentifier == case.during then
-                        package.loaded["catalog/HandlerMetadata"] = nil
-                        require("catalog/HandlerMetadata").setMetadata({ photo_ids = { "3" }, title = "A" })
-                    end
+                    if photo.localIdentifier == case.during then setTitle("3", "A") end
                 end,
             })
             local reply = Handler.exportPhotos(
@@ -1428,42 +1497,176 @@ describe("HandlerExport.exportPhotos file names in one call", function()
         assert.are.equal(2, #sessions)
     end)
 
-    it("version rebuilds without a photo whose allocated name changed before dispatch", function()
-        local photos, contents = numbered(3), {}
+    local numberedTitle = "{{com.adobe.title}}_{{naming_sequenceNumber_3Digits}}"
+
+    local function changedTitleExport(tokens, opts)
+        opts = opts or {}
+        local photos, contents = numbered(2), {}
+        local ai = { stale = false }
+        photos[3] = photoOf("3", nil, "/p/3.CR2", ai)
         for i, title in ipairs({ "A", "B", "C" }) do
             photos[i]:setRawMetadata("title", title)
         end
+        local context
+        local now = 0
         local _, Handler, calls = setup({
             photos = photos,
             contents = contents,
-            paths = { ["/out/A.jpg"] = false, ["/out/B.jpg"] = false, ["/out/C.jpg"] = false },
+            clock = function() return now end,
+            paths = {
+                ["/out/A.jpg"] = false,
+                ["/out/B.jpg"] = false,
+                ["/out/C.jpg"] = false,
+                ["/out/A_001.jpg"] = false,
+                ["/out/B_002.jpg"] = false,
+                ["/out/C_003.jpg"] = false,
+                ["/out/D_003.jpg"] = false,
+                ["/out/A_002.jpg"] = false,
+            },
             onSession = function(session)
                 if #session.photosToExport == 3 then
-                    package.loaded["catalog/HandlerMetadata"] = nil
-                    require("catalog/HandlerMetadata").setMetadata({ photo_ids = { "2" }, title = "A" })
+                    setTitle("2", "A")
+                    now = opts.allocationSeconds or 0
                 end
             end,
+            onExport = function(photo)
+                if photo ~= photos[1] then return end
+                if opts.stop == "cancelled" then context.cancelled = true end
+                if opts.stop == "out_of_time" then now = 11 end
+                if opts.duringExport then opts.duringExport(ai) end
+            end,
         })
-        local context = helper.requestContext()
+        context = helper.requestContext(70)
         local reply = Handler.exportPhotos(
             requestFor(photos, {
                 on_existing = "version",
-                settings = { renamingTokensOn = true, tokens = "{{com.adobe.title}}" },
+                settings = { renamingTokensOn = true, tokens = tokens },
             }),
             context
         )
-        assert.are.same({ ["/out/A.jpg"] = "1", ["/out/C.jpg"] = "3" }, contents)
-        assert.are.same({ { "1", "3" } }, sessionPhotos(calls))
-        assert.are.same({ "/out/A.jpg", "/out/C.jpg" }, pathsOf(reply))
-        assert.are.same({
-            { photo_id = "2", reason = "Lightroom returned /out/A-2.jpg instead of /out/B.jpg" },
-        }, reply.failed)
-        assert.is_nil(reply.unknown)
-        assert.are.same({
-            "Export photo 1 (one Export history step and the exported mark)",
-            "Export photo 3 (one Export history step and the exported mark)",
-        }, context.ledger:live())
+        return reply, contents, sessionPhotos(calls), context.ledger:live()
+    end
+
+    for _, case in ipairs({
+        {
+            tokens = "{{com.adobe.title}}",
+            paths = { "/out/A.jpg", "/out/C.jpg" },
+            groups = { { "1", "3" } },
+            reason = "Lightroom returned /out/A-2.jpg instead of /out/B.jpg",
+        },
+        {
+            tokens = numberedTitle,
+            paths = { "/out/A_001.jpg", "/out/C_003.jpg" },
+            groups = { { "1" }, { "3" } },
+            reason = "Lightroom returned /out/A_002.jpg instead of /out/B_002.jpg",
+        },
+    }) do
+        it("version rebuilds without the changed photo for " .. case.tokens, function()
+            local reply, contents, groups, written = changedTitleExport(case.tokens)
+            assert.are.same({ { photo_id = "2", reason = case.reason } }, reply.failed)
+            assert.are.same({ [case.paths[1]] = "1", [case.paths[2]] = "3" }, contents)
+            assert.are.same(case.groups, groups)
+            assert.are.same(case.paths, pathsOf(reply))
+            assert.is_nil(reply.unknown)
+            assert.are.same({
+                "Export photo 1 (one Export history step and the exported mark)",
+                "Export photo 3 (one Export history step and the exported mark)",
+            }, written)
+        end)
+    end
+
+    it("replans a numbered title changed during the previous export", function()
+        local reply, contents, groups = changedTitleExport(numberedTitle, {
+            duringExport = function() setTitle("3", "D") end,
+        })
+        assert.are.same({ ["/out/A_001.jpg"] = "1", ["/out/D_003.jpg"] = "3" }, contents)
+        assert.are.same({ "/out/A_001.jpg", "/out/D_003.jpg" }, pathsOf(reply))
+        assert.are.same({ { "1" }, { "3" } }, groups)
+        assert.are.equal(1, #reply.failed)
+        assert.are.equal("2", reply.failed[1].photo_id)
     end)
+
+    it("refuses a numbered photo whose AI settings became stale during the previous export", function()
+        local reply, _, groups, written = changedTitleExport(numberedTitle, {
+            duringExport = function(ai) ai.stale = true end,
+        })
+        assert.are.same({ { "1" } }, groups)
+        assert.are.same({ "Export photo 1 (one Export history step and the exported mark)" }, written)
+        assert.are.equal(2, #reply.failed)
+        assert.are.equal("2", reply.failed[1].photo_id)
+        assert.are.equal("3", reply.failed[2].photo_id)
+        assertNamesAiRemedy(reply.failed[2].reason)
+        assert.is_nil(reply.unknown)
+    end)
+
+    it("discards the numbered mismatch if allocation spends the original group's reserve", function()
+        local reply, contents, groups = changedTitleExport(numberedTitle, {
+            allocationSeconds = 0.02,
+            stop = "out_of_time",
+        })
+        assert.are.same({ { "1", "2" } }, groups)
+        assert.are.same({ ["/out/A_001.jpg"] = "1", ["/out/A_002.jpg"] = "2" }, contents)
+        assert.is_nil(reply.failed)
+        assert.is_nil(reply.unknown)
+        assert.are.same({ "3" }, reply.remaining)
+        assert.are.equal("out_of_time", reply.stop_cause)
+    end)
+
+    for _, cause in ipairs({ "cancelled", "out_of_time" }) do
+        it("leaves the next numbered run remaining when " .. cause, function()
+            local reply, contents, groups, written = changedTitleExport(numberedTitle, { stop = cause })
+            assert.are.same({ "3" }, reply.remaining)
+            assert.are.equal(cause, reply.stop_cause)
+            assert.are.same({ ["/out/A_001.jpg"] = "1" }, contents)
+            assert.are.same({ { "1" } }, groups)
+            assert.are.same({ "Export photo 1 (one Export history step and the exported mark)" }, written)
+            assert.are.equal(1, #reply.failed)
+            assert.are.equal("2", reply.failed[1].photo_id)
+            assert.is_nil(reply.unknown)
+        end)
+    end
+
+    for _, case in ipairs({
+        { left = 65, groups = { { "1" }, { "3", "4" } } },
+        { left = 62, groups = { { "1" }, { "3" }, { "4" } } },
+    }) do
+        it("fits the next numbered group to " .. case.left .. " seconds left", function()
+            local photos, now = numbered(4), 0
+            local _, Handler, calls = setup({
+                photos = photos,
+                paths = {
+                    ["/out/001.jpg"] = false,
+                    ["/out/002.jpg"] = false,
+                    ["/out/003.jpg"] = false,
+                    ["/out/004.jpg"] = false,
+                },
+                clock = function() return now end,
+                destinationPaths = function(photo, settings, path)
+                    if photo == photos[2] and settings.LR_collisionHandling == "skip" then
+                        return { "/out/other.jpg" }
+                    end
+                    return { path }
+                end,
+                onExport = function() now = 75 - case.left end,
+            })
+            local context = helper.requestContext(75)
+            local reply = Handler.exportPhotos(
+                requestFor(photos, {
+                    on_existing = "version",
+                    settings = { renamingTokensOn = true, tokens = "{{naming_sequenceNumber_3Digits}}" },
+                }),
+                context
+            )
+            assert.is_nil(reply.remaining)
+            assert.is_nil(reply.stop_cause)
+            assert.are.same(case.groups, sessionPhotos(calls))
+            assert.are.same({ "/out/001.jpg", "/out/003.jpg", "/out/004.jpg" }, pathsOf(reply))
+            assert.are.same({
+                { photo_id = "2", reason = "Lightroom returned /out/other.jpg instead of /out/002.jpg" },
+            }, reply.failed)
+            assert.is_nil(reply.unknown)
+        end)
+    end
 
     it("version rechecks the rebuilt session before writing any file", function()
         local photos = numbered(2)
@@ -1476,9 +1679,7 @@ describe("HandlerExport.exportPhotos file names in one call", function()
             paths = { ["/out/A.jpg"] = false, ["/out/B.jpg"] = false },
             onSession = function(session)
                 if session.exportSettings.LR_collisionHandling ~= "skip" then return end
-                package.loaded["catalog/HandlerMetadata"] = nil
-                local id = session.photosToExport[1].localIdentifier
-                require("catalog/HandlerMetadata").setMetadata({ photo_ids = { id }, title = "New" })
+                setTitle(session.photosToExport[1].localIdentifier, "New")
             end,
         })
         assert.are.same({}, contents)

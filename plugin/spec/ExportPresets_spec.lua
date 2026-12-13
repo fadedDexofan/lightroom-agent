@@ -427,27 +427,31 @@ describe("HandlerExport.exportPhotos with export_preset", function()
                 helper.fakePhoto({ id = "3", path = "/3.jpg" }),
             }
             local _, Handler, calls = setup({ files = files, photos = photos })
-            Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, destination = "/out", export_preset = "Seq" })
-            return calls
+            local reply =
+                Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, destination = "/out", export_preset = "Seq" })
+            return calls[1].exportSettings, reply.data.files
         end
 
-        it("continues the sequence from the preset's start number", function()
-            local calls = exportThree(
-                'initialSequenceNumber = 5, renamingTokensOn = true, tokens = "{{naming_sequenceNumber_2Digits}}"'
-            )
-            assert.are.equal(5, calls[1].exportSettings.LR_initialSequenceNumber)
-            assert.are.equal(6, calls[2].exportSettings.LR_initialSequenceNumber)
-            assert.are.equal(7, calls[3].exportSettings.LR_initialSequenceNumber)
-        end)
-
-        it("starts at 1 without a start number", function()
-            local calls = exportThree('renamingTokensOn = true, tokens = "{{naming_sequenceNumber_2Digits}}"')
-            assert.are.equal(3, calls[3].exportSettings.LR_initialSequenceNumber)
-        end)
+        for _, case in ipairs({
+            {
+                preset = "initialSequenceNumber = 5, ",
+                start = 5,
+                paths = { "/out/05.jpg", "/out/06.jpg", "/out/07.jpg" },
+            },
+            { preset = "", start = 1, paths = { "/out/01.jpg", "/out/02.jpg", "/out/03.jpg" } },
+        }) do
+            it("numbers the exported files starting at " .. case.start, function()
+                local settings, files =
+                    exportThree(case.preset .. 'renamingTokensOn = true, tokens = "{{naming_sequenceNumber_2Digits}}"')
+                assert.are.equal(case.start, settings.LR_initialSequenceNumber)
+                assert.are.same(case.paths, { files[1].path, files[2].path, files[3].path })
+            end)
+        end
 
         it("writes the total the sessions cannot know", function()
-            local calls = exportThree('tokens = "x_{{naming_sequenceNumber_3Digits}}_{{naming_sequenceTotal_2Digits}}"')
-            assert.are.equal("x_{{naming_sequenceNumber_3Digits}}_03", calls[1].exportSettings.LR_tokens)
+            local settings =
+                exportThree('tokens = "x_{{naming_sequenceNumber_3Digits}}_{{naming_sequenceTotal_2Digits}}"')
+            assert.are.equal("x_{{naming_sequenceNumber_3Digits}}_03", settings.LR_tokens)
         end)
     end)
 
