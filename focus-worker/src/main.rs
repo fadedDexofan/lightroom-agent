@@ -20,9 +20,9 @@ use protocol::{Startup, send, serve};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn load(arguments: &[OsString]) -> Result<(OnnxNetwork, OnnxNetwork), String> {
-    let [detector, keypoints] = arguments else {
-        return Err("usage: focus-worker <detector.onnx> <keypoints.onnx>".to_owned());
+fn load(arguments: &[OsString]) -> Result<(OnnxNetwork, OnnxNetwork, OnnxNetwork), String> {
+    let [detector, keypoints, faces] = arguments else {
+        return Err("usage: focus-worker <detector.onnx> <keypoints.onnx> <faces.onnx>".to_owned());
     };
     let environment = ort::init()
         .build()
@@ -35,11 +35,11 @@ fn load(arguments: &[OsString]) -> Result<(OnnxNetwork, OnnxNetwork), String> {
             )
         })
     };
-    Ok((open(detector)?, open(keypoints)?))
+    Ok((open(detector)?, open(keypoints)?, open(faces)?))
 }
 
 fn run(out: &mut impl Write, arguments: &[OsString]) -> io::Result<bool> {
-    let (mut detector, mut keypoints) = match load(arguments) {
+    let (mut detector, mut keypoints, mut faces) = match load(arguments) {
         Ok(models) => models,
         Err(message) => {
             send(
@@ -53,7 +53,13 @@ fn run(out: &mut impl Write, arguments: &[OsString]) -> io::Result<bool> {
         }
     };
     send(out, &Startup::Ready { version: VERSION })?;
-    serve(io::stdin().lock(), out, &mut detector, &mut keypoints)?;
+    serve(
+        io::stdin().lock(),
+        out,
+        &mut detector,
+        &mut keypoints,
+        &mut faces,
+    )?;
     Ok(true)
 }
 

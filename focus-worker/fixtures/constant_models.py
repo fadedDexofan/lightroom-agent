@@ -29,3 +29,4 @@ def constant_model(values):
 folder = Path(sys.argv[1])
 onnx.save(constant_model(DETECTION), folder / "constant-detector.onnx")
 onnx.save(constant_model(POSE + [v for point in POSE_KEYPOINTS for v in point]), folder / "constant-keypoints.onnx")
+onnx.save(constant_model([320.0, 200.0, 64.0, 40.0, 0.9, 310.0, 200.0, 330.0, 200.0]), folder / "constant-faces.onnx")

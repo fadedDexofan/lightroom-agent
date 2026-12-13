@@ -307,6 +307,7 @@ name = "focus-worker"
 version = "0.7.0"
 dependencies = [
  "fast_image_resize",
+ "image",
  "image-orientation",
  "num-traits",
  "ort",

@@ -84,7 +84,7 @@ const jobOf = (workflow, job) => {
 };
 
 const FOCUS_WORKERS = ["focus-worker-darwin-arm64", "focus-worker-win32-x64.exe"];
-const FOCUS_MODELS = ["bird_detect_v1_dyn.onnx", "eye_pose_v0_dyn.onnx"];
+const FOCUS_MODELS = ["bird_detect_v1_dyn.onnx", "eye_pose_v0_dyn.onnx", "yunet_2023mar_dyn.onnx"];
 const HOST_WORKER = { "darwin-arm64": "focus-worker-darwin-arm64" }[`${process.platform}-${process.arch}`];
 
 const NO_RUNNABLE_WORKER = HOST_WORKER === undefined && "no shell-script worker fixture runs on this host";
@@ -146,6 +146,7 @@ test(
         "focus-SOURCE.md",
         "focus-models-LICENSE-AGPL-3.0.txt",
         "focus-worker-LICENSE-LGPL-2.1.txt",
+        "focus-yunet-LICENSE-MIT.txt",
       ].sort(),
     );
     const agpl = fs.readFileSync(path.join(assetsDir, "focus-models-LICENSE-AGPL-3.0.txt"), "utf8");
@@ -155,6 +156,11 @@ test(
     const source = fs.readFileSync(path.join(assetsDir, "focus-SOURCE.md"), "utf8");
     assert.match(source, /AGPL-3\.0/);
     assert.match(source, /`focus-models-LICENSE-AGPL-3\.0\.txt`/);
+    assert.match(source, /YuNet.*MIT.*focus-yunet-LICENSE-MIT/);
+    assert.match(
+      fs.readFileSync(path.join(assetsDir, "focus-yunet-LICENSE-MIT.txt"), "utf8"),
+      /Copyright \(c\) 2020 Shiqi Yu/,
+    );
     assert.match(source, /rawler/);
     assert.match(source, /LGPL-2\.1/);
     assert.match(source, /`focus-worker-LICENSE-LGPL-2\.1\.txt`/);
@@ -162,6 +168,7 @@ test(
     for (const link of [
       "https://huggingface.co/synthet/bird-detect-v0/blob/9658a46dcb8490a951b1d92ba27fb4ace7d5c857/bird_detect_v1.pt",
       "https://huggingface.co/synthet/eye-pose-v0/blob/3025db2b961e2e0c611bcb7d13f179a5d5d085f2/eye_pose_v0.pt",
+      "https://huggingface.co/opencv/face_detection_yunet/blob/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
       "https://github.com/owner/repo/blob/abc123/focus-worker/models/convert.py",
       "https://github.com/owner/repo/blob/abc123/focus-worker",
       "https://github.com/owner/repo/blob/abc123/image-orientation",
@@ -229,6 +236,7 @@ test("focus_models_are_converted_only_for_a_release: pull requests stand in the 
   const standIn = step(/focus-worker\/fixtures\/constant-detector\.onnx/);
   assert.match(standIn, /^ {8}if: github\.event_name == 'pull_request'$/m);
   assert.match(standIn, /focus-worker\/fixtures\/constant-keypoints\.onnx/);
+  assert.match(standIn, /focus-worker\/fixtures\/constant-faces\.onnx/);
   assert.match(standIn, /focus-worker\/models\/models\.json/);
   assert.match(
     models,

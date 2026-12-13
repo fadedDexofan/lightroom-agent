@@ -57,7 +57,7 @@ For a long Auto, Denoise or export batch over MCP, use `background: true` to kee
 ## The workflow
 
 1. **Name the job and how it will be checked:** scope, selection or development, the destination and its delivery size, what must stay true (skin, product colour, a building's proportions), any stop after a pass.
-2. **Cull** whole frames first, then detail crops for the candidates whose verdict depends on sharpness, bird bursts in `assess_focus`'s order; two separate gates, technical and editorial: [cull](references/workflow/cull.md).
+2. **Cull** whole frames first, then detail crops for the candidates whose verdict depends on sharpness, bird and portrait bursts in `assess_focus`'s order; two separate gates, technical and editorial: [cull](references/workflow/cull.md).
 3. **Develop one representative per lighting situation** in small, rendered passes before anything is copied across a set: [development](references/workflow/development.md).
 4. **Mask** only where a global change cannot do the job, and check each mask on the render: [masks](references/tools/masks.md).
 5. **Transfer** only what is truly shared (a look, not one photo's white balance, crop or masks), then read back and render every target.
@@ -65,7 +65,7 @@ For a long Auto, Denoise or export batch over MCP, use `background: true` to kee
 
 ## Load the reference for the branch you are on
 
-- A write you have not made in this session, an outcome or error you do not understand, a connection or build error, a catalog switch, finding photos by file name or inside stacks, many previews or settings at once, `assess_focus` failing for a missing focus component (ask the person before installing: its models are AGPL-3.0), a cancelled batch, exports: [tools](references/tools/tools.md).
+- A write you have not made in this session, an outcome or error you do not understand, a connection or build error, a catalog switch, finding photos by file name or inside stacks, many previews or settings at once, `assess_focus` failing for a missing focus component (ask the person before installing: its bird models are AGPL-3.0 and YuNet is MIT licensed), a cancelled batch, exports: [tools](references/tools/tools.md).
 - Writing develop settings, crop or re-crop, Guided Upright, rotation, spots, Distracting People, Reflection Removal, black and white, snapshots, virtual copies, history, presets, copying and automatic adjustments: [Develop tools](references/tools/develop.md).
 - Any mask: creation, AI masks, values, positions, admission: [masks](references/tools/masks.md).
 - Selecting frames, judging sharpness, sequences, readiness for publication: [cull](references/workflow/cull.md).

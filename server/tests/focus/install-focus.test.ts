@@ -12,8 +12,12 @@ const RELEASE = `https://github.com/fadedDexofan/lightroom-agent/releases/downlo
 const WORKER = 'focus-worker-darwin-arm64';
 const HOST_IS_WINDOWS = process.platform === 'win32';
 const WORKERS = ['focus-worker-darwin-arm64', 'focus-worker-win32-x64.exe'];
-const MODELS = ['bird_detect_v1_dyn.onnx', 'eye_pose_v0_dyn.onnx'];
-const LICENCES = ['focus-worker-LICENSE-LGPL-2.1.txt', 'focus-models-LICENSE-AGPL-3.0.txt'];
+const MODELS = ['bird_detect_v1_dyn.onnx', 'eye_pose_v0_dyn.onnx', 'yunet_2023mar_dyn.onnx'];
+const LICENCES = [
+  'focus-worker-LICENSE-LGPL-2.1.txt',
+  'focus-models-LICENSE-AGPL-3.0.txt',
+  'focus-yunet-LICENSE-MIT.txt',
+];
 const ASSETS = new Map(
   [...WORKERS, ...MODELS, ...LICENCES, 'focus-SOURCE.md'].map((name) => [name, Buffer.from(`asset ${name}`)]),
 );

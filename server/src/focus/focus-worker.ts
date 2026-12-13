@@ -5,7 +5,7 @@ interface StoredBox {
   bounds: [number, number, number, number];
 }
 
-type Registration<T> = { stored: T } | { absent: "unregistered_crop" | "outdated_focus_component" };
+type Registration<T> = { stored: T } | { absent: "unregistered_crop" };
 
 export interface FocusSource {
   path: string;
@@ -13,9 +13,11 @@ export interface FocusSource {
 }
 
 export type FocusAnswer =
-  | ({ kind: "assessed"; blur_on_edges: number } & Registration<StoredBox & { eye: [number, number] }>)
-  | ({ kind: "not_assessed"; reason: "no_confident_eye" } & Registration<StoredBox>)
-  | { kind: "not_assessed"; reason: "no_bird" }
+  | ({ kind: "assessed"; subject: "bird" | "person"; blur_on_edges: number } & (
+      | ({ reading: "eye" } & Registration<StoredBox & { eye: [number, number] }>)
+      | ({ reading: "subject" } & Registration<StoredBox>)
+    ))
+  | { kind: "not_assessed"; reason: "no_subject" }
   | { kind: "not_assessed"; reason: "undecodable"; detail: string }
   | { kind: "failed"; reason: string };
 

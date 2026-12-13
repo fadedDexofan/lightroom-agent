@@ -33,7 +33,7 @@ export async function installFocus(): Promise<string> {
   const staging = stagingFolderOf(folder);
   fs.mkdirSync(staging, { recursive: true });
   try {
-    for (const name of [worker, ...models, licences.worker, licences.models, source]) {
+    for (const name of [worker, ...models, ...Object.values(licences), source]) {
       const expected = sums.get(name);
       if (expected === undefined) throw new Error(`${checksums} of release v${VERSION} lists no ${name}`);
       const bytes = await download(name);
@@ -52,9 +52,9 @@ export async function installFocus(): Promise<string> {
     fs.rmSync(staging, { recursive: true, force: true });
   }
   return (
-    `Installed the focus worker ${VERSION} and its two models in ${folder}. ` +
+    `Installed the focus worker ${VERSION} and its models in ${folder}. ` +
     `Licences: the worker's own code is MIT and it links rawler under LGPL-2.1 (${licences.worker}); ` +
-    `the models are AGPL-3.0 (${licences.models}); ${source} links their sources.` +
+    `the bird models are AGPL-3.0 (${licences.models}) and YuNet is MIT (${licences.yunet}); ${source} links their sources.` +
     (live.length === 0
       ? ""
       : ` Left the folders of another installer that is still running: ${live

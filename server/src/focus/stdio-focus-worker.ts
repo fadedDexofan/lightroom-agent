@@ -16,11 +16,7 @@ export interface WorkerLaunch {
 
 type WorkerStartup = { kind: "ready"; version: string } | { kind: "startup_failed"; message: string };
 
-type WorkerReply =
-  | Exclude<FocusAnswer, { kind: "failed" }>
-  | { kind: "assessed"; blur_on_edges: number }
-  | { kind: "not_assessed"; reason: "no_confident_eye" }
-  | { kind: "failed"; error: string; message: string };
+type WorkerReply = Exclude<FocusAnswer, { kind: "failed" }> | { kind: "failed"; error: string; message: string };
 
 const STDERR_TAIL_CHARACTERS = 2000;
 
@@ -103,9 +99,7 @@ class WorkerProcess {
 function answerOf(line: string): FocusAnswer {
   const reply = JSON.parse(line) as WorkerReply;
   if (reply.kind === "failed") return { kind: "failed", reason: `${reply.error}: ${reply.message}` };
-  if (reply.kind === "not_assessed" && reply.reason !== "no_confident_eye") return reply;
-  if ("stored" in reply || "absent" in reply) return reply;
-  return { ...reply, absent: "outdated_focus_component" };
+  return reply;
 }
 
 async function startSession(launch: WorkerLaunch, timeoutMs: number): Promise<FocusSession> {

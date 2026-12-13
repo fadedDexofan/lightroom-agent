@@ -137,10 +137,12 @@ impl Letterbox {
     }
 
     pub(crate) fn content_fraction(&self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = self.unclipped_content_fraction(x, y);
+        (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))
+    }
+
+    pub(crate) fn unclipped_content_fraction(&self, x: f64, y: f64) -> (f64, f64) {
         let (x, y) = self.content_offset(x, y);
-        (
-            (x / self.inner_width).clamp(0.0, 1.0),
-            (y / self.inner_height).clamp(0.0, 1.0),
-        )
+        (x / self.inner_width, y / self.inner_height)
     }
 }

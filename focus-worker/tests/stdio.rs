@@ -73,7 +73,7 @@ fn missing_model_arguments_report_startup_failure_and_exit_one() -> Outcome {
         json!({
             "kind": "startup_failed",
             "version": VERSION,
-            "message": "usage: focus-worker <detector.onnx> <keypoints.onnx>"
+            "message": "usage: focus-worker <detector.onnx> <keypoints.onnx> <faces.onnx>"
         }),
         worker.message()?
     );
@@ -89,6 +89,7 @@ fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
     let mut worker = Worker::start(&[
         fixtures.join("constant-detector.onnx"),
         fixtures.join("constant-keypoints.onnx"),
+        fixtures.join("constant-faces.onnx"),
     ])?;
     assert_eq!(
         json!({"kind": "ready", "version": VERSION}),
@@ -100,7 +101,7 @@ fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
         "{request}"
     )?;
     assert_eq!(
-        json!({"kind": "assessed", "blur_on_edges": 0.0, "eye": {"x": 2, "y": 1}, "absent": "unregistered_crop"}),
+        json!({"kind": "assessed", "subject": "bird", "reading": "eye", "blur_on_edges": 0.0, "eye": {"x": 2, "y": 1}, "absent": "unregistered_crop"}),
         worker.message()?
     );
     worker.finish(0)
