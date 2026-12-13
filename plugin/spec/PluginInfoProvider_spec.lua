@@ -600,7 +600,7 @@ describe("PluginInfoProvider server task", function()
                 nil, nil, nil
         end
         local function startFromPanel()
-            pressPanelButton(require("PluginInfoProvider"), "Start Server")
+            pressPanelButton(loadInfoProvider(), "Start Server")
             _G.LightroomAgent_State.sendConnected = true
         end
         local function answer(action)
@@ -652,8 +652,18 @@ describe("PluginInfoProvider server task", function()
             end
         )
 
+        local function loadErrors()
+            local log = require "shared/Log"
+            local original = log.error
+            local errors = {}
+            log.error = function(message) errors[#errors + 1] = message end
+            finally(function() log.error = original end)
+            return errors
+        end
+
         it("answers every action of a module whose first load failed with that cause, loading it once", function()
             initialised()
+            local errors = loadErrors()
             local healthy = { searchPhotos = function() return { healthy = true } end }
             package.loaded["catalog/HandlerSearch"] = healthy
             local attempts = failingOnce(
@@ -662,10 +672,14 @@ describe("PluginInfoProvider server task", function()
                 { createBrushMask = function() return {} end, addBrushStrokes = function() return {} end }
             )
             loadPluginInit()
+            assert.are.same({ "Could not load masks/HandlerBrushMasks: HandlerBrushMasks.lua:7: broken" }, errors)
             startFromPanel()
 
             for _, action in ipairs({ "create_brush_mask", "add_brush_strokes" }) do
-                assert.matches("HandlerBrushMasks.lua:7: broken", answer(action).error, 1, true)
+                local refusal = answer(action)
+                assert.matches("HandlerBrushMasks.lua:7: broken", refusal.error, 1, true)
+                assert.are.equal("none", refusal.effect)
+                assert.are.equal(0, _G.LightroomAgent_State.inFlightRequests)
             end
             loadInfoProvider()
             assert.matches("HandlerBrushMasks.lua:7: broken", answer("add_brush_strokes").error, 1, true)
@@ -689,14 +703,22 @@ describe("PluginInfoProvider server task", function()
             assert.are.equal(1, attempts())
         end)
 
-        it("keeps the results across a reload while the server is stopped", function()
+        it("logs both independent failures at each init and keeps the first results across a stopped reload", function()
             initialised()
+            local errors = loadErrors()
+            local search = failingOnce("catalog/HandlerSearch", "search unavailable")
             local attempts = failingOnce("masks/HandlerBrushMasks", "HandlerBrushMasks.lua:7: broken")
+            local first = "Could not load catalog/HandlerSearch: search unavailable"
+            local second = "Could not load masks/HandlerBrushMasks: HandlerBrushMasks.lua:7: broken"
             loadPluginInit()
+            assert.are.same({ first, second }, errors)
             loadPluginInit()
+            assert.are.same({ first, second, first, second }, errors)
             startFromPanel()
 
+            assert.are.equal(first, answer("search_photos").error)
             assert.matches("HandlerBrushMasks.lua:7: broken", answer("create_brush_mask").error, 1, true)
+            assert.are.equal(1, search())
             assert.are.equal(1, attempts())
         end)
     end)

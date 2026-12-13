@@ -2,11 +2,6 @@
 # LR SDK globals live in lightroom.yml.
 std = "lightroom"
 
-exclude = [
-  # Vendored third-party JSON codec; not ours to lint.
-  "plugin/LightroomAgent.lrplugin/shared/JSON.lua",
-]
-
 [lints]
 # `if cond then return end` guards and `pcall(function() ... end)` wrappers are
 # idiomatic Lua and pervasive here; luacheck never flagged them.

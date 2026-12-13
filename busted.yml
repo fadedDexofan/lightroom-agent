@@ -84,6 +84,13 @@ globals:
   assert.matches:
     args:
       - type: "..."
+  assert.near:
+    args:
+      - type: number
+      - type: number
+      - type: number
+      - required: false
+        type: string
   assert.same:
     args:
       - type: "..."

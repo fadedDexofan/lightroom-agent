@@ -9,7 +9,8 @@ import path from 'node:path';
 import { withLocalTools } from '../../src/tools/local-tools.js';
 import { decodeReference } from '../../src/catalog/image-codec.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
-import { MEASURE_EDGE, measures } from '../../src/catalog/image-measures.js';
+import { fullResolutionMeasures, MEASURE_EDGE, measures } from '../../src/catalog/image-measures.js';
+import transfer from '../fixtures/srgb-transfer.json' with { type: 'json' };
 import { resampledToEdge } from '../helpers/area-resample.js';
 import { jpegOfPixels } from '../helpers/jpeg.js';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
@@ -189,6 +190,14 @@ describe('measure_image', () => {
       const result = await measured({ path: await file(`shadow-${level}.png`, bytes) });
 
       expect(result.full_resolution.log_average_lightness).toBe(lightness);
+    },
+  );
+
+  it.each(transfer)(
+    'decodes green level $green across the sRGB breakpoint before rounding L*',
+    ({ red, green, blue, lightness }) => {
+      const data = Uint8Array.of(red, green, blue, 255);
+      expect(fullResolutionMeasures({ width: 1, height: 1, data }).lightness_percentiles.p50).toBe(lightness);
     },
   );
 
