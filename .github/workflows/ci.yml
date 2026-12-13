@@ -107,9 +107,7 @@ jobs:
       - name: Generated files are up to date
         if: needs.changes.outputs.code != 'false' && matrix.os == 'ubuntu-latest'
         working-directory: .
-        run: |
-          git diff --exit-code -- plugin/LightroomAgent.lrplugin/Contract.lua mcpb/manifest.json server.json server/src/cli/skill-content.ts server/src/focus/focus-release.ts codex/skills
-          test -z "$(git ls-files --others --exclude-standard -- codex/skills)"
+        run: node scripts/ci-changes.mjs --check-generated
 
       - name: Live kit scripts parse
         if: needs.changes.outputs.code != 'false' && matrix.os == 'ubuntu-latest'

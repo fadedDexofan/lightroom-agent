@@ -13,7 +13,7 @@ For a new tool or a change in how an existing tool behaves, open an issue first,
 
 ## Set up
 
-You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua and cargo-deny, and [rustup](https://rustup.rs/), which installs the pinned Rust toolchains of the focus worker and of the server's image codec (with its `wasm32-wasip1` target) on first use; `npm run build` compiles the codec.
+You need [mise](https://mise.jdx.dev/), which provisions the pinned Node.js, Lua 5.1.5 (the version Lightroom runs) with LuaRocks, selene, StyLua, cargo-deny and cargo-nextest, and [rustup](https://rustup.rs/), which installs the pinned Rust toolchains of the focus worker and of the server's image codec (with its `wasm32-wasip1` target) on first use; `npm run build` compiles the codec.
 
 ```sh
 git clone https://github.com/fadedDexofan/lightroom-agent.git
@@ -29,7 +29,11 @@ To try your build in a client, point it at this checkout's server, for example i
 
 ## Check your change
 
-Run what CI runs, after your last edit:
+For an agent's final check before reporting, run `mise run test:changed -- <base>` from the repository root. Use the branch or commit the work started from. This includes changes since the merge base, staged and unstaged edits, both sides of renames and untracked files outside the ignore rules. Omit the base only when all your changes are uncommitted. To preview the selection, run `node scripts/ci-changes.mjs --select <base>`.
+
+The task prints the selection and checks formatting whenever it selects tests. It builds before running Vitest or the live-kit unit tests. After building, it fails if any generated file checked by CI is untracked or differs from the Git index. It runs type checking and lint with Vitest, Lua lint with busted and each selected Rust crate's lint with its tests. Unknown paths, configuration, lockfiles, toolchain changes and an empty list select everything. Documentation alone selects no tests unless a suite reads it. Rust host tests use nextest. The codec also runs through `cargo test` on WASI.
+
+For integration and before committing, run the full list after your last edit. CI keeps its full checks and existing documentation-only shortcut.
 
 ```sh
 cd server
