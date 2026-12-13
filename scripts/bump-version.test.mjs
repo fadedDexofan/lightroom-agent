@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "../server/src/bridge/ports.ts";
+import { DEFAULT_READ_ONLY } from "../server/src/cli/settings.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VERSIONED_FILES = [
@@ -295,6 +297,31 @@ test("crlf_cargo_files: --check reads and a bump rewrites CRLF Cargo files, keep
 });
 
 const CODEX_PASSES_ON = ["LIGHTROOM_AGENT_REQUEST_PORT", "LIGHTROOM_AGENT_RESPONSE_PORT", "LIGHTROOM_AGENT_READ_ONLY"];
+for (const locale of ["", ".ja", ".ru", ".zh-TW"]) {
+  const file = `docs/installation${locale}.md`;
+  test(`${file} passes the Codex launch settings through TOML and the source command`, () => {
+    const { env, env_vars } = readJson(repoRoot, "codex/.mcp.json").mcpServers.lightroom;
+    const page = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    const lists = [...page.matchAll(/^env_vars\s*=\s*(\[.*\])\s*$/gm)];
+    assert.deepEqual(
+      lists.map((match) => JSON.parse(match[1])),
+      [env_vars],
+    );
+    const defaults = {
+      LIGHTROOM_AGENT_REQUEST_PORT: DEFAULT_REQUEST_PORT,
+      LIGHTROOM_AGENT_RESPONSE_PORT: DEFAULT_RESPONSE_PORT,
+      LIGHTROOM_AGENT_READ_ONLY: DEFAULT_READ_ONLY,
+    };
+    const command = [
+      "codex mcp add lightroom",
+      `--env LIGHTROOM_AGENT_TOOLSETS=${env.LIGHTROOM_AGENT_TOOLSETS}`,
+      ...env_vars.map((name) => `--env ${name}=${defaults[name]}`),
+      '-- node "$PWD/server/dist/index.js"',
+    ];
+    assert.deepEqual(page.match(/^codex mcp add lightroom .*$/gm), [command.join(" ")]);
+  });
+}
+
 for (const missing of CODEX_PASSES_ON) {
   test(`codex_launch_passes_settings_on: --check reports a missing ${missing} and a bump restores it`, () => {
     const root = copyOfRepo();

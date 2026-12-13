@@ -81,8 +81,10 @@ npm --prefix server run build
 # Claude Code，只在這個目錄中使用（加上 --scope user 可用於所有專案）
 claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
 # Codex
-codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
+codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all --env LIGHTROOM_AGENT_REQUEST_PORT=58763 --env LIGHTROOM_AGENT_RESPONSE_PORT=58764 --env LIGHTROOM_AGENT_READ_ONLY=false -- node "$PWD/server/dist/index.js"
 ```
+
+執行 Codex 命令前，請將連接埠設成與增效模組管理員相同的值，若要使用唯讀模式，請將 `LIGHTROOM_AGENT_READ_ONLY=false` 改為 `LIGHTROOM_AGENT_READ_ONLY=true`。
 
 更新時，先拉取最新的原始碼並執行 `npm --prefix server run build`，接著結束所有用戶端，執行 `node server/dist/index.js install-plugin`，重新啟動 Lightroom，再啟動用戶端。伺服器會自動將舊版增效模組更新到新版。如果從原始碼建置的增效模組與已安裝的增效模組版本號相同，但組建不同，就需要依照上述步驟執行 `install-plugin` 手動安裝。[CONTRIBUTING.md](../CONTRIBUTING.md) 說明如何參與程式碼開發。
 

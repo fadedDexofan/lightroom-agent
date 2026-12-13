@@ -8,7 +8,7 @@ import { readToken, tokenFilePath } from "./bridge/token.js";
 import { requestPort, responsePort } from "./bridge/ports.js";
 import { parseToolsets, type Toolset } from "./tools/toolsets.js";
 import { TIMEOUT_MS_BY_DURATION } from "./tools/tool-durations.js";
-import { parseBooleanSetting } from "./cli/settings.js";
+import { DEFAULT_READ_ONLY, parseBooleanSetting } from "./cli/settings.js";
 import { serveMcp } from "./cli/create-server.js";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import { servedSkills } from "./cli/skill-catalog.js";
@@ -115,7 +115,11 @@ async function main() {
   let RESPONSE_PORT: number;
   try {
     toolsets = parseToolsets(process.env.LIGHTROOM_AGENT_TOOLSETS);
-    readOnly = parseBooleanSetting("LIGHTROOM_AGENT_READ_ONLY", process.env.LIGHTROOM_AGENT_READ_ONLY, false);
+    readOnly = parseBooleanSetting(
+      "LIGHTROOM_AGENT_READ_ONLY",
+      process.env.LIGHTROOM_AGENT_READ_ONLY,
+      DEFAULT_READ_ONLY,
+    );
     skills = await servedSkills(process.env.LIGHTROOM_AGENT_SERVE_SKILL);
   } catch (err) {
     console.error((err as Error).message);

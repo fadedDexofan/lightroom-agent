@@ -10,8 +10,10 @@ export const PLUGIN_FOLDER = "LightroomAgent.lrplugin";
 function isRegularFile(file: string): boolean {
   try {
     return fs.lstatSync(file).isFile();
-  } catch {
-    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw err;
   }
 }
 
@@ -25,7 +27,13 @@ export function findBundledPlugin(distDir: string): { source: string; layout: Bu
     [path.join(distDir, "..", PLUGIN_FOLDER), "package"],
     [path.join(distDir, "..", "..", PLUGIN_FOLDER), "package"],
   ];
-  const found = candidates.find(([dir]) => isBundle(dir));
+  const found = candidates.find(([dir]) => {
+    try {
+      return isBundle(dir);
+    } catch {
+      return false;
+    }
+  });
   return found ? { source: path.resolve(found[0]), layout: found[1] } : null;
 }
 

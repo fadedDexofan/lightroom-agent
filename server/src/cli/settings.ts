@@ -1,3 +1,5 @@
+export const DEFAULT_READ_ONLY = false;
+
 export function parseBooleanSetting(name: string, raw: string | undefined, fallback: boolean): boolean {
   const value = raw?.trim() ?? "";
   if (value === "") return fallback;

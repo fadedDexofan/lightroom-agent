@@ -81,8 +81,10 @@ npm --prefix server run build
 # Claude Code, только в этой папке (добавьте --scope user для всех проектов)
 claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
 # Codex
-codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
+codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all --env LIGHTROOM_AGENT_REQUEST_PORT=58763 --env LIGHTROOM_AGENT_RESPONSE_PORT=58764 --env LIGHTROOM_AGENT_READ_ONLY=false -- node "$PWD/server/dist/index.js"
 ```
+
+Перед запуском команды Codex укажите те же порты, что и в Диспетчере плагинов, а для доступа только на чтение замените `LIGHTROOM_AGENT_READ_ONLY=false` на `LIGHTROOM_AGENT_READ_ONLY=true`.
 
 Для обновления выполните `git pull` и `npm --prefix server run build`, закройте все клиенты, выполните `node server/dist/index.js install-plugin`, перезапустите Lightroom, затем запустите клиенты. Сервер автоматически обновляет плагин Lightroom до более новой версии. Если номер версии остался прежним, а сборка изменилась, установите её вручную командой `install-plugin`, как описано выше. Работа с кодом описана в [CONTRIBUTING.md](../CONTRIBUTING.md).
 

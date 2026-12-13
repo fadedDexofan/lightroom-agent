@@ -327,6 +327,37 @@ describe('installPlugin', () => {
     expect(fs.existsSync(installed)).toBe(false);
   });
 
+  it.each(['io.test.agent', 'com.other.plugin'])(
+    'targets Modules and names the folder in Plugins with toolkit %s',
+    (id) => {
+      const pairing = bundled(tmp);
+      installPlugin(pairing);
+      const other = path.join(lightroomPluginsDir(), 'LightroomAgent.lrplugin');
+      placeBundle(other, { id, build: 'stale' });
+      const contents = () =>
+        fs.readdirSync(other).map((name) => [name, fs.readFileSync(path.join(other, name), 'utf8')]);
+      const before = contents();
+      const log = vi.fn();
+      admitLeader(pairing, true, log);
+      const result = installPlugin(pairing);
+      expect(result).toMatchObject({ status: 'current', destination: installed });
+      const message = describeInstall(result);
+      const refusal = loadedBuildRefusal(pairing, { version: '0.9.0', build: 'stale' });
+
+      const folderNotice = `Another folder named LightroomAgent.lrplugin exists at ${other}.`;
+      for (const diagnostic of [message, refusal]) {
+        expect(diagnostic).toContain(installed);
+        expect(diagnostic).toContain(folderNotice);
+        expect(diagnostic).toContain('Plug-in Manager');
+      }
+      expect(log).toHaveBeenCalledWith(`[install-plugin] ${message}`);
+      placeBundle(installed, { version: '9.0.0' });
+      expect(() => admitLeader(pairing, true, log)).toThrow(folderNotice);
+      expect(fs.readFileSync(path.join(other, 'Contract.lua'), 'utf8')).toContain('BUILD = "stale"');
+      expect(contents()).toEqual(before);
+    },
+  );
+
   it.each([
     [
       { status: 'installed', destination: '/M/LightroomAgent.lrplugin' },
@@ -416,11 +447,15 @@ describe.each([
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('makes install refuse and copy nothing', () => {
+  it('makes install refuse before recovering an interrupted swap', () => {
+    const destination = path.join(lightroomModulesDir(), 'LightroomAgent.lrplugin');
+    const aside = `${destination}.replaced-${process.pid}`;
+    placeBundle(aside);
     const result = installPlugin(bundled(tmp));
 
     expect(result).toEqual({ status: 'conflict', conflicting: path.join(dirOf(), 'LightroomMCP.lrplugin') });
-    expect(fs.existsSync(path.join(lightroomModulesDir(), 'LightroomAgent.lrplugin'))).toBe(false);
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(fs.existsSync(path.join(aside, 'Info.lua'))).toBe(true);
   });
 
   it("makes the leader's install log the conflict instead of installing", () => {

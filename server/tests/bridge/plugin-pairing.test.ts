@@ -1,14 +1,15 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expectedIdentity, renderContractLua } from '../../src/bridge/contract-lua.js';
-import { findBundledPlugin, pairingOf } from '../../src/bridge/plugin-pairing.js';
+import { confirmPairing, findBundledPlugin, pairingOf, PairingLost } from '../../src/bridge/plugin-pairing.js';
 import { VERSION } from '../../src/version.js';
 
 const roots: string[] = [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   while (roots.length > 0) fs.rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -52,22 +53,32 @@ describe('pairingOf', () => {
   );
 
   it.each([
-    ['regenerated', true],
-    ['stale', false],
-  ] as const)('refuses changed plug-in Lua with a %s contract', (_contract, rebuilt) => {
+    [
+      'regenerated after a Lua change',
+      (bundle: string) => {
+        fs.writeFileSync(path.join(bundle, 'Handler.lua'), 'return 2\n');
+        regenerate(bundle);
+      },
+    ],
+    [
+      'edited in Contract.lua alone',
+      (bundle: string) => {
+        const file = path.join(bundle, 'Contract.lua');
+        fs.writeFileSync(
+          file,
+          fs.readFileSync(file, 'utf8').replace(/DEFAULT_PAGE_LIMIT = \d+/, 'DEFAULT_PAGE_LIMIT = 7'),
+        );
+      },
+    ],
+    ['edited in Lua alone', (bundle: string) => fs.writeFileSync(path.join(bundle, 'Handler.lua'), 'return 2\n')],
+  ] as const)('refuses a checkout %s at startup and promotion', (_change, edit) => {
     const { dist, bundle } = built();
-    fs.writeFileSync(path.join(bundle, 'Handler.lua'), 'return 2\n');
-    if (rebuilt) regenerate(bundle);
+    const pairing = pairingOf(dist);
+    if (pairing.kind !== 'paired') throw new Error(pairing.reason);
+    edit(bundle);
 
     expect(pairingOf(dist)).toEqual({ kind: 'unpaired', reason: CHECKOUT_FIX });
-  });
-
-  it("refuses a bundle whose Contract.lua carries this build's stamp over another contract row", () => {
-    const { dist, bundle } = built();
-    const file = path.join(bundle, 'Contract.lua');
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/DEFAULT_PAGE_LIMIT = \d+/, 'DEFAULT_PAGE_LIMIT = 7'));
-
-    expect(pairingOf(dist)).toEqual({ kind: 'unpaired', reason: CHECKOUT_FIX });
+    expect(() => confirmPairing(pairing)).toThrow(new PairingLost(CHECKOUT_FIX));
   });
 
   it.each([
@@ -124,6 +135,30 @@ describe('pairingOf', () => {
     roots.push(root);
 
     expect(pairingOf(path.join(root, 'server', 'dist'))).toEqual({ kind: 'unpaired', reason: NO_BUNDLE });
+  });
+});
+
+describe('confirmPairing', () => {
+  it('propagates a transient inspection failure so promotion can retry the same pairing', () => {
+    const { dist } = built();
+    const pairing = pairingOf(dist);
+    if (pairing.kind !== 'paired') throw new Error(pairing.reason);
+    const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    vi.spyOn(fs, 'lstatSync').mockImplementationOnce(() => {
+      throw denied;
+    });
+
+    expect(() => confirmPairing(pairing)).toThrow(denied);
+    expect(() => confirmPairing(pairing)).not.toThrow();
+  });
+
+  it('loses the pairing when a required file disappears before promotion', () => {
+    const { dist, bundle } = built();
+    const pairing = pairingOf(dist);
+    if (pairing.kind !== 'paired') throw new Error(pairing.reason);
+    fs.rmSync(path.join(bundle, 'Info.lua'));
+
+    expect(() => confirmPairing(pairing)).toThrow(new PairingLost(CHECKOUT_FIX));
   });
 });
 

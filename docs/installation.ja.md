@@ -81,8 +81,10 @@ npm --prefix server run build
 # Claude Code、このディレクトリでのみ有効（すべてのプロジェクトで使うには --scope user を追加）
 claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
 # Codex
-codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
+codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all --env LIGHTROOM_AGENT_REQUEST_PORT=58763 --env LIGHTROOM_AGENT_RESPONSE_PORT=58764 --env LIGHTROOM_AGENT_READ_ONLY=false -- node "$PWD/server/dist/index.js"
 ```
+
+Codex のコマンドを実行する前に、ポート番号をプラグインマネージャーの設定に合わせ、読み取り専用にする場合は `LIGHTROOM_AGENT_READ_ONLY=false` を `LIGHTROOM_AGENT_READ_ONLY=true` に変更してください。
 
 アップデートするには、pull して `npm --prefix server run build` を実行し、すべてのクライアントを終了して `node server/dist/index.js install-plugin` を実行し、Lightroom を再起動してからクライアントを起動します。サーバーは古いプラグインを自動で更新しますが、バージョンはインストール済みのものと同じでビルドが異なるチェックアウトの場合は、このように明示的にインストールする必要があります。コードの開発については [CONTRIBUTING.md](../CONTRIBUTING.md) を参照してください。
 
