@@ -723,7 +723,7 @@ describe("PluginInfoProvider server task", function()
         end)
     end)
 
-    it("catalog_info_commits_no_pending_edit: nor do ping, previews, focus sources or mask status", function()
+    it("catalog_info_commits_no_pending_edit: nor do ping, previews, focus reads or mask status", function()
         local events = {}
         local binds, _, state = serving({ develop = events })
         package.loaded["catalog/HandlerSearch"] = {
@@ -753,6 +753,10 @@ describe("PluginInfoProvider server task", function()
                 events[#events + 1] = "focus sources"
                 return {}
             end,
+            projectFocusSubjects = function()
+                events[#events + 1] = "projection"
+                return {}
+            end,
         }
 
         package.loaded["masks/HandlerMasks"] = {
@@ -768,6 +772,7 @@ describe("PluginInfoProvider server task", function()
             "render_preview",
             "render_duplicate_preview",
             "read_focus_sources",
+            "project_focus_subjects",
             "get_mask_status",
             "search_photos",
         }) do
@@ -783,10 +788,16 @@ describe("PluginInfoProvider server task", function()
             )
         end
 
-        assert.are.same(
-            { "catalog info", "preview", "duplicate preview", "focus sources", "mask status", "commit true", "search" },
-            events
-        )
+        assert.are.same({
+            "catalog info",
+            "preview",
+            "duplicate preview",
+            "focus sources",
+            "projection",
+            "mask status",
+            "commit true",
+            "search",
+        }, events)
     end)
 
     it("rotate_photos_commits_no_pending_edit_at_dispatch: its crop step reads before any commit", function()

@@ -120,6 +120,7 @@ local WITHOUT_COMMIT = {
     get_catalog_info = true,
     get_mask_status = true,
     ping = true,
+    project_focus_subjects = true,
     read_focus_sources = true,
     render_duplicate_preview = true,
     render_preview = true,

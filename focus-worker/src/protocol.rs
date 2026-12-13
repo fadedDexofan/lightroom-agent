@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::assess::{AssessError, Assessment, Unassessed, assess};
-use crate::decode::{DecodeError, decode};
+use crate::assess::{AssessError, Assessment, Eye, StoredBox, StoredSubject, Unassessed, assess};
+use crate::decode::{DecodeError, RegistrationError, decode};
 use crate::network::Network;
 use crate::orientation::Orientation;
 
@@ -15,18 +15,33 @@ pub(crate) struct Request {
     orientation: Orientation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(crate) struct EyePosition {
-    x: i64,
-    y: i64,
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Projection<T> {
+    Stored(T),
+    Absent(RegistrationError),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+impl<T> From<Result<T, RegistrationError>> for Projection<T> {
+    fn from(position: Result<T, RegistrationError>) -> Self {
+        match position {
+            Ok(stored) => Self::Stored(stored),
+            Err(reason) => Self::Absent(reason),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
 pub(crate) enum Reason {
     NoBird,
-    NoConfidentEye,
-    Undecodable,
+    NoConfidentEye {
+        #[serde(flatten)]
+        projection: Projection<StoredBox>,
+    },
+    Undecodable {
+        detail: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,12 +58,13 @@ pub(crate) enum Failure {
 pub(crate) enum Reply {
     Assessed {
         blur_on_edges: f64,
-        eye: EyePosition,
+        eye: Eye,
+        #[serde(flatten)]
+        projection: Projection<StoredSubject>,
     },
     NotAssessed {
+        #[serde(flatten)]
         reason: Reason,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
     },
     Failed {
         error: Failure,
@@ -72,18 +88,21 @@ impl From<Assessment> for Reply {
     fn from(assessment: Assessment) -> Self {
         match assessment {
             Assessment::Assessed {
-                blur_on_edges, eye, ..
+                blur_on_edges,
+                eye,
+                stored,
             } => Self::Assessed {
                 blur_on_edges,
-                eye: EyePosition { x: eye.x, y: eye.y },
+                eye,
+                projection: stored.into(),
             },
             Assessment::NotAssessed(Unassessed::NoBird) => Self::NotAssessed {
                 reason: Reason::NoBird,
-                detail: None,
             },
-            Assessment::NotAssessed(Unassessed::NoConfidentEye) => Self::NotAssessed {
-                reason: Reason::NoConfidentEye,
-                detail: None,
+            Assessment::NotAssessed(Unassessed::NoConfidentEye(stored)) => Self::NotAssessed {
+                reason: Reason::NoConfidentEye {
+                    projection: stored.into(),
+                },
             },
         }
     }
@@ -100,8 +119,9 @@ impl From<DecodeError> for Reply {
             | DecodeError::DevelopPanicked(_)
             | DecodeError::NotThreeColour
             | DecodeError::Degenerate(_) => Self::NotAssessed {
-                reason: Reason::Undecodable,
-                detail: Some(error.to_string()),
+                reason: Reason::Undecodable {
+                    detail: error.to_string(),
+                },
             },
         }
     }
@@ -202,7 +222,7 @@ mod tests {
     fn outcomes_serialize_as_the_stdio_contract() -> Result<(), Box<dyn Error>> {
         let reply = |reply: Reply| serde_json::to_value(reply);
         assert_eq!(
-            json!({"kind": "assessed", "blur_on_edges": 0.25, "eye": {"x": 3, "y": 4}}),
+            json!({"kind": "assessed", "blur_on_edges": 0.25, "eye": {"x": 3, "y": 4}, "absent": "unregistered_crop"}),
             reply(
                 Assessment::Assessed {
                     blur_on_edges: 0.25,
@@ -217,8 +237,13 @@ mod tests {
             reply(Assessment::NotAssessed(Unassessed::NoBird).into())?
         );
         assert_eq!(
-            json!({"kind": "not_assessed", "reason": "no_confident_eye"}),
-            reply(Assessment::NotAssessed(Unassessed::NoConfidentEye).into())?
+            json!({"kind": "not_assessed", "reason": "no_confident_eye", "absent": "unregistered_crop"}),
+            reply(
+                Assessment::NotAssessed(Unassessed::NoConfidentEye(Err(
+                    crate::decode::RegistrationError::UnregisteredCrop
+                )))
+                .into()
+            )?
         );
         let undecodable = reply(DecodeError::NotThreeColour.into())?;
         assert_eq!(Some(&json!("undecodable")), undecodable.get("reason"));

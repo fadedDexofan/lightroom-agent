@@ -1,4 +1,5 @@
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local JSON = PluginLoader.load "shared/JSON"
 local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
@@ -7,7 +8,7 @@ local Reply = PluginLoader.load "shared/Reply"
 local SavedSettingsBatch = {}
 
 local MAX_DATA_BYTES = 1000000
-SavedSettingsBatch.REPLY_RESERVE_SECONDS = 5
+SavedSettingsBatch.REPLY_RESERVE_SECONDS = Contract.SAVED_SETTINGS_REPLY_RESERVE_SECONDS
 
 function SavedSettingsBatch.run(context, catalog, operation)
     local function dataOf(rows) return { [operation.field] = rows } end

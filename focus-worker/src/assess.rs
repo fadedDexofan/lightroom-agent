@@ -1,6 +1,8 @@
 use std::fmt;
+use std::num::NonZeroU32;
 
 use num_traits::ToPrimitive;
+use serde::Serialize;
 
 use crate::decode::{Frame, RegistrationError};
 use crate::grid::{Degenerate, Region, extent, rounded_half_even, truncated};
@@ -31,37 +33,44 @@ pub(crate) enum Assessment {
     NotAssessed(Unassessed),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Unassessed {
     NoBird,
-    NoConfidentEye,
+    NoConfidentEye(Result<StoredBox, RegistrationError>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) struct Eye {
     pub(crate) x: i64,
     pub(crate) y: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub(crate) struct StoredSubject {
-    pub(crate) bounds: [f64; 4],
+    #[serde(flatten)]
+    pub(crate) region: StoredBox,
     pub(crate) eye: (f64, f64),
 }
 
-impl StoredSubject {
-    fn project(
-        frame: &Frame,
-        content_bounds: [f64; 4],
-        eye: (f64, f64),
-    ) -> Result<Self, RegistrationError> {
-        let geometry = frame.projection?.geometry();
-        let rgb = frame.rgb();
-        let size = geometry.stored_size((f64::from(rgb.width()), f64::from(rgb.height())));
-        let (x, y) = geometry.stored_pixel_center(eye, size);
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub(crate) struct StoredBox {
+    pub(crate) frame_size: (u32, u32),
+    pub(crate) bounds: [f64; 4],
+}
+
+struct DetectionResize {
+    width: NonZeroU32,
+    height: NonZeroU32,
+    scale: f64,
+}
+
+impl DetectionResize {
+    fn for_frame(width: f64, height: f64) -> Result<Self, Degenerate> {
+        let scale = DETECTION_EDGE / width.max(height);
         Ok(Self {
-            bounds: geometry.stored_rectangle(content_bounds, (1.0, 1.0)),
-            eye: (x / size.0, y / size.1),
+            width: extent(rounded_half_even(width * scale)?)?,
+            height: extent(rounded_half_even(height * scale)?)?,
+            scale,
         })
     }
 }
@@ -118,12 +127,8 @@ pub(crate) fn assess(
 ) -> Result<Assessment, AssessError> {
     let rgb = frame.rgb();
     let (width, height) = (f64::from(rgb.width()), f64::from(rgb.height()));
-    let scale = DETECTION_EDGE / width.max(height);
-    let small = lanczos3(
-        rgb,
-        extent(rounded_half_even(width * scale)?)?,
-        extent(rounded_half_even(height * scale)?)?,
-    )?;
+    let resize = DetectionResize::for_frame(width, height)?;
+    let small = lanczos3(rgb, resize.width, resize.height)?;
     let detection_input = Letterbox::of(&small)?;
     let bird = detector.predict(&detection_input)?.strongest_detection()?;
     if bird.confidence < MIN_BIRD_CONFIDENCE {
@@ -133,9 +138,24 @@ pub(crate) fn assess(
     let (half_w, half_h) = (f64::from(bird.size.0) / 2.0, f64::from(bird.size.1) / 2.0);
     let (small_w, small_h) = (f64::from(small.width()), f64::from(small.height()));
     let corners = [(cx - half_w, cy - half_h), (cx + half_w, cy + half_h)];
+    let stored = frame.projection.map(|orientation| {
+        let geometry = orientation.geometry();
+        let [(left, top), (right, bottom)] =
+            corners.map(|(x, y)| detection_input.content_fraction(x, y));
+        (
+            geometry,
+            StoredBox {
+                frame_size: geometry.stored_size((rgb.width(), rgb.height())),
+                bounds: geometry.stored_rectangle([left, top, right, bottom], (1.0, 1.0)),
+            },
+        )
+    });
     let [(x0, y0), (x1, y1)] = corners.map(|(x, y)| {
         let (x, y) = detection_input.to_source(x, y);
-        (x.clamp(0.0, small_w) / scale, y.clamp(0.0, small_h) / scale)
+        (
+            x.clamp(0.0, small_w) / resize.scale,
+            y.clamp(0.0, small_h) / resize.scale,
+        )
     });
     let margin = CROP_MARGIN * (x1 - x0).max(y1 - y0);
     let (crop_x, crop_y) = (
@@ -161,7 +181,9 @@ pub(crate) fn assess(
         })
         .flatten();
     let Some(eye) = eye else {
-        return Ok(Assessment::NotAssessed(Unassessed::NoConfidentEye));
+        return Ok(Assessment::NotAssessed(Unassessed::NoConfidentEye(
+            stored.map(|(_, region)| region),
+        )));
     };
     let (eye_x, eye_y) = pose_input.to_source(f64::from(eye.x), f64::from(eye.y));
     let eye = Eye {
@@ -183,11 +205,19 @@ pub(crate) fn assess(
         eye.x.to_f64().ok_or(Degenerate::OutOfRange)?,
         eye.y.to_f64().ok_or(Degenerate::OutOfRange)?,
     );
-    let [(left, top), (right, bottom)] =
-        corners.map(|(x, y)| detection_input.content_fraction(x, y));
     Ok(Assessment::Assessed {
         blur_on_edges: blur_on_edges_half(&window)?,
         eye,
-        stored: StoredSubject::project(frame, [left, top, right, bottom], center),
+        stored: stored.map(|(geometry, region)| {
+            let size = (
+                f64::from(region.frame_size.0),
+                f64::from(region.frame_size.1),
+            );
+            let (x, y) = geometry.stored_pixel_center(center, size);
+            StoredSubject {
+                region,
+                eye: (x / size.0, y / size.1),
+            }
+        }),
     })
 }

@@ -4,16 +4,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  Dispatcher,
   PluginNotSentError,
   PluginTimeoutError,
   REQUEST_CANCELLED,
   type PluginResponse,
 } from '../../src/bridge/dispatcher.js';
 import { assessFocus, FOCUS_PHOTO_SECONDS } from '../../src/focus/assess-focus.js';
+import * as focusComponent from '../../src/focus/focus-component.js';
 import type { FocusWorker } from '../../src/focus/focus-worker.js';
 import { stdioFocusWorker } from '../../src/focus/stdio-focus-worker.js';
 import { BATCH_REPLY_RESERVE_MS } from '../../src/tools/input-batch.js';
-import { isReadOnlyTool } from '../../src/tools/tool-contracts.js';
+import { developUseOf, isReadOnlyTool } from '../../src/tools/tool-contracts.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { finishReply } from '../../src/tools/tool-result.js';
 import { VERSION } from '../../src/version.js';
@@ -22,6 +24,7 @@ import { onHost, restoreHost } from '../helpers/host-platform.js';
 
 const FAKE_WORKER = fileURLToPath(new URL('../helpers/fake-focus-worker.ts', import.meta.url));
 const BUDGET_MS = BATCH_REPLY_RESERVE_MS + 30_000;
+const unregistered = { kind: 'bird', absent: 'unregistered_crop' };
 
 interface Photo {
   file: string;
@@ -80,6 +83,25 @@ function catalog(photos: Record<number, Photo>) {
 const fakeWorker = (version = VERSION, pidFile?: string) =>
   stdioFocusWorker({ command: process.execPath, args: [FAKE_WORKER, version, ...(pidFile ? [pidFile] : [])] });
 
+function timedWorker(perPhotoMs: number | 'limit', sent: [string, number][] = []): FocusWorker {
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  return {
+    start: async () => ({
+      assess: async (source, limitMs) => {
+        sent.push([source.path, limitMs]);
+        clock += perPhotoMs === 'limit' ? limitMs : perPhotoMs;
+        return {
+          kind: 'assessed',
+          blur_on_edges: 0.4,
+          stored: { frame_size: [6960, 4640], bounds: [0.2, 0.25, 0.6, 0.55], eye: [0.3, 0.4] },
+        };
+      },
+      stop: () => {},
+    }),
+  };
+}
+
 async function assessed(
   photos: Record<number, Photo>,
   ids: (number | string)[],
@@ -101,6 +123,287 @@ function exited(pid: number): boolean {
 }
 
 describe('assess_focus', () => {
+  it('projects the R7 detection once for each requested frame including a BC copy cropped to 0.1–0.9', async () => {
+    const { dispatcher } = catalog({
+      1: { file: 'r7', capture_seconds: 0 },
+      2: { file: 'copy', master: 1, capture_seconds: 0, orientation: 'BC' },
+      3: { file: 'r7', capture_seconds: 1 },
+      4: { file: 'no_confident_eye', capture_seconds: 2 },
+      5: { file: 'blur-0.7', capture_seconds: 3 },
+    });
+    const box = { x: 0.2, y: 0.25, width: 0.4, height: 0.3 };
+    const clipped = { x: 0, y: 0.25, width: 0.3334, height: 0.3 };
+    const turned = {
+      box: { x: 0.4375, y: 0.125, width: 0.375, height: 0.5 },
+      eye: { x: 0.6873653017241379, y: 0.2500897988505747 },
+    };
+    const warning = 'Positions ignore lens distortion correction, including manual adjustments. Check the render.';
+    const call = vi
+      .fn(dispatcher.call)
+      .mockImplementationOnce(dispatcher.call)
+      .mockResolvedValueOnce({
+        id: 'project',
+        result: {
+          data: {
+            results: [
+              { photo_id: '4', subject: { box } },
+              { photo_id: '3', subject: { absent: 'unsupported_warp' } },
+              { photo_id: '2', subject: turned },
+              { photo_id: '1', subject: { box: clipped, eye_absent: 'outside_frame', warning } },
+            ],
+          },
+        },
+      });
+    const ids = [2, 1, 3, 4, 5];
+    const reply = await assessFocus({ photo_ids: ids }, { call }, BUDGET_MS, undefined, fakeWorker());
+    const bird = { kind: 'bird', stored_size: [6960, 4640] };
+    expect(finishReply(true, reply)).toEqual({
+      outcome: 'done',
+      data: {
+        bursts: [
+          {
+            ranked: [
+              { photo_id: '5', rank: 1, size: 3, blur_on_edges: 0.7, subject: unregistered },
+              {
+                photo_id: '1',
+                rank: 2,
+                size: 3,
+                blur_on_edges: 0.375,
+                subject: { ...bird, box: clipped, eye_absent: 'outside_frame', warning },
+                same_original: [{ photo_id: '2', subject: { ...bird, ...turned } }],
+              },
+              {
+                photo_id: '3',
+                rank: 3,
+                size: 3,
+                blur_on_edges: 0.375,
+                subject: { ...bird, absent: 'unsupported_warp' },
+              },
+            ],
+            not_assessed: [{ photo_id: '4', reason: 'no_confident_eye', subject: { ...bird, box } }],
+          },
+        ],
+      },
+    });
+    const stored = { frame_size: [6960, 4640], bounds: [0.2, 0.25, 0.6, 0.55] };
+    const measured = { ...stored, eye: [0.30007183908045976, 0.35010775862068966] };
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call.mock.calls[1].slice(0, 2)).toEqual([
+      'project_focus_subjects',
+      {
+        photos: [
+          { photo_id: '2', path: '/shoot/1/r7.CR3', ...measured },
+          { photo_id: '1', path: '/shoot/1/r7.CR3', ...measured },
+          { photo_id: '3', path: '/shoot/3/r7.CR3', ...measured },
+          { photo_id: '4', path: '/shoot/4/no_confident_eye.CR3', ...stored },
+        ],
+      },
+    ]);
+    expect(developUseOf('assess_focus')).toBeUndefined();
+    expect(developUseOf('project_focus_subjects')).toBe('reads');
+  });
+
+  it.each([6000, 5000, 4999])('takes a Develop turn only if the plug-in can start with %i ms left', async (left) => {
+    const worker = timedWorker((30_000 - left) / 2);
+    const { dispatcher } = catalog({ 1: { file: 'r7', capture_seconds: 1 }, 2: { file: 'r7', capture_seconds: 2 } });
+    const call = vi.fn(dispatcher.call);
+    const options = { signal: new AbortController().signal };
+    const reply = await assessFocus({ photo_ids: [1, 2] }, { call }, BUDGET_MS, options, worker);
+    if (left > 5000) {
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(call).toHaveBeenLastCalledWith('project_focus_subjects', expect.anything(), left, {
+        ...options,
+        minimumMs: 5000,
+      });
+    } else {
+      expect(call).toHaveBeenCalledTimes(1);
+      const scored = { blur_on_edges: 0.4, subject: { absent: 'out_of_time' } };
+      expect(reply.result?.data).toMatchObject({ bursts: [{ ranked: [scored, scored] }] });
+    }
+  });
+
+  it.each([
+    [6000, 'out_of_time'],
+    [10_000, 'Lightroom was busy with get_develop_settings for 10 s; nothing was done.'],
+  ] as const)(
+    'keeps scores without sending a projection after a competing Develop turn takes %i ms',
+    async (wait, absent) => {
+      vi.spyOn(focusComponent, 'installedFocusWorker').mockReturnValue(timedWorker(14_000));
+      const ids = Array.from({ length: 20 }, (_, index) => index + 1);
+      const photos = ids.map((id) => ({
+        input: id,
+        photo_id: String(id),
+        path: `/shoot/${id}.CR3`,
+        orientation: 'AB',
+        capture_seconds: id,
+      }));
+      const frames: { id: string; action: string; budget_ms: number }[] = [];
+      const dispatcher: Dispatcher = new Dispatcher({
+        send(line) {
+          const frame = JSON.parse(line) as (typeof frames)[number];
+          frames.push(frame);
+          if (frame.action !== 'get_develop_settings') {
+            const data = frame.action === 'read_focus_sources' ? { photos } : { results: [] };
+            queueMicrotask(() => dispatcher.handleResponseLine(JSON.stringify({ id: frame.id, result: { data } })));
+          }
+          return true;
+        },
+        getToken: () => 'token',
+        connectionGeneration: () => 0,
+      });
+      const handler = createCallToolHandler({ admitted: () => 0, dispatcher });
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      try {
+        const competing = handler('get_develop_settings', { photo_ids: [1] });
+        await vi.advanceTimersByTimeAsync(0);
+        const focus = handler('assess_focus', { photo_ids: ids });
+        await vi.advanceTimersByTimeAsync(wait);
+        dispatcher.handleResponseLine(JSON.stringify({ id: frames[0].id, result: { data: {} } }));
+        await competing;
+        const result = envelopeOf(await focus);
+        expect(frames.map(({ action, budget_ms }) => [action, budget_ms])).toEqual([
+          ['get_develop_settings', 30_000],
+          ['read_focus_sources', 290_000],
+        ]);
+        expect(result).toMatchObject({
+          outcome: 'done',
+          data: {
+            bursts: [
+              {
+                ranked: ids.map((id) => ({
+                  photo_id: String(id),
+                  blur_on_edges: 0.4,
+                  subject: { absent },
+                })),
+              },
+            ],
+          },
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('reports an outdated focus component for detections without geometry, including copies', async () => {
+    const { result, actions } = await assessed(
+      {
+        1: { file: 'old_assessed', capture_seconds: 0 },
+        2: { file: 'old_no_eye', capture_seconds: 1 },
+        3: { file: 'copy', master: 1, capture_seconds: 0 },
+        4: { file: 'no_bird', capture_seconds: 2 },
+      },
+      [1, 2, 3, 4],
+    );
+    const subject = { kind: 'bird', absent: 'outdated_focus_component' };
+    expect(result).toEqual({
+      outcome: 'done',
+      data: {
+        bursts: [
+          {
+            ranked: [
+              {
+                photo_id: '1',
+                rank: 1,
+                size: 1,
+                blur_on_edges: 0.25,
+                subject,
+                same_original: [{ photo_id: '3', subject }],
+              },
+            ],
+            not_assessed: [
+              { photo_id: '2', reason: 'no_confident_eye', subject },
+              { photo_id: '4', reason: 'no_bird' },
+            ],
+          },
+        ],
+      },
+    });
+    expect(actions).toEqual(['read_focus_sources']);
+  });
+
+  it('keeps scores when the projection times out after inference', async () => {
+    const { dispatcher } = catalog({ 1: { file: 'r7', capture_seconds: 1 } });
+    const call = vi
+      .fn(dispatcher.call)
+      .mockImplementationOnce(dispatcher.call)
+      .mockRejectedValueOnce(new PluginTimeoutError(4000, Promise.resolve()));
+    const reply = await assessFocus({ photo_ids: [1] }, { call }, BUDGET_MS, undefined, fakeWorker());
+    expect(reply.result?.data).toMatchObject({
+      bursts: [{ ranked: [{ blur_on_edges: 0.375, subject: { absent: 'out_of_time' } }] }],
+    });
+  });
+
+  it('counts eleven ranked originals and keeps capture order on ties', async () => {
+    const photos = Object.fromEntries(
+      [0.2, 0.9, 0.6, 0.8, 0.5, 0.7, 0.3, 0.1, 0.6, 0.8, 0.4].map((blur, i) => [
+        i + 1,
+        { file: `blur-${blur}`, capture_seconds: i },
+      ]),
+    );
+    const { result } = await assessed(photos, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+    expect(result).toMatchObject({
+      data: {
+        bursts: [
+          {
+            ranked: [
+              { photo_id: '2', rank: 1, size: 11 },
+              { photo_id: '4', rank: 2, size: 11 },
+              { photo_id: '10', rank: 3, size: 11 },
+              { photo_id: '6', rank: 4, size: 11 },
+              { photo_id: '3', rank: 5, size: 11 },
+              { photo_id: '9', rank: 6, size: 11 },
+              { photo_id: '5', rank: 7, size: 11 },
+              { photo_id: '11', rank: 8, size: 11 },
+              { photo_id: '7', rank: 9, size: 11 },
+              { photo_id: '1', rank: 10, size: 11 },
+              { photo_id: '8', rank: 11, size: 11 },
+            ],
+          },
+        ],
+      },
+    });
+  });
+  it.each([
+    [undefined, 'out_of_time'],
+    ['cancelled', 'cancelled'],
+  ])('keeps per-photo projection failures when Lightroom stops with %s', async (problem, expected) => {
+    const { dispatcher } = catalog({
+      1: { file: 'r7', capture_seconds: 1 },
+      2: { file: 'copy', master: 1, capture_seconds: 1 },
+      3: { file: 'copy', master: 1, capture_seconds: 1 },
+    });
+    const call = vi
+      .fn(dispatcher.call)
+      .mockImplementationOnce(dispatcher.call)
+      .mockResolvedValueOnce({
+        id: 'project',
+        result: {
+          failed: [{ photo_id: '1', reason: 'no saved settings' }],
+          not_found: ['2'],
+          remaining: ['3'],
+          problem,
+        },
+      });
+    const reply = await assessFocus({ photo_ids: [1, 2, 3] }, { call }, BUDGET_MS, undefined, fakeWorker());
+    expect(reply.result?.data).toMatchObject({
+      bursts: [
+        {
+          ranked: [
+            {
+              blur_on_edges: 0.375,
+              subject: { absent: 'no saved settings' },
+              same_original: [
+                { photo_id: '2', subject: { absent: 'not_found' } },
+                { photo_id: '3', subject: { absent: expected } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
   it('assess_focus_reports_every_worker_state: each worker answer, a crash and the batch limit reach the agent, and nothing is written', async () => {
     const photos: Record<number, Photo> = {
       1: { file: 'blur-0.4', capture_seconds: 0 },
@@ -137,7 +440,7 @@ describe('assess_focus', () => {
       remaining: [9],
       not_found: [99],
     });
-    expect(actions).toEqual(['read_focus_sources']);
+    expect(actions).toEqual(['read_focus_sources', 'project_focus_subjects']);
     expect(isReadOnlyTool('assess_focus')).toBe(true);
 
     const handler = createCallToolHandler({ admitted: () => 0, dispatcher: catalog({}).dispatcher });
@@ -154,7 +457,7 @@ describe('assess_focus', () => {
       2: { file: 'hang', capture_seconds: 1 },
       3: { file: 'blur-0.2', capture_seconds: 2 },
     };
-    const { result } = await assessed(photos, [1, 2, 3], BATCH_REPLY_RESERVE_MS + 1500, pidFile);
+    const { result } = await assessed(photos, [1, 2, 3], BATCH_REPLY_RESERVE_MS + 11_500, pidFile);
     expect(result).toMatchObject({
       outcome: 'partial',
       data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.3 }], not_assessed: [] }] },
@@ -261,10 +564,27 @@ describe('assess_focus', () => {
         bursts: [
           {
             ranked: [
-              { photo_id: '6', rank: 1, blur_on_edges: 0.6, same_original: ['5'] },
-              { photo_id: '1', rank: 2, blur_on_edges: 0.2, same_original: ['3', '2'] },
+              {
+                photo_id: '6',
+                rank: 1,
+                size: 2,
+                blur_on_edges: 0.6,
+                subject: unregistered,
+                same_original: [{ photo_id: '5', subject: unregistered }],
+              },
+              {
+                photo_id: '1',
+                rank: 2,
+                size: 2,
+                blur_on_edges: 0.2,
+                subject: unregistered,
+                same_original: [
+                  { photo_id: '3', subject: unregistered },
+                  { photo_id: '2', subject: unregistered },
+                ],
+              },
             ],
-            not_assessed: [{ photo_id: '7', reason: 'no_bird', same_original: ['12'] }],
+            not_assessed: [{ photo_id: '7', reason: 'no_bird', same_original: [{ photo_id: '12' }] }],
           },
         ],
       },
@@ -306,32 +626,38 @@ describe('assess_focus', () => {
     });
   });
 
-  it('a_deadline_leaves_every_copy_remaining: an original not started in time leaves each of its requested photos remaining', async () => {
-    let clock = 0;
-    vi.spyOn(performance, 'now').mockImplementation(() => clock);
-    const sent: string[] = [];
-    const stub: FocusWorker = {
-      start: async () => ({
-        assess: async (source) => {
-          sent.push(source.path);
-          clock += BUDGET_MS;
-          return { kind: 'assessed', blurOnEdges: 0.4 };
-        },
-        stop: () => {},
-      }),
-    };
+  it('a_deadline_leaves_every_copy_remaining: filling the inference budget still projects the assessed photo', async () => {
+    const sent: [string, number][] = [];
+    const stub = timedWorker('limit', sent);
     const { dispatcher } = catalog({
       1: { file: 'blur-0.4', capture_seconds: 0 },
       2: { file: 'blur-0.1', capture_seconds: 1 },
       3: { file: 'copy', capture_seconds: 1, master: 2 },
     });
-    const reply = await assessFocus({ photo_ids: [3, 1, 2] }, dispatcher, BUDGET_MS, undefined, stub);
+    const subject = { box: { x: 0.2, y: 0.25, width: 0.4, height: 0.3 }, eye: { x: 0.3, y: 0.4 } };
+    const call = vi
+      .fn(dispatcher.call)
+      .mockImplementationOnce(dispatcher.call)
+      .mockResolvedValueOnce({
+        id: 'project',
+        result: { data: { results: [{ photo_id: '1', subject }] } },
+      });
+    const reply = await assessFocus({ photo_ids: [3, 1, 2] }, { call }, 32_000, undefined, stub);
     expect(finishReply(true, reply)).toMatchObject({
       outcome: 'partial',
-      data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.4 }], not_assessed: [] }] },
+      data: {
+        bursts: [
+          {
+            ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.4, subject }],
+            not_assessed: [],
+          },
+        ],
+      },
       remaining: [3, 2],
     });
-    expect(sent).toEqual(['/shoot/1/blur-0.4.CR3']);
+    expect(sent).toEqual([['/shoot/1/blur-0.4.CR3', 12_000]]);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call).toHaveBeenLastCalledWith('project_focus_subjects', expect.anything(), 10_000, { minimumMs: 5000 });
   });
 
   it('keeps the first spelling of a repeated input, as the catalog resolver does', async () => {
@@ -372,13 +698,16 @@ describe('assess_focus', () => {
         bursts: [
           {
             ranked: [
-              { photo_id: '1', rank: 1, blur_on_edges: 0.5 },
-              { photo_id: '2', rank: 2, blur_on_edges: 0.2 },
-              { photo_id: '3', rank: 3, blur_on_edges: 0.2 },
+              { photo_id: '1', rank: 1, size: 3, blur_on_edges: 0.5, subject: unregistered },
+              { photo_id: '2', rank: 2, size: 3, blur_on_edges: 0.2, subject: unregistered },
+              { photo_id: '3', rank: 3, size: 3, blur_on_edges: 0.2, subject: unregistered },
             ],
             not_assessed: [{ photo_id: '4', reason: 'no_bird' }],
           },
-          { ranked: [{ photo_id: '5', rank: 1, blur_on_edges: 0.9 }], not_assessed: [] },
+          {
+            ranked: [{ photo_id: '5', rank: 1, size: 1, blur_on_edges: 0.9, subject: unregistered }],
+            not_assessed: [],
+          },
         ],
       },
     });
@@ -406,7 +735,14 @@ describe('assess_focus', () => {
       });
       expect(envelopeOf(await handler('assess_focus', { photo_ids: [1] }))).toEqual({
         outcome: 'done',
-        data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.5 }], not_assessed: [] }] },
+        data: {
+          bursts: [
+            {
+              ranked: [{ photo_id: '1', rank: 1, size: 1, blur_on_edges: 0.5, subject: unregistered }],
+              not_assessed: [],
+            },
+          ],
+        },
       });
       expect(fs.readFileSync(argsFile, 'utf8').trimEnd().split('\n')).toEqual(models);
     },

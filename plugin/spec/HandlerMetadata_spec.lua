@@ -778,6 +778,105 @@ describe("HandlerMetadata writes when no photo_id is known", function()
     end)
 end)
 
+describe("HandlerMetadata.projectFocusSubjects", function()
+    local function detection(id, eye)
+        return {
+            photo_id = tostring(id),
+            path = "/a.CR3",
+            frame_size = { 6960, 4640 },
+            bounds = { 0.2, 0.25, 0.6, 0.55 },
+            eye = eye,
+        }
+    end
+
+    it("projects a stored detection through each photo's saved frame and keeps lens warnings", function()
+        local landscape = { width = 6960, height = 4640 }
+        local master = helper.fakePhoto({
+            id = 1,
+            path = "/a.CR3",
+            orientation = "AB",
+            dimensions = landscape,
+            developSettings = { CropLeft = 0.4, LensManualDistortionAmount = -15 },
+        })
+        local catalog, Handler = setup({
+            master,
+            helper.fakePhoto({
+                id = 2,
+                path = "/a.CR3",
+                orientation = "BC",
+                isVirtualCopy = true,
+                masterPhoto = master,
+                dimensions = { width = 4640, height = 6960 },
+                developSettings = { CropLeft = 0.1, CropTop = 0.1, CropRight = 0.9, CropBottom = 0.9 },
+            }),
+            helper.fakePhoto({
+                id = 3,
+                path = "/a.CR3",
+                orientation = "AB",
+                dimensions = landscape,
+                developSettings = { PerspectiveVertical = 2 },
+            }),
+            helper.fakePhoto({ id = 4, path = "/a.CR3", orientation = "AB", dimensions = landscape }),
+        })
+        local eye = { 0.30007183908045976, 0.35010775862068966 }
+        local args = { photos = { detection(2, eye), detection(1, eye), detection(3, eye), detection(4) } }
+        local rows = Handler.projectFocusSubjects(args, helper.requestContext()).data.results
+        assert.are.equal("2", rows[1].photo_id)
+        assert.are.same({ x = 0.4375, y = 0.125, width = 0.375, height = 0.5 }, rows[1].subject.box)
+        assert.is_true(math.abs(0.6873653017241379 - rows[1].subject.eye.x) < 1e-12)
+        assert.is_true(math.abs(0.2500897988505747 - rows[1].subject.eye.y) < 1e-12)
+        assert.are.same({
+            box = { x = 0, y = 0.25, width = 0.3334, height = 0.3 },
+            eye_absent = "outside_frame",
+            warning = "Positions ignore lens distortion correction, including manual adjustments. Check the render.",
+        }, rows[2].subject)
+        assert.are.same({ absent = "unsupported_warp" }, rows[3].subject)
+        assert.are.same({ box = { x = 0.2, y = 0.25, width = 0.4, height = 0.3 } }, rows[4].subject)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+    end)
+
+    it("distinguishes a cancelled projection from a deadline", function()
+        local _, Handler = setup({ helper.fakePhoto({ id = 1 }) })
+        local args = { photos = { detection(1) } }
+        local cancelled = Handler.projectFocusSubjects(args, helper.requestContext(nil, { cancelled = true }))
+        assert.are.same({ "1" }, cancelled.remaining)
+        assert.are.equal("cancelled", cancelled.problem)
+        local late = Handler.projectFocusSubjects(args, helper.requestContext(1))
+        assert.are.same({ "1" }, late.remaining)
+        assert.is_nil(late.problem)
+    end)
+
+    it("omits geometry for a relinked original or a different stored size", function()
+        local _, Handler = setup({
+            helper.fakePhoto({
+                id = 1,
+                path = "/b.CR3",
+                orientation = "AB",
+                dimensions = { width = 6960, height = 4640 },
+            }),
+            helper.fakePhoto({
+                id = 2,
+                path = "/a.CR3",
+                orientation = "AB",
+                dimensions = { width = 6960, height = 4600 },
+            }),
+            helper.fakePhoto({
+                id = 3,
+                path = "/a.CR3",
+                orientation = "AB",
+                dimensions = { width = 6900, height = 4640 },
+            }),
+        })
+        local args = { photos = { detection(1), detection(2), detection(3) } }
+        local rows = Handler.projectFocusSubjects(args, helper.requestContext()).data.results
+        assert.are.same({
+            { photo_id = "1", subject = { absent = "source_changed" } },
+            { photo_id = "2", subject = { absent = "source_changed" } },
+            { photo_id = "3", subject = { absent = "source_changed" } },
+        }, rows)
+    end)
+end)
+
 describe("HandlerMetadata.getFocusSources", function()
     it(
         "reads each photo's path, orientation and capture seconds once, by its first input, with not_found as given",

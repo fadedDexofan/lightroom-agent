@@ -100,7 +100,7 @@ fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
         "{request}"
     )?;
     assert_eq!(
-        json!({"kind": "assessed", "blur_on_edges": 0.0, "eye": {"x": 2, "y": 1}}),
+        json!({"kind": "assessed", "blur_on_edges": 0.0, "eye": {"x": 2, "y": 1}, "absent": "unregistered_crop"}),
         worker.message()?
     );
     worker.finish(0)
