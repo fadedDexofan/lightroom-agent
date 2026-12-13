@@ -1,6 +1,6 @@
 local DecimalText = require "shared/DecimalText"
 
-describe("DecimalText.fixed", function()
+describe("DecimalText", function()
     after_each(function() os.setlocale("C", "numeric") end)
 
     it("writes a decimal point and never an exponent, whatever the locale", function()
@@ -17,6 +17,21 @@ describe("DecimalText.fixed", function()
         assert.are.equal("-0.250000", DecimalText.fixed(-0.25, 6))
         assert.are.equal("0.000000", DecimalText.fixed(-1e-9, 6))
     end)
+
+    for _, case in ipairs({
+        { value = -0.145, rounded = -0.15, text = "-0.15" },
+        { value = 0.145, rounded = 0.15, text = "0.15" },
+        { value = -0.125, rounded = -0.13, text = "-0.13" },
+        { value = 0.125, rounded = 0.13, text = "0.13" },
+        { value = 0.235, rounded = 0.24, text = "0.24" },
+        { value = 0.024999999999999998, rounded = 0.02, text = "0.02" },
+        { value = -0.004, rounded = 0, text = "0.00" },
+    }) do
+        it(string.format("rounds %.17g to %s at the decimal half step", case.value, case.text), function()
+            assert.are.equal(case.text, DecimalText.fixed(case.value, 2))
+            assert.are.equal(case.rounded, DecimalText.round(case.value, 2))
+        end)
+    end
 
     it("writes the shortest decimal that reads back exactly, and whole numbers without a fraction", function()
         assert.truthy(os.setlocale("ru_RU.UTF-8", "numeric"))

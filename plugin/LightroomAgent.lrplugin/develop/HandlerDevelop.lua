@@ -1420,33 +1420,32 @@ local AUTO_PHOTO_AND_RESTORE_SECONDS = 60
 local AUTO_SETTLE_TIMEOUT_SECONDS = Contract.AUTO_CHANGE_WAIT_SECONDS
 local AUTO_STEADY_SECONDS = 1
 
-local function autoValues(catalog, photo, keys)
-    local settings, values = DevelopReadBack.savedIn(catalog, photo), {}
+local function autoValues(settings, keys)
+    local values = {}
     for _, key in ipairs(keys) do
         values[key] = settings[key]
     end
     return values
 end
 
-local function sameAutoValues(first, second, keys)
-    for _, key in ipairs(keys) do
-        if first[key] ~= second[key] then return false end
-    end
-    return true
-end
-
 local function autoOperation(context, catalog, photo, name, keys, controllerFunction, unchangedText)
-    local before = autoValues(catalog, photo, keys)
+    local before = autoValues(DevelopReadBack.savedIn(catalog, photo), keys)
     CatalogWrite.develop(context, catalog, photo, controllerFunction)
     DevelopSession.commitPendingEdits()
-    local previous = before
-    local held = DevelopSession.heldFor(function(first, second) return sameAutoValues(first, second, keys) end)
+    local latest, pending
+    local held = DevelopSession.heldFor(JsonValue.equal)
+    local function readValues()
+        local settings
+        settings, pending = DevelopReadBack.sampleIn(catalog, photo)
+        return settings and autoValues(settings, keys)
+    end
     local settled = context:timed("settle", name, waitFor, function()
-        previous = DevelopSession.readBack(catalog, photo, autoValues, catalog, photo, keys)
-        return held(previous) >= AUTO_STEADY_SECONDS and not sameAutoValues(before, previous, keys)
+        latest = DevelopSession.readBack(catalog, photo, readValues)
+        return held(latest) >= AUTO_STEADY_SECONDS and latest ~= nil and not JsonValue.equal(before, latest)
     end, AUTO_SETTLE_TIMEOUT_SECONDS)
     if settled then return end
-    if sameAutoValues(before, previous, keys) then
+    if pending then error(pending, 0) end
+    if JsonValue.equal(before, latest) then
         error(string.format(unchangedText, name, AUTO_SETTLE_TIMEOUT_SECONDS), 0)
     end
     error("Auto settings did not settle; check this photo before retrying", 0)

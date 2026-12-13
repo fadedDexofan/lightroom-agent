@@ -37,6 +37,26 @@ describe("DevelopReadBack.saved", function()
         )
         assert.are.same({ Exposure2012 = 1 }, DevelopReadBack.saved(photoReading("7", { Exposure2012 = 1 })))
     end)
+
+    it("reports an unsettled Auto Tone key instead of returning the intermediate settings", function()
+        local DevelopReadBack = load()
+        local photo = photoReading("7", { Exposure2012 = -999999, Saturation = -999999 })
+        assert.has_error(function() DevelopReadBack.saved(photo) end, "Exposure2012 has not settled for photo 7")
+        photo.getDevelopSettings = function() return { Exposure2012 = 1.21, Saturation = -8 } end
+        assert.are.same({ Exposure2012 = 1.21, Saturation = -8 }, DevelopReadBack.saved(photo))
+    end)
+
+    it("rejects a legacy key alone when its top-level value is the numeric sentinel", function()
+        local DevelopReadBack = load()
+        local photo = photoReading("7", { Exposure = -999999, Exposure2012 = 0.5 })
+        assert.has_error(function() DevelopReadBack.saved(photo) end, "Exposure has not settled for photo 7")
+    end)
+
+    it("keeps text and nested values that resemble the sentinel", function()
+        local DevelopReadBack = load()
+        local settings = { Name = "-999999", Look = { Amount = -999999 } }
+        assert.are.same(settings, DevelopReadBack.saved(photoReading("7", settings)))
+    end)
 end)
 
 describe("DevelopReadBack.check", function()

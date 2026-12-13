@@ -119,19 +119,38 @@ function DevelopReadBack.changedEdits(before, after)
     return changed
 end
 
-function DevelopReadBack.saved(photo)
+local function sample(photo)
     local settings = photo:getDevelopSettings()
     if settings == nil then
         error("Lightroom returned no saved settings for photo " .. tostring(photo.localIdentifier), 0)
     end
+    local pending
+    for key, value in pairs(settings) do
+        if value == -999999 then
+            local name = tostring(key)
+            if not pending or name < pending then pending = name end
+        end
+    end
+    if pending then return nil, pending .. " has not settled for photo " .. tostring(photo.localIdentifier) end
     return settings
 end
 
-function DevelopReadBack.savedIn(catalog, photo)
-    local settings
-    catalog:withReadAccessDo(function() settings = DevelopReadBack.saved(photo) end)
+local function settled(settings, problem)
+    if problem then error(problem, 0) end
     return settings
 end
+
+function DevelopReadBack.saved(photo) return settled(sample(photo)) end
+
+function DevelopReadBack.sampleIn(catalog, photo)
+    local settings, problem
+    catalog:withReadAccessDo(function()
+        settings, problem = sample(photo)
+    end)
+    return settings, problem
+end
+
+function DevelopReadBack.savedIn(catalog, photo) return settled(DevelopReadBack.sampleIn(catalog, photo)) end
 
 function DevelopReadBack.afterWrite(context, catalog, photo)
     context:timed("settle", nil, LrTasks.sleep, DevelopReadBack.WRITE_SETTLE_SECONDS)

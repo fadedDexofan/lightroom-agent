@@ -7631,6 +7631,41 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
         assert.is_true(durations[2] >= 1500 and durations[2] < 1900, tostring(durations[2]))
     end)
 
+    it("never confirms Auto Tone from an intermediate value held for the entire wait", function()
+        local Handler, calls, photos = denoiseSetup({ photos = { { id = "1" } } })
+        local read = photos[1].getDevelopSettings
+        photos[1].getDevelopSettings = function(self)
+            if calls.autoTone then return { Exposure2012 = -999999 } end
+            return read(self)
+        end
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+
+        assert.are.same({
+            "1:Exposure2012 has not settled for photo 1; written before this stopped: setAutoTone",
+        }, reasonsOf(reply.unknown))
+        assert.is_nil(reply.data)
+    end)
+
+    it("waits for a fresh one-second hold after a mid-Auto reading", function()
+        local _, durations = helper.capturePhases(finally)
+        local Handler, calls, photos, clock = denoiseSetup({ photos = { { id = "1" } } })
+        local read = photos[1].getDevelopSettings
+        local started
+        photos[1].getDevelopSettings = function(self)
+            if calls.autoTone then
+                started = started or clock.now
+                if clock.now - started < 1.3 then return { Exposure2012 = -999999 } end
+            end
+            return read(self)
+        end
+
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+
+        assert.are.same({ "1:applied" }, statuses(reply))
+        assert.is_true(durations[2] >= 2300, tostring(durations[2]))
+    end)
+
     it("does not apply white balance when only tone is requested", function()
         local Handler, calls = denoiseSetup({ photos = { { id = "1" } } })
         assert.are.same({ "1:applied" }, statuses(Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })))

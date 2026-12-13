@@ -178,19 +178,51 @@ describe("HandlerPointColors.editPointColors", function()
         assert.is_true(r.changed)
     end)
 
-    it("stores the same value for a negative half-hundredth from any starting value", function()
-        local stored = {}
-        for _, start in ipairs({ -0.13, 0 }) do
+    it("centres the default range on the rounded source and skips an identical update", function()
+        local Handler, store = setup()
+        local fields = { SrcHue = 1, SrcSat = 0.235, SrcLum = 0.5 }
+        edit(Handler, { action = "add", swatch = fields })
+        local updated = edit(Handler, { action = "update", index = 1, swatch = fields })
+
+        local added = store.writes[1].PointColors[1]
+        assert.are.same({ 0.24, false, 1 }, { added.SrcSat, updated.changed, #store.writes })
+        assert.are.same({ LowerNone = 0, LowerFull = 0.06, UpperFull = 0.42, UpperNone = 0.97 }, added.SatRange)
+    end)
+
+    for _, case in ipairs({
+        { start = -0.13, supplied = -0.125, expected = -0.13, writes = 0 },
+        { start = 0, supplied = -0.125, expected = -0.13, writes = 1 },
+        { start = 0, supplied = 0.125, expected = 0.13, writes = 1 },
+        { start = 0, supplied = -0.145, expected = -0.15, writes = 1 },
+        { start = 0, supplied = 0.145, expected = 0.15, writes = 1 },
+        { start = -0.15, supplied = -0.145, expected = -0.15, writes = 0 },
+        { start = 0, supplied = 0.024999999999999998, expected = 0.02, writes = 1 },
+    }) do
+        it(string.format("rounds %.17g from %g at the decimal half step", case.supplied, case.start), function()
             local swatch = clone(STORED_FIRST)
-            swatch.SatScale = start
+            swatch.HueShift, swatch.SatScale = case.start, case.start
             local Handler, store = setup({ swatches = { swatch } })
 
-            edit(Handler, { action = "update", index = 1, swatch = { SatScale = -0.125 } })
+            edit(Handler, {
+                action = "update",
+                index = 1,
+                swatch = { HueShift = case.supplied, SatScale = case.supplied },
+            })
 
-            stored[#stored + 1] = store.settings.PointColors[1].SatScale
-        end
+            local value = store.settings.PointColors[1]
+            assert.are.same(
+                { case.expected, case.expected, case.writes },
+                { value.HueShift, value.SatScale, #store.writes }
+            )
+        end)
+    end
 
-        assert.are.same({ -0.12, -0.12 }, stored)
+    it("compares a source half step at six decimal places before rounding a write", function()
+        local Handler, store = setup({ swatches = { STORED_FIRST } })
+        local result = edit(Handler, { action = "update", index = 1, swatch = { SrcSat = 0.5043205 } })
+
+        assert.is_false(result.changed)
+        assert.are.same({}, store.writes)
     end)
 
     it("writes nothing for an update that supplies only the stored values", function()

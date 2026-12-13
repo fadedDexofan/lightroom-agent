@@ -18,8 +18,6 @@ local KEY = "PointColors"
 local RANGES = Contract.POINT_COLOR.ranges
 local RANGE_EDGES = Contract.POINT_COLOR.range_edges
 local SOURCE_PLACES = 6
-local QUANTISED_PLACES = 2
-local STEPS_PER_UNIT = 10 ^ QUANTISED_PLACES
 local FULL_BAND_WIDTH = 0.01
 local FULL_BAND_EPSILON = 0.00001
 local DROPPED = "Lightroom drops that swatch"
@@ -44,20 +42,17 @@ for _, name in ipairs(PointColor.SOURCES) do
     IS_SOURCE[name] = true
 end
 
-local function placesOf(field) return IS_SOURCE[field] and SOURCE_PLACES or QUANTISED_PLACES end
+local function placesOf(field) return IS_SOURCE[field] and SOURCE_PLACES or PointColor.WRITE_PLACES end
 
 local function sameStored(field, left, right)
     if type(left) ~= "number" or type(right) ~= "number" then return left == right end
     local places = placesOf(field)
-    return DecimalText.fixed(left, places) == DecimalText.fixed(right, places)
+    return DecimalText.round(left, places) == DecimalText.round(right, places)
 end
 
-local function quantised(value) return math.floor(value * STEPS_PER_UNIT + 0.5) / STEPS_PER_UNIT end
-
 local function storedValue(field, supplied, current)
-    local intended = IS_SOURCE[field] and supplied or quantised(supplied)
-    if sameStored(field, intended, current) then return current end
-    return quantised(supplied)
+    if sameStored(field, supplied, current) then return current end
+    return DecimalText.round(supplied, PointColor.WRITE_PLACES)
 end
 
 local function storedFields(fields, current)

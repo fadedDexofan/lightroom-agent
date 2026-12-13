@@ -8,22 +8,15 @@ end
 
 local function localeSeparator() return string.format("%.1f", 0.5):sub(2, 2) end
 
-function DecimalText.fixed(value, places)
-    requireFinite(value)
-    local scale = 10 ^ places
-    local scaled = math.floor(math.abs(value) * scale + 0.5)
-    local whole = math.floor(scaled / scale)
-    local fraction = scaled - whole * scale
-    local sign = (value < 0 and scaled > 0) and "-" or ""
-    return string.format("%s%d.%0" .. places .. "d", sign, whole, fraction)
+local function decimalPoint(text)
+    local separator = localeSeparator()
+    if separator ~= "." then text = text:gsub("%" .. separator, ".") end
+    return text
 end
 
 function DecimalText.significant(value, digits)
     requireFinite(value)
-    local text = string.format("%." .. digits .. "g", value)
-    local separator = localeSeparator()
-    if separator ~= "." then text = text:gsub("%" .. separator, ".") end
-    return text
+    return decimalPoint(string.format("%." .. digits .. "g", value))
 end
 
 function DecimalText.parse(text)
@@ -42,6 +35,23 @@ function DecimalText.number(value)
         if DecimalText.parse(text) == value then return text end
     end
     return DecimalText.significant(value, 17)
+end
+
+function DecimalText.round(value, places)
+    local text = DecimalText.number(value)
+    local whole, fraction, exponent = text:match("^%-?(%d+)%.?(%d*)e?([+-]?%d*)$")
+    local digits = whole .. fraction
+    local kept = #whole + (tonumber(exponent) or 0) + places
+    if kept >= #digits then return value end
+    if kept < 0 then return 0 end
+    local units = tonumber("0" .. digits:sub(1, kept))
+    if digits:sub(kept + 1, kept + 1) >= "5" then units = units + 1 end
+    return (value < 0 and -units or units) / 10 ^ places
+end
+
+function DecimalText.fixed(value, places)
+    local rounded = DecimalText.round(value, places)
+    return decimalPoint(string.format("%." .. places .. "f", rounded == 0 and 0 or rounded))
 end
 
 return DecimalText
