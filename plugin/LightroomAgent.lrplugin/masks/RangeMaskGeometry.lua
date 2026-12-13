@@ -17,14 +17,11 @@ local KIND_OF_RANGE_TYPE = { [1] = COLOR, [2] = LUMINANCE, [-1] = DEPTH }
 local TRAPEZOID_FIELD_OF_KIND = { [LUMINANCE] = "LumRange", [DEPTH] = "DepthRange" }
 local NAME_OF_KIND = { [LUMINANCE] = "Luminance Range", [COLOR] = "Color Range", [DEPTH] = "Depth Range" }
 
-local RANGE_VERSION = 3
 local RANGE_SAMPLE_TYPE = 0
 local POINT_MODEL_TRAILER = 0
 local DEFAULTS = Contract.MASK_ARGUMENT_DEFAULTS
 local STORED_PLACES = Contract.STORED_MASK_DECIMAL_PLACES
 local STORED_SCALE = 10 ^ STORED_PLACES
-
-local SAMPLE_FIELDS = { "x", "y", "l", "a", "b" }
 
 local function round(value) return math.floor(value * STORED_SCALE + 0.5) / STORED_SCALE end
 
@@ -33,11 +30,7 @@ local function parseTrapezoid(value)
 end
 
 local function parseColor(value)
-    local sample = {}
-    for _, field in ipairs(SAMPLE_FIELDS) do
-        sample[field] = value.sample[field]
-    end
-    return { sample = sample, amount = value.amount or DEFAULTS.range.amount }
+    return { sample = value.sample, samplePoint = value.sample_point, amount = value.amount or DEFAULTS.range.amount }
 end
 
 local function parseCopy(value)
@@ -83,7 +76,7 @@ end
 local function rangeSettingsFor(kind, range)
     local settings = {
         Type = RANGE_TYPE_OF_KIND[kind],
-        Version = RANGE_VERSION,
+        Version = kind == COLOR and 4 or 3,
         SampleType = RANGE_SAMPLE_TYPE,
     }
     if TRAPEZOID_FIELD_OF_KIND[kind] ~= nil then
@@ -98,6 +91,7 @@ local function rangeSettingsFor(kind, range)
     end
     local sample = range.sample
     settings.ColorAmount = round(range.amount)
+    if sample == nil then return settings end
     settings.PointModels = {
         table.concat({
             DecimalText.fixed(sample.l, STORED_PLACES),
@@ -111,19 +105,9 @@ local function rangeSettingsFor(kind, range)
     return settings
 end
 
-function RangeMaskGeometry.toStoredFrame(request, frame)
-    if request.kind ~= COLOR then return request end
-    local stored = {}
-    for key, value in pairs(request) do
-        stored[key] = value
-    end
-    local sample = {}
-    for key, value in pairs(request.range.sample) do
-        sample[key] = value
-    end
-    sample.x, sample.y = frame.toStored(sample.x, sample.y)
-    stored.range = { sample = sample, amount = request.range.amount }
-    return stored
+function RangeMaskGeometry.storedSample(sample, frame)
+    local x, y = frame.toStored(sample.x, sample.y)
+    return { x = x, y = y, l = sample.l, a = sample.a, b = sample.b }
 end
 
 function RangeMaskGeometry.newComponent(request)
@@ -150,6 +134,11 @@ function RangeMaskGeometry.kindOf(component)
     return KIND_OF_RANGE_TYPE[component.CorrectionRangeMask.Type]
 end
 
+local function displayedSample(point, frame)
+    local x, y = frame.toDisplayed(point[4], point[5])
+    return { x = round(x), y = round(y), l = round(point[1]), a = round(point[2]), b = round(point[3]) }
+end
+
 function RangeMaskGeometry.rangeOf(component, frame)
     local kind = RangeMaskGeometry.kindOf(component)
     if kind == nil then return nil end
@@ -171,21 +160,14 @@ function RangeMaskGeometry.rangeOf(component, frame)
         for index, model in ipairs(range.PointModels) do
             local point = numbersIn(model)
             if point == nil or #point < 5 then return nil end
-            local x, y = frame.toDisplayed(point[4], point[5])
-            samples[index] = {
-                x = round(x),
-                y = round(y),
-                l = round(point[1]),
-                a = round(point[2]),
-                b = round(point[3]),
-            }
+            samples[index] = displayedSample(point, frame)
         end
         return kind, { samples = samples, amount = round(range.ColorAmount) }
     end
     return nil
 end
 
-function RangeMaskGeometry.copiableColorRange(component, frame)
+local function singleColorPoint(component)
     local kind = RangeMaskGeometry.kindOf(component)
     if kind == nil and component.What ~= RANGE_WHAT then return nil, "is not a range mask" end
     local stored = component.CorrectionRangeMask
@@ -197,9 +179,24 @@ function RangeMaskGeometry.copiableColorRange(component, frame)
         local count = type(stored.PointModels) == "table" and #stored.PointModels or 0
         return nil, string.format("has %d color sample points; exactly one can be copied", count)
     end
-    local _, range = RangeMaskGeometry.rangeOf(component, frame)
-    if range == nil then return nil, "has a color sample that cannot be read" end
-    return { sample = range.samples[1], amount = range.amount }
+    local point = numbersIn(stored.PointModels[1])
+    if not point or #point < 5 then return nil, "has a color sample that cannot be read" end
+    return point
+end
+
+function RangeMaskGeometry.copiableColorRange(component, frame)
+    local point, problem = singleColorPoint(component)
+    if not point then return nil, problem end
+    return { sample = displayedSample(point, frame), amount = round(component.CorrectionRangeMask.ColorAmount) }
+end
+
+function RangeMaskGeometry.sampledPoint(component)
+    local point = singleColorPoint(component)
+    if not point or #point ~= 6 or point[6] ~= POINT_MODEL_TRAILER then return nil end
+    for index = 1, 5 do
+        if not (point[index] >= 0 and point[index] <= 1) then return nil end
+    end
+    return { x = point[4], y = point[5], l = point[1], a = point[2], b = point[3] }
 end
 
 return RangeMaskGeometry

@@ -146,12 +146,9 @@ const rangeValuesOfItsType: ArgumentRule = {
   holds: (args) => !anyGiven(...RANGE_TYPES.filter((type) => type !== args.type))(args),
 };
 
-const rangeNeedsItsValues: ArgumentRule = {
-  text: 'type "luminance" needs luminance, type "depth" needs depth, and type "color" needs color.sample or copy_sample_from',
-  holds: (args) =>
-    args.type === "color"
-      ? (args.color as { sample?: unknown } | undefined)?.sample !== undefined || args.copy_sample_from !== undefined
-      : args[args.type as string] !== undefined,
+const bandNeedsItsValues: ArgumentRule = {
+  text: 'type "luminance" needs luminance and type "depth" needs depth',
+  holds: (args) => args.type === "color" || args[args.type as string] !== undefined,
 };
 
 const copyOnlyForColor: ArgumentRule = {
@@ -159,10 +156,15 @@ const copyOnlyForColor: ArgumentRule = {
   holds: (args) => args.copy_sample_from === undefined || args.type === "color",
 };
 
-const sampleOrCopy: ArgumentRule = {
-  text: "color.sample and copy_sample_from both give the sample; give one of them",
-  holds: (args) =>
-    args.copy_sample_from === undefined || (args.color as { sample?: unknown } | undefined)?.sample === undefined,
+const oneColorSample: ArgumentRule = {
+  text: 'for type "color" give exactly one of color.sample, color.sample_point or copy_sample_from',
+  holds: (args) => {
+    if (args.type !== "color") return true;
+    const color = args.color as { sample?: unknown; sample_point?: unknown } | undefined;
+    return (
+      [color?.sample, color?.sample_point, args.copy_sample_from].filter((value) => value !== undefined).length === 1
+    );
+  },
 };
 
 const MIN_RANGE_BAND_WIDTH = 0.01;
@@ -442,12 +444,12 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerRangeMasks.createRangeMask" },
-    description: `Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample: l, a, b in 0..1 plus x, y for the pin. A second sample point is rejected because Lightroom crashes on it. l, a, b are per-photo Lightroom rankings, not sRGB or computable from RGB: lightness darkest to brightest, green to red, blue to yellow. The same color has different rankings in different photos; develop edits leave them unchanged. Selection follows l, a, b, not the pin. Obtain them through list_masks after clicking Tools > Create New Mask > Color Range in Lightroom, or supply your own ranking (e.g. l 0.9, a 0.95 for brightest reds). copy_sample_from {mask_id, tool_id, optional source_photo_id} replaces color.sample: copies that sample verbatim, keeping its displayed pin and amount unless color.amount overrides it. Any other source fails unchanged. Cross-photo copies match rankings, so different photos can select different colors. Returns copied_from. amount is >0 to 1 (default ${DEFAULTS.range.amount}), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component.`,
+    description: `Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest), requires a depth photo such as iPhone Portrait HEIC. Falloff may be 0. Color takes exactly one sample. A second sample point is rejected because Lightroom crashes on it. Give color.sample_point {x, y} on the displayed preview for Lightroom to sample. If sampling fails, no mask is written. If Lightroom lacks a full-quality negative, retry after opening the photo in Develop. Check the selection on a render. Reuse a list_masks sample as color.sample {x, y, l, a, b} only when both displayed pin coordinates are in 0..1. Selection uses Lightroom's photo-specific l, a, b values in 0..1, which cannot be derived from sRGB alone. Use copy_sample_from {mask_id, tool_id, optional source_photo_id} for a single-sample range even if a later crop has put its pin outside the frame. This keeps the values, displayed pin and amount unless color.amount overrides the amount, and returns copied_from. The same values can select different colors on different photos. color.amount is >0 to 1 (default ${DEFAULTS.range.amount}), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component.`,
     rules: [
-      rangeNeedsItsValues,
+      bandNeedsItsValues,
       rangeValuesOfItsType,
       copyOnlyForColor,
-      sampleOrCopy,
+      oneColorSample,
       rangeBandWideEnough("luminance"),
       rangeBandWideEnough("depth"),
       depthNarrowerThanScene,
@@ -513,6 +515,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
           type: "object",
           additionalProperties: false,
           properties: {
+            sample_point: normalizedPoint("Where Lightroom should sample the color on the displayed preview"),
             sample: {
               type: "object",
               additionalProperties: false,
@@ -562,7 +565,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
             },
           },
           description:
-            "Color only: the sample (required unless copy_sample_from is given, then not allowed) and the refine amount (with copy_sample_from, defaults to the source's amount)",
+            "Color only. Give sample_point or sample, or just override the source amount with copy_sample_from",
         },
         copy_sample_from: {
           type: "object",
@@ -577,8 +580,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
             source_photo_id: photoIdSchema("Photo to copy from; defaults to the photo in photo_ids"),
           },
           required: ["mask_id", "tool_id"],
-          description:
-            "Color only: copy the stored l, a, b sample and pin of an existing color range instead of giving color.sample",
+          description: "Color only. Copy the stored sample and pin from an existing single-sample color range",
         },
         invert: {
           type: "boolean",

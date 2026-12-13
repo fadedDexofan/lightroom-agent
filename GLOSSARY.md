@@ -146,6 +146,10 @@ An error a tool raises to say a rule stopped it. It words the problem; it does n
 
 A mask's `CorrectionID` in the photo's saved mask array, and a component's `MaskID` inside it. Mask tools address masks by these, not by what Develop has selected.
 
+### Colour range sample
+
+One pin and the three values Lightroom uses to select similar colours on that photo. `create_range_mask` takes either a point in the displayed frame (`color.sample_point`) for Lightroom to sample, the pin and values together (`color.sample`), or the address of an existing single-sample range (`copy_sample_from`). The values are photo-specific and cannot be inferred from the preview's RGB alone.
+
 ### AI mask component state
 
 The saved computation result of one `Mask/Image` component, reported by `get_mask_status`. A nonzero numeric `ErrorReason` means `failed` and supplies `error_reason`, even when a digest is present. Otherwise a nonempty `MaskDigest` string means `computed` and any other value means `pending`. The state says nothing about coverage, freshness or whether a computation is running.

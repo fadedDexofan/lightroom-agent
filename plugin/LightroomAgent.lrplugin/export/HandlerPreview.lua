@@ -9,6 +9,7 @@ local Contract = PluginLoader.load "Contract"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
+local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local Log = PluginLoader.load "shared/Log"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -93,12 +94,7 @@ local function previewOf(photo, data)
 end
 
 function PreviewHandler.privateRender(photo, edge, quality)
-    local request, negative
-    local ok, result = LrTasks.pcall(function()
-        request = photo:requestJpegThumbnail(edge, edge, function() end)
-        local info = request.requestSet:loadNegativeInfo(edge, edge)
-        negative = info and info.negative
-        if not negative or negative:isFinalQuality() ~= true then return end
+    return PrivateNegative.withFinal(photo, edge, function(negative)
         local frame = ImageFrame.read(LrApplication.activeCatalog(), photo)
         if not frame.orientation then return end
         local parameters = negative:makeParametersFromSettings(frame.settings, true)
@@ -123,11 +119,6 @@ function PreviewHandler.privateRender(photo, edge, quality)
         data.route, data.left_on_photo = "private", {}
         return data
     end)
-    local invalidated = not negative or LrTasks.pcall(function() negative:invalidateReference() end)
-    local cancelled = LrTasks.pcall(function()
-        if request and request.cancel then request:cancel() end
-    end)
-    if ok and invalidated and cancelled then return result end
 end
 
 local function preview(photo, args, deadline, context)
