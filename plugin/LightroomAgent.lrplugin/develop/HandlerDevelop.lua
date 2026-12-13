@@ -20,7 +20,6 @@ local DevelopBatch = PluginLoader.load "develop/DevelopBatch"
 local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
-local FileKind = PluginLoader.load "develop/FileKind"
 local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local HandlerEnhance = PluginLoader.load "develop/HandlerEnhance"
@@ -920,13 +919,22 @@ function DevelopHandler.copyDevelopSettings(args, context)
         readIdentities(entries)
         decideWhiteBalance(entries)
     end
-    local function payloadOf(photo) return whiteBalance[photo].disposition == "ordinary" and whole or withoutBalance end
     local function profileLeftOf(photo, settings)
         return profileUnit and ProfileLook.leftReason(sourceIdentity, identityOf(photo, settings)) or nil
     end
-    local function balanceRefusal(photo, read)
-        if not named then return nil end
-        return WhiteBalance.refusal(identityOf(photo).kind, read(photo), payloadOf(photo).rest)
+    local function balanceRefusal(photo, payload, read)
+        local kind = identityOf(photo).kind
+        if not named and (payload == withoutBalance or kind ~= "DNG" and sourceIdentity.kind ~= "DNG") then
+            return nil
+        end
+        return WhiteBalance.refusal(kind, read(photo), payload.rest)
+    end
+    local function balancePlan(photo, current)
+        local decision = whiteBalance[photo]
+        if decision.disposition ~= "ordinary" then return decision, withoutBalance end
+        local refusal = balanceRefusal(photo, whole, function() return current end)
+        if refusal then return { disposition = named and "refused" or "left", reason = refusal }, withoutBalance end
+        return decision, whole
     end
     if args.dry_run then
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
@@ -936,11 +944,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
             { [whole] = previewPlan(whole.rest, masks), [withoutBalance] = previewPlan(withoutBalance.rest, masks) }
         local unwritten = previewPlan({})
         local preview, remaining = previewDevelopSettings(catalog, entries, resolved, function(photo, current)
-            local decision = whiteBalance[photo]
-            local payload = payloadOf(photo)
-            local refusal = balanceRefusal(photo, function() return current end)
-                or decision.disposition == "pasted"
-                    and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
+            local decision, payload = balancePlan(photo, current)
+            local refusal = decision.disposition == "pasted"
+                and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
             if refusal then decision = { disposition = "refused", reason = refusal } end
             if decision.disposition == "refused" then return { plan = unwritten, whiteBalance = decision } end
             local target = {
@@ -964,11 +970,11 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local changedNothing = {}
 
     local function copyOne(photo)
-        local decision = whiteBalance[photo]
-        if decision.disposition == "refused" then Reply.refuse(decision.reason) end
-        local payload = payloadOf(photo)
+        if whiteBalance[photo].disposition == "refused" then Reply.refuse(whiteBalance[photo].reason) end
         local photoId = tostring(photo.localIdentifier)
         local settings = DevelopReadBack.savedIn(catalog, photo)
+        local decision, payload = balancePlan(photo, settings)
+        if decision.disposition == "refused" then Reply.refuse(decision.reason) end
         local before = DevelopReadBack.before(settings)
         local snapshot = JsonValue.of(settings)
         local target = identityOf(photo, snapshot)
@@ -982,8 +988,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         elseif profileUnit and not left[ProfileLook.UNIT] and not ProfileLook.sameProfile(sourceSettings, settings) then
             unit = ProfileLook.UNIT
         end
-        local refusal = balanceRefusal(photo, function() return settings end)
-            or unit and maskRefusal(catalog, photo, settings, masks, payload.rest.ProcessVersion)
+        local refusal = unit and maskRefusal(catalog, photo, settings, masks, payload.rest.ProcessVersion)
         if refusal then Reply.refuse(refusal) end
         local written, decided = DevelopReadBack.attempt(context, photo, {}, before, function(entry)
             local result = unit and SettingsPaste.onto(paste, photo, target, unit) or {}
@@ -1012,7 +1017,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
                     payload.rest,
                     masks,
                     aiMasks,
-                    function() return balanceRefusal(photo, DevelopReadBack.saved) end
+                    function() return balanceRefusal(photo, payload, DevelopReadBack.saved) end
                 )
                 if refused then return { refused = refused } end
             end
@@ -1453,38 +1458,27 @@ end
 
 local TONE_UNCHANGED = "%s was requested but Lightroom made no change within %d s: the tone may already equal its"
     .. " Auto result, or the write may still land; read this photo's settings to judge before writing to it"
-local WHITE_BALANCE_UNCHANGED = "%s was requested but no change was observed within %d s; it may still be applied,"
-    .. " so read this photo's settings before writing to it"
-
-local function atAutoWhiteBalance(catalog, photo)
-    if FileKind.of(photo:getRawMetadata("fileFormat")) ~= "raw" then return false end
-    local settings = DevelopReadBack.savedIn(catalog, photo)
-    return settings.WhiteBalance == "Auto" and settings.AutoWhiteVersion ~= nil
-end
+local WHITE_BALANCE_UNCHANGED = "%s was requested but no slider changed within %d s. The values may already match Auto"
+    .. " or the write may still land. Read this photo's settings before writing to it"
 
 local function autoPhoto(context, catalog, photo, args)
-    local result = {}
+    local result = { status = "applied" }
     if args.tone then
         autoOperation(context, catalog, photo, "Auto Tone", AUTO_TONE_KEYS, "setAutoTone", TONE_UNCHANGED)
         result.tone = "applied"
     end
     if args.white_balance then
-        if atAutoWhiteBalance(catalog, photo) then
-            result.white_balance = "already_at_auto"
-        else
-            autoOperation(
-                context,
-                catalog,
-                photo,
-                "Auto White Balance",
-                Contract.WHITE_BALANCE_KEYS,
-                "setAutoWhiteBalance",
-                WHITE_BALANCE_UNCHANGED
-            )
-            result.white_balance = "applied"
-        end
+        autoOperation(
+            context,
+            catalog,
+            photo,
+            "Auto White Balance",
+            WhiteBalance.SLIDER_KEYS,
+            "setAutoWhiteBalance",
+            WHITE_BALANCE_UNCHANGED
+        )
+        result.white_balance = "applied"
     end
-    result.status = (result.tone or result.white_balance) == "applied" and "applied" or "already_at_auto"
     return result
 end
 

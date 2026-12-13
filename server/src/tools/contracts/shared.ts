@@ -169,7 +169,7 @@ export const CATALOG_WRITE_WAIT_SECONDS = 10;
 export const AI_MASK_COMPUTE_WAIT_SECONDS = 30;
 
 export const WHITE_BALANCE_LIMITS =
-  'on a raw photo, Temperature, Tint or WhiteBalance "Custom" is written only when the write has both values or the photo already stores both; on any other or unknown kind of photo, Temperature and Tint are refused, because the result is not predictable';
+  'on a raw photo, Temperature, Tint or WhiteBalance "Custom" needs both values in the write or both already stored. WhiteBalance "Auto" alone is refused on raw because it may leave the values unchanged. On raw, "As Shot" alone is accepted. Whether this restores the original values is unverified. For Auto use apply_auto_adjustments with white_balance true. On a DNG the saved pair decides the rule. A DNG storing only Temperature and Tint follows the raw rules. A DNG storing only IncrementalTemperature and IncrementalTint follows the rendered rules. If the DNG pair is missing, incomplete or mixed, the tool refuses white balance values and the labels Custom, Auto and As Shot. Temperature and Tint are refused on rendered photos and unknown file kinds';
 
 export const DEVELOP_READ_BACK =
   "After the write the tool waits for Lightroom to normalise it (about a second) and reads the written table keys back: a value stored differently is listed in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial; a key the photo held before and Lightroom no longer shows makes the photo unknown; a key the photo stores neither before nor after the write is listed in not_stored ({photo_id, keys}) with a warning and does not change the outcome.";

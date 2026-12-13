@@ -2,6 +2,7 @@ local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local FileKind = PluginLoader.load "develop/FileKind"
+local JsonValue = PluginLoader.load "shared/JsonValue"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
@@ -11,27 +12,28 @@ local INCREMENT_KINDS = { JPG = true, TIFF = true, PNG = true, HEIC = true }
 
 local PASTED_LABEL = "Custom"
 
-local PASTED_VALUES = {
-    RAW = { Temperature = true, Tint = true },
-    JPG = { IncrementalTemperature = true, IncrementalTint = true },
-}
+local ABSOLUTE = { Temperature = true, Tint = true }
+local INCREMENTAL = { IncrementalTemperature = true, IncrementalTint = true }
+local PASTED_VALUES = { RAW = ABSOLUTE, JPG = INCREMENTAL }
 
-local FAMILY, PAIR, LABEL = {}, {}, nil
+local SLIDERS, PAIR, LABEL = {}, {}, nil
 for _, key in ipairs(Contract.WHITE_BALANCE_KEYS) do
-    FAMILY[key] = true
     local label = DevelopReadBack.writtenWith(key)
     if label then
+        SLIDERS[key] = true
         PAIR[#PAIR + 1] = key
         LABEL = label
     end
     for _, derived in ipairs(DevelopReadBack.derivedFrom(key)) do
-        FAMILY[derived] = true
+        SLIDERS[derived] = true
     end
 end
 
-function WhiteBalance.inFamily(key) return FAMILY[key] == true end
+WhiteBalance.SLIDER_KEYS = JsonValue.sortedKeys(SLIDERS)
 
-local function outsideFamily(key) return not FAMILY[key] end
+function WhiteBalance.inFamily(key) return key == LABEL.key or key == "AutoWhiteVersion" or SLIDERS[key] == true end
+
+local function outsideFamily(key) return not WhiteBalance.inFamily(key) end
 
 local function namedCount(names)
     local count = 0
@@ -96,13 +98,41 @@ local function unpairedReason(missing, given)
         .. ": on a raw photo, this needs both values in the write or both already stored"
 end
 
-function WhiteBalance.refusal(kind, stored, written)
+local function hasOnlyPair(settings, pair)
+    for key in pairs(SLIDERS) do
+        if (settings[key] ~= nil) ~= (pair[key] == true) then return false end
+    end
+    return true
+end
+
+local function valuePair(kind, stored)
+    if kind == "DNG" then
+        if hasOnlyPair(stored, INCREMENTAL) then return INCREMENTAL end
+        if hasOnlyPair(stored, ABSOLUTE) then return ABSOLUTE end
+        return nil
+    end
+    if INCREMENT_KINDS[kind] then return INCREMENTAL end
+    if FileKind.of(kind) == "raw" then return ABSOLUTE end
+end
+
+function WhiteBalance.refusal(kind, saved, written, merged)
     local missing, given = missingAndGiven(written)
     local temperature, tint = written.IncrementalTemperature, written.IncrementalTint
-    if temperature ~= nil or tint ~= nil then
+    local label = written[LABEL.key]
+    local increments = temperature ~= nil or tint ~= nil
+    local mode = label == "Auto" or label == "As Shot"
+    if #given == 0 and not increments and not mode and label ~= LABEL.value then return nil end
+    local pair = valuePair(kind, saved)
+    if kind == "DNG" and not pair then
+        return "this DNG's WhiteBalance type is unknown: expected either Temperature and Tint or"
+            .. " IncrementalTemperature and IncrementalTint in the saved settings, with no values from the other pair"
+    end
+    local stored = merged or saved
+    if increments then
         if #given > 0 then return "do not mix IncrementalTemperature or IncrementalTint with Temperature or Tint" end
-        if not INCREMENT_KINDS[kind] then
-            return "IncrementalTemperature and IncrementalTint are for JPEG, TIFF, PNG and HEIC photos only"
+        if pair ~= INCREMENTAL then
+            return "IncrementalTemperature and IncrementalTint are for JPEG, TIFF, PNG and HEIC photos"
+                .. " and DNGs that store increments"
         end
         if temperature == nil or tint == nil then return "give IncrementalTemperature and IncrementalTint together" end
         local _, absolute = missingAndGiven(stored)
@@ -112,18 +142,22 @@ function WhiteBalance.refusal(kind, stored, written)
         end
         return nil
     end
-    local class = FileKind.of(kind)
-    if class ~= "raw" then return #given > 0 and outsideRawReason(class and kind) or nil end
-    if #given == 0 and written[LABEL.key] ~= LABEL.value then return nil end
+    if pair ~= ABSOLUTE then
+        if #given == 0 then return nil end
+        if kind == "DNG" then return "this DNG uses IncrementalTemperature and IncrementalTint" end
+        return outsideRawReason(FileKind.of(kind) and kind)
+    end
+    if #given == 0 and mode then
+        if label == "As Shot" then return nil end
+        return 'WhiteBalance "Auto" alone may leave the current values unchanged.'
+            .. " Use apply_auto_adjustments with white_balance true"
+    end
     if #missing == 0 or #missingAndGiven(stored) == 0 then return nil end
     return unpairedReason(missing, given)
 end
 
 local function storedAsPasted(kind, settings)
-    for key in pairs(FAMILY) do
-        if key ~= "WhiteBalance" and (settings[key] ~= nil) ~= (PASTED_VALUES[kind][key] == true) then return false end
-    end
-    return settings.WhiteBalance == PASTED_LABEL
+    return settings.WhiteBalance == PASTED_LABEL and hasOnlyPair(settings, PASTED_VALUES[kind])
 end
 
 WhiteBalance.UNIT = {
