@@ -67,7 +67,11 @@ function warningsOf(parts: ReplyParts): { warnings?: string[] } {
 
 export function finishReply(readOnly: boolean, reply: PluginReply): ToolResult {
   if (reply.error !== undefined) {
-    return { outcome: readOnly || reply.effect === "none" ? "failed" : "unknown", error: reply.error };
+    return {
+      outcome: readOnly || reply.effect === "none" ? "failed" : "unknown",
+      error: reply.error,
+      ...warningsOf(reply.result ?? {}),
+    };
   }
   const parts = reply.result ?? {};
   const present = lists(parts);

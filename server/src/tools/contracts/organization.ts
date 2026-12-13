@@ -238,7 +238,7 @@ export const ORGANIZATION_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     run: { plugin: "catalog/HandlerRemoveFromCatalog.removePhotos" },
     description:
-      "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (confirm:true). Include every virtual copy with its master; a photo in a collapsed stack is refused until the stack is expanded in Lightroom; a path shared with copies is refused; use numeric IDs. Deduplicates; returns removed; unknown IDs are not_found. Opens Library grid on the photos' folders (else All Photographs), restores module/sources/surviving selection; Library stays in grid view.",
+      "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (confirm:true). Include every virtual copy with its master; a photo in a collapsed stack is refused until the stack is expanded in Lightroom; a path shared with copies is refused; use numeric IDs. Deduplicates; returns removed; unknown IDs are not_found. Opens Library grid on the photos' folders (else All Photographs), then restores the module, sources and surviving selection. Library stays in grid view. If removal is unconfirmed, the view stays on the removal selection because Lightroom may still act on it. Check the catalog before changing the selection or taking another action. An unknown result names any missing master, sibling copy or previously selected photo outside the removal.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

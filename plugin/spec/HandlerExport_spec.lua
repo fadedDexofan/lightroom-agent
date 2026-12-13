@@ -3104,10 +3104,7 @@ describe("HandlerExport.renderSource", function()
 
             local context = helper.requestContext()
             local r = Handler.renderSource({ photo_id = "/p/a.arw", long_edge = 864, tool = "render_photo" }, context)
-            assert.are.same(
-                { "Lightroom may fill in default settings on this photo shortly after the call." },
-                context.warnings
-            )
+            assert.are.same({}, context.warnings)
 
             local s = sessions[1].exportSettings
             local folder = s.LR_export_destinationPathPrefix

@@ -47,7 +47,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     run: { plugin: "catalog/HandlerVirtualCopies.create" },
     description:
-      "Create one virtual copy per distinct photo (max 25), named copy_name if given. Returns copies (photo_id/master_photo_id/copy_photo_id); copies made before a failure stay in data. A photo whose new copy has another master, or whose copy cannot be read back, is unknown, and its reason names every copy Lightroom created for it. Edit via copy_photo_id; repeats add more. Stops starting photos when one more would not fit its time budget; resend remaining.",
+      "Create one virtual copy per distinct photo (max 25), named copy_name if given. Creating a copy can leave a collapsed stack expanded. The warning names the source photo. Returns copies (photo_id/master_photo_id/copy_photo_id); copies made before a failure stay in data. A photo whose new copy has another master, or whose copy cannot be read back, is unknown, and its reason names every copy Lightroom created for it. Edit via copy_photo_id; repeats add more. Stops starting photos when one more would not fit its time budget; resend remaining.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

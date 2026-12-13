@@ -1,5 +1,11 @@
 # Develop tools
 
+## Temporary copies
+
+- Try `render_photo` with `develop: {"profile":"Adobe Color","auto_tone":true}` to judge a frame before changing it. Auto Tone runs last and can override explicit tone sliders. The tool exports a virtual copy named `Lightroom Agent temporary render`, attempts removal and restores the view once removal is confirmed. Leave the selection alone until the call finishes. Creating a copy can expand a collapsed stack, which stays expanded even after cleanup. Check the warning for the photo id.
+- On `route: "temporary_copy"`, `left_on_photo` describes the original. If removal failed, `failed[].copy_photo_id` names the copy left in the catalog. If removal is unconfirmed, Lightroom may still remove the selected photo. Leave the selection alone and check `unknown[].copy_photo_id` in the catalog before taking any other action. If the reason says the copy was removed, check the reported missing photos. A returned JPEG can still be used.
+- A plug-in preset carrying masks needs mask-write admission and cannot replace inherited masks in a trial. Resend only unstarted photos or variants listed in `remaining`.
+
 ## Write develop settings
 
 - `set_develop_settings` writes by the SDK names; never invent key names, since the schema lists every key it accepts. Never write the raw `Crop*` keys: use `set_crop`.

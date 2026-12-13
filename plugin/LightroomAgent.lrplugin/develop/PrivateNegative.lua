@@ -1,8 +1,11 @@
 local LrTasks = import "LrTasks"
 
+local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
+
 local PrivateNegative = {}
 
-PrivateNegative.DEFAULT_FILL_WARNING = "Lightroom may fill in default settings on this photo shortly after the call."
+PrivateNegative.DEFAULT_FILL_WARNING = Contract.DEFAULT_FILL_WARNING
 
 function PrivateNegative.withFinal(photo, edge, use)
     local request, negative

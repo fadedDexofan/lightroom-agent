@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { jpegOfPixels } from '../helpers/jpeg.js';
 import { envelopeOf } from '../helpers/envelope.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
@@ -309,14 +310,41 @@ describe('set_profile', () => {
   ] as const)(
     'sends the treatment alongside %s for both a write and a temporary development',
     async (profile, settings) => {
-      const { handler, call } = handlerWith(() => ({ id: '1', error: 'stop after resolution', effect: 'none' }));
-      await handler('set_profile', { photo_ids: [7], profile });
-      await handler('render_photo', { photo_ids: [7], develop: { profile } });
-      const choice = { candidates: [{ name: profile, settings: { ...settings, ConvertToGrayscale: true } }] };
-      expect(call.mock.calls.map(([action, params]) => [action, params])).toMatchObject([
-        ['write_profile', choice],
-        ['prepare_renders', { developments: [{ profile: choice }] }],
-      ]);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-render-'));
+      try {
+        const jpeg = await jpegOfPixels({ width: 24, height: 16, data: Buffer.alloc(24 * 16 * 4, 128) });
+        const file = path.join(dir, 'copy.jpg');
+        fs.writeFileSync(file, jpeg);
+        const companions = [{ key: 'ConvertToGrayscale', value: true }];
+        const { handler, call } = handlerWith((action) => {
+          if (action === 'prepare_renders')
+            return { id: 'p', result: { data: { rows: [{ photo_id: '7', copy: true, companions }] } } };
+          if (action === 'render_copy')
+            return {
+              id: 'c',
+              result: { data: { photo_id: '7', path: file, route: 'temporary_copy', left_on_photo: [] } },
+            };
+          return { id: 'w', result: { data: { photo_id: '7' } } };
+        });
+        await handler('set_profile', { photo_ids: [7], profile });
+        const response = await handler('render_photo', {
+          photo_ids: [7],
+          develop: { profile, settings: { GrayMixerRed: -40 } },
+        });
+        const choice = { candidates: [{ name: profile, settings: { ...settings, ConvertToGrayscale: true } }] };
+        expect(call.mock.calls.map(([action, params]) => [action, params])).toMatchObject([
+          ['write_profile', choice],
+          ['prepare_renders', { developments: [{ profile: choice }] }],
+          ['render_copy', { photo_id: '7', develop: { profile: choice, settings: { GrayMixerRed: -40 }, companions } }],
+        ]);
+        expect(envelopeOf(response)).toMatchObject({
+          outcome: 'done',
+          data: { route: 'temporary_copy', left_on_photo: [], width: 24, height: 16 },
+        });
+        expect(response.content[1]).toEqual({ type: 'image', mimeType: 'image/jpeg', data: jpeg.toString('base64') });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     },
   );
 

@@ -96,14 +96,17 @@ function PresetMasks.carried(presetSettings)
     return type(masks) == "table" and #masks > 0
 end
 
-function PresetMasks.admit(catalog, photo, settings, presetMasks, replaceMasks)
+function PresetMasks.admit(catalog, photo, settings, presetMasks, replacement)
     requireFormat(GuardedMaskWrite.constructionProblems(presetMasks), "The preset's")
     MaskWriteAdmission.requireAdmitted(MaskWriteAdmission.status(catalog), settings.ProcessVersion, "masks")
     local replaced = {}
     for index, entry in ipairs(settings.MaskGroupBasedCorrections or {}) do
         replaced[index] = { mask_id = entry.CorrectionID, name = entry.CorrectionName }
     end
-    if #replaced > 0 and not replaceMasks then
+    if #replaced > 0 and replacement ~= true then
+        if replacement == "temporary_copy" then
+            Reply.refuse("A temporary development cannot replace inherited masks. Choose a preset without masks.")
+        end
         Reply.refuse(
             string.format(
                 "Photo %s holds masks %s, and this preset replaces every mask on the photo: pass replace_masks: true"

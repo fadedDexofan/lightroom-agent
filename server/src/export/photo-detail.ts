@@ -19,7 +19,7 @@ export interface RenderSource {
   file_name?: string;
   photo_id: string | number;
   path: string;
-  route: "export";
+  route: "export" | "temporary_copy";
   left_on_photo: string[];
 }
 
@@ -117,13 +117,30 @@ export async function withRenderedFile(
   use: (file: Buffer, source: RenderSource) => unknown,
 ): Promise<PluginReply> {
   const source = reply.result?.data as RenderSource | undefined;
-  if (reply.error !== undefined || !source) return reply;
-  const warnings = [...(reply.result?.warnings ?? [])];
+  if (reply.error !== undefined || !source?.path) return reply;
+  const { warnings: reported, ...parts } = reply.result ?? {};
+  const warnings = [...(reported ?? [])];
   let used: PluginReply;
   try {
-    used = { result: { data: await use(await readFile(source.path), source) } };
+    used = { result: { ...parts, data: await use(await readFile(source.path), source) } };
   } catch (error) {
-    used = { error: `${reasonOf(error)}; the render left ${source.left_on_photo.join(" and ")} on the photo` };
+    if (source.route === "temporary_copy") {
+      const key = parts.unknown?.length ? "unknown" : "failed";
+      const cleanup = parts[key]?.[0];
+      const reason = reasonOf(error);
+      const issue = cleanup
+        ? { ...cleanup, reason: `${cleanup.reason}; render failed: ${reason}` }
+        : { photo_id: String(source.photo_id), reason };
+      used = {
+        result: {
+          ...parts,
+          data: parts.failed?.length
+            ? { photo_id: source.photo_id, route: source.route, left_on_photo: source.left_on_photo }
+            : undefined,
+          [key]: [issue],
+        },
+      };
+    } else used = { error: `${reasonOf(error)}; the render left ${source.left_on_photo.join(" and ")} on the photo` };
   }
   const folder = dirname(source.path);
   if (basename(dirname(folder)) === DETAIL_RENDER_FOLDER) {

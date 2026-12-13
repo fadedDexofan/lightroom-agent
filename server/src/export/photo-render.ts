@@ -63,6 +63,7 @@ interface RenderUnit {
 
 interface PlannedRender {
   request: RenderUnit;
+  selection: Selection;
   warnings: string[];
   missing?: true;
 }
@@ -90,7 +91,7 @@ function renderUnits(args: RenderPhotoArgs): { units: PlannedRender[]; developme
       const request: RenderUnit = { photo_id };
       if (label !== undefined) request.label = label;
       if (settings || auto_tone || preset || profile) request.develop = develop;
-      units.push({ request, warnings: roundingNote(rounded.rounded) });
+      units.push({ request, selection, warnings: roundingNote(rounded.rounded) });
     }
   }
   return { units, developments };
@@ -131,6 +132,7 @@ async function prepare(
   }
 }
 
+export const DEFAULT_FILL_WARNING = "Lightroom may fill in default settings on this photo shortly after the call.";
 export const EXPORT_PHOTO_RESERVE_SECONDS = 60;
 export const RENDITION_JPEG_QUALITY = 80;
 export const INTERNAL_RENDITION_EDGE = PREVIEW_SIZES.cull;
@@ -150,7 +152,7 @@ async function rendition(file: Buffer, source: PrivateRender | RenderSource, she
     const { width, height, grid } = await decodedGrid(file, { edge: sheetSide });
     return { width, height, data: { grid, cell: { ...provenance, file_name: source.file_name } } };
   }
-  const header = source.route === "export" ? readJpegHeader(file) : undefined;
+  const header = source.route !== "private" ? readJpegHeader(file) : undefined;
   const { width, height } = header?.whole && header.frame ? header.frame : await decodedSize(file);
   return { width, height, data: { ...provenance, ...jpegFields(file, width, height, RENDITION_JPEG_QUALITY) } };
 }
@@ -178,7 +180,7 @@ async function checkedPrivateRender(data: PrivateRender, sheetSide?: number) {
 }
 
 async function renderUnit(
-  unit: RenderUnit,
+  { request: unit, selection }: PlannedRender,
   edge: number,
   sheetSide: number | undefined,
   dispatcher: Pick<Dispatcher, "call">,
@@ -192,37 +194,59 @@ async function renderUnit(
     ...(sheetSide && { sheet: true }),
     tool: "render_photo",
   };
-  let reply = await dispatcher.call("render_saved", request, budgetMs, options);
-  const data = reply.result?.data as PrivateRender | { route: "export"; photo_id: string } | undefined;
-  if (data) unit.photo_id = data.photo_id;
-  if (data?.route === "private") {
-    const checked = await checkedPrivateRender(data, sheetSide);
-    if (checked) return { result: { ...reply.result, data: checked } };
-    if (unit.develop)
-      return {
-        result: {
-          failed: [
-            {
-              photo_id: data.photo_id,
-              reason:
-                "The private JPEG failed validation. This development requires the temporary copy route, which is unavailable.",
-            },
-          ],
+  const copy = () =>
+    dispatcher.call(
+      "render_copy",
+      {
+        ...request,
+        photo_id: unit.photo_id,
+        develop: {
+          profile: selection.profile,
+          preset: selection.preset,
+          settings: unit.develop?.settings,
+          companions: unit.develop?.companions,
+          auto_tone: unit.develop?.auto_tone,
         },
-      };
-    try {
-      reply = await dispatcher.call(
-        "render_source",
-        { ...request, photo_id: data.photo_id },
-        deadline - performance.now(),
-        options,
-      );
-    } catch (error) {
-      if (!(error instanceof PluginNotSentError)) throw error;
-      return { result: { failed: [{ photo_id: data.photo_id, reason: reasonOf(error) }] } };
+      },
+      deadline - performance.now(),
+      options,
+    );
+  let reply: PluginReply;
+  let earlier: string[] = [];
+  if (unit.develop?.auto_tone || unit.develop?.copy) {
+    reply = await copy();
+  } else {
+    reply = await dispatcher.call("render_saved", request, budgetMs, options);
+    const data = reply.result?.data as
+      | PrivateRender
+      | { route?: "export"; photo_id: string; needs_copy?: true }
+      | undefined;
+    if (data) unit.photo_id = data.photo_id;
+    if (data?.route === "private") {
+      const checked = await checkedPrivateRender(data, sheetSide);
+      if (checked) return { result: { ...reply.result, data: checked } };
+    }
+    if (data && (data.route === "private" || data.needs_copy)) {
+      earlier = [...(reply.result?.warnings ?? [])];
+      if (data.route === "private") earlier.push(DEFAULT_FILL_WARNING);
+      try {
+        reply = unit.develop
+          ? await copy()
+          : await dispatcher.call(
+              "render_source",
+              { ...request, photo_id: data.photo_id },
+              deadline - performance.now(),
+              options,
+            );
+      } catch (error) {
+        reply =
+          error instanceof PluginNotSentError
+            ? { result: { failed: [{ photo_id: data.photo_id, reason: reasonOf(error) }] } }
+            : { error: reasonOf(error), effect: "unknown" };
+      }
     }
   }
-  return withRenderedFile(reply, async (file, source) => {
+  const rendered = await withRenderedFile(reply, async (file, source) => {
     if (file.length > MAX_IMAGE_BYTES) {
       throw new Error(
         `Lightroom's rendition is ${file.length} bytes, over the ${IMAGE_LIMIT} image limit; ask for a smaller size`,
@@ -230,6 +254,9 @@ async function renderUnit(
     }
     return (await rendition(file, source, sheetSide)).data;
   });
+  if (!earlier.length) return rendered;
+  const warnings = [...new Set([...earlier, ...(rendered.result?.warnings ?? [])])];
+  return { ...rendered, result: { ...rendered.result, warnings } };
 }
 
 export async function renderPhoto(
@@ -255,7 +282,8 @@ export async function renderPhoto(
   } catch (error) {
     return { result: { remaining, problem: renderDiagnostic(reasonOf(error)) } };
   }
-  for (const { request: unit, warnings, missing } of units) {
+  for (const planned of units) {
+    const { request: unit, warnings, missing } = planned;
     if (options?.signal?.aborted || !fitsNextRender({ ...parts, remaining })) break;
     const left = deadline - performance.now();
     if (left < EXPORT_PHOTO_RESERVE_SECONDS * 1000) break;
@@ -263,7 +291,7 @@ export async function renderPhoto(
     try {
       reply = missing
         ? { result: { not_found: [unit.photo_id] } }
-        : withWarnings(await renderUnit(unit, edge, sheetSide, dispatcher, left, options), warnings);
+        : withWarnings(await renderUnit(planned, edge, sheetSide, dispatcher, left, options), warnings);
     } catch (error) {
       if (error instanceof PluginNotSentError) {
         parts.problem = renderDiagnostic(reasonOf(error));
@@ -272,19 +300,25 @@ export async function renderPhoto(
       if (units.length === 1) throw error;
       reply = { error: reasonOf(error), effect: "unknown" };
     }
-    if (reply.result?.remaining?.length) break;
-    if (units.length === 1 && !sheetSide) return reply;
+    const pending = reply.result?.remaining?.length;
+    if (units.length === 1 && !sheetSide && !pending) return reply;
     const result = finishReply(false, reply);
+    if (result.warnings?.length)
+      (parts.warnings ??= []).push(
+        ...result.warnings.map((message) =>
+          units.length === 1 ? message : renderDiagnostic(`${unit.label ?? unit.photo_id}: ${message}`),
+        ),
+      );
+    if (pending) break;
     remaining.shift();
     const label = unit.label === undefined ? {} : { label: unit.label };
     const data = "data" in result ? result.data : undefined;
     if (sheetSide) {
       const index = grids.length + 1;
-      if (data !== undefined) {
+      if (data && typeof data === "object" && "grid" in data) {
         const { grid, cell } = data as { grid: RgbaImage; cell: object };
         grids.push(grid);
         results.push({ index, ...cell, ...label });
-        parts.data = { cells: results };
       } else {
         const failure = reply.result?.failed?.[0] ?? reply.result?.unknown?.[0];
         const identity =
@@ -292,14 +326,11 @@ export async function renderPhoto(
         grids.push(null);
         results.push({ index, ...identity, ...label });
       }
+      if (data !== undefined) parts.data = { cells: results };
     } else if (data !== undefined) {
       results.push({ ...(data as object), ...label });
       parts.data = { results };
     }
-    if (result.warnings?.length)
-      (parts.warnings ??= []).push(
-        ...result.warnings.map((message) => renderDiagnostic(`${unit.label ?? unit.photo_id}: ${message}`)),
-      );
     if (result.outcome === "done") continue;
     if (result.not_found?.length) {
       (parts.not_found ??= []).push(...result.not_found);
@@ -318,7 +349,7 @@ export async function renderPhoto(
     }
     if (result.outcome === "unknown") break;
   }
-  if (sheetSide && parts.data) {
+  if (sheetSide && grids.some(Boolean)) {
     try {
       const sheet = await composeSheet(columns, sheetSide, grids, MAX_IMAGE_BYTES);
       parts.data = {

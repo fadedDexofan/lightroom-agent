@@ -1122,6 +1122,209 @@ function M.fakeExports(disk, hooks)
     return exports
 end
 
+function M.temporaryRender(develop, opts)
+    opts = opts or {}
+    local source = {
+        id = "7",
+        path = "/photo.cr3",
+        fileName = "photo.cr3",
+        fileFormat = "RAW",
+        developSettings = { CameraProfile = "Adobe Standard", Exposure2012 = 0 },
+        __aiSettings = {},
+    }
+    local original = M.fakePhoto(source)
+    source.masterPhoto = original
+    source.virtualCopies = {}
+    source.isInStackInFolder = opts.collapsed
+    source.stackPositionInFolder = 1
+    source.stackInFolderIsCollapsed = opts.collapsed
+    source.topOfStackInFolderContainingPhoto = original
+    local photos = { original, M.fakePhoto({ id = "8" }) }
+    local catalog = M.fakeCatalog({ photos = photos })
+    local view = {
+        active = photos[2],
+        selected = { photos[2], original },
+        sources = { "collection" },
+        module = opts.stall and "develop" or "map",
+    }
+    if opts.masterOutside then view.selected = { photos[2] } end
+    if opts.inherited then source.developSettings.MaskGroupBasedCorrections = opts.inherited end
+    local trial = { view = view, source = source, photos = photos, removed = {}, created = 0 }
+    catalog.kAllPhotos = "all"
+    catalog.getTargetPhoto = function() return view.active end
+    catalog.getTargetPhotos = function() return view.selected end
+    catalog.getActiveSources = function() return view.sources end
+    catalog.setSelectedPhotos = function(_, active, list)
+        view.active, view.selected = active, list
+        if opts.promotedDuringSelection and view.module == "library" and active == photos[3] then
+            trial.copy.isVirtualCopy = false
+        end
+    end
+    catalog.setActiveSources = function(_, sources)
+        view.sources = sources
+        if sources[1] == "all" and opts.refuse then return false end
+        if sources[1] == "all" and opts.expireCleanup then M.clock = M.clock + 90 end
+        if sources[1] == "all" and opts.slowSource then M.clock = M.clock + 38 end
+    end
+    local context
+    catalog.createVirtualCopies = function(_, name)
+        trial.created = trial.created + 1
+        trial.name = name
+        local meta = {
+            id = opts.sameId and "7" or "9",
+            path = source.path,
+            fileFormat = "RAW",
+            isVirtualCopy = not opts.notVirtual,
+            masterPhoto = view.active,
+            aiUpdate = "ok",
+            developSettings = copiedValue(source.developSettings),
+            __aiSettings = {},
+        }
+        trial.copy = meta
+        local copy = M.fakePhoto(meta)
+        local applyPreset = copy.applyDevelopPreset
+        copy.applyDevelopPreset = function(self, ...)
+            trial.beforePreset = copiedValue(self:getDevelopSettings())
+            return applyPreset(self, ...)
+        end
+        photos[3] = copy
+        source.virtualCopies = { copy }
+        if opts.collapsed then source.stackInFolderIsCollapsed = false end
+        if opts.staleAI then meta.__aiSettings.stale = true end
+        if opts.afterSelection then
+            local raw = copy.getRawMetadata
+            copy.getRawMetadata = function(self, key)
+                if key == "isVirtualCopy" and view.active == copy and view.module == "library" then
+                    M.clock = M.clock + 31
+                end
+                return raw(self, key)
+            end
+        end
+        if opts.cancel then context.cancelled = true end
+        if opts.expire then M.clock = M.clock + 301 end
+        if opts.slowCreate then M.clock = M.clock + 251 end
+        return { copy }
+    end
+    local files = { ["/tmp"] = "directory" }
+    local function exists(path) return files[path] end
+    local exports = M.fakeExports({ exists = exists, write = function(path) files[path] = "file" end }, {
+        onSession = function()
+            if opts.slowPlan then M.clock = M.clock + 260 end
+        end,
+        onExport = function(photo)
+            trial.exported = photo.localIdentifier
+            trial.rendered = copiedValue(photo:getDevelopSettings())
+            if opts.gone then
+                photos[3] = nil
+                source.virtualCopies = {}
+                trial.copy.uuid = nil
+            end
+            if opts.dangling then
+                trial.copy.isVirtualCopy, trial.copy.masterPhoto = nil, nil
+            elseif opts.unreadable then
+                local raw = photo.getRawMetadata
+                photo.getRawMetadata = function(self, key)
+                    if key == "masterPhoto" then error("photo unavailable", 0) end
+                    return raw(self, key)
+                end
+            end
+            if opts.promoted then trial.copy.isVirtualCopy = false end
+            if opts.changedMaster then trial.copy.masterPhoto = photos[2] end
+            if opts.renderError then error("render failed", 0) end
+        end,
+    })
+    M.installImport({
+        LrApplication = {
+            activeCatalog = function() return catalog end,
+            developPresetFolders = function() return {} end,
+            getDevelopPresetsForPlugin = function()
+                return { { getName = function() return "Trial" end, getSetting = function() return opts.preset end } }
+            end,
+        },
+        LrApplicationView = {
+            getCurrentModuleName = function() return view.module end,
+            switchToModule = function(name) view.module = name end,
+            gridView = function() end,
+        },
+        LrDevelopController = {
+            stopTracking = function()
+                if opts.stall then M.clock = M.clock + 60 end
+            end,
+            setAutoTone = function()
+                trial.auto = { view.module, view.active.localIdentifier, view.active:getDevelopSettings().Exposure2012 }
+                view.active:getDevelopSettings().Exposure2012 = 2
+            end,
+        },
+        LrSelection = {
+            removeFromCatalog = function()
+                trial.sentAt = M.clock
+                trial.land = function()
+                    for _, photo in ipairs(view.selected) do
+                        table.insert(trial.removed, photo.localIdentifier)
+                        if not opts.stale then photo:setRawMetadata("uuid", nil) end
+                        if not opts.familyLag then source.virtualCopies = {} end
+                        for index, p in ipairs(photos) do
+                            if p == photo then table.remove(photos, index) end
+                        end
+                    end
+                    if opts.loseMaster then table.remove(photos, 1) end
+                end
+                if not opts.unconfirmed then trial.land() end
+            end,
+        },
+        LrTasks = {
+            pcall = pcall,
+            sleep = function()
+                if opts.familyLag and trial.sentAt and M.clock - trial.sentAt >= opts.familyLag then
+                    source.virtualCopies = {}
+                end
+            end,
+        },
+        LrPathUtils = {
+            getStandardFilePath = function() return "/tmp" end,
+            child = function(dir, name) return dir .. "/" .. name end,
+            parent = function(path) return path:match("^(.+)/[^/]+$") end,
+        },
+        LrFileUtils = {
+            exists = exists,
+            createAllDirectories = function(path) files[path] = "directory" end,
+            files = function()
+                return function() end
+            end,
+            delete = function(path) files[path] = nil end,
+        },
+        LrExportSession = exports.LrExportSession,
+    })
+    for _, module in ipairs({
+        "catalog/PhotoSources",
+        "catalog/HandlerVirtualCopies",
+        "catalog/HandlerRemoveFromCatalog",
+        "develop/DevelopSession",
+        "develop/DevelopReadBack",
+        "develop/HandlerDevelop",
+        "export/HandlerPreview",
+        "export/HandlerExport",
+        "masks/PresetMasks",
+        "masks/AIMaskCompute",
+    }) do
+        package.loaded[module] = nil
+    end
+    M.admitMaskWrites(opts.admission)
+    context = M.requestContext(opts.seconds or 300)
+    local handler = require "export/HandlerExport"
+    trial.class, trial.answer = M.outcomeOf(
+        function()
+            return handler.renderCopy(
+                { photo_id = "7", long_edge = 864, tool = "render_photo", sheet = opts.sheet, develop = develop },
+                context
+            )
+        end,
+        context
+    )
+    trial.written = context.ledger:live()
+    return trial
+end
+
 local function loadPrivateJson()
     local file = assert(package.searchpath("shared/JSON", package.path))
     return assert(loadfile(file))()
