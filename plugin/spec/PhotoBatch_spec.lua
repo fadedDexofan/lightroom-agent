@@ -37,6 +37,79 @@ local function showingProgress()
 end
 
 describe("PhotoBatch.run", function()
+    it("finishes the dispatched group on cancel and accounts for each rendition by its own write", function()
+        local photos, inputs = {}, {}
+        for i = 1, 22 do
+            inputs[i] = tostring(i)
+            photos[i] = helper.fakePhoto({ id = inputs[i], path = "/" .. i .. ".jpg" })
+        end
+        local catalog = helper.fakeCatalog({ photos = photos })
+        local files = { ["/out"] = "directory" }
+        local context, dispatched, stopped
+        local disk = {
+            exists = function(path) return files[path] or false end,
+            write = function(path, photo)
+                if photo ~= photos[14] then files[path] = "file" end
+            end,
+        }
+        local exports = helper.fakeExports(disk, {
+            onExport = function(photo)
+                if photo ~= photos[11] then return end
+                context.cancelled = true
+                dispatched = context.ledger:live()
+            end,
+        })
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return catalog end },
+            LrFileUtils = disk,
+            LrPathUtils = { child = function(dir, name) return dir .. "/" .. name end },
+            LrExportSession = function(args)
+                local session = exports.LrExportSession(args)
+                local iterate = session.renditions
+                session.renditions = function(_, options)
+                    if options and options.stopIfCanceled then stopped = true end
+                    local nextRendition = iterate()
+                    return function()
+                        local i, rendition = nextRendition()
+                        if rendition and rendition.photo == photos[12] then
+                            rendition.waitForRender = function() return false, "render failed" end
+                        end
+                        return i, rendition
+                    end
+                end
+                return session
+            end,
+        })
+        package.loaded["export/HandlerExport"] = nil
+        package.loaded["catalog/PhotoBatch"] = nil
+        context = helper.requestContext()
+        local reply =
+            require("export/HandlerExport").exportPhotos({ photo_ids = inputs, destination = "/out" }, context)
+        assert.are.same({ "21", "22" }, reply.remaining)
+        assert.is_nil(stopped)
+        assert.are.equal(20, #dispatched)
+        assert.are.equal("Export photo 20 (one Export history step and the exported mark)", dispatched[20])
+        assert.is_nil(reply.failed)
+        assert.are.same({
+            {
+                photo_id = "12",
+                reason = "render failed; written before this stopped: Export photo 12 (one Export history step and the exported mark)",
+            },
+            {
+                photo_id = "14",
+                reason = "Lightroom wrote no file; written before this stopped: Export photo 14 (one Export history step and the exported mark)",
+            },
+        }, reply.unknown)
+        local done = {}
+        for i, file in ipairs(reply.data.files) do
+            done[i] = file.photo_id
+        end
+        assert.are.same(
+            { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "13", "15", "16", "17", "18", "19", "20" },
+            done
+        )
+    end)
+
     it("stops_at_reserve: lists the photo that does not fit and every later one as remaining, as given", function()
         local PhotoBatch, catalog = setup()
         local answers, asked = { false, true, false }, 0

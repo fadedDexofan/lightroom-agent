@@ -255,6 +255,7 @@ local function setup(opts)
                             .. ".jpg"
                         return index,
                             {
+                                photo = rendered,
                                 waitForRender = function()
                                     land()
                                     local s = rendered == photo and world.settings or rendered:getDevelopSettings()

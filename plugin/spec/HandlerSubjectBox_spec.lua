@@ -182,6 +182,7 @@ local function setup(opts)
                         end
                         return 1,
                             {
+                                photo = args.photosToExport[1],
                                 waitForRender = function()
                                     local problem = helper.aiUpdatesCancelled(args.photosToExport[1])
                                     if problem then return false, problem end
