@@ -802,6 +802,62 @@ describe("rendering a photo with its saved settings", function()
         assert.are.same({ 7 }, reply.remaining)
     end)
 
+    for _, saved in ipairs({
+        { WhiteBalance = "As Shot", Temperature = 5700, Tint = 15 },
+        { WhiteBalance = "Auto", Temperature = 7500, Tint = 22, AutoWhiteVersion = 134348800 },
+    }) do
+        it("renders " .. saved.WhiteBalance .. " on a copy with and without Auto Tone", function()
+            local settings = { WhiteBalance = saved.WhiteBalance }
+            local reply, calls, class, warnings = render("hit", "library", false, {
+                photo_id = 7,
+                after = saved,
+                develop = { settings = settings },
+            })
+            assert.are.equal("answered", class, tostring(reply))
+            assert.are.same({}, calls)
+            assert.are.same({}, warnings)
+            assert.are.same({ photo_id = "7", needs_copy = true }, reply.data)
+            for _, development in ipairs({ { settings = settings }, { settings = settings, auto_tone = true } }) do
+                local trial = helper.temporaryRender(development, { saved = saved })
+                assert.are.equal("answered", trial.class, tostring(trial.answer))
+                assert.are.equal("temporary_copy", trial.answer.data.route)
+                assert.matches("white balance on photo 7 was unchanged", trial.answer.warnings[1])
+                assert.are.equal(saved.WhiteBalance, trial.rendered.WhiteBalance)
+                assert.are.equal(saved.Temperature, trial.rendered.Temperature)
+                assert.are.equal(saved.Tint, trial.rendered.Tint)
+                assert.are.equal(development.auto_tone and 2 or nil, trial.rendered.Exposure2012)
+                assert.are.same({ "9" }, trial.removed)
+            end
+        end)
+    end
+
+    it("names the original photo when a lens scale has no effect on the temporary copy", function()
+        local trial = helper.temporaryRender({ settings = { LensProfileDistortionScale = 75 } })
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.equal("temporary_copy", trial.answer.data.route)
+        assert.are.equal(75, trial.rendered.LensProfileDistortionScale)
+        assert.is_nil(trial.source.developSettings.LensProfileDistortionScale)
+        assert.are.same({ "9" }, trial.removed)
+        assert.matches("LensProfileDistortionScale on photo 7 has no effect", trial.answer.warnings[1])
+    end)
+
+    it("refuses mixed white balance inputs before private acquisition", function()
+        local reason, calls, class = render("hit", "library", false, {
+            photo_id = 7,
+            develop = { settings = { WhiteBalance = "As Shot", Temperature = 5000, Tint = 10 } },
+        })
+        assert.are.equal("failed", class)
+        assert.matches("Custom", reason)
+        assert.are.same({}, calls)
+    end)
+
+    it("refuses mixed white balance inputs before creating a temporary copy", function()
+        local trial = helper.temporaryRender({ settings = { WhiteBalance = "Auto", Tint = 0 }, auto_tone = true })
+        assert.are.equal(0, trial.created)
+        assert.are.equal("failed", trial.class)
+        assert.matches("Custom", trial.answer)
+    end)
+
     it("requests a copy on a private miss without exporting the saved settings", function()
         local reply = render("miss", "library", false, { photo_id = 7, develop = { settings = { Exposure2012 = 1 } } })
         assert.are.same({ photo_id = "7", needs_copy = true }, reply.data)

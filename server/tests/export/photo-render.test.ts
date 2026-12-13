@@ -404,6 +404,40 @@ describe('render_photo', () => {
     expect(response.content).toHaveLength(8);
   });
 
+  it.each(['As Shot', 'Auto'])('renders %s on a copy with and without Auto Tone', async (mode) => {
+    const file = await jpegOf(48, 32);
+    const { handler, calls } = handlerFor(async (action) =>
+      action === 'render_saved'
+        ? { id: 'p', result: { data: { photo_id: '914', needs_copy: true } } }
+        : source(renderedFile(file), 'temporary_copy'),
+    );
+    const settings = { WhiteBalance: mode };
+    const result = envelopeOf(
+      await handler('render_photo', {
+        photo_ids: [914],
+        variants: [
+          { label: 'balance', settings },
+          { label: 'both', settings, auto_tone: true },
+        ],
+      }),
+    );
+    expect(calls).toMatchObject([
+      ['render_saved', { label: 'balance', develop: { settings } }],
+      ['render_copy', { label: 'balance', photo_id: '914', develop: { settings } }],
+      ['render_copy', { label: 'both', develop: { settings, auto_tone: true } }],
+    ]);
+    expect(result).toMatchObject({
+      outcome: 'done',
+      data: {
+        results: [
+          { label: 'balance', route: 'temporary_copy', image_index: 1 },
+          { label: 'both', route: 'temporary_copy', image_index: 2 },
+        ],
+      },
+    });
+    expect(result.warnings).toBeUndefined();
+  });
+
   it('sends one development per variant and uses a copy on a bad developed JPEG', async () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async (action, params) =>
@@ -629,6 +663,10 @@ describe('render_photo', () => {
   });
 
   it.each([
+    [
+      { variants: [{ label: 'base' }, { label: 'bad', settings: { WhiteBalance: 'Auto', IncrementalTint: 0 } }] },
+      'Custom',
+    ],
     [{ develop: { settings: { CropLeft: 0.8, CropRight: 0.2 } } }, 'CropLeft'],
     [{ variants: [{ label: 'base' }, { label: 'broken', settings: { CropTop: 0.8, CropBottom: 0.2 } }] }, 'CropTop'],
     [{ develop: { settings: { Glow: 0.1, GlowStyle: 2 } } }, 'GlowStyle'],
