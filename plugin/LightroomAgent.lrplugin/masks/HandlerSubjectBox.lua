@@ -18,8 +18,6 @@ local HandlerSubjectBox = {}
 local SUBJECT = "subject"
 local SIDECAR_WAIT_SECONDS = 2
 local SIDECAR_POLL_SECONDS = 0.1
-local STEPS = 10000
-local STEP_TOLERANCE = 1e-6
 
 local function subjectComponents(settings)
     local found = {}
@@ -207,35 +205,6 @@ local function storedRectangle(candidate)
     }
 end
 
-local function clamp(value) return math.max(0, math.min(1, value)) end
-
-local function within(origin, span)
-    while origin + span > 1 do
-        span = span - 1e-12
-    end
-    return span
-end
-
-local function displayedBox(frame, stored)
-    local xs, ys = {}, {}
-    for _, corner in ipairs({
-        { stored.left, stored.top },
-        { stored.right, stored.top },
-        { stored.left, stored.bottom },
-        { stored.right, stored.bottom },
-    }) do
-        local u, v = frame.toDisplayed(corner[1], corner[2])
-        xs[#xs + 1], ys[#ys + 1] = clamp(u), clamp(v)
-    end
-    local first = math.floor(math.min(unpack(xs)) * STEPS + STEP_TOLERANCE)
-    local last = math.ceil(math.max(unpack(xs)) * STEPS - STEP_TOLERANCE)
-    local top = math.floor(math.min(unpack(ys)) * STEPS + STEP_TOLERANCE)
-    local bottom = math.ceil(math.max(unpack(ys)) * STEPS - STEP_TOLERANCE)
-    if last <= first or bottom <= top then return nil end
-    local x, y = first / STEPS, top / STEPS
-    return { x = x, y = y, width = within(x, (last - first) / STEPS), height = within(y, (bottom - top) / STEPS) }
-end
-
 local function storedText(stored)
     return string.format(
         "left %.4f, top %.4f, right %.4f, bottom %.4f of the stored frame",
@@ -330,7 +299,7 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
     end
     local stored = storedRectangle(first)
     if frame.warning then context:warn(frame.warning) end
-    local box = displayedBox(frame, stored)
+    local box = ImageFrame.displayedBox(frame, stored)
     if not box then
         return {
             photo_id = photoId,

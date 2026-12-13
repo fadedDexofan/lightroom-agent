@@ -22,6 +22,11 @@ function LensProfile.of(settings)
     return profile
 end
 
+function LensProfile.correctsDistortion(settings)
+    local profile = LensProfile.of(settings)
+    return profile.enabled == true and profile.distortion_scale ~= 0, profile.distortion_scale
+end
+
 local SCALES = { "LensProfileDistortionScale", "LensProfileVignettingScale" }
 
 local function named(value) return type(value) == "string" and value ~= "" end

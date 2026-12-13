@@ -1,6 +1,8 @@
 use std::fmt;
 
-use crate::decode::Frame;
+use num_traits::ToPrimitive;
+
+use crate::decode::{Frame, RegistrationError};
 use crate::grid::{Degenerate, Region, extent, rounded_half_even, truncated};
 use crate::letterbox::Letterbox;
 use crate::metric::blur_on_edges_half;
@@ -21,7 +23,11 @@ const WINDOW_RADIUS_SHARE: f64 = 0.08;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Assessment {
-    Assessed { blur_on_edges: f64, eye: Eye },
+    Assessed {
+        blur_on_edges: f64,
+        eye: Eye,
+        stored: Result<StoredSubject, RegistrationError>,
+    },
     NotAssessed(Unassessed),
 }
 
@@ -35,6 +41,29 @@ pub(crate) enum Unassessed {
 pub(crate) struct Eye {
     pub(crate) x: i64,
     pub(crate) y: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StoredSubject {
+    pub(crate) bounds: [f64; 4],
+    pub(crate) eye: (f64, f64),
+}
+
+impl StoredSubject {
+    fn project(
+        frame: &Frame,
+        content_bounds: [f64; 4],
+        eye: (f64, f64),
+    ) -> Result<Self, RegistrationError> {
+        let geometry = frame.projection?.geometry();
+        let rgb = frame.rgb();
+        let size = geometry.stored_size((f64::from(rgb.width()), f64::from(rgb.height())));
+        let (x, y) = geometry.stored_pixel_center(eye, size);
+        Ok(Self {
+            bounds: geometry.stored_rectangle(content_bounds, (1.0, 1.0)),
+            eye: (x / size.0, y / size.1),
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -103,12 +132,11 @@ pub(crate) fn assess(
     let (cx, cy) = (f64::from(bird.center.0), f64::from(bird.center.1));
     let (half_w, half_h) = (f64::from(bird.size.0) / 2.0, f64::from(bird.size.1) / 2.0);
     let (small_w, small_h) = (f64::from(small.width()), f64::from(small.height()));
-    let to_frame = |x: f64, y: f64| {
+    let corners = [(cx - half_w, cy - half_h), (cx + half_w, cy + half_h)];
+    let [(x0, y0), (x1, y1)] = corners.map(|(x, y)| {
         let (x, y) = detection_input.to_source(x, y);
         (x.clamp(0.0, small_w) / scale, y.clamp(0.0, small_h) / scale)
-    };
-    let (x0, y0) = to_frame(cx - half_w, cy - half_h);
-    let (x1, y1) = to_frame(cx + half_w, cy + half_h);
+    });
     let margin = CROP_MARGIN * (x1 - x0).max(y1 - y0);
     let (crop_x, crop_y) = (
         (x0 - margin).max(0.0).trunc(),
@@ -151,8 +179,15 @@ pub(crate) fn assess(
         eye.x + radius,
         eye.y + radius,
     )?)?;
+    let center = (
+        eye.x.to_f64().ok_or(Degenerate::OutOfRange)?,
+        eye.y.to_f64().ok_or(Degenerate::OutOfRange)?,
+    );
+    let [(left, top), (right, bottom)] =
+        corners.map(|(x, y)| detection_input.content_fraction(x, y));
     Ok(Assessment::Assessed {
         blur_on_edges: blur_on_edges_half(&window)?,
         eye,
+        stored: StoredSubject::project(frame, [left, top, right, bottom], center),
     })
 }

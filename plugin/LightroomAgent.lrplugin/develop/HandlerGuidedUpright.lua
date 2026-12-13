@@ -91,9 +91,9 @@ local function requireMappable(settings)
     if constrained ~= nil and constrained ~= false and constrained ~= 0 then
         active[#active + 1] = "CropConstrainToWarp " .. tostring(constrained)
     end
-    local profile = LensProfile.of(settings)
-    if profile.enabled and profile.distortion_scale ~= 0 then
-        local scale = profile.distortion_scale == nil and "not stored" or tostring(profile.distortion_scale)
+    local corrected, distortionScale = LensProfile.correctsDistortion(settings)
+    if corrected then
+        local scale = distortionScale == nil and "not stored" or tostring(distortionScale)
         active[#active + 1] = "LensProfileEnable on with LensProfileDistortionScale " .. scale
     end
     if #active > 0 then

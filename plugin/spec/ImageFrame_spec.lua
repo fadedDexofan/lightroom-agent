@@ -203,6 +203,127 @@ describe("ImageFrame crop and straighten", function()
     end)
 end)
 
+describe("ImageFrame.projectSubject", function()
+    local function portrait(angle, upright)
+        return frameOf("BC", {
+            CropLeft = 0.05,
+            CropTop = 0.12,
+            CropRight = 0.72,
+            CropBottom = 0.97,
+            CropAngle = angle,
+            PerspectiveUpright = upright,
+        }, { width = 4640, height = 6960 })
+    end
+
+    local bounds = { left = 0.18, top = 0.25, right = 0.84, bottom = 0.68 }
+    local eye = { x = 0.3, y = 0.4 }
+
+    local profileWarning =
+        "Positions ignore lens distortion correction. On one RF 100-400 photo the RMS error was about 0.3% of the long edge (4.6 px at 1600 px)."
+    local manualWarning = "Positions ignore lens distortion correction, including manual adjustments. Check the render."
+    for _, case in ipairs({
+        {
+            name = "profile",
+            settings = { LensProfileEnable = 1, LensProfileDistortionScale = 100 },
+            warning = profileWarning,
+        },
+        { name = "default profile", settings = { LensProfileEnable = 1 }, warning = profileWarning },
+        { name = "manual", settings = { LensManualDistortionAmount = -15 }, warning = manualWarning },
+        {
+            name = "manual and profile",
+            settings = { LensProfileEnable = 1, LensManualDistortionAmount = 10 },
+            warning = manualWarning,
+        },
+    }) do
+        it("projects and warns about " .. case.name .. " lens distortion", function()
+            local subject = ImageFrame.projectSubject(frameOf("AB", case.settings), bounds, eye)
+            assert.are.same({ x = 0.18, y = 0.25, width = 0.66, height = 0.43 }, subject.box)
+            assert.are.same({ x = 0.3, y = 0.4 }, subject.eye)
+            assert.are.equal(case.warning, subject.warning)
+        end)
+    end
+
+    it("stays silent when profile distortion is off", function()
+        for _, settings in ipairs({
+            { LensProfileEnable = 0, LensProfileDistortionScale = 100 },
+            { LensProfileEnable = 1, LensProfileDistortionScale = 0, LensManualDistortionAmount = 0 },
+        }) do
+            local subject = ImageFrame.projectSubject(frameOf("AB", settings), bounds)
+            assert.are.same({ box = { x = 0.18, y = 0.25, width = 0.66, height = 0.43 } }, subject)
+        end
+    end)
+
+    it("still refuses Transform with manual distortion", function()
+        local frame = frameOf("AB", { PerspectiveVertical = 2, LensManualDistortionAmount = 10 })
+        assert.are.same({ absent = "unsupported_warp" }, ImageFrame.projectSubject(frame, bounds, eye))
+    end)
+
+    for _, case in ipairs({
+        {
+            angle = 0,
+            box = { x = 0.3411, y = 0.194, width = 0.506, height = 0.806 },
+            x = 0.670588235294,
+            y = 0.373134328358,
+        },
+        {
+            angle = 5,
+            box = { x = 0.2875, y = 0.1911, width = 0.678, height = 0.8089 },
+            x = 0.67563283115,
+            y = 0.370121961583,
+        },
+    }) do
+        it("clips the outward-rounded box and turns the eye at " .. case.angle .. " degrees", function()
+            local subject = ImageFrame.projectSubject(portrait(case.angle), bounds, eye)
+
+            assert.are.same(case.box, subject.box)
+            assert.is_true(near(case.x, subject.eye.x) and near(case.y, subject.eye.y))
+        end)
+    end
+
+    it("keeps the box when the eye is beyond a crop edge", function()
+        local frame = portrait(0)
+        local box = { left = 0, top = 0, right = 1, bottom = 1 }
+        for _, point in ipairs({ { x = 0, y = 0.5 }, { x = 1, y = 0.5 }, { x = 0.5, y = 0 }, { x = 0.5, y = 1 } }) do
+            assert.are.same(
+                { box = { x = 0, y = 0, width = 1, height = 1 }, eye_absent = "outside_frame" },
+                ImageFrame.projectSubject(frame, box, point)
+            )
+        end
+    end)
+
+    it("omits a box outside the crop", function()
+        local box = { left = 0.8, top = 0.2, right = 0.9, bottom = 0.4 }
+        assert.are.same({ absent = "outside_frame" }, ImageFrame.projectSubject(portrait(5), box))
+    end)
+
+    for side, box in pairs({
+        above = { left = 0.005, top = 0.01, right = 0.12, bottom = 0.117 },
+        below = { left = 0.65, top = 0.973, right = 0.765, bottom = 1 },
+        left = { left = 0, top = 0.81, right = 0.005, bottom = 0.93 },
+        right = { left = 0.765, top = 0.16, right = 0.9, bottom = 0.28 },
+    }) do
+        it(
+            "omits a rectangle beyond the straightened corner (" .. side .. ")",
+            function() assert.are.same({ absent = "outside_frame" }, ImageFrame.projectSubject(portrait(5), box)) end
+        )
+    end
+
+    it("keeps the clipped box when the rectangle crosses the straightened corner", function()
+        local box = { left = 0.005, top = 0.01, right = 0.12, bottom = 0.131 }
+        assert.are.same(
+            { box = { x = 0.9778, y = 0, width = 0.0222, height = 0.0982 } },
+            ImageFrame.projectSubject(portrait(5), box)
+        )
+    end)
+
+    it(
+        "omits positions under Upright",
+        function()
+            assert.are.same({ absent = "unsupported_warp" }, ImageFrame.projectSubject(portrait(0, 5), bounds, eye))
+        end
+    )
+end)
+
 describe("ImageFrame warning for corrections it cannot invert", function()
     it("names every active Upright, Transform and manual distortion setting with the measured error", function()
         local frame = frameOf("AB", {
