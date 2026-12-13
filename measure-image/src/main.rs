@@ -474,4 +474,30 @@ mod tests {
             "{refusal:?}"
         );
     }
+
+    #[test]
+    fn sums_the_two_png_pixels_at_the_cap_in_display_order() -> Result<(), Refusal> {
+        let png = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1,
+            8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 156, 99, 224, 22,
+            83, 212, 49, 119, 2, 0, 2, 111, 0, 232, 244, 27, 197, 63, 0, 0, 0, 0, 73, 69, 78, 68,
+            174, 66, 96, 130,
+        ];
+        let cells = Cells {
+            width: NonZeroUsize::MIN.saturating_add(1),
+            height: NonZeroUsize::MIN,
+        };
+        let (facts, sums) = sums(&png, 2, cells)?;
+        assert_eq!((2, 1), (facts.width, facts.height));
+        assert_eq!((2, 1, 2), (sums.width, sums.height, sums.area));
+        assert_eq!([22, 44, 66, 88, 110, 132], sums.totals.as_slice());
+        assert!(matches!(
+            source::open(&png, 1),
+            Err(Refusal::TooManyPixels {
+                width: 2,
+                height: 1
+            })
+        ));
+        Ok(())
+    }
 }

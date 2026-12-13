@@ -1,6 +1,6 @@
 use jpeg_decoder::{Decoder, PixelFormat};
 
-use crate::bytes::{be_u16, slice};
+use crate::bytes::be_u16;
 use crate::profile::ToSrgb;
 use crate::refusal::{Refusal, Remedy};
 use crate::source::{RowBlock, Rows, Stored};
@@ -121,26 +121,31 @@ pub(crate) fn headers(file: &[u8]) -> Result<Headers<'_>, Refusal> {
         restart: 0,
     });
     let mut scan = None;
-    let mut at = 2;
-    while at + 4 <= file.len() && file.get(at) == Some(&0xff) {
-        let Some(&marker) = file.get(at + 1) else {
+    let mut remaining = file.get(2..).unwrap_or_default();
+    while let Some((&0xff, tail)) = remaining.split_first() {
+        let Some((&marker, payload)) = tail.split_first() else {
             break;
         };
         if marker == 0xff {
-            at += 1;
+            remaining = tail;
             continue;
         }
         if marker == 0x01 || (0xd0..=0xd8).contains(&marker) {
             strip_header = None;
-            at += 2;
+            remaining = payload;
             continue;
         }
-        let length = usize::from(be_u16(file, at + 2).unwrap_or(0));
-        let segment = slice(file, at, 2 + length).filter(|_| length >= 2);
+        let Some(length) = be_u16(payload, 0).map(usize::from) else {
+            break;
+        };
+        let segment = remaining.get(..2 + length).filter(|_| length >= 2);
+        remaining = payload.get(length..).unwrap_or_default();
         if marker == 0xda {
             scan = strip_header
                 .zip(segment)
-                .and_then(|(strip_header, segment)| strip_header.scan(segment, at + 2 + length));
+                .and_then(|(strip_header, segment)| {
+                    strip_header.scan(segment, file.len() - remaining.len())
+                });
             break;
         }
         if marker == 0xd9 {
@@ -149,8 +154,8 @@ pub(crate) fn headers(file: &[u8]) -> Result<Headers<'_>, Refusal> {
         strip_header = strip_header
             .zip(segment)
             .and_then(|(strip_header, segment)| strip_header.with(marker, segment));
-        let body = file
-            .get(at + 4..(at + 2 + length).min(file.len()))
+        let body = payload
+            .get(2..length.min(payload.len()))
             .unwrap_or_default();
         if marker == 0xe1 && exif.is_none() && body.starts_with(EXIF_HEADER) {
             exif = body.get(EXIF_HEADER.len()..);
@@ -173,7 +178,6 @@ pub(crate) fn headers(file: &[u8]) -> Result<Headers<'_>, Refusal> {
                 .filter(|frame| body.len() >= 6 + usize::from(frame.components) * 3)
                 .map(|frame| (frame.width, frame.height));
         }
-        at += 2 + length;
     }
     let (width, height) = frame
         .ok_or_else(|| Refusal::because("The JPEG has no frame header before its image data."))?;
@@ -377,5 +381,160 @@ mod tests {
         ] {
             assert!(split(file).is_none(), "{name} was split");
         }
+    }
+
+    const SOF: &[u8] = b"\xff\xc0\0\x11\x08\0\x27\0\x40\x03\x01\x11\0\x02\x21\x01\x03\x12\x01";
+    const DRI: &[u8] = b"\xff\xdd\0\x04\0\x02";
+    const SOS: &[u8] = b"\xff\xda\0\x0c\x03\x01\0\x02\x11\x03\x11\0\x3f\0";
+
+    #[test]
+    fn uses_each_components_sampling_and_omits_metadata_from_strips() -> Result<(), Refusal> {
+        let app = b"\xff\xe0\0\x02\xff\xe1\0\x0bExif\0\0abc";
+        let file = [b"\xff\xd8".as_slice(), app, SOF, DRI, SOS].concat();
+        let headers = headers(&file)?;
+        assert_eq!(Some(b"abc".as_slice()), headers.exif);
+        let scan = headers
+            .scan
+            .ok_or_else(|| Refusal::because("expected an interleaved scan"))?;
+        assert_eq!((16, 16), (scan.frame.mcu_width, scan.frame.mcu_height));
+        assert_eq!(
+            [b"\xff\xd8".as_slice(), SOF, DRI, SOS].concat(),
+            scan.header
+        );
+        assert_eq!(file.len(), scan.entropy);
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_first_exif_and_joins_icc_parts_in_sequence_order() -> Result<(), Refusal> {
+        let file = [
+            b"\xff\xd8\xff\xe1\0\x0botherDATA".as_slice(),
+            b"\xff\xe1\0\x0bExif\0\0abc",
+            b"\xff\xe1\0\x0bExif\0\0xyz",
+            b"\xff\xe2\0\x12ICC_PROFILE\0\x02\x02cd",
+            b"\xff\xe2\0\x12ICC_PROFILE\0\x01\x02ab",
+            SOF,
+        ]
+        .concat();
+        let result = headers(&file)?;
+        assert_eq!(Some(b"abc".as_slice()), result.exif);
+        assert_eq!(Some(b"abcd".as_slice()), result.icc.as_deref());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_missing_and_extra_icc_parts() {
+        for part in [
+            b"\xff\xe2\0\x11ICC_PROFILE\0\x01\x02a".as_slice(),
+            b"\xff\xe2\0\x11ICC_PROFILE\0\x01\x01a\xff\xe2\0\x11ICC_PROFILE\0\x02\x01b",
+        ] {
+            let file = [b"\xff\xd8".as_slice(), part, SOF].concat();
+            let result = headers(&file);
+            assert!(
+                matches!(&result, Err(Refusal::Unmeasurable {reason, remedy: Some(Remedy::Srgb)}) if reason == "The JPEG's ICC profile is split into parts that do not join."),
+                "{part:?}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn standalone_markers_and_noninterleaved_scans_preclude_strips() -> Result<(), Refusal> {
+        for (name, segment, scan) in [
+            ("TEM", b"\xff\x01".as_slice(), SOS),
+            ("restart", b"\xff\xd0", SOS),
+            (
+                "progressive frame",
+                b"\xff\xc2\0\x0b\x08\0\x20\0\x20\x01\x01\x11\0",
+                SOS,
+            ),
+            (
+                "zero height",
+                b"\xff\xc0\0\x0b\x08\0\0\0\x20\x01\x01\x11\0",
+                b"\xff\xda\0\x08\x01\x01\0\0\x3f\0",
+            ),
+            ("one component", b"", b"\xff\xda\0\x08\x01\x01\0\0\x3f\0"),
+        ] {
+            let file = [b"\xff\xd8".as_slice(), SOF, segment, DRI, scan].concat();
+            let result = headers(&file)?;
+            assert_eq!((64, 39), (result.width, result.height), "{name}");
+            assert!(result.scan.is_none(), "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reads_past_fill_bytes_and_standalone_markers() -> Result<(), Refusal> {
+        let file = [b"\xff\xd8\xff\xff\x01".as_slice(), SOF].concat();
+        let result = headers(&file)?;
+        assert_eq!((64, 39), (result.width, result.height));
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_incomplete_or_empty_frames() {
+        let no_header = "The JPEG has no frame header before its image data.";
+        let no_pixels = "The JPEG has no pixels.";
+        for (segment, reason) in [
+            (
+                b"\x00\xc0\0\x0b\x08\0\x20\0\x20\x01\x01\x11\0".as_slice(),
+                no_header,
+            ),
+            (
+                b"\xff\xc0\0\x0e\x08\0\x20\0\x20\x03\x01\x11\0\x02\x11\0",
+                no_header,
+            ),
+            (b"\xff\xc0\0\x0b\x08\0\x20\0\0\x01\x01\x11\0", no_pixels),
+            (b"\xff\xc0\0\x0b\x08\0\0\0\x20\x01\x01\x11\0", no_pixels),
+        ] {
+            let result = headers(&[b"\xff\xd8".as_slice(), segment].concat()).map(|_| ());
+            assert!(
+                matches!(&result, Err(Refusal::Unmeasurable {reason: actual, remedy: None}) if actual == reason),
+                "{segment:?}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn includes_one_row_of_overlap_when_restarts_divide_an_mcu_row() -> Result<(), Refusal> {
+        let file = [
+            b"\xff\xd8".as_slice(),
+            SOF,
+            DRI,
+            SOS,
+            b"a\xff\xd0b\xff\xd1c\xff\xd2d\xff\xd3e\xff\xd4f\xff\xd5",
+        ]
+        .concat();
+        let extra = [file.as_slice(), b"g\xff\xd9"].concat();
+        assert!(split(&extra).is_none());
+        let terminated = [file.as_slice(), b"\xff\xd9"].concat();
+        let strips = split(&terminated).ok_or_else(|| Refusal::because("expected strips"))?;
+        let [first, middle, last] = strips.as_slice() else {
+            return Err(Refusal::because("expected three strips"));
+        };
+        let header = 2 + SOF.len() + DRI.len() + SOS.len();
+        for (strip, dimensions, entropy) in [
+            (
+                first,
+                (0, 16, 0, 32),
+                b"a\xff\xd0b\xff\xd1c\xff\xd2d\xff\xd9".as_slice(),
+            ),
+            (
+                middle,
+                (16, 16, 16, 39),
+                b"a\xff\xd0b\xff\xd1c\xff\xd2d\xff\xd3e\xff\xd4f\xff\xd9",
+            ),
+            (
+                last,
+                (32, 7, 16, 23),
+                b"c\xff\xd0d\xff\xd1e\xff\xd2f\xff\xd9",
+            ),
+        ] {
+            assert_eq!(
+                dimensions,
+                (strip.row, strip.height, strip.above, strip.decoded_height)
+            );
+            assert_eq!(Some(entropy), strip.jpeg.get(header..), "{dimensions:?}");
+        }
+        Ok(())
     }
 }

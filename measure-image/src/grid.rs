@@ -294,13 +294,20 @@ mod tests {
             (Orientation::Transversed, (2, 3), [6, 3, 5, 2, 4, 1]),
             (Orientation::RotatedLeft, (2, 3), [3, 6, 2, 5, 1, 4]),
         ];
-        for (orientation, size, order) in expected {
+        for (tag, (orientation, size, order)) in (1u8..=8).zip(expected) {
+            let tiff = [
+                b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".as_slice(),
+                &[tag, 0, 0, 0, 0, 0, 0],
+            ]
+            .concat();
+            let parsed = crate::exif::read_exif(Some(&tiff)).orientation;
+            assert_eq!(orientation, parsed, "EXIF orientation {tag}");
             let grid = Sampler::new((3, 2), (3, 2))
                 .and_then(|mut sampler| {
                     for (first_row, row) in rgb.as_chunks::<9>().0.iter().enumerate() {
                         sampler.add_rows(RowBlock::new(stored, first_row, row)?)?;
                     }
-                    sampler.finish(orientation)
+                    sampler.finish(parsed)
                 })
                 .map(|grid| (grid.width, grid.height, grid.rgba));
             let rgba: Vec<u8> = order

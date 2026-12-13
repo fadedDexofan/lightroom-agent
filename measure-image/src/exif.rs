@@ -11,9 +11,8 @@ const INTEROP_IFD: u16 = 0xa005;
 const INTEROP_INDEX: u16 = 0x0001;
 const UNCALIBRATED: u16 = 0xffff;
 
-fn orientation_of(value: u16) -> Option<Orientation> {
-    Some(match value {
-        1 => Orientation::Normal,
+fn orientation_of(value: u16) -> Orientation {
+    match value {
         2 => Orientation::MirroredHorizontally,
         3 => Orientation::Rotated180,
         4 => Orientation::MirroredVertically,
@@ -21,8 +20,8 @@ fn orientation_of(value: u16) -> Option<Orientation> {
         6 => Orientation::RotatedRight,
         7 => Orientation::Transversed,
         8 => Orientation::RotatedLeft,
-        _ => return None,
-    })
+        _ => Orientation::Normal,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -94,8 +93,7 @@ pub(crate) fn read_exif(tiff: Option<&[u8]>) -> ExifFacts {
     let orientation = ifd0
         .get(&ORIENTATION)
         .and_then(|&entry| tiff.value_u16(entry))
-        .and_then(orientation_of)
-        .unwrap_or(Orientation::Normal);
+        .map_or(Orientation::Normal, orientation_of);
     let exif = tiff.entries(tiff.ifd_at(ifd0.get(&EXIF_IFD)));
     let interop = tiff.entries(tiff.ifd_at(exif.get(&INTEROP_IFD)));
     let uncalibrated = exif
@@ -119,6 +117,11 @@ mod tests {
     fn tiff(ifd0: u32, entries: &[(u16, u16, u32, u32)]) -> Vec<u8> {
         let mut bytes = b"MM\0\x2a".to_vec();
         bytes.extend(ifd0.to_be_bytes());
+        append_ifd(&mut bytes, entries);
+        bytes
+    }
+
+    fn append_ifd(bytes: &mut Vec<u8>, entries: &[(u16, u16, u32, u32)]) {
         bytes.extend(
             u16::try_from(entries.len())
                 .unwrap_or_default()
@@ -131,7 +134,6 @@ mod tests {
             bytes.extend(value.to_be_bytes());
         }
         bytes.extend([0; 4]);
-        bytes
     }
 
     #[test]
@@ -151,5 +153,26 @@ mod tests {
             (facts.orientation, facts.adobe_rgb),
             (Orientation::RotatedRight, false)
         );
+    }
+
+    #[test]
+    fn adobe_rgb_requires_both_uncalibrated_colour_and_r03_in_the_interop_ifd() {
+        for (space, index, adobe) in [
+            (0xffff, b"R03\0", true),
+            (1, b"R03\0", false),
+            (0xffff, b"R98\0", false),
+        ] {
+            let mut bytes = tiff(8, &[(0x8769, 4, 1, 26)]);
+            append_ifd(
+                &mut bytes,
+                &[(0xa001, 3, 1, space << 16), (0xa005, 4, 1, 56)],
+            );
+            append_ifd(&mut bytes, &[(1, 2, 4, u32::from_be_bytes(*index))]);
+            assert_eq!(
+                adobe,
+                read_exif(Some(&bytes)).adobe_rgb,
+                "{space}, {index:?}"
+            );
+        }
     }
 }
