@@ -28,6 +28,8 @@ What a change must be true of before it lands. It binds every agent working in t
   4. rerun to GREEN.
 
   **An exit code is not evidence: read the failure message.** A test that goes red on a missing import or name has not shown its reason.
+
+  When a proof is owed, and how to make one in Lua, TypeScript and Rust, is the `mutation-proof` skill's (`.claude/skills/mutation-proof/SKILL.md`).
 - **A confident claim is checked before it enters anything durable.** Check it against the live code, a run's output, Lightroom's own read-back or render, or an authoritative external contract, and never against another document. A report points at evidence; it is not the evidence. A number copied from one carries the confidence of the original with none of its proof.
 - **A Lightroom behaviour needs a reading from that Lightroom build.** Keep a discovered symbol, a callable signature, a persisted effect and a verified render apart. One reading is a lead, not a rule.
 - **An outlier needs its owning rule before it is a finding.** A measurement with no rule to break is noise, and naming a mechanism is not measuring it.
