@@ -822,18 +822,61 @@ describe("HandlerMetadata.projectFocusSubjects", function()
         local args = { photos = { detection(2, eye), detection(1, eye), detection(3, eye), detection(4) } }
         local rows = Handler.projectFocusSubjects(args, helper.requestContext()).data.results
         assert.are.equal("2", rows[1].photo_id)
+        assert.are.same({ 6960, 4640 }, rows[1].subject.stored_size)
         assert.are.same({ x = 0.4375, y = 0.125, width = 0.375, height = 0.5 }, rows[1].subject.box)
         assert.is_true(math.abs(0.6873653017241379 - rows[1].subject.eye.x) < 1e-12)
         assert.is_true(math.abs(0.2500897988505747 - rows[1].subject.eye.y) < 1e-12)
         assert.are.same({
+            stored_size = { 6960, 4640 },
             box = { x = 0, y = 0.25, width = 0.3334, height = 0.3 },
             eye_absent = "outside_frame",
             warning = "Positions ignore lens distortion correction, including manual adjustments. Check the render.",
         }, rows[2].subject)
-        assert.are.same({ absent = "unsupported_warp" }, rows[3].subject)
-        assert.are.same({ box = { x = 0.2, y = 0.25, width = 0.4, height = 0.3 } }, rows[4].subject)
+        assert.are.same({ stored_size = { 6960, 4640 }, absent = "unsupported_warp" }, rows[3].subject)
+        assert.are.same({
+            stored_size = { 6960, 4640 },
+            box = { x = 0.2, y = 0.25, width = 0.4, height = 0.3 },
+        }, rows[4].subject)
         assert.are.equal(0, catalog.getWriteAccessCount())
     end)
+
+    for _, camera in ipairs({
+        {
+            path = "/200D.CR2",
+            orientation = "BC",
+            box = { x = 0.45, y = 0.2, width = 0.3, height = 0.4 },
+            eye = { x = 0.625, y = 0.25 },
+        },
+        {
+            path = "/Sony.ARW",
+            orientation = "DA",
+            box = { x = 0.25, y = 0.4, width = 0.3, height = 0.4 },
+            eye = { x = 0.375, y = 0.75 },
+        },
+    }) do
+        it("registers only the stored axes of " .. camera.path .. " turned " .. camera.orientation, function()
+            local _, Handler = setup({
+                helper.fakePhoto({
+                    id = 1,
+                    path = camera.path,
+                    orientation = camera.orientation,
+                    dimensions = { width = 4000, height = 6000 },
+                }),
+            })
+            local source = detection(1, { 0.25, 0.375 })
+            source.path = camera.path
+            local function project(size)
+                source.frame_size = size
+                local reply = Handler.projectFocusSubjects({ photos = { source } }, helper.requestContext())
+                return reply.data.results[1].subject
+            end
+            assert.are.same({ absent = "unregistered_crop" }, project({ 4000, 6000 }))
+            assert.are.same(
+                { stored_size = { 6000, 4000 }, box = camera.box, eye = camera.eye },
+                project({ 6000, 4000 })
+            )
+        end)
+    end
 
     it("distinguishes a cancelled projection from a deadline", function()
         local _, Handler = setup({ helper.fakePhoto({ id = 1 }) })
@@ -846,7 +889,7 @@ describe("HandlerMetadata.projectFocusSubjects", function()
         assert.is_nil(late.problem)
     end)
 
-    it("omits geometry for a relinked original or a different stored size", function()
+    it("distinguishes a relinked original from a mismatch in either stored dimension", function()
         local _, Handler = setup({
             helper.fakePhoto({
                 id = 1,
@@ -871,8 +914,8 @@ describe("HandlerMetadata.projectFocusSubjects", function()
         local rows = Handler.projectFocusSubjects(args, helper.requestContext()).data.results
         assert.are.same({
             { photo_id = "1", subject = { absent = "source_changed" } },
-            { photo_id = "2", subject = { absent = "source_changed" } },
-            { photo_id = "3", subject = { absent = "source_changed" } },
+            { photo_id = "2", subject = { absent = "unregistered_crop" } },
+            { photo_id = "3", subject = { absent = "unregistered_crop" } },
         }, rows)
     end)
 end)

@@ -7,10 +7,9 @@ use std::path::Path;
 use num_traits::ToPrimitive;
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
-use rawler::imgop::{Dim2, Point, Rect};
+use rawler::rawimage::RawPhotometricInterpretation;
 use rawler::rawsource::RawSource;
 use rawler::{RawImageData, RawlerError};
-use serde::Serialize;
 
 use crate::grid::{Degenerate, Grid};
 use crate::orientation::Orientation;
@@ -22,14 +21,6 @@ const GAMMA_TOE_SLOPE: f64 = 4.5;
 const GAMMA_BISECTION_STEPS: usize = 48;
 const CURVE_SIZE: u32 = 0x10000;
 const LUMA_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
-const DEVELOP_STEPS: [ProcessingStep; 6] = [
-    ProcessingStep::Rescale,
-    ProcessingStep::Demosaic,
-    ProcessingStep::CropActiveArea,
-    ProcessingStep::WhiteBalance,
-    ProcessingStep::Calibrate,
-    ProcessingStep::CropDefault,
-];
 
 #[derive(Debug)]
 pub(crate) enum DecodeError {
@@ -71,46 +62,17 @@ impl From<Degenerate> for DecodeError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RegistrationError {
-    UnregisteredCrop,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DefaultCrop<'a> {
-    make: &'a str,
-    model: &'a str,
-    area: Rect,
-}
-
-const REGISTERED_CROPS: &[DefaultCrop<'_>] = &[DefaultCrop {
-    make: "Canon",
-    model: "EOS R7",
-    area: Rect {
-        p: Point { x: 156, y: 84 },
-        d: Dim2 { w: 6960, h: 4640 },
-    },
-}];
-
-fn crop_registration(make: &str, model: &str, area: Option<Rect>) -> Result<(), RegistrationError> {
-    area.filter(|&area| REGISTERED_CROPS.contains(&DefaultCrop { make, model, area }))
-        .map(|_| ())
-        .ok_or(RegistrationError::UnregisteredCrop)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Frame {
     rgb: Grid<[u8; 3]>,
     luma: Grid<f32>,
-    pub(crate) projection: Result<Orientation, RegistrationError>,
+    pub(crate) orientation: Orientation,
 }
 
 impl Frame {
     pub(crate) fn developed(
         linear: &Grid<[f32; 3]>,
         orientation: Orientation,
-        registration: Result<(), RegistrationError>,
     ) -> Result<Self, Degenerate> {
         let curve = libraw_gamma_curve()?;
         let tone = |value: f32| {
@@ -140,7 +102,7 @@ impl Frame {
         Ok(Self {
             rgb: orientation.apply(rgb)?,
             luma: orientation.apply(luma)?,
-            projection: registration.map(|()| orientation),
+            orientation,
         })
     }
 
@@ -162,7 +124,16 @@ pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, Dec
         raw.whitelevel.0.iter_mut().for_each(|level| *level = white);
     }
     let developed = panic::catch_unwind(AssertUnwindSafe(|| {
-        RawDevelop::new_with(&DEVELOP_STEPS).develop_intermediate(&raw)
+        let mut steps = vec![ProcessingStep::Rescale];
+        if matches!(raw.photometric, RawPhotometricInterpretation::Cfa(_)) {
+            steps.extend([ProcessingStep::Demosaic, ProcessingStep::CropActiveArea]);
+        }
+        steps.extend([
+            ProcessingStep::WhiteBalance,
+            ProcessingStep::Calibrate,
+            ProcessingStep::CropDefault,
+        ]);
+        RawDevelop { steps }.develop_intermediate(&raw)
     }))
     .map_err(|payload| {
         DecodeError::DevelopPanicked(
@@ -182,12 +153,7 @@ pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, Dec
                     .ok_or(Degenerate::Empty)
             };
             let linear = Grid::new(size(image.width)?, size(image.height)?, image.data)?;
-            let registration = crop_registration(
-                &raw.clean_make,
-                &raw.clean_model,
-                raw.crop_area.or(raw.active_area),
-            );
-            Ok(Frame::developed(&linear, orientation, registration)?)
+            Ok(Frame::developed(&linear, orientation)?)
         }
         Intermediate::Monochrome(_) | Intermediate::FourColor(_) => {
             Err(DecodeError::NotThreeColour)
@@ -240,34 +206,88 @@ fn libraw_gamma_curve() -> Result<Vec<u16>, Degenerate> {
 
 #[cfg(test)]
 mod tests {
-    use rawler::imgop::{Dim2, Point, Rect};
+    use std::fs;
 
-    use super::{RegistrationError::UnregisteredCrop, crop_registration};
+    use rawler::tags::DngTag;
+
+    use crate::orientation::Orientation;
+    use crate::test_support::{Outcome, ScratchFolder, dng, linear};
 
     #[test]
-    fn registers_only_the_r7_default_crop() {
-        let area = Rect::new(Point::new(156, 84), Dim2::new(6960, 4640));
-        assert_eq!(Ok(()), crop_registration("Canon", "EOS R7", Some(area)));
-        for (make, model, crop) in [
-            ("Canon", "EOS 200D", Some(area)),
-            ("Other", "EOS R7", Some(area)),
-            (
-                "Canon",
-                "EOS R7",
-                Some(Rect::new(Point::new(144, 72), area.d)),
-            ),
-            (
-                "Canon",
-                "EOS R7",
-                Some(Rect::new(area.p, Dim2::new(6982, 4654))),
-            ),
-            ("Canon", "EOS R7", None),
-        ] {
-            assert_eq!(
-                Err(UnregisteredCrop),
-                crop_registration(make, model, crop),
-                "{make} {model} {crop:?}"
-            );
-        }
+    fn cfa_development_preserves_the_r7_margins_before_orientation() -> Outcome {
+        use rawler::decoders::Camera;
+        use rawler::dng::{CropMode, DngCompression, DngPhotometricConversion};
+        use rawler::pixarray::PixU16;
+        use rawler::rawimage::{BlackLevel, CFAConfig, RawPhotometricInterpretation, WhiteLevel};
+        use rawler::{CFA, RawImage};
+
+        let mut camera = Camera::new();
+        camera.cfa = CFA::new("RGGB");
+        camera.active_area = Some([144, 72, 2, 6]);
+        camera.crop_area = Some([156, 84, 12, 8]);
+        let cfa = CFAConfig::new_from_camera(&camera);
+        let samples = Vec::from_fn(216 * 124, |i| {
+            if (152..164).contains(&(i % 216)) && (80..92).contains(&(i / 216)) {
+                15000
+            } else {
+                1000
+            }
+        });
+        let raw = RawImage::new(
+            camera,
+            PixU16::new_with(samples, 216, 124),
+            1,
+            [1.0; 4],
+            RawPhotometricInterpretation::Cfa(cfa),
+            Some(BlackLevel::zero(2, 2, 1)),
+            Some(WhiteLevel::new_bits(14, 1)),
+            false,
+        );
+        let bytes = dng(
+            |frame| {
+                frame.raw_image(
+                    &raw,
+                    CropMode::Best,
+                    DngCompression::Uncompressed,
+                    DngPhotometricConversion::Original,
+                    1,
+                )?;
+                Ok(())
+            },
+            None,
+        )?;
+        let folder = ScratchFolder::new()?;
+        let path = folder.path().join("cfa.dng");
+        fs::write(&path, bytes)?;
+        let frame = super::decode(&path, Orientation::RotatedRight)?;
+        let rgb = frame.rgb();
+        assert_eq!((32, 48), (rgb.width(), rgb.height()));
+        assert_eq!(Some([255; 3]), rgb.at(31, 0));
+        assert_eq!(Some([57; 3]), rgb.at(15, 24));
+        Ok(())
+    }
+
+    #[test]
+    fn a_linear_dng_starts_at_the_default_crop_inside_the_active_area() -> Outcome {
+        let folder = ScratchFolder::new()?;
+        let path = folder.path().join("crop.dng");
+        let mut pixels = [1000; 24];
+        pixels[2 * 6 + 3] = 15000;
+        let bytes = linear(
+            pixels,
+            |ifd| {
+                ifd.add_tag(DngTag::ActiveArea, [1_u32, 2, 4, 6]);
+                ifd.add_tag(DngTag::DefaultCropOrigin, [1_u16, 1]);
+                ifd.add_tag(DngTag::DefaultCropSize, [3_u16, 2]);
+            },
+            None,
+        )?;
+        fs::write(&path, bytes)?;
+        let frame = super::decode(&path, Orientation::Normal)?;
+        let rgb = frame.rgb();
+        assert_eq!((3, 2), (rgb.width(), rgb.height()));
+        assert_eq!(Some([255; 3]), rgb.at(0, 0));
+        assert_eq!(Some([57; 3]), rgb.at(1, 0));
+        Ok(())
     }
 }

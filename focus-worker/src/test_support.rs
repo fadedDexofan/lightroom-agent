@@ -3,10 +3,10 @@ mod common;
 
 use rawler::formats::tiff::SRational;
 
-pub(crate) use common::{Outcome, ScratchFolder, linear_dng};
+pub(crate) use common::{Outcome, ScratchFolder, dng, linear, linear_dng};
 
 pub(crate) fn dng_that_panics_rawler() -> Outcome<Vec<u8>> {
-    common::dng(1000, Some(vec![SRational::new(1, 1); 12]))
+    linear([1000; 24], |_| {}, Some(vec![SRational::new(1, 1); 12]))
 }
 
 #[cfg(test)]

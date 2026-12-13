@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::assess::{AssessError, Assessment, Eye, StoredBox, StoredSubject, Subject, assess};
-use crate::decode::{DecodeError, RegistrationError, decode};
+use crate::decode::{DecodeError, decode};
 use crate::network::Network;
 use crate::orientation::Orientation;
 
@@ -13,22 +13,6 @@ use crate::orientation::Orientation;
 pub(crate) struct Request {
     path: PathBuf,
     orientation: Orientation,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Projection<T> {
-    Stored(T),
-    Absent(RegistrationError),
-}
-
-impl<T> From<Result<T, RegistrationError>> for Projection<T> {
-    fn from(position: Result<T, RegistrationError>) -> Self {
-        match position {
-            Ok(stored) => Self::Stored(stored),
-            Err(reason) => Self::Absent(reason),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -50,15 +34,8 @@ pub(crate) enum Failure {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "reading", rename_all = "snake_case")]
 pub(crate) enum Reading {
-    Eye {
-        eye: Eye,
-        #[serde(flatten)]
-        projection: Projection<StoredSubject>,
-    },
-    Subject {
-        #[serde(flatten)]
-        projection: Projection<StoredBox>,
-    },
+    Eye { eye: Eye, stored: StoredSubject },
+    Subject { stored: StoredBox },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -103,10 +80,7 @@ impl From<Assessment> for Reply {
             } => Self::Assessed {
                 subject,
                 blur_on_edges,
-                reading: Reading::Eye {
-                    eye,
-                    projection: stored.into(),
-                },
+                reading: Reading::Eye { eye, stored },
             },
             Assessment::Whole {
                 subject,
@@ -115,9 +89,7 @@ impl From<Assessment> for Reply {
             } => Self::Assessed {
                 subject,
                 blur_on_edges,
-                reading: Reading::Subject {
-                    projection: stored.into(),
-                },
+                reading: Reading::Subject { stored },
             },
             Assessment::NoSubject => Self::NotAssessed {
                 reason: Reason::NoSubject,
@@ -206,7 +178,7 @@ mod tests {
     use std::fs;
 
     use super::{Reply, answer, serve};
-    use crate::assess::{Assessment, Eye, Subject};
+    use crate::assess::Assessment;
     use crate::decode::DecodeError;
     use crate::letterbox::Letterbox;
     use crate::network::{InferenceError, Network, Prediction};
@@ -248,18 +220,6 @@ mod tests {
     #[test]
     fn outcomes_serialize_as_the_stdio_contract() -> Result<(), Box<dyn Error>> {
         let reply = |reply: Reply| serde_json::to_value(reply);
-        assert_eq!(
-            json!({"kind": "assessed", "subject":"bird","reading":"eye","blur_on_edges": 0.25, "eye": {"x": 3, "y": 4}, "absent": "unregistered_crop"}),
-            reply(
-                Assessment::Eye {
-                    subject: Subject::Bird,
-                    blur_on_edges: 0.25,
-                    eye: Eye { x: 3, y: 4 },
-                    stored: Err(crate::decode::RegistrationError::UnregisteredCrop),
-                }
-                .into()
-            )?
-        );
         assert_eq!(
             json!({"kind":"not_assessed","reason":"no_subject"}),
             reply(Assessment::NoSubject.into())?

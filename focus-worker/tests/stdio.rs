@@ -101,7 +101,15 @@ fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
         "{request}"
     )?;
     assert_eq!(
-        json!({"kind": "assessed", "subject": "bird", "reading": "eye", "blur_on_edges": 0.0, "eye": {"x": 2, "y": 1}, "absent": "unregistered_crop"}),
+        json!({
+            "kind": "assessed", "subject": "bird", "reading": "eye", "blur_on_edges": 0.0,
+            "eye": {"x": 2, "y": 1},
+            "stored": {
+                "frame_size": [6, 4],
+                "bounds": [0.45, 0.398_126_463_700_234_2, 0.55, 0.491_803_278_688_524_6],
+                "eye": [0.416_666_666_666_666_7, 0.375]
+            }
+        }),
         worker.message()?
     );
     worker.finish(0)
