@@ -6,6 +6,7 @@ lua = "5.1.5"
 "aqua:Kampfkarren/selene" = "0.32.0"
 "aqua:JohnnyMorganz/StyLua" = "2.6.0"
 "aqua:EmbarkStudios/cargo-deny" = "0.20.2"
+cargo-nextest = "0.9.149"
 
 [env]
 # Project-local LuaRocks tree (busted, luacheck) installed by `lua:deps`.
@@ -22,6 +23,18 @@ run = "cd server && npm run build"
 [tasks.test]
 description = "Run tests"
 run = "cd server && npm test"
+
+[tasks."test:changed"]
+description = "Run the checks affected since the merge base with the supplied ref"
+run = "node scripts/ci-changes.mjs --run"
+
+[tasks."server:check"]
+description = "Type check and lint the server"
+run = ["npm --prefix server run check", "npm --prefix server run lint"]
+
+[tasks."scripts:test"]
+description = "Run the repository script tests"
+run = 'node --test "scripts/*.test.mjs"'
 
 [tasks.format]
 description = "Format the TypeScript, JavaScript and plug-in Lua"
@@ -73,7 +86,7 @@ run = ["cargo fmt --check", "cargo clippy --all-targets --locked -- -D warnings"
 [tasks."focus:test"]
 description = "Run the focus worker's tests on synthetic images"
 dir = "focus-worker"
-run = "cargo test --locked"
+run = "cargo nextest run --locked"
 
 [tasks."focus:mutants"]
 description = "Run a scoped mutation sweep of the focus worker"
@@ -83,7 +96,7 @@ run = "bash ../scripts/mutants-task.sh"
 [tasks."focus:test:reference"]
 description = "Run the focus worker's ignored reference test on the photographer's raws (set LIGHTROOM_AGENT_FOCUS_MANIFEST and LIGHTROOM_AGENT_FOCUS_MODELS)"
 dir = "focus-worker"
-run = "cargo test --locked -- --ignored"
+run = "cargo nextest run --locked --run-ignored only"
 
 [tasks."measure:lint"]
 description = "Check the image codec's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
@@ -98,7 +111,7 @@ run = [
 [tasks."measure:test"]
 description = "Run the image codec's tests on its fixtures, on the host and as WebAssembly under Node's WASI"
 dir = "measure-image"
-run = ["cargo test --locked", "cargo test --locked --target wasm32-wasip1"]
+run = ["cargo nextest run --locked", "cargo test --locked --target wasm32-wasip1"]
 
 [tasks."measure:mutants"]
 description = "Run a scoped mutation sweep of the image codec"
@@ -118,7 +131,7 @@ run = [
 [tasks."orientation:test"]
 description = "Run the shared image orientation crate's tests"
 dir = "image-orientation"
-run = "cargo test --locked"
+run = "cargo nextest run --locked"
 
 [tasks."orientation:mutants"]
 description = "Run a scoped mutation sweep of the shared image orientation crate"
@@ -132,6 +145,10 @@ run = ["node tests/e2e/live/generate-fixtures.mjs", "node tests/e2e/live/fetch-s
 [tasks."live:test"]
 description = "Run the unit tests of the live-test kit (no Lightroom needed)"
 depends = ["build"]
+run = [{ task = "live:unit" }]
+
+[tasks."live:unit"]
+description = "Run the live kit unit tests against the current build"
 run = "node --test \"tests/e2e/live/unit/*.test.mjs\""
 
 [tasks."live:setup"]

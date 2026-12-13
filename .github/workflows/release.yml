@@ -117,9 +117,7 @@ jobs:
 
       - name: Generated files are up to date
         if: github.event_name != 'pull_request'
-        run: |
-          git diff --exit-code -- plugin/LightroomAgent.lrplugin/Contract.lua mcpb/manifest.json server.json server/src/cli/skill-content.ts server/src/focus/focus-release.ts codex/skills
-          test -z "$(git ls-files --others --exclude-standard -- codex/skills)"
+        run: node scripts/ci-changes.mjs --check-generated
 
       - name: Live kit and release script tests
         if: github.event_name != 'pull_request'

@@ -42,7 +42,7 @@ const RUST_CRATES = [
     workflow: "focus-worker.yml",
     tasks: "focus",
     lint: ["cargo fmt --check", "cargo clippy --all-targets --locked -- -D warnings", "cargo deny --locked check"],
-    test: ["cargo test --locked"],
+    test: ["cargo nextest run --locked"],
     tools: "aqua:EmbarkStudios/cargo-deny",
     exceptions: ["rawler", "LGPL-2.1"],
   },
@@ -56,7 +56,7 @@ const RUST_CRATES = [
       "cargo clippy --target wasm32-wasip1 --locked -- -D warnings",
       "cargo deny --locked check",
     ],
-    test: ["cargo test --locked", "cargo test --locked --target wasm32-wasip1"],
+    test: ["cargo nextest run --locked", "cargo test --locked --target wasm32-wasip1"],
     tools: "node aqua:EmbarkStudios/cargo-deny",
     exceptions: [],
   },
@@ -70,7 +70,7 @@ const RUST_CRATES = [
       "cargo clippy --target wasm32-wasip1 --locked -- -D warnings",
       "cargo deny --locked check",
     ],
-    test: ["cargo test --locked"],
+    test: ["cargo nextest run --locked"],
     tools: "aqua:EmbarkStudios/cargo-deny",
     exceptions: [],
   },
@@ -81,11 +81,15 @@ for (const { crate, workflow: workflowFile, tasks, lint: lintRuns, test: testRun
     const workflow = read(".github", "workflows", workflowFile);
     assert.match(workflow, /^ {2}push:\n {4}branches: \[main\]$/m);
     assert.match(workflow, /^ {2}pull_request:\n {4}branches: \[main\]$/m);
-    assert.ok(workflow.includes(`\n          install_args: ${tools}\n`), tools);
+    const mise = read(".mise.toml");
+    const nextest = section(mise, "[tools]").match(/^cargo-nextest = "(\d+\.\d+\.\d+)"$/m);
+    assert.ok(nextest, "mise pins cargo-nextest");
+    const install = `${tools} cargo-nextest@${nextest[1]}`;
+    assert.ok(workflow.includes(`\n          install_args: ${install}\n`), install);
+    assert.ok(workflow.includes(`          NEXTEST_PROFILE: ci\n        run: mise run ${tasks}:test`));
     const runs = [...workflow.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1].trim());
     assert.deepEqual(runs, [`mise run ${tasks}:lint`, `mise run ${tasks}:test`]);
 
-    const mise = read(".mise.toml");
     assert.match(section(mise, "[tools]"), /^"aqua:EmbarkStudios\/cargo-deny" = "\d+\.\d+\.\d+"$/m);
     const lint = section(mise, `[tasks."${tasks}:lint"]`);
     assert.match(lint, new RegExp(`^dir = "${crate}"$`, "m"));
@@ -132,7 +136,7 @@ test("release_repeats_no_ci_check_on_a_pull_request: the release build runs CI's
     "npm run check",
     "npm run lint",
     "npm run test:coverage",
-    "git diff --exit-code",
+    "node scripts/ci-changes.mjs --check-generated",
     'node --test "tests/e2e/live/unit/*.test.mjs"',
     'node --test "scripts/*.test.mjs"',
   ];
