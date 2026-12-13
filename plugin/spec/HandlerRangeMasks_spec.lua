@@ -277,7 +277,8 @@ describe("HandlerRangeMasks.createRangeMask", function()
 
         local message = helper.failedOf(function() Handler.createRangeMask(depthRequest()) end)
 
-        assert.is_truthy(message:find("no depth map on this photo", 1, true))
+        assert.is_truthy(message:find("no depth map for this photo", 1, true))
+        assert.is_truthy(message:find("open it there as the active photo", 1, true))
         assert.is_truthy(message:find("previous masks were restored", 1, true))
         assert.are.equal(2, #stores["1"].writes)
         assert.are.equal(1, #stores["1"].entries)
