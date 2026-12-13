@@ -37,6 +37,34 @@ local function showingProgress()
 end
 
 describe("PhotoBatch.run", function()
+    it("keeps a later write unknown when a group stops after omitting its first photo", function()
+        local PhotoBatch, catalog = setup()
+        local context = helper.requestContext()
+        local batch = PhotoBatch.run(context, catalog, {
+            inputs = { "1", "2", "3" },
+            reserveSeconds = 60,
+            group = {
+                limit = 2,
+                prepare = function(item) item.settings = {} end,
+                compatible = function() return true end,
+                retain = function() end,
+                run = function(items, reserve)
+                    items[1].problem = "Lightroom allocated no rendition"
+                    items[2].write = "Export photo 2"
+                    require("catalog/CatalogWrite").invokeGroup(context, { items[2] }, reserve, function()
+                        context.cancelled = true
+                        error("dispatch interrupted", 0)
+                    end)
+                end,
+            },
+        })
+        assert.are.same({ "3" }, batch.remaining)
+        assert.are.same({ { photo_id = "1", reason = "Lightroom allocated no rendition" } }, batch.failed)
+        assert.are.same({
+            { photo_id = "2", reason = "dispatch interrupted; written before this stopped: Export photo 2" },
+        }, batch.unknown)
+    end)
+
     it("finishes the dispatched group on cancel and accounts for each rendition by its own write", function()
         local photos, inputs = {}, {}
         for i = 1, 22 do
