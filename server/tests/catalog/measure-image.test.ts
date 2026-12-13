@@ -195,9 +195,10 @@ describe('measure_image', () => {
 
   it.each(transfer)(
     'decodes green level $green across the sRGB breakpoint before rounding L*',
-    ({ red, green, blue, lightness }) => {
+    async ({ red, green, blue, lightness }) => {
       const data = Uint8Array.of(red, green, blue, 255);
-      expect(fullResolutionMeasures({ width: 1, height: 1, data }).lightness_percentiles.p50).toBe(lightness);
+      const [frame] = await fullResolutionMeasures({ width: 1, height: 1, data });
+      expect(frame.lightness_percentiles.p50).toBe(lightness);
     },
   );
 
