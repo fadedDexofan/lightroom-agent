@@ -307,6 +307,9 @@ describe("DevelopSession.run", function()
         end)
 
         assert.matches("outer is already running", blocked, 1, true)
+        assert.matches("wait for it to finish", blocked, 1, true)
+        assert.matches("If it has stalled, check Lightroom", blocked, 1, true)
+        assert.matches("if the operation never returns, restart Lightroom", blocked, 1, true)
         assert.is_true(
             DevelopSession.run(
                 helper.requestContext(nil, { title = "after" }),

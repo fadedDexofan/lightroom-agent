@@ -350,7 +350,14 @@ local function runBody(context, catalog, restore, body)
 end
 
 function DevelopSession.run(context, catalog, restore, body)
-    if runningTool then Reply.refuse(runningTool .. " is already running; wait for it to finish, then call again") end
+    if runningTool then
+        Reply.refuse(
+            runningTool
+                .. " is already running. Please wait for it to finish, then call again. "
+                .. "If it has stalled, check Lightroom for a dialog or a pending task. "
+                .. "Only if the operation never returns, restart Lightroom to release the Develop session."
+        )
+    end
     runningTool = context.title
     local ok, result = LrTasks.pcall(runBody, context, catalog, restore, body)
     runningTool = nil
