@@ -1,3 +1,63 @@
+# lightroom-agent 0.8.0
+
+Use `render_photo` to try one edit on up to 20 photos or compare up to eight versions of one photo on a numbered contact sheet (#142). Auto, Denoise and export can run in the background while you work (#143). `assess_focus` ranks portraits as well as birds (#137). This release has 107 tools.
+
+## Install
+
+- For Claude Code, run `/plugin marketplace add fadedDexofan/lightroom-agent`, then `/plugin install lightroom-agent@lightroom-agent`. To update, run `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`.
+- For Codex CLI, run `codex plugin marketplace add fadedDexofan/lightroom-agent`, then `codex plugin add lightroom-agent@lightroom-agent`. To update, run `codex plugin marketplace upgrade lightroom-agent` and start a new session.
+- For Claude Desktop, open the `.mcpb` attached to this release to install or update.
+- For any MCP client, run `npx -y lightroom-agent@0.8.0` over stdio. The default toolset is `core`. Set `LIGHTROOM_AGENT_TOOLSETS=all` to include Develop and mask tools.
+- From a checkout, run `npm --prefix server run build` with the Rust toolchain in `measure-image/rust-toolchain.toml` and its `wasm32-wasip1` target. Quit every client, run `node server/dist/index.js install-plugin`, restart Lightroom, then start the clients.
+- If you use `assess_focus`, run `npx -y lightroom-agent@0.8.0 install-focus` even if you installed an earlier version. The 0.8.0 focus component adds the YuNet face detector and requires a worker that matches the server version (#137).
+
+After updating, restart every client, then restart Lightroom Classic and bring its window to the front once. Reload Plug-in misses files added since Lightroom started. Rerun [mask certification](docs/reference.md#mask-construction-and-certification) to check the new plug-in and certify painted Remove strokes (#140).
+
+## Changed contracts
+
+- **`render_photo`** reports `route` and `left_on_photo` for each render. With saved settings it first tries to render in memory from a final-quality negative. A `private` render leaves `left_on_photo` empty. The `export` fallback adds one Export history step and marks the photo exported. A private miss can also cause Lightroom to fill in default settings later. The `temporary_copy` route exports only a virtual copy and reports an empty list for the original. All routes still count as writes in read-only mode (#142).
+- **`assess_focus`** lists objects with `photo_id` in `same_original` instead of bare IDs. Read `reading` before comparing ranks. A detected bird or face without a usable eye gets a `subject` reading in place of `no_confident_eye`. When neither detector finds a subject, `not_assessed` gives `no_subject` in place of `no_bird` (#137, #146).
+- **Focus results** include `size`, the number of originals ranked for that reading in the burst. Only a registered frame has `subject.stored_size` in pixels. A changed file path gives `absent: "source_changed"`. A size mismatch on the same path gives `absent: "unregistered_crop"`. In both cases `assess_focus` omits the position and keeps the score and rank (#146).
+- **`set_develop_settings` and `set_develop_settings_batch`** use Lightroom's native write for `WhiteBalance: "Auto"` or `"As Shot"` without sliders. A label-only Auto request is valid. Lightroom derives the values in a separate history step before the other keys. An already matching label skips that step with a warning, even if the values are stale. An unconfirmed result stops the write with `unknown`. With slider values, omit the label or use `"Custom"` (#152).
+- **DNG white balance** follows the complete slider pair in the saved settings. A missing, mixed or incomplete pair rules out explicit values and `"Custom"` (#152).
+- **`copy_develop_settings`** refuses to copy the Auto label alone as a stored setting to a raw photo. Use `set_develop_settings` to let Lightroom derive the values. A named copy fails before writing incompatible white balance. A full copy involving a DNG leaves incompatible white balance alone and lists the target in `white_balance_left` (#152).
+- **`apply_auto_adjustments`** drops `already_at_auto`. It runs Auto White Balance even when the saved label says Auto. If the sliders stay unchanged, the photo is `unknown`. When both adjustments are requested, Auto Tone runs first and an unconfirmed tone change stops the photo before white balance (#152).
+- **`export_photos`** names new folders, including parents created during name planning, in `warnings` with data or in `error` without data. A folder left behind without data makes the call `unknown`, even if every photo failed. Check the destination before retrying (#153).
+- **`export_photos` with `on_existing: "skip"`** lists an omitted photo in `skipped` only if a file exists at its planned path. An omission at a free path fails. Even a single photo needs a definite path with `"skip"` or `"version"` (#145).
+- **`remove_photos_from_catalog` and temporary copy cleanup** leave the removal selection in place when Lightroom has yet to confirm removal. Lightroom may still act on that selection. Check the catalog before changing it. For a temporary copy, check `failed` and `unknown` for `copy_photo_id` and the reason (#142).
+
+## New tools and capabilities
+
+- **Temporary developments** start from saved settings. Give `render_photo` one `develop` for 1–20 photos or 2–8 labelled `variants` for one photo. A label alone shows the saved frame. The tool applies the profile, preset, explicit settings and Auto Tone in that order. Profiles, Auto Tone, As Shot or Auto white balance, presets with masks, AI settings or profiles, and edits that fail to render privately use a temporary virtual copy. The tool attempts to remove it even on cancellation (#142).
+- **Contact sheets** combine renders in one JPEG with `sheet: true`. Match each number to `data.cells` by `index`. A blank cell marks a missing render. For separate images in a batch, use `data.results[].image_index`. Check `remaining` for unstarted photos or variant labels (#142).
+- **`get_job` and `cancel_job`** track or request a stop for `apply_auto_adjustments`, `apply_denoise` or `export_photos` started with `background: true` on a long-lived MCP server. Poll `get_job` with `data.job_id` until `data.state` is `finished`, then check `data.result.outcome`. Auto and Denoise continue with unstarted photos when time runs out. Export runs once. Resend its `remaining` into a new folder. Cancellation can leave work in flight (#143).
+- **Versioned exports** keep earlier files. With `on_existing: "version"`, `export_photos` tries the planned name, then adds `-v2`, `-v3` and so on before the extension until it finds a free path. The default stays `"rename"` (#145).
+- **Focus on people** uses YuNet when the worker finds no bird in the raw. It measures the sharper usable eye of a face or, without a usable eye, the whole detection. Compare scores only within a burst and one reading. Rank 1 has the most blur (#137).
+- **Focus positions** work for any camera whose developed frame matches Lightroom's stored width and height before orientation. `assess_focus` maps the bird or face box and any measured eye to the displayed frame without a mask or export. Lightroom can apply built-in lens correction automatically on Micro Four Thirds cameras and some compacts. This can shift positions without a warning, so check them on a render (#146).
+- **Painted Remove strokes** take `stroke: {points, size}` in `create_spot` with `type: "remove"`. Give at least two points in preview coordinates. `list_spots` returns the sampled points and initial brush radius. Strokes have their own certification step. Generative Remove still requires a circle (#140).
+- **`get_mask_status`** reads saved masks on up to 200 photos without committing pending edits or running AI. Each AI component reports `computed`, `pending` or `failed`. Check coverage on a render (#147).
+- **Colour ranges** take `color.sample_point` in `create_range_mask`. Give a point on the displayed preview and Lightroom samples the photo. The tool checks the sampled position before writing a version 4 colour range (#148).
+- **White balance on JPEG, TIFF, PNG and HEIC** takes `IncrementalTemperature` and `IncrementalTint` together. Give both slider positions, including the unchanged one. The write sets `WhiteBalance` to `"Custom"` even at 0/0 (#149).
+- **Black and white profiles** such as Adobe Monochrome, B&W 01 and Camera Monochrome work on supported raw photos in `set_profile` and `render_photo`. Check `treatment` and `settable` in `list_profiles`. Applying a black and white profile also switches the treatment (#151).
+- **`get_photo_stats` and `measure_image`** report `colourfulness` and `log_average_lightness` for the frame and each named region. `measure_image` also reports both at full resolution (#155).
+
+## Changes
+
+- `export_photos` sends up to ten compatible photos through one Lightroom session, including photos with sequence numbers in their file names. Cancellation stops the next group. Check each dispatched photo's result before retrying (#144).
+- `search_photos` and `create_smart_collection` accept `HEIC` as a file type (#149).
+- `create_virtual_copies` and `render_photo` warn when a copy expands a collapsed stack. The warning identifies the source photo (#142).
+- Brush mask writes check the brush settings at each dab when reading the stroke back (#140).
+- `export_photos` fails a missing source before dispatch unless the photo is skipped or Lightroom can use a Smart Preview. Exporting the original requires the file (#153).
+- `render_photo` refuses a missing original without a Smart Preview before making a temporary copy (#153).
+- `get_photo_detail` and `render_photo` try to remove their temporary files and folders after cancellation. Cleanup can still run if the reply arrives within 60 seconds of a timeout. A lost reply can leave files behind (#153).
+- Develop reads report an unsettled key instead of returning Lightroom's temporary `-999999` value (#154).
+- `edit_point_colors` rounds halfway values away from zero (#154).
+- If Lightroom cannot read a depth map, `create_range_mask` suggests opening the depth photo in Develop before retrying (#156).
+- `list_spots` and `update_spot` check that the requested photo is still active when reading spots in Develop (#156).
+- A busy Develop session names the running tool and suggests checking for a dialog or pending task before restarting Lightroom (#156).
+- When both `Modules` and `Plugins` hold a plug-in copy, the installer identifies its target and the other path (#156).
+- The server retries temporary errors while taking over the Lightroom connection and reports the last error. A confirmed plug-in mismatch stops retries and wakes waiting calls (#156).
+
 # lightroom-agent 0.7.0
 
 This release adds `get_subject_box`, which reads the box around the subject Lightroom's Subject mask found on a photo, in the displayed frame, so the region measures of `get_photo_stats` and `measure_image` can be taken on the subject. `measure_image` adds `full_resolution`, which counts clipping, crushed shadows, gamut clipping and L\* percentiles on every pixel of the file, and §5 of the bundled skill's publishing reference uses both to check an exported file for clipping inside the subject. The server serves the bundled skill to clients that load skills from MCP servers. While Lightroom has loaded another plug-in build, each refused call names the one action that fixes it. The plug-in log and the server's stderr give each phase of a call in milliseconds. The release has 104 tools.
