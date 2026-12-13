@@ -51,10 +51,13 @@ describe('pairingOf', () => {
     },
   );
 
-  it('refuses a checkout whose plug-in Lua was pulled and regenerated after this server was built', () => {
+  it.each([
+    ['regenerated', true],
+    ['stale', false],
+  ] as const)('refuses changed plug-in Lua with a %s contract', (_contract, rebuilt) => {
     const { dist, bundle } = built();
     fs.writeFileSync(path.join(bundle, 'Handler.lua'), 'return 2\n');
-    regenerate(bundle);
+    if (rebuilt) regenerate(bundle);
 
     expect(pairingOf(dist)).toEqual({ kind: 'unpaired', reason: CHECKOUT_FIX });
   });
@@ -63,13 +66,6 @@ describe('pairingOf', () => {
     const { dist, bundle } = built();
     const file = path.join(bundle, 'Contract.lua');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/DEFAULT_PAGE_LIMIT = \d+/, 'DEFAULT_PAGE_LIMIT = 7'));
-
-    expect(pairingOf(dist)).toEqual({ kind: 'unpaired', reason: CHECKOUT_FIX });
-  });
-
-  it('refuses a bundle whose plug-in Lua changed after the build', () => {
-    const { dist, bundle } = built();
-    fs.writeFileSync(path.join(bundle, 'Handler.lua'), 'return 2\n');
 
     expect(pairingOf(dist)).toEqual({ kind: 'unpaired', reason: CHECKOUT_FIX });
   });

@@ -276,30 +276,36 @@ describe("GuardedMaskWrite.apply beside entries the call leaves alone", function
         )
     end
 
-    it("validates an existing entry a build changed in place", function()
-        local Guard, catalog, photo, state = setup({
-            entries = {
-                correction("X", { linearComponent({ MaskID = "XT1", MaskSyncID = "SXT1" }) }, { CorrectionID = "X" }),
-            },
-        })
-
-        local message = helper.failedOf(function()
-            Guard.apply(helper.requestContext(), catalog, photo, {
-                description = "Add to mask",
-                build = function(entries)
-                    entries[1].CorrectionMasks[2] = {
-                        What = "Mask/RangeMask",
-                        MaskActive = true,
-                        CorrectionRangeMask = { Type = 1, ColorAmount = 0.5, PointModels = { "a", "b" } },
-                    }
-                    return entries
-                end,
+    for _, case in ipairs({ { label = "active", active = true }, { label = "without MaskActive" } }) do
+        it("refuses an invalid range added in place, " .. case.label, function()
+            local Guard, catalog, photo, state = setup({
+                entries = {
+                    correction(
+                        "X",
+                        { linearComponent({ MaskID = "XT1", MaskSyncID = "SXT1" }) },
+                        { CorrectionID = "X" }
+                    ),
+                },
             })
-        end)
 
-        assert.is_truthy(message:find("exactly one PointModels entry", 1, true))
-        assert.are.equal(0, #state.writes)
-    end)
+            local message = helper.failedOf(function()
+                Guard.apply(helper.requestContext(), catalog, photo, {
+                    description = "Add to mask",
+                    build = function(entries)
+                        entries[1].CorrectionMasks[2] = {
+                            What = "Mask/RangeMask",
+                            MaskActive = case.active,
+                            CorrectionRangeMask = { Type = 1, ColorAmount = 0.5, PointModels = { "a", "b" } },
+                        }
+                        return entries
+                    end,
+                })
+            end)
+
+            assert.is_truthy(message:find("exactly one PointModels entry", 1, true))
+            assert.are.equal(0, #state.writes)
+        end)
+    end
 
     it("checks only what the call changed in an existing entry, admitting its Lightroom-only fields", function()
         local Guard, catalog, photo, state = setup({
@@ -365,30 +371,6 @@ describe("GuardedMaskWrite.apply beside entries the call leaves alone", function
 
         assert.are.equal(1, #state.writes)
         assert.are.same(stored, state.entries[1].CorrectionMasks[1])
-    end)
-
-    it("refuses a change to an existing entry that breaks the pinned format, writing nothing", function()
-        local Guard, catalog, photo, state = setup({
-            entries = {
-                correction("X", { linearComponent({ MaskID = "XT1", MaskSyncID = "SXT1" }) }, { CorrectionID = "X" }),
-            },
-        })
-
-        local message = helper.failedOf(function()
-            Guard.apply(helper.requestContext(), catalog, photo, {
-                description = "Add to mask",
-                build = function(entries)
-                    entries[1].CorrectionMasks[2] = {
-                        What = "Mask/RangeMask",
-                        CorrectionRangeMask = { Type = 1, ColorAmount = 0.5, PointModels = { "a", "b" } },
-                    }
-                    return entries
-                end,
-            })
-        end)
-
-        assert.is_truthy(message:find("exactly one PointModels entry", 1, true))
-        assert.are.equal(0, #state.writes)
     end)
 
     for _, case in ipairs({
@@ -607,6 +589,38 @@ describe("GuardedMaskWrite.apply", function()
         assert.is_true(state.sleeps >= 3)
         assert.are.equal(1, #state.writes)
     end)
+
+    for _, case in ipairs({
+        { delay = 2.99, outcome = helper.failedOf, message = "previous masks were restored" },
+        { delay = 3.01, outcome = helper.unknownOf, message = "previous masks could not be confirmed restored" },
+    }) do
+        it("classifies a mask restore visible after " .. case.delay .. " seconds", function()
+            local restoring
+            local Guard, catalog, photo, state = setup({
+                transformWrite = function(stored, number)
+                    if number == 1 then
+                        stored[1].CorrectionMasks[1].FullY = 0.9
+                    else
+                        restoring = helper.clock
+                    end
+                    return stored
+                end,
+            })
+            local read = photo.getDevelopSettings
+            photo.getDevelopSettings = function()
+                if restoring and helper.clock - restoring < case.delay then
+                    return { MaskGroupBasedCorrections = state.previousEntries }
+                end
+                return read()
+            end
+
+            local message = case.outcome(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
+
+            assert.matches(case.message, message, 1, true)
+            assert.near(3, helper.clock - restoring, 1e-9)
+            assert.are.equal(2, #state.writes)
+        end)
+    end
 
     it("refuses an uncertified Lightroom before writing masks", function()
         local Guard, catalog, photo, state = setup({ catalogPath = PERSONAL_CATALOG, files = {} })

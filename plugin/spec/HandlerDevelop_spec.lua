@@ -5566,6 +5566,46 @@ describe("HandlerDevelop.copyDevelopSettings", function()
         assert.is_false(catalog.getQueriedInsideWriteAccess())
     end)
 
+    for _, case in ipairs({
+        { name = "removing masks", source = { Exposure2012 = 1 }, removed = { { photo_id = "11", count = 1 } } },
+        { name = "computing AI masks", source = AI_MASK_SETTINGS, computed = { "11" } },
+    }) do
+        it("reports only confirmed copies when a read fails after " .. case.name, function()
+            local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = case.source })
+            local function target(id)
+                return helper.fakePhoto({
+                    id = id,
+                    path = "/" .. id .. ".jpg",
+                    aiUpdate = "ok",
+                    developSettings = { MaskGroupBasedCorrections = { { CorrectionID = "old", CorrectionMasks = {} } } },
+                })
+            end
+            local confirmed, unreadable = target("11"), target("12")
+            local read = unreadable.getDevelopSettings
+            unreadable.getDevelopSettings = function(self)
+                local stored = read(self)
+                if stored.Exposure2012 == 1 then error("catalog read failed", 0) end
+                return stored
+            end
+            local _, Handler = setup({ photos = { source, confirmed, unreadable } })
+
+            local r = Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11", "12" } })
+
+            local masks = read(unreadable).MaskGroupBasedCorrections
+            if case.computed then
+                assert.are.equal("digest-12", masks[1].CorrectionMasks[1].MaskDigest)
+            else
+                assert.are.same({}, masks)
+            end
+            assert.are.equal(1, #r.unknown)
+            assert.are.equal("12", r.unknown[1].photo_id)
+            assert.matches("the read-back failed: catalog read failed", r.unknown[1].reason, 1, true)
+            assert.are.same(case.computed, r.data.computed)
+            assert.are.same(case.removed, r.data.masks_removed)
+            assert.are.equal(1, r.data.copied)
+        end)
+    end
+
     it("answers unknown for a target still computing at the limit and writes nothing more to it", function()
         local source = helper.fakePhoto({ id = "10", path = "/s.jpg", developSettings = AI_MASK_SETTINGS })
         local t1 = helper.fakePhoto({ id = "11", path = "/t1.jpg", aiUpdate = "ok" })
@@ -6964,22 +7004,27 @@ describe("HandlerDevelop.applyDenoise", function()
 
     for _, case in ipairs({
         {
-            when = "is named when the panel does not show the previous amount",
+            when = "names a failed revert when the panel does not show the previous amount",
             opts = { revertIgnored = true, revertError = "panel busy" },
             named = { "panel busy" },
         },
         {
-            when = "is left out when the panel shows the previous amount",
+            when = "omits the revert error when the panel shows the previous amount",
             opts = { revertError = "panel busy" },
             confirmed = true,
         },
         {
-            when = "is named beside the error of the panel read after it",
+            when = "names both errors when the revert and the panel read raise",
             opts = { revertError = "rollback amount rejected", revertPanelError = "panel read unavailable" },
             named = { "rollback amount rejected", "panel read unavailable" },
         },
+        {
+            when = "names the panel error after a successful revert command",
+            opts = { revertPanelError = "panel read unavailable" },
+            named = { "panel read unavailable" },
+        },
     }) do
-        it("denoise_rollback_keeps_its_error: the error of the change back " .. case.when, function()
+        it("denoise_rollback_keeps_its_error: " .. case.when, function()
             local opts = { photos = { { id = "2", denoise = 40 } }, notSaved = true }
             for key, value in pairs(case.opts) do
                 opts[key] = value
@@ -8019,26 +8064,24 @@ describe("HandlerDevelop batch dry runs", function()
     end)
 end)
 
-describe("develop writes read back after Lightroom normalises them", function()
-    local function storingPhoto(id, stored, normalise, fileFormat)
-        local photo = helper.fakePhoto({ id = id, path = "/" .. id, fileFormat = fileFormat, developSettings = stored })
-        photo.applyDevelopSettings = function(_, settings)
-            if normalise and normalise.throws and not normalise.storesFirst then error(normalise.throws) end
-            for key, value in pairs(settings) do
-                if normalise and normalise[key] ~= nil then value = normalise[key] end
-                if
-                    normalise and (normalise.drops == key or type(normalise.drops) == "table" and normalise.drops[key])
-                then
-                    value = nil
-                end
-                if key:find("^Extended") then value = nil end
-                stored[key] = value
+local function storingPhoto(id, stored, normalise, fileFormat)
+    local photo = helper.fakePhoto({ id = id, path = "/" .. id, fileFormat = fileFormat, developSettings = stored })
+    photo.applyDevelopSettings = function(_, settings)
+        if normalise and normalise.throws and not normalise.storesFirst then error(normalise.throws, 0) end
+        for key, value in pairs(settings) do
+            if normalise and normalise[key] ~= nil then value = normalise[key] end
+            if normalise and (normalise.drops == key or type(normalise.drops) == "table" and normalise.drops[key]) then
+                value = nil
             end
-            if normalise and normalise.throws then error(normalise.throws) end
+            if key:find("^Extended") then value = nil end
+            stored[key] = value
         end
-        return photo
+        if normalise and normalise.throws then error(normalise.throws) end
     end
+    return photo
+end
 
+describe("develop writes read back after Lightroom normalises them", function()
     local function sleeps()
         local slept = {}
         return { sleep = function(seconds) slept[#slept + 1] = seconds end, pcall = pcall }, slept
@@ -8142,25 +8185,6 @@ describe("develop writes read back after Lightroom normalises them", function()
         assert.are.same({ "Lightroom stores no Temperature, Tint for photo 11" }, r.warnings)
     end)
 
-    it("fails a copy target that throws before Lightroom stored anything, proven by the read-back", function()
-        local source = storingPhoto("10", { Exposure2012 = 1, Contrast2012 = 20 })
-        local kept = storingPhoto("11", { Exposure2012 = 0 })
-        local broken = storingPhoto("12", { Exposure2012 = 0 }, { throws = "cannot write this photo" })
-        local _, Handler = setup({ photos = { source, kept, broken }, tasks = sleeps() })
-
-        local r = Handler.copyDevelopSettings({
-            source_photo_id = "10",
-            photo_ids = { "11", "12" },
-            settings = { "Exposure2012" },
-        })
-
-        assert.are.equal(1, r.data.copied)
-        assert.are.equal("12", r.failed[1].photo_id)
-        assert.truthy(r.failed[1].reason:find("cannot write this photo", 1, true))
-        assert.is_nil(r.unknown)
-        assert.is_nil(r.data.adjusted)
-    end)
-
     it("answers unknown for a copy target that throws after Lightroom stored part of the settings", function()
         local source = storingPhoto("10", { Exposure2012 = 1, Contrast2012 = 20 })
         local broken = storingPhoto(
@@ -8222,19 +8246,6 @@ describe("copy replies carry data only for the copies their read-back confirmed"
     local JSON = require "shared/JSON"
     local Reply = require "shared/Reply"
 
-    local function storingPhoto(id, stored, normalise)
-        local photo = helper.fakePhoto({ id = id, path = "/" .. id .. ".jpg", developSettings = stored })
-        photo.applyDevelopSettings = function(_, settings)
-            if normalise and normalise.throws then error(normalise.throws, 0) end
-            for key, value in pairs(settings) do
-                if normalise and normalise[key] ~= nil then value = normalise[key] end
-                if normalise and normalise.drops and normalise.drops[key] then value = nil end
-                stored[key] = value
-            end
-        end
-        return photo
-    end
-
     local function source() return storingPhoto("10", { Exposure2012 = 1, Contrast2012 = 20 }) end
 
     local function wire(photos, args, opts)
@@ -8266,11 +8277,18 @@ describe("copy replies carry data only for the copies their read-back confirmed"
             )
         end,
         ["mixed"] = function()
-            return wire({
+            local reply = wire({
                 source(),
                 storingPhoto("11", { Exposure2012 = 0 }),
                 storingPhoto("12", { Exposure2012 = 0 }, { throws = "cannot write this photo" }),
             }, { source_photo_id = "10", photo_ids = { "11", "12" }, settings = named })
+            local r = reply.result
+            assert.are.equal(1, r.data.copied)
+            assert.are.equal("12", r.failed[1].photo_id)
+            assert.truthy(r.failed[1].reason:find("cannot write this photo", 1, true))
+            assert.is_nil(r.unknown)
+            assert.is_nil(r.data.adjusted)
+            return reply
         end,
         ["unknown read-back"] = function()
             return wire({

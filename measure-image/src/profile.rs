@@ -574,6 +574,32 @@ impl ToSrgb {
 mod tests {
     use super::*;
 
+    #[test]
+    fn srgb_transfer_at_the_limits_and_adjacent_byte_levels() -> Result<(), serde_json::Error> {
+        #[derive(serde::Deserialize)]
+        struct Vector {
+            green: u8,
+            linear: f64,
+        }
+        let vectors: Vec<Vector> = serde_json::from_str(include_str!(
+            "../../server/tests/fixtures/srgb-transfer.json"
+        ))?;
+        assert!((srgb_decode(0.04045) - 0.003_130_804_953_560_371_3).abs() < 1e-14);
+        assert!((srgb_encode(0.003_130_8) - 0.040_449_936).abs() < 1e-14);
+        for Vector { green, linear } in vectors {
+            let encoded = f64::from(green) / 255.0;
+            assert!(
+                (srgb_decode(encoded) - linear).abs() < 1e-14,
+                "decode {green}"
+            );
+            assert!(
+                (srgb_encode(linear) - encoded).abs() < 1e-14,
+                "encode {green}"
+            );
+        }
+        Ok(())
+    }
+
     fn profile(tags: &[(&[u8; 4], Option<u32>, Vec<u8>)]) -> Vec<u8> {
         let mut header = vec![0u8; 128];
         if let Some(space) = header.get_mut(16..24) {

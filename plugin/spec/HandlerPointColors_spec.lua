@@ -102,6 +102,20 @@ local function edit(Handler, args)
     return Handler.editPointColors(args)
 end
 
+describe("PointColor.srgbEncoded", function()
+    it("encodes the linear limit and the nearest byte levels on either side", function()
+        local encode = require("develop/PointColor").srgbEncoded
+        local file = assert(io.open("server/tests/fixtures/srgb-transfer.json", "r"))
+        local vectors = require("shared/JSON"):decode(file:read("*a"))
+        file:close()
+
+        assert.near(0.040449936, encode(0.0031308), 1e-12)
+        for _, vector in ipairs(vectors) do
+            assert.near(vector.green, 255 * encode(vector.linear), 1e-10)
+        end
+    end)
+end)
+
 describe("HandlerPointColors.editPointColors", function()
     it("adds the live pass's swatch with Lightroom's defaults rounded to hundredths", function()
         local Handler, store = setup()
