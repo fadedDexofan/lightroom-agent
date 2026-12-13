@@ -14,6 +14,7 @@ Each tool's description states its arguments, rules, outcomes and observations e
 - Photo ids belong to one catalog: after the person switches catalogs, call `get_catalog_info` again and resolve the ids anew.
 - Prefer ids to paths: a path names the master, never a virtual copy, and a virtual copy keeps its master's filename. `get_photo_metadata` tells copies and stacks apart.
 - To find the photos of a list of file names (from a client, a delivery folder or a shot list), call `resolve_file_names` once rather than `search_photos` per name, then read the file it names.
+- To filter by format in `search_photos` or `create_smart_collection`, use `file_type` with Lightroom's format name, such as `HEIC`, `JPG` or `RAW`.
 - `search_photos` does not see the hidden members of a collapsed stack: read a top's `member_photo_ids` to reach them.
 - Follow pagination (`limit`, `offset`, `has_more`) until the set is complete.
 
@@ -44,7 +45,7 @@ The outcome table is in [SKILL.md](../../SKILL.md#read-every-replys-outcome). In
 - `set_develop_settings` writes by the SDK names; never invent key names, since the schema lists every key it accepts. Never write the raw `Crop*` keys: use `set_crop`.
 - Colour Grading's shadow and highlight hue and saturation, and Balance, are stored under the `SplitToning*` names (`SplitToningShadowHue`, `SplitToningHighlightSaturation`, `SplitToningBalance`); their luminance (`ColorGradeShadowLum`, `ColorGradeHighlightLum`), midtones, global and blending under `ColorGrade*`.
 - For Lightroom's automatic white balance use `apply_auto_adjustments`, not a label written with `set_develop_settings`. Send `Temperature` and `Tint` only to RAWs. A refused white-balance write refuses the photo's other keys too. Resend those without the white-balance keys.
-- For JPEGs only, send both slider positions together in `set_develop_settings` or its batch form. `IncrementalTemperature` runs from −150 (cooler) to +100 (warmer), `IncrementalTint` from −100 (greener) to +100 (more magenta). To move just one slider, read the other first and send its current value. The write sets `WhiteBalance` to `Custom` even at 0/0. If the JPEG stores `Temperature` or `Tint`, reset its white balance first and check that both absolute keys are gone before sending the increments. Check the cast on a fresh render.
+- For JPEG, TIFF, PNG and HEIC photos, send both slider positions together in `set_develop_settings` or its batch form. `IncrementalTemperature` runs from −150 (cooler) to +100 (warmer), `IncrementalTint` from −100 (greener) to +100 (more magenta). To move just one slider, read the other first and send its current value. The write sets `WhiteBalance` to `Custom` even at 0/0. If the photo stores `Temperature` or `Tint`, reset its white balance first and check that both absolute keys are gone before sending the increments. Check the cast on a fresh render.
 - Keys that need their own tool: `ConvertToGrayscale` (`set_treatment`), Denoise (`apply_denoise`), Raw Details and Super Resolution (`enhance_photo`), Lens Blur (`set_lens_blur`), process version (`set_process_version`), crop (`set_crop`), Guided Upright (`apply_guided_upright`), global Point Color (`edit_point_colors`), the profile (`set_profile`).
 - `edit_point_colors` moves one colour family across the whole frame; masks keep their own swatches (`edit_mask_point_colors`).
 

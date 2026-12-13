@@ -44,11 +44,11 @@ const LENS_PROFILE_SCALE =
   "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)";
 const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
 const CUSTOM_WHITE_BALANCE: WrittenWith = { key: "WhiteBalance", value: "Custom" };
-const JPEG_WHITE_BALANCE: readonly DevelopKey[] = [
+const WHITE_BALANCE_INCREMENTS: readonly DevelopKey[] = [
   slider("IncrementalTemperature", [-150, 100]),
   slider("IncrementalTint"),
 ].map((key) => ({ ...key, photo: true, writtenWith: CUSTOM_WHITE_BALANCE }));
-const INCREMENTAL_WHITE_BALANCE = JPEG_WHITE_BALANCE.map((key) => key.name);
+const INCREMENT_NAMES = WHITE_BALANCE_INCREMENTS.map((key) => key.name);
 const CURVE_NAME = ["ToneCurveName2012"];
 const hdrSlider = (name: string, range: Bounds, effect: string): DevelopKey => ({
   name,
@@ -68,7 +68,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
     kind: "enum",
     photo: true,
     values: ["As Shot", "Auto", "Daylight", "Cloudy", "Shade", "Tungsten", "Fluorescent", "Flash", "Custom"],
-    derives: INCREMENTAL_WHITE_BALANCE,
+    derives: INCREMENT_NAMES,
   },
   {
     name: "Temperature",
@@ -78,7 +78,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
     photo: true,
     note: "Range depends on the photo: kelvin 1500 to 50000 on a raw (Lightroom 16.0)",
     writtenWith: CUSTOM_WHITE_BALANCE,
-    derives: INCREMENTAL_WHITE_BALANCE,
+    derives: INCREMENT_NAMES,
   },
   {
     name: "Tint",
@@ -88,7 +88,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
     photo: true,
     note: "Range depends on the photo",
     writtenWith: CUSTOM_WHITE_BALANCE,
-    derives: INCREMENTAL_WHITE_BALANCE,
+    derives: INCREMENT_NAMES,
   },
   slider("Exposure2012", [-5, 5], 0.01),
   ...[
@@ -218,7 +218,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
   geometry("CropAngle", [-45, 45], 0.0001),
 ];
 
-export const DEVELOP_KEYS: readonly DevelopKey[] = [...PRESET_KEYS, ...JPEG_WHITE_BALANCE];
+export const DEVELOP_KEYS: readonly DevelopKey[] = [...PRESET_KEYS, ...WHITE_BALANCE_INCREMENTS];
 
 export interface LocalKey {
   name: string;

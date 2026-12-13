@@ -756,6 +756,13 @@ describe('validateToolArgs', () => {
     ).not.toBeNull();
   });
 
+  it.each([
+    ['search_photos', {}],
+    ['create_smart_collection', { name: 'Phone photos' }],
+  ] as const)('%s accepts HEIC as a file type', (tool, args) => {
+    expect(validateToolArgs(tool, { ...args, file_type: 'HEIC' })).toBeNull();
+  });
+
   it('search_photos accepts intersecting Library filters', () => {
     expect(
       validateToolArgs('search_photos', {

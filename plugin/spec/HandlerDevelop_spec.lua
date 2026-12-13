@@ -4705,34 +4705,38 @@ describe("HandlerDevelop white-balance laws", function()
         assertUnwritten(target, before)
     end)
 
-    it("writes and reads back both JPEG increments and Custom in one step", function()
-        local target = photo("11", "JPG", { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0 })
-        local _, Handler = setup({ photos = { target } })
-        local r = Handler.setDevelopSettings({
-            photo_id = "11",
-            settings = { IncrementalTemperature = 20, IncrementalTint = -5 },
-        })
+    local INCREMENT_KINDS = { "JPG", "TIFF", "PNG", "HEIC" }
+    local AS_SHOT_INCREMENTS = { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0 }
+    for _, kind in ipairs(INCREMENT_KINDS) do
+        it("writes and reads back both increments and Custom in one step on " .. kind, function()
+            local target = photo("11", kind, AS_SHOT_INCREMENTS)
+            local _, Handler = setup({ photos = { target } })
+            local r = Handler.setDevelopSettings({
+                photo_id = "11",
+                settings = { IncrementalTemperature = 20, IncrementalTint = -5 },
+            })
 
-        local expected = { WhiteBalance = "Custom", IncrementalTemperature = 20, IncrementalTint = -5 }
-        assert.are.same({ photo_id = "11", settings = expected }, r.data)
-        assert.is_nil(r.problem)
-        assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
-        assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
-        assert.are.same(expected, target:getDevelopSettings())
-    end)
+            local expected = { WhiteBalance = "Custom", IncrementalTemperature = 20, IncrementalTint = -5 }
+            assert.are.same({ photo_id = "11", settings = expected }, r.data)
+            assert.is_nil(r.problem)
+            assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
+            assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
+            assert.are.same(expected, target:getDevelopSettings())
+        end)
+    end
 
     for _, route in ipairs({ "setter", "batch" }) do
-        it("refuses JPEG increments on other file kinds by the " .. route, function()
-            for _, kind in ipairs({ "TIFF", "PNG", "HEIC", "RAW", "DNG", "" }) do
-                local target = photo("11", kind, AS_SHOT_PAIR)
+        it("refuses increments on unsupported file kinds by the " .. route, function()
+            for _, kind in ipairs({ "PSD", "RAW", "DNG", "" }) do
+                local target = photo("11", kind, AS_SHOT_INCREMENTS)
                 local class, reason = ROUTES[route](target, {
                     IncrementalTemperature = 20,
                     IncrementalTint = -5,
                     Exposure2012 = 1,
                 })
                 assert.are.equal("failed", class, kind)
-                assert.matches("JPEG", reason)
-                assertUnwritten(target, AS_SHOT_PAIR, kind)
+                assert.matches("JPEG, TIFF, PNG and HEIC", reason)
+                assertUnwritten(target, AS_SHOT_INCREMENTS, kind)
             end
         end)
 
@@ -4750,33 +4754,34 @@ describe("HandlerDevelop white-balance laws", function()
             end
         end)
 
-        it("refuses increments over stored absolute JPEG white balance by the " .. route, function()
-            for _, stored in ipairs({
-                { WhiteBalance = "Custom", Temperature = 4600, Tint = 6 },
-                { WhiteBalance = "Custom", Temperature = 4600 },
-                { WhiteBalance = "Custom", Tint = 6 },
-            }) do
-                local target = photo("11", "JPG", stored)
-                local class, reason = ROUTES[route](target, { IncrementalTemperature = 20, IncrementalTint = -5 })
-                assert.are.equal("failed", class)
-                assert.matches("absolute", reason)
-                assert.matches("Temperature", reason)
-                assert.matches("Tint", reason)
-                assert.matches("reset.*white balance first", reason)
-                assertUnwritten(target, stored)
-            end
-        end)
+        for _, kind in ipairs(INCREMENT_KINDS) do
+            it("refuses increments over stored absolute white balance on " .. kind .. " by the " .. route, function()
+                for _, stored in ipairs({
+                    { WhiteBalance = "Custom", Temperature = 4600, Tint = 6 },
+                    { WhiteBalance = "Custom", Temperature = 4600 },
+                    { WhiteBalance = "Custom", Tint = 6 },
+                }) do
+                    local target = photo("11", kind, stored)
+                    local class, reason = ROUTES[route](target, { IncrementalTemperature = 20, IncrementalTint = -5 })
+                    assert.are.equal("failed", class)
+                    assert.matches("absolute", reason)
+                    assert.matches("Temperature", reason)
+                    assert.matches("Tint", reason)
+                    assert.matches("reset.*white balance first", reason)
+                    assertUnwritten(target, stored)
+                end
+            end)
 
-        it("requires both JPEG increments by the " .. route, function()
-            local stored = { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0 }
-            for _, settings in ipairs({ { IncrementalTemperature = 20 }, { IncrementalTint = -5 } }) do
-                local target = photo("11", "JPG", stored)
-                local class, reason = ROUTES[route](target, settings)
-                assert.are.equal("failed", class)
-                assert.matches("IncrementalTemperature and IncrementalTint", reason)
-                assertUnwritten(target, stored)
-            end
-        end)
+            it("requires both increments on " .. kind .. " by the " .. route, function()
+                for _, settings in ipairs({ { IncrementalTemperature = 20 }, { IncrementalTint = -5 } }) do
+                    local target = photo("11", kind, AS_SHOT_INCREMENTS)
+                    local class, reason = ROUTES[route](target, settings)
+                    assert.are.equal("failed", class)
+                    assert.matches("IncrementalTemperature and IncrementalTint together", reason)
+                    assertUnwritten(target, AS_SHOT_INCREMENTS)
+                end
+            end)
+        end
     end
 
     local function assertOutsideRaw(kind, class, reason)
@@ -4791,7 +4796,10 @@ describe("HandlerDevelop white-balance laws", function()
     for _, route in ipairs({ "setter", "batch", "copy" }) do
         it("absolute_white_balance_refused_outside_raw: by the " .. route, function()
             for _, kind in
-                ipairs(route == "copy" and { "JPG", "TIFF", "PNG", "PSD" } or { "JPG", "TIFF", "PNG", "PSD", "" })
+                ipairs(
+                    route == "copy" and { "JPG", "TIFF", "PNG", "HEIC", "PSD" }
+                        or { "JPG", "TIFF", "PNG", "HEIC", "PSD", "" }
+                )
             do
                 for _, stored in ipairs({ { WhiteBalance = "As Shot" }, AS_SHOT_PAIR }) do
                     for _, settings in ipairs({

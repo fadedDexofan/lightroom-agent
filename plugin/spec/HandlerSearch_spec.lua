@@ -232,6 +232,7 @@ describe("HandlerSearch.searchPhotos", function()
             criterion = { criteria = "hasAdjustments", operation = "isFalse", value = false },
         },
         { args = { file_type = "RAW" }, criterion = { criteria = "fileFormat", operation = "==", value = "RAW" } },
+        { args = { file_type = "HEIC" }, criterion = { criteria = "fileFormat", operation = "==", value = "HEIC" } },
         {
             args = { folder = "Photos Travel" },
             criterion = { criteria = "folder", operation = "all", value = "Photos Travel" },

@@ -181,7 +181,7 @@ describe('develop setting schema', () => {
     ['IncrementalTemperature', 100, 101],
     ['IncrementalTint', -100, -101],
     ['IncrementalTint', 100, 101],
-  ] as const)('limits %s to the JPEG range at %s in both setters', (key, valid, invalid) => {
+  ] as const)('limits %s to its slider range at %s in both setters', (key, valid, invalid) => {
     const check = (value: number) => {
       const settings = { IncrementalTemperature: 0, IncrementalTint: 0, [key]: value };
       return [
