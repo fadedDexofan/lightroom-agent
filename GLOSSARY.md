@@ -174,6 +174,10 @@ One of `red`, `yellow`, `green`, `blue`, `purple` or `none`. A photo without a l
 
 - Avoid: gray (what Lightroom's raw read returns for an unlabelled photo)
 
+### Render route
+
+How `render_photo` made the image. The private route (`private`) renders the saved settings in memory from a final-quality negative Lightroom already holds. The export route (`export`) makes a temporary JPEG through Lightroom's export session. Only the export route leaves an Export history step and the exported mark. The reply lists these effects in `left_on_photo`.
+
 ### Displayed frame
 
 The photo as a preview shows it: after orientation, crop and straighten. It is the frame an agent reads coordinates from. For an image file `measure_image` reads, it is the file turned upright by its EXIF orientation.

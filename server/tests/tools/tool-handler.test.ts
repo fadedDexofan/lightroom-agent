@@ -518,6 +518,20 @@ describe('Develop call queue', () => {
     expect((await read).isError).toBeUndefined();
   });
 
+  it('waits for Denoise to finish before rendering the saved settings', async () => {
+    const { pending, handler, settle } = gatedDispatcher();
+    const denoise = handler('apply_denoise', { photo_ids: [1], amount: 40 });
+    const render = handler('render_photo', { photo_ids: [1] });
+    await settle();
+    expect(pending.map(({ action }) => action)).toEqual(['apply_denoise']);
+    pending[0].resolve(done('1'));
+    await denoise;
+    await settle();
+    expect(pending.map(({ action }) => action)).toEqual(['apply_denoise', 'render_saved']);
+    pending[1].resolve({ id: '2', result: { not_found: [1] } });
+    expect(envelopeOf(await render).not_found).toEqual([1]);
+  });
+
   it("queues get_photo_detail's crop read behind a running Develop call and renders outside the queue", async () => {
     const { pending, handler, settle } = gatedDispatcher();
     const reset = handler('reset_develop_adjustments', { photo_ids: [1], confirm: true });

@@ -18,7 +18,7 @@ export interface DetailArgs {
 interface RenderSource {
   photo_id: string | number;
   path: string;
-  source: string;
+  route: "export";
   left_on_photo: string[];
 }
 
@@ -108,7 +108,7 @@ export async function getPhotoDetail(
         width,
         height,
         ...DETAIL_RENDER,
-        source: source.source,
+        source: source.route,
         left_on_photo: source.left_on_photo,
       },
       regions,

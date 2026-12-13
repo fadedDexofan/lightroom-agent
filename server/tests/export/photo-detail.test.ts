@@ -56,7 +56,7 @@ function renderedFile(contents: Buffer): string {
   return file;
 }
 
-const EXPORT_SOURCE = { source: 'export', left_on_photo: ['one Export history step', 'the exported mark'] };
+const EXPORT_SOURCE = { route: 'export', left_on_photo: ['one Export history step', 'the exported mark'] };
 function cropOf(width: number, height: number): PluginResponse {
   return {
     id: 'c',
@@ -217,7 +217,8 @@ describe('get_photo_detail', () => {
       jpeg_quality: 100,
       color_space: 'sRGB',
       output_sharpening: 'off',
-      ...EXPORT_SOURCE,
+      source: 'export',
+      left_on_photo: ['one Export history step', 'the exported mark'],
     });
     expect(data).not.toHaveProperty('crop_jpeg_quality');
     expect(data.regions.map((region) => region.jpeg_quality)).toEqual([95, 95]);
