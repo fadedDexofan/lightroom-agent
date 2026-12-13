@@ -658,6 +658,13 @@ describe("rendering a photo with its saved settings", function()
         { "copy route", { preset = film }, { { LensBlur = { Amount = 20 } } } },
         { "copy route", { preset = film }, { { AutoTone = true } } },
         { "JPG", { settings = { Temperature = 4800 } }, nil, "JPG" },
+        {
+            "DNG",
+            { preset = film, settings = { Temperature = 4800 } },
+            { { Temperature = 5500, Tint = 7 } },
+            "DNG",
+            { WhiteBalance = "As Shot" },
+        },
     }) do
         it("refuses before acquisition: " .. item[1], function()
             local reason, calls, class = render("hit", "library", false, {
@@ -665,6 +672,7 @@ describe("rendering a photo with its saved settings", function()
                 develop = item[2],
                 presets = item[3],
                 format = item[4],
+                after = item[5],
             })
             assert.are.same({}, calls)
             assert.are.equal("failed", class)

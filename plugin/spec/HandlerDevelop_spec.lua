@@ -3652,7 +3652,7 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
             { HALF, { "Temperature", "Tint" }, { WhiteBalance = "Custom", Temperature = 6800 }, "Tint" },
             { HALF, { "Tint", "Exposure2012" }, { Exposure2012 = 1 }, "Tint" },
             { HALF, { "WhiteBalance", "Temperature" }, { WhiteBalance = "As Shot", Temperature = 6800 } },
-            { HALF, { "WhiteBalance" }, { WhiteBalance = "As Shot" } },
+            { { WhiteBalance = "Cloudy" }, { "WhiteBalance" }, { WhiteBalance = "Cloudy" } },
             { UNLABELLED, { "WhiteBalance", "Temperature" }, { Temperature = 6800 }, "WhiteBalance" },
             { UNLABELLED, nil, UNLABELLED },
         }) do
@@ -4483,9 +4483,13 @@ describe("HandlerDevelop white-balance laws", function()
                         local class, reason = ROUTES.setter(target, settings)
 
                         assert.are.equal("failed", class, name)
-                        assert.is_true(asksToAdd(reason, OTHER[key]), reason)
-                        assert.truthy(reason:find("leave out " .. key, 1, true), reason)
-                        assert.truthy(reason:find('WhiteBalance "Custom" if you named it', 1, true), reason)
+                        if kind == "DNG" then
+                            assert.matches("DNG.*unknown", reason)
+                        else
+                            assert.is_true(asksToAdd(reason, OTHER[key]), reason)
+                            assert.truthy(reason:find("leave out " .. key, 1, true), reason)
+                            assert.truthy(reason:find('WhiteBalance "Custom" if you named it', 1, true), reason)
+                        end
                         assertUnwritten(target, stored, name)
                     end
                 end
@@ -4690,7 +4694,7 @@ describe("HandlerDevelop white-balance laws", function()
 
     it("named_copy_refuses_half_a_white_balance: reports absent values when the label is not Custom", function()
         local target = photo("11", "RAW", { WhiteBalance = "Daylight" })
-        local _, Handler = setup({ photos = { photo("10", "RAW", { WhiteBalance = "As Shot" }), target } })
+        local _, Handler = setup({ photos = { photo("10", "RAW", { WhiteBalance = "Cloudy" }), target } })
 
         local r = copySettings(Handler, FAMILY)
 
@@ -4698,7 +4702,7 @@ describe("HandlerDevelop white-balance laws", function()
         assert.is_nil(r.failed)
         assert.is_true(namesKey(r.problem, "Temperature"), r.problem)
         assert.is_true(namesKey(r.problem, "Tint"), r.problem)
-        assert.are.same({ WhiteBalance = "As Shot" }, target:getRawMetadata("__appliedSettings"))
+        assert.are.same({ WhiteBalance = "Cloudy" }, target:getRawMetadata("__appliedSettings"))
     end)
 
     it("named_copy_refuses_half_a_white_balance: each step works when the source lacks the second value", function()
@@ -4746,8 +4750,81 @@ describe("HandlerDevelop white-balance laws", function()
         assertUnwritten(target, before)
     end)
 
-    local INCREMENT_KINDS = { "JPG", "TIFF", "PNG", "HEIC" }
+    local RENDERED = { "JPG", "TIFF", "PNG", "HEIC" }
+    local INCREMENT_KINDS = { "DNG", unpack(RENDERED) }
     local AS_SHOT_INCREMENTS = { WhiteBalance = "As Shot", IncrementalTemperature = 0, IncrementalTint = 0 }
+    local DNG_INCREMENTS = { WhiteBalance = "Custom", IncrementalTemperature = 3, IncrementalTint = -1 }
+
+    it("leaves incompatible DNG white balance in a full copy and its preview", function()
+        local auto = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, Temperature = 7500, Tint = 22 }
+        for _, case in ipairs({
+            { "RAW", AS_SHOT_PAIR, "DNG", DNG_INCREMENTS },
+            { "RAW", auto, "DNG", AS_SHOT_INCREMENTS },
+            { "DNG", DNG_INCREMENTS, "RAW", AS_SHOT_PAIR },
+            { "DNG", AS_SHOT_PAIR, "DNG", {} },
+        }) do
+            local source = photo("10", case[1], merged(case[2], { Exposure2012 = 1 }))
+            local target = photo("11", case[3], case[4])
+            local _, Handler = setup({ photos = { source, target } })
+            local preview = copySettings(Handler, nil, nil, true)
+            local reply = copySettings(Handler)
+            assert.are.same(
+                { { Exposure2012 = 1 }, { Exposure2012 = 1 } },
+                { preview.data.setting_totals, target:getRawMetadata("__appliedSettings") }
+            )
+            assert.are.equal("left", preview.data.white_balance[1].disposition)
+            assert.are.equal(preview.data.white_balance[1].reason, reply.data.white_balance_left[1].reason)
+        end
+    end)
+
+    it("checks the DNG pair again inside the full copy gate", function()
+        local source = photo("10", "RAW", merged(VALUES, { WhiteBalance = "Custom" }))
+        local target = photo("11", "DNG", AS_SHOT_PAIR)
+        local catalog, Handler = setup({ photos = { source, target } })
+        local gate = editedBeforeGate(target, "Copy Develop Settings", function(stored) stored.Tint = nil end)
+        gate.arrange(catalog)
+        local class, reason = itemOf(copySettings(Handler), "11")
+        assert.are.equal("failed", class)
+        assert.matches("DNG.*unknown", reason)
+        assertUnwritten(target, { WhiteBalance = "As Shot", Temperature = 4950 })
+    end)
+
+    for _, route in ipairs({ "setter", "batch", "copy" }) do
+        it("refuses a raw Auto label without values by the " .. route, function()
+            for _, kind in ipairs({ "RAW", "DNG" }) do
+                local target = photo("11", kind, AS_SHOT_PAIR)
+                local class, reason = ROUTES[route](target, { WhiteBalance = "Auto" })
+                assert.are.equal("failed", class, kind)
+                assert.matches("apply_auto_adjustments.*white_balance", reason)
+                assertUnwritten(target, AS_SHOT_PAIR)
+            end
+        end)
+
+        it("refuses absolute values on an incremental DNG by the " .. route, function()
+            local target = photo("11", "DNG", DNG_INCREMENTS)
+            local class, reason = ROUTES[route](target, { Temperature = 6500, Tint = 10, Exposure2012 = 1 })
+            assert.are.equal("failed", class)
+            assert.matches("IncrementalTemperature and IncrementalTint", reason)
+            assertUnwritten(target, DNG_INCREMENTS)
+        end)
+
+        it("refuses absolute values when the DNG pair is unclear by the " .. route, function()
+            for _, before in ipairs({
+                {},
+                { Temperature = 3750 },
+                { IncrementalTint = 1 },
+                merged(DNG_INCREMENTS, { Temperature = 6500, Tint = 10 }),
+                merged(AS_SHOT_PAIR, { IncrementalTemperature = 0 }),
+            }) do
+                local target = photo("11", "DNG", before)
+                local class, reason = ROUTES[route](target, VALUES)
+                assert.are.equal("failed", class)
+                assert.matches("DNG.*unknown", reason)
+                assertUnwritten(target, before)
+            end
+        end)
+    end
+
     for _, kind in ipairs(INCREMENT_KINDS) do
         it("writes and reads back both increments and Custom in one step on " .. kind, function()
             local target = photo("11", kind, AS_SHOT_INCREMENTS)
@@ -4768,7 +4845,7 @@ describe("HandlerDevelop white-balance laws", function()
 
     for _, route in ipairs({ "setter", "batch" }) do
         it("refuses increments on unsupported file kinds by the " .. route, function()
-            for _, kind in ipairs({ "PSD", "RAW", "DNG", "" }) do
+            for _, kind in ipairs({ "PSD", "RAW", "" }) do
                 local target = photo("11", kind, AS_SHOT_INCREMENTS)
                 local class, reason = ROUTES[route](target, {
                     IncrementalTemperature = 20,
@@ -4778,6 +4855,21 @@ describe("HandlerDevelop white-balance laws", function()
                 assert.are.equal("failed", class, kind)
                 assert.matches("JPEG, TIFF, PNG and HEIC", reason)
                 assertUnwritten(target, AS_SHOT_INCREMENTS, kind)
+            end
+        end)
+
+        it("refuses increments without a clear incremental pair on a DNG by the " .. route, function()
+            for _, before in ipairs({
+                {},
+                AS_SHOT_PAIR,
+                { IncrementalTemperature = 0 },
+                merged(DNG_INCREMENTS, { Tint = 10 }),
+            }) do
+                local target = photo("11", "DNG", before)
+                local class, reason = ROUTES[route](target, { IncrementalTemperature = 20, IncrementalTint = 5 })
+                assert.are.equal("failed", class)
+                assert.matches("DNG", reason)
+                assertUnwritten(target, before)
             end
         end)
 
@@ -4795,7 +4887,7 @@ describe("HandlerDevelop white-balance laws", function()
             end
         end)
 
-        for _, kind in ipairs(INCREMENT_KINDS) do
+        for _, kind in ipairs(RENDERED) do
             it("refuses increments over stored absolute white balance on " .. kind .. " by the " .. route, function()
                 for _, stored in ipairs({
                     { WhiteBalance = "Custom", Temperature = 4600, Tint = 6 },
@@ -4812,7 +4904,9 @@ describe("HandlerDevelop white-balance laws", function()
                     assertUnwritten(target, stored)
                 end
             end)
+        end
 
+        for _, kind in ipairs(INCREMENT_KINDS) do
             it("requires both increments on " .. kind .. " by the " .. route, function()
                 for _, settings in ipairs({ { IncrementalTemperature = 20 }, { IncrementalTint = -5 } }) do
                     local target = photo("11", kind, AS_SHOT_INCREMENTS)
@@ -5049,7 +5143,13 @@ describe("HandlerDevelop white-balance laws", function()
                 { "RAW", {}, VALUES, { WhiteBalance = "Custom", Temperature = 3500, Tint = 10 } },
                 { "RAW", WITHOUT_PAIR[2], merged(VALUES, { WhiteBalance = "Custom" }) },
                 { "RAW", AS_SHOT_PAIR, { WhiteBalance = "Custom" } },
+                { "RAW", { WhiteBalance = "Custom", Temperature = 6000, Tint = 5 }, { WhiteBalance = "As Shot" } },
                 { "RAW", {}, { WhiteBalance = "As Shot" } },
+                { "DNG", AS_SHOT_PAIR, { WhiteBalance = "As Shot" } },
+                { "DNG", AS_SHOT_PAIR, VALUES, { WhiteBalance = "Custom", Temperature = 3500, Tint = 10 } },
+                { "DNG", {}, { Exposure2012 = 1 } },
+                { "JPG", AS_SHOT_INCREMENTS, { WhiteBalance = "As Shot" } },
+                { "JPG", AS_SHOT_INCREMENTS, { WhiteBalance = "Auto" } },
                 { "RAW", WITHOUT_PAIR[3], { WhiteBalance = "Daylight", Exposure2012 = 1 } },
                 { "RAW", {}, { Exposure2012 = 1 } },
                 { "JPG", {}, { WhiteBalance = "Custom", Exposure2012 = 1 } },
@@ -6595,12 +6695,16 @@ local function denoiseSetup(opts)
         end
         calls.autoTone = (calls.autoTone or 0) + 1
     end
+    local function landAutoWhiteBalance(photo)
+        for key, value in pairs(opts.autoWhiteBalance or { Temperature = 5200, Tint = 12 }) do
+            settingsOf[photo][key] = value
+        end
+    end
     controller.setAutoWhiteBalance = function()
         if opts.autoWhiteBalanceDelay then
             pendingAutoWhiteBalance = { photo = active, at = clock.now + opts.autoWhiteBalanceDelay }
         elseif not opts.autoUnchanged then
-            settingsOf[active].Temperature = 5200
-            settingsOf[active].Tint = 12
+            landAutoWhiteBalance(active)
         end
         calls.autoWhiteBalance = (calls.autoWhiteBalance or 0) + 1
     end
@@ -6635,8 +6739,7 @@ local function denoiseSetup(opts)
                 pendingAuto = nil
             end
             if pendingAutoWhiteBalance and clock.now >= pendingAutoWhiteBalance.at then
-                settingsOf[pendingAutoWhiteBalance.photo].Temperature = 5200
-                settingsOf[pendingAutoWhiteBalance.photo].Tint = 12
+                landAutoWhiteBalance(pendingAutoWhiteBalance.photo)
                 pendingAutoWhiteBalance = nil
             end
             if autoSelectPending then
@@ -7732,45 +7835,79 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
                 assert.are.equal("1", reply.unknown[1].photo_id)
                 local reason = case.args.tone
                         and "Auto Tone was requested but Lightroom made no change within 8 s: the tone may already" .. " equal its Auto result, or the write may still land; read this photo's settings to judge" .. " before writing to it; written before this stopped: setAutoTone"
-                    or "Auto White Balance was requested but no change was observed within 8 s; it may still be"
-                        .. " applied, so read this photo's settings before writing to it; written before this stopped:"
-                        .. " setAutoWhiteBalance"
+                    or "Auto White Balance was requested but no slider changed within 8 s. The values may already"
+                        .. " match Auto or the write may still land. Read this photo's settings before writing to it;"
+                        .. " written before this stopped: setAutoWhiteBalance"
                 assert.are.equal(reason, reply.unknown[1].reason)
                 assert.are.same({ "404" }, reply.not_found)
             end
         )
     end
 
-    it("answers a photo already at Auto White Balance without calling the controller", function()
-        local Handler, calls = denoiseSetup({
+    it("runs Auto White Balance even when the raw Auto marker sits beside As Shot values", function()
+        local Handler, calls, photos = denoiseSetup({
+            autoWhiteBalance = { Temperature = 7500, Tint = 22 },
             photos = {
                 {
                     id = "1",
                     fileFormat = "RAW",
-                    settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, Temperature = 5650 },
+                    settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, Temperature = 5700, Tint = 15 },
                 },
                 { id = "2", fileFormat = "RAW", settings = { WhiteBalance = "Auto", Temperature = 5650 } },
                 { id = "3", fileFormat = "RAW", settings = { WhiteBalance = "Custom", Temperature = 5950 } },
-                {
-                    id = "4",
-                    fileFormat = "JPG",
-                    settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, IncrementalTemperature = 20 },
-                },
             },
         })
 
-        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1", "2", "3", "4" }, white_balance = true })
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1", "2", "3" }, white_balance = true })
 
-        assert.are.same({ "1:already_at_auto", "2:applied", "3:applied", "4:applied" }, statuses(reply))
-        assert.are.same({ white_balance = "already_at_auto" }, {
-            white_balance = reply.data.results[1].white_balance,
-        })
-        assert.are.equal("applied", reply.data.results[2].white_balance)
-        assert.are.equal("applied", reply.data.results[4].white_balance)
         assert.are.equal(3, calls.autoWhiteBalance)
+        assert.are.same({ "1:applied", "2:applied", "3:applied" }, statuses(reply))
+        assert.are.equal("applied", reply.data.results[1].white_balance)
+        assert.are.equal("applied", reply.data.results[2].white_balance)
+        local saved = photos[1]:getDevelopSettings()
+        assert.are.same({ 7500, 22 }, { saved.Temperature, saved.Tint })
     end)
 
-    it("still applies Auto Tone beside a white balance already at Auto", function()
+    it("confirms changed increments on a JPEG that already carries the Auto label", function()
+        local Handler, calls = denoiseSetup({
+            autoWhiteBalance = { IncrementalTemperature = -25, IncrementalTint = 17 },
+            photos = {
+                {
+                    id = "1",
+                    fileFormat = "JPG",
+                    settings = {
+                        WhiteBalance = "Auto",
+                        AutoWhiteVersion = 134348800,
+                        IncrementalTemperature = 20,
+                        IncrementalTint = 5,
+                    },
+                },
+            },
+        })
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, white_balance = true })
+        assert.are.equal(1, calls.autoWhiteBalance)
+        assert.are.same({ "1:applied" }, statuses(reply))
+        assert.are.equal("applied", reply.data.results[1].white_balance)
+    end)
+
+    it("does not confirm Auto White Balance when only the label and marker change", function()
+        local Handler, calls = denoiseSetup({
+            autoWhiteBalance = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800 },
+            photos = {
+                {
+                    id = "1",
+                    fileFormat = "RAW",
+                    settings = { WhiteBalance = "As Shot", Temperature = 5700, Tint = 15 },
+                },
+            },
+        })
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, white_balance = true })
+        assert.are.equal(1, calls.autoWhiteBalance)
+        assert.are.same({}, statuses(reply))
+        assert.matches("no slider changed.*setAutoWhiteBalance", reply.unknown[1].reason)
+    end)
+
+    it("applies both requested operations even with an Auto marker", function()
         local Handler, calls = denoiseSetup({
             photos = {
                 { id = "1", fileFormat = "RAW", settings = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800 } },
@@ -7781,11 +7918,11 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
 
         assert.are.same({ "1:applied" }, statuses(reply))
         assert.are.same(
-            { photo_id = "1", status = "applied", tone = "applied", white_balance = "already_at_auto" },
+            { photo_id = "1", status = "applied", tone = "applied", white_balance = "applied" },
             reply.data.results[1]
         )
         assert.are.equal(1, calls.autoTone)
-        assert.is_nil(calls.autoWhiteBalance)
+        assert.are.equal(1, calls.autoWhiteBalance)
     end)
 
     it("lists the unreached inputs as remaining when the request's budget runs out after the first photo", function()

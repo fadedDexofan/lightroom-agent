@@ -198,7 +198,7 @@ local function frameFor(photo, develop)
         end
         if develop.settings then
             local written = DevelopReadBack.withLabel(develop.settings, develop.settings)
-            local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), merged, written)
+            local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), frame.settings, written, merged)
             if refusal then Reply.refuse(refusal) end
             overlay(merged, DevelopCurves.forWrite(written))
         end
