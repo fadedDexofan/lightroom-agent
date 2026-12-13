@@ -280,4 +280,44 @@ mod tests {
             "{refusal:?}"
         );
     }
+
+    #[test]
+    fn averages_a_crop_across_strips_relative_to_its_origin() -> Result<(), Refusal> {
+        let stored = Stored {
+            width: 6,
+            height: 4,
+        };
+        let area = PixelBox {
+            x: 1,
+            y: 1,
+            width: 4,
+            height: 3,
+        };
+        let mut crops = Crops::new(stored, Some(&[area]), Some(3))?;
+        let rgb: Vec<_> = [
+            [0; 6],
+            [0, 10, 20, 30, 40, 0],
+            [0, 40, 50, 60, 70, 0],
+            [0, 70, 80, 90, 100, 0],
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|n| [n, n + 1, n + 2])
+        .collect();
+        for (i, strip) in rgb.as_chunks::<36>().0.iter().enumerate() {
+            crops.add_rows(RowBlock::new(stored, i * 2, strip)?)?;
+        }
+        let pixels = crops.finish()?;
+        let [crop] = pixels.as_slice() else {
+            return Err(Refusal::because("expected one crop"));
+        };
+        assert_eq!((2, 2, Layout::Rgba), (crop.width, crop.height, crop.layout));
+        assert_eq!(
+            [
+                25, 26, 27, 255, 45, 46, 47, 255, 65, 66, 67, 255, 85, 86, 87, 255
+            ],
+            crop.data.as_slice()
+        );
+        Ok(())
+    }
 }

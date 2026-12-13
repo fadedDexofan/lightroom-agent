@@ -155,3 +155,32 @@ impl Source<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_must_end_on_a_row_boundary_inside_the_frame() -> Result<(), Refusal> {
+        let stored = Stored {
+            width: 2,
+            height: 3,
+        };
+        let block = RowBlock::new(stored, 1, &[1; 12])?;
+        assert_eq!((1, 2), (block.first_row(), block.rows().len()));
+        for (bytes, expected) in [
+            (13, "The decoder lost its place: a strip is not whole rows."),
+            (
+                18,
+                "The decoder lost its place: a strip ends below the image.",
+            ),
+        ] {
+            let result = RowBlock::new(stored, 1, &vec![1; bytes]).map(|_| ());
+            assert!(
+                matches!(&result, Err(Refusal::Unmeasurable { reason, remedy: None }) if reason == expected),
+                "{bytes}: {result:?}"
+            );
+        }
+        Ok(())
+    }
+}

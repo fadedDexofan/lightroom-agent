@@ -21,16 +21,13 @@ pub(crate) struct Scan {
 fn intervals(file: &[u8], start: usize) -> Option<Vec<&[u8]>> {
     let mut found = Vec::new();
     let mut begin = start;
-    let mut at = start;
-    loop {
-        let marker_at = at + file.get(at..)?.iter().position(|&b| b == 0xff)?;
-        match *file.get(marker_at + 1)? {
-            0x00 => at = marker_at + 2,
-            0xff => at = marker_at + 1,
+    for (marker_at, pair) in file.array_windows::<2>().enumerate().skip(start) {
+        let [0xff, marker] = pair else { continue };
+        match marker {
+            0x00 | 0xff => {}
             0xd0..=0xd7 => {
                 found.push(file.get(begin..marker_at)?);
                 begin = marker_at + 2;
-                at = begin;
             }
             0xd9 => {
                 found.push(file.get(begin..marker_at)?);
@@ -39,6 +36,7 @@ fn intervals(file: &[u8], start: usize) -> Option<Vec<&[u8]>> {
             _ => return None,
         }
     }
+    None
 }
 
 #[derive(Debug)]
@@ -105,4 +103,27 @@ pub(crate) fn split(file: &[u8], scan: &Scan) -> Option<Vec<Strip>> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_stuffed_and_fill_bytes_and_splits_only_on_restart_markers() {
+        assert_eq!(
+            Some(vec![b"\xff\0a".as_slice()]),
+            intervals(b"\xff\0a\xff\xd9", 0)
+        );
+        assert_eq!(
+            Some(vec![b"\xff".as_slice()]),
+            intervals(b"\xff\xff\xd9", 0)
+        );
+        assert_eq!(
+            Some(vec![b"".as_slice(), b"b"]),
+            intervals(b"\xff\xd0b\xff\xd9", 0)
+        );
+        assert_eq!(None, intervals(b"\xff\xda", 0));
+        assert_eq!(None, intervals(b"a\xff", 0));
+    }
 }
