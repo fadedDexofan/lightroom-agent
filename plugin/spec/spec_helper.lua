@@ -1132,6 +1132,7 @@ function M.temporaryRender(develop, opts)
         id = "7",
         path = "/photo.cr3",
         fileName = "photo.cr3",
+        smartPreviewInfo = opts.smartPreviewInfo,
         fileFormat = "RAW",
         developSettings = { CameraProfile = "Adobe Standard", Exposure2012 = 0 },
         __aiSettings = {},
@@ -1157,7 +1158,10 @@ function M.temporaryRender(develop, opts)
     catalog.kAllPhotos = "all"
     catalog.getTargetPhoto = function() return view.active end
     catalog.getTargetPhotos = function() return view.selected end
-    catalog.getActiveSources = function() return view.sources end
+    catalog.getActiveSources = function()
+        trial.sourcesRead = true
+        return view.sources
+    end
     catalog.setSelectedPhotos = function(_, active, list)
         view.active, view.selected = active, list
         if opts.promotedDuringSelection and view.module == "library" and active == photos[3] then
@@ -1177,6 +1181,7 @@ function M.temporaryRender(develop, opts)
         local meta = {
             id = opts.sameId and "7" or "9",
             path = source.path,
+            smartPreviewInfo = source.smartPreviewInfo,
             fileFormat = "RAW",
             isVirtualCopy = not opts.notVirtual,
             masterPhoto = view.active,
@@ -1209,7 +1214,8 @@ function M.temporaryRender(develop, opts)
         if opts.slowCreate then M.clock = M.clock + 251 end
         return { copy }
     end
-    local files = { ["/tmp"] = "directory", [source.path] = "file" }
+    local files = { ["/tmp"] = "directory" }
+    if not opts.offline then files[source.path] = "file" end
     trial.files = files
     local function exists(path) return files[path] or false end
     local exports = M.fakeExports({
