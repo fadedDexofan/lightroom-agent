@@ -176,6 +176,7 @@ local function prepareExport(args)
     end
 
     local collisionHandling = args.on_existing or DEFAULT_COLLISION_HANDLING
+    local version = collisionHandling == "version"
 
     local supplied = ExportPresets.layered(preset and preset.settings or {})
     local exportSettings = preset and presetSettings(preset, args) or defaultSettings(args)
@@ -186,7 +187,7 @@ local function prepareExport(args)
     if not preset then fillDefaultColorSpace(exportSettings) end
     local problem = ExportOutput.complete(exportSettings, args, supplied)
     if problem then error(problem, 0) end
-    exportSettings.LR_collisionHandling = collisionHandling
+    exportSettings.LR_collisionHandling = version and "skip" or collisionHandling
     exportSettings.LR_export_postProcessing = "doNothing"
     exportSettings.LR_reimportExportedPhoto = false
 
@@ -194,14 +195,13 @@ local function prepareExport(args)
         requestedDestination = destination,
         preset = preset,
         exportSettings = exportSettings,
-        collisionHandling = collisionHandling,
+        version = version,
         hdr = ExportOutput.isHdr(exportSettings),
     }
 end
 
 local function prepareDestination(context, catalog, plan, entries)
-    local exportSettings, collisionHandling, destination =
-        plan.exportSettings, plan.collisionHandling, plan.requestedDestination
+    local exportSettings, destination = plan.exportSettings, plan.requestedDestination
     local photos = {}
     for index, entry in ipairs(entries) do
         photos[index] = entry.photo
@@ -217,7 +217,7 @@ local function prepareDestination(context, catalog, plan, entries)
     end
 
     local exportFolder = destination or presetFolder
-    if collisionHandling == "overwrite" then
+    if exportSettings.LR_collisionHandling == "overwrite" then
         refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings, exportFolder)
     end
     if exportFolder then
@@ -244,54 +244,88 @@ end
 
 ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
 
-local function confirmFile(plan, photoId, rendition)
+local function versionMismatch(plan, name, path)
+    if plan.version and PathForms.fileKey(path) ~= name.key then
+        return "Lightroom returned " .. path .. " instead of " .. name.path
+    end
+end
+
+local function confirmFile(plan, photoId, rendition, name)
     local rendered, pathOrMessage = rendition:waitForRender()
     if not rendered then error(pathOrMessage or "Lightroom did not confirm the render", 0) end
     if LrFileUtils.exists(pathOrMessage) ~= "file" then error("Lightroom wrote no file", 0) end
+    local mismatch = versionMismatch(plan, name, pathOrMessage)
+    if mismatch then error(mismatch, 0) end
     local file = { photo_id = photoId, path = pathOrMessage }
     plan.files[#plan.files + 1] = file
     local relative = plan.destination and PathForms.relative(plan.destination, pathOrMessage)
     if relative then file.path = LrPathUtils.child(plan.destination, relative) end
 end
 
-local function exportRenditions(context, run, plan, items, reserve)
-    local photos, byId = {}, {}
+local function planSession(plan, items, byId)
+    local photos = {}
     for index, item in ipairs(items) do
         photos[index] = item.photo
+    end
+    local settings = items[1].settings
+    local session = LrExportSession { photosToExport = photos, exportSettings = settings }
+    if settings.LR_collisionHandling ~= "skip" then return session, items end
+    local seen, changed = {}, false
+    for _, rendition in session:renditions() do
+        local item = byId[tostring(rendition.photo.localIdentifier)]
+        seen[item] = true
+        local mismatch = versionMismatch(plan, item.name, rendition.destinationPath)
+        if mismatch then
+            item.problem = mismatch
+            changed = true
+        end
+    end
+    local allocated = {}
+    for _, item in ipairs(items) do
+        if seen[item] then
+            if not item.problem then allocated[#allocated + 1] = item end
+        elseif LrFileUtils.exists(item.name.path) ~= "file" then
+            item.problem = "Lightroom allocated no rendition"
+        elseif plan.version then
+            item.problem = "File already exists: " .. item.name.path
+        else
+            item.skipped = true
+        end
+    end
+    if changed and #allocated > 0 then return planSession(plan, allocated, byId) end
+    return session, allocated
+end
+
+local function exportRenditions(context, run, plan, items, reserve)
+    local byId = {}
+    for _, item in ipairs(items) do
         local id = tostring(item.photo.localIdentifier)
         byId[id] = item
         item.write = "Export photo " .. id .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")"
         item.renditions = {}
     end
-    local session = LrExportSession { photosToExport = photos, exportSettings = items[1].settings }
-    if plan.collisionHandling == "skip" then
-        for _, rendition in session:renditions() do
-            byId[tostring(rendition.photo.localIdentifier)].allocated = true
-        end
-    end
-    local sent = CatalogWrite.invokeGroup(context, items, reserve, function()
-        run.startedAt, run.size = LrDate.currentTime(), #items
-        session:doExportOnCurrentTask()
+    local session, allocated = planSession(plan, items, byId)
+    if #allocated == 0 then return true end
+    local collected, problem
+    local sent = CatalogWrite.invokeGroup(context, allocated, reserve, function()
+        run.startedAt, run.size = LrDate.currentTime(), #allocated
+        collected, problem = LrTasks.pcall(function()
+            session:doExportOnCurrentTask()
+            for _, rendition in session:renditions() do
+                local renditions = byId[tostring(rendition.photo.localIdentifier)].renditions
+                renditions[#renditions + 1] = rendition
+            end
+        end)
     end)
     if not sent then return false end
-    local collected, problem = LrTasks.pcall(function()
-        for _, rendition in session:renditions() do
-            local renditions = byId[tostring(rendition.photo.localIdentifier)].renditions
-            renditions[#renditions + 1] = rendition
-        end
-    end)
-    for _, item in ipairs(items) do
+    for _, item in ipairs(allocated) do
         local id = tostring(item.photo.localIdentifier)
         if #item.renditions == 0 then
-            if plan.collisionHandling == "skip" and not item.allocated then
-                plan.skipped[#plan.skipped + 1] = id
-            else
-                item.problem = collected and "Lightroom rendered no file" or problem
-            end
+            item.problem = collected and "Lightroom rendered no file" or problem
         else
             local failures = {}
             for _, rendition in ipairs(item.renditions) do
-                local ok, issue = LrTasks.pcall(confirmFile, plan, id, rendition)
+                local ok, issue = LrTasks.pcall(confirmFile, plan, id, rendition, item.name)
                 if not ok then failures[#failures + 1] = Reply.messageOf(issue) end
             end
             if #failures > 0 then item.problem = table.concat(failures, "; ") end
@@ -333,13 +367,13 @@ local function compatible(left, right)
     return left == right or (matchesSettings(left, right) and matchesSettings(right, left))
 end
 
-local function namedSettingsFor(plan, photo, index, total, items)
+local function namedSettingsFor(plan, photo, index, total, items, stopping)
     local photoSettings, settingsError = plan.exportSettings, nil
     if plan.preset or plan.exportSettings.LR_renamingTokensOn then
         photoSettings, settingsError = settingsForPhoto(plan.exportSettings, photo, index, total)
     end
     if not photoSettings then error(settingsError, 0) end
-    if plan.names then return plan.names:settle(photo, photoSettings, items) end
+    if plan.names then return plan.names:settle(photo, photoSettings, items, stopping) end
     return photoSettings
 end
 
@@ -366,7 +400,7 @@ local function runExport(args, plan, context, run)
     local catalog = LrApplication.activeCatalog()
 
     local files, skipped, total, holds = {}, {}, 0, {}
-    plan.files, plan.skipped = files, skipped
+    plan.files = files
     local template = plan.exportSettings.LR_renamingTokensOn and plan.exportSettings.LR_tokens
     local destinationProblem, heldRows = nil, { failed = {}, remaining = {} }
     local batch = PhotoBatch.run(context, catalog, {
@@ -402,17 +436,20 @@ local function runExport(args, plan, context, run)
                 return
             end
             total = #eligible
-            if total > 1 then plan.names = ExportNames.new() end
+            if total > 1 or plan.exportSettings.LR_collisionHandling == "skip" then
+                plan.names = ExportNames.new(plan.version)
+            end
             return body()
         end,
         group = {
             limit = template and template:find("{{naming_sequence", 1, true) and 1 or 10,
-            prepare = function(item, index, items)
+            prepare = function(item, index, items, stopping)
                 item.warning = requireCurrentAISettings(item.photo)
-                item.settings, item.nameKey = namedSettingsFor(plan, item.photo, index, total, items)
+                item.settings, item.name = namedSettingsFor(plan, item.photo, index, total, items, stopping)
             end,
             retain = function(item)
-                if item.nameKey then plan.names:retain(item.nameKey) end
+                if item.name then plan.names:retain(item.name) end
+                if item.skipped then skipped[#skipped + 1] = tostring(item.photo.localIdentifier) end
                 if item.warning then context:warn(item.warning) end
             end,
             compatible = compatible,
@@ -600,7 +637,7 @@ local function renderFile(context, photo, run, rendition)
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
     local exportSettings = exportSettingsFor(render.directory, rendition)
-    local plan = { collisionHandling = "overwrite", files = {} }
+    local plan = { files = {} }
     local beforeExport = context.ledger:mark()
     local item = { photo = photo, settings = exportSettings }
     local rendered, outcome = LrTasks.pcall(renderSession, context, run, plan, { item })

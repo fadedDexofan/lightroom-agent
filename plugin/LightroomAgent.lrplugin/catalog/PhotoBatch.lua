@@ -64,25 +64,27 @@ local function groupReserve(operation, size) return operation.reserveSeconds + (
 
 local function groupStep(context, operation, entries, at, started, blocked, finish)
     local group, items = operation.group, {}
+    local function stopping() return context:stopping(groupReserve(operation, #items + 1)) end
     for index = at, math.min(#entries, at + group.limit - 1) do
         local entry = entries[index]
         if index > at and (entry.index ~= entries[at].index + #items or blocked(entry)) then break end
-        if context:stopping(groupReserve(operation, #items + 1)) then break end
+        if stopping() then break end
         local item = { photo = entry.photo }
-        local ok, problem = LrTasks.pcall(group.prepare, item, started + #items + 1, items)
+        local ok, problem = LrTasks.pcall(group.prepare, item, started + #items + 1, items, stopping)
         if not ok then
             if #items > 0 then break end
             group.retain(item)
             finish(entry, false, problem, {})
             return 1
         end
+        if not item.settings then break end
         if #items > 0 and not group.compatible(items[1].settings, item.settings) then break end
         items[#items + 1] = item
     end
     if #items == 0 then return 0, true end
-    local ok, result = LrTasks.pcall(group.run, items, groupReserve(operation, #items))
+    local ok, result, written = context.ledger:attempt(group.run, items, groupReserve(operation, #items))
     if ok and not result then return 0 end
-    if not ok and not items[1].written and context:stopping(operation.reserveSeconds) then return 0, true end
+    if not ok and #written == 0 and context:stopping(operation.reserveSeconds) then return 0, true end
     for offset, item in ipairs(items) do
         local entry = entries[at + offset - 1]
         group.retain(item)

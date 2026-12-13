@@ -1201,6 +1201,12 @@ describe('validateToolArgs', () => {
     });
   });
 
+  it('accepts versioned export names', () => {
+    expect(
+      validateToolArgs('export_photos', { photo_ids: [1], destination: '/out', on_existing: 'version' }),
+    ).toBeNull();
+  });
+
   it('requires a destination or an export preset for export_photos', () => {
     expect(validateToolArgs('export_photos', { photo_ids: [1], destination: '/out' })).toBeNull();
     expect(validateToolArgs('export_photos', { photo_ids: [1], export_preset: 'BlueSky' })).toBeNull();

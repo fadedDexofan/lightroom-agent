@@ -281,25 +281,100 @@ describe("HandlerExport.exportPhotos", function()
         }, reply.unknown)
     end)
 
+    for _, handling in ipairs({ "skip", "version" }) do
+        it(handling .. " fails an empty allocation without an existing file", function()
+            local photos = numbered(1)
+            local _, Handler, calls = setup({
+                photos = photos,
+                paths = { ["/out/1.jpg"] = false },
+                destinationPaths = function(_, settings, path)
+                    if settings.LR_collisionHandling == "overwrite" then return { path } end
+                    return {}
+                end,
+            })
+            local reply = Handler.exportPhotos(requestFor(photos, { on_existing = handling }))
+            assert.are.same({ { photo_id = "1", reason = "Lightroom allocated no rendition" } }, reply.failed)
+            assert.is_nil(reply.unknown)
+            assert.is_nil(reply.data)
+            assert.are.same({}, calls)
+        end)
+    end
+
+    local function loseResult(photo, interrupt)
+        return function(session)
+            local export, iterate = session.doExportOnCurrentTask, session.renditions
+            session.doExportOnCurrentTask = function()
+                export()
+                session.renditions = function()
+                    local nextRendition = iterate()
+                    return function()
+                        local i, rendition = nextRendition()
+                        if rendition and rendition.photo == photo then
+                            if interrupt then error("iterator interrupted", 0) end
+                            return nextRendition()
+                        end
+                        return i, rendition
+                    end
+                end
+            end
+        end
+    end
+
+    it("version separates a late collision from an interrupted collection and confirmed files", function()
+        local photos = numbered(3)
+        local paths = { ["/out/1.jpg"] = false, ["/out/2.jpg"] = false, ["/out/3.jpg"] = false }
+        local _, Handler, calls = setup({
+            photos = photos,
+            paths = paths,
+            onSession = function(session)
+                if #session.photosToExport == 3 then paths["/out/2.jpg"] = "file" end
+            end,
+            wrapSession = loseResult(photos[3], true),
+        })
+        local context = helper.requestContext()
+        local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "version" }), context)
+        assert.are.same({ { photo_id = "2", reason = "File already exists: /out/2.jpg" } }, reply.failed)
+        assert.are.same({ { photo_id = "1", path = "/out/1.jpg" } }, reply.data.files)
+        assert.is_nil(reply.data.skipped)
+        assert.are.same({
+            {
+                photo_id = "3",
+                reason = "iterator interrupted; written before this stopped: Export photo 3 (one Export history step and the exported mark)",
+            },
+        }, reply.unknown)
+        assert.are.equal(2, #context.ledger:live())
+        assert.are.same({ { "1", "2", "3" } }, sessionPhotos(calls))
+    end)
+
+    it("keeps a proven skip when dispatch of the other photo raises after cancellation", function()
+        local photos = numbered(2)
+        local context
+        local _, Handler = setup({
+            photos = photos,
+            paths = { ["/out/1.jpg"] = "file" },
+            onExport = function()
+                context.cancelled = true
+                error("session lost", 0)
+            end,
+        })
+        context = helper.requestContext()
+        local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }), context)
+        assert.are.same({
+            {
+                photo_id = "2",
+                reason = "session lost; written before this stopped: Export photo 2 (one Export history step and the exported mark)",
+            },
+        }, reply.unknown)
+        assert.are.same({ "1" }, reply.data.skipped)
+        assert.is_nil(reply.remaining)
+    end)
+
     it("distinguishes skipped photos from missing results after dispatch", function()
         local photos = numbered(4)
         local _, Handler = setup({
             photos = photos,
             paths = { ["/out/2.jpg"] = "file" },
-            wrapSession = function(session)
-                local export, iterate = session.doExportOnCurrentTask, session.renditions
-                session.doExportOnCurrentTask = function()
-                    export()
-                    session.renditions = function()
-                        local nextRendition = iterate()
-                        return function()
-                            local i, rendition = nextRendition()
-                            if rendition and rendition.photo == photos[3] then return nextRendition() end
-                            return i, rendition
-                        end
-                    end
-                end
-            end,
+            wrapSession = loseResult(photos[3], false),
         })
         local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }))
         assert.are.same({ "2" }, reply.data.skipped)
@@ -481,7 +556,9 @@ describe("HandlerExport.exportPhotos", function()
         end)
 
         it("lists a skipped existing file's photo as skipped, not exported", function()
-            local r = exportWith({}, { on_existing = "skip" })
+            local photos = numbered(1)
+            local _, Handler = setup({ photos = photos, paths = { ["/out/1.jpg"] = "file" } })
+            local r = Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }))
             assert.is_nil(r.failed)
             assert.are.same({ "1" }, r.data.skipped)
             assert.are.same({}, r.data.files)
@@ -802,7 +879,7 @@ describe("HandlerExport.exportPhotos", function()
         Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", on_existing = "overwrite" })
         assert.are.equal("overwrite", calls[2].exportSettings.LR_collisionHandling)
 
-        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", on_existing = "skip" })
+        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/elsewhere", on_existing = "skip" })
         assert.are.equal("skip", calls[3].exportSettings.LR_collisionHandling)
     end)
 
@@ -1216,8 +1293,8 @@ describe("HandlerExport.exportPhotos file names in one call", function()
         for key, value in pairs(opts or {}) do
             setupOpts[key] = value
         end
-        local _, Handler, exported = setup(setupOpts)
-        return Handler.exportPhotos(requestFor(photos, args)), setupOpts.contents, exported
+        local _, Handler, exported, _, sessions = setup(setupOpts)
+        return Handler.exportPhotos(requestFor(photos, args)), setupOpts.contents, exported, sessions
     end
 
     local function pathsOf(reply)
@@ -1268,6 +1345,179 @@ describe("HandlerExport.exportPhotos file names in one call", function()
             }, contents)
         end)
     end
+
+    it("version writes A-v3 through native skip without touching either earlier version", function()
+        local reply, contents, exported = export({ photoOf("1", nil, "/p/A.CR2") }, { on_existing = "version" }, {
+            paths = { ["/out/A.jpg"] = "file", ["/out/A-v2.jpg"] = "file", ["/out/A-v3.jpg"] = false },
+            contents = { ["/out/A.jpg"] = "first", ["/out/A-v2.jpg"] = "second" },
+        })
+        assert.are.same({ { photo_id = "1", path = "/out/A-v3.jpg" } }, reply.data.files)
+        assert.are.same({ ["/out/A.jpg"] = "first", ["/out/A-v2.jpg"] = "second", ["/out/A-v3.jpg"] = "1" }, contents)
+        assert.are.equal("skip", exported[1].exportSettings.LR_collisionHandling)
+    end)
+
+    it("version claims the logical and chosen names and extends the copy or id template", function()
+        local reply, contents = export({
+            master(),
+            photoOf("2", "warm"),
+            photoOf("3", "warm"),
+            photoOf("4", nil, "/p/IMG_1-v2.CR2"),
+        }, { on_existing = "version", settings = { renamingTokensOn = true, tokens = "web_{{image_name}}" } }, {
+            paths = {
+                ["/out/web_IMG_1.jpg"] = "file",
+                ["/out/web_IMG_1-v2.jpg"] = false,
+                ["/out/web_IMG_1_warm.jpg"] = "file",
+                ["/out/web_IMG_1_warm-v2.jpg"] = false,
+                ["/out/web_IMG_1_3.jpg"] = "file",
+                ["/out/web_IMG_1_3-v2.jpg"] = false,
+                ["/out/web_IMG_1-v2_4.jpg"] = false,
+            },
+        })
+        assert.are.same({
+            ["/out/web_IMG_1-v2.jpg"] = "46891",
+            ["/out/web_IMG_1_warm-v2.jpg"] = "2",
+            ["/out/web_IMG_1_3-v2.jpg"] = "3",
+            ["/out/web_IMG_1-v2_4.jpg"] = "4",
+        }, contents)
+        assert.is_nil(reply.failed)
+    end)
+
+    it("version passes an earlier claim even when no file appeared there", function()
+        local reply, contents = export(
+            { photoOf("1", nil, "/p/IMG_1-v2.CR2"), master() },
+            { on_existing = "version" },
+            {
+                paths = { ["/out/IMG_1.jpg"] = "file", ["/out/IMG_1-v2.jpg"] = false, ["/out/IMG_1-v3.jpg"] = false },
+                onExport = function(photo)
+                    if photo.localIdentifier == "1" then error("session lost", 0) end
+                end,
+            }
+        )
+        assert.are.same({ ["/out/IMG_1-v3.jpg"] = "46891" }, contents)
+        assert.are.equal("1", reply.unknown[1].photo_id)
+    end)
+
+    it("version stops if Lightroom ignores the suffix", function()
+        local reply, contents = export({ master() }, { on_existing = "version" }, {
+            paths = { ["/out/IMG_1.jpg"] = "file" },
+            destinationPaths = function(_, settings)
+                if settings.LR_tokens == "{{image_name}}-v3" then error("repeated probe", 0) end
+                return { "/out/IMG_1.jpg" }
+            end,
+        })
+        assert.are.same({ { photo_id = "46891", reason = "Lightroom repeated a versioned file name" } }, reply.failed)
+        assert.are.same({}, contents)
+    end)
+
+    it("version leaves a photo remaining when probing uses its reserve", function()
+        local photos, now = numbered(1), 0
+        local _, Handler, calls, _, sessions = setup({
+            photos = photos,
+            paths = { ["/out/1.jpg"] = "file", ["/out/1-v2.jpg"] = "file", ["/out/1-v3.jpg"] = false },
+            clock = function() return now end,
+            onSession = function(session)
+                if session.exportSettings.LR_tokens then now = 1 end
+            end,
+        })
+        local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "version" }), helper.requestContext(60))
+        assert.are.same({ "1" }, reply.remaining)
+        assert.is_nil(reply.failed)
+        assert.are.same({}, calls)
+        assert.are.equal(2, #sessions)
+    end)
+
+    it("version rebuilds without a photo whose allocated name changed before dispatch", function()
+        local photos, contents = numbered(3), {}
+        for i, title in ipairs({ "A", "B", "C" }) do
+            photos[i]:setRawMetadata("title", title)
+        end
+        local _, Handler, calls = setup({
+            photos = photos,
+            contents = contents,
+            paths = { ["/out/A.jpg"] = false, ["/out/B.jpg"] = false, ["/out/C.jpg"] = false },
+            onSession = function(session)
+                if #session.photosToExport == 3 then
+                    package.loaded["catalog/HandlerMetadata"] = nil
+                    require("catalog/HandlerMetadata").setMetadata({ photo_ids = { "2" }, title = "A" })
+                end
+            end,
+        })
+        local context = helper.requestContext()
+        local reply = Handler.exportPhotos(
+            requestFor(photos, {
+                on_existing = "version",
+                settings = { renamingTokensOn = true, tokens = "{{com.adobe.title}}" },
+            }),
+            context
+        )
+        assert.are.same({ ["/out/A.jpg"] = "1", ["/out/C.jpg"] = "3" }, contents)
+        assert.are.same({ { "1", "3" } }, sessionPhotos(calls))
+        assert.are.same({ "/out/A.jpg", "/out/C.jpg" }, pathsOf(reply))
+        assert.are.same({
+            { photo_id = "2", reason = "Lightroom returned /out/A-2.jpg instead of /out/B.jpg" },
+        }, reply.failed)
+        assert.is_nil(reply.unknown)
+        assert.are.same({
+            "Export photo 1 (one Export history step and the exported mark)",
+            "Export photo 3 (one Export history step and the exported mark)",
+        }, context.ledger:live())
+    end)
+
+    it("version rechecks the rebuilt session before writing any file", function()
+        local photos = numbered(2)
+        photos[1]:setRawMetadata("title", "A")
+        photos[2]:setRawMetadata("title", "B")
+        local reply, contents, calls = export(photos, {
+            on_existing = "version",
+            settings = { renamingTokensOn = true, tokens = "{{com.adobe.title}}" },
+        }, {
+            paths = { ["/out/A.jpg"] = false, ["/out/B.jpg"] = false },
+            onSession = function(session)
+                if session.exportSettings.LR_collisionHandling ~= "skip" then return end
+                package.loaded["catalog/HandlerMetadata"] = nil
+                local id = session.photosToExport[1].localIdentifier
+                require("catalog/HandlerMetadata").setMetadata({ photo_ids = { id }, title = "New" })
+            end,
+        })
+        assert.are.same({}, contents)
+        assert.are.same({}, calls)
+        assert.are.same({
+            { photo_id = "1", reason = "Lightroom returned /out/New.jpg instead of /out/A.jpg" },
+            { photo_id = "2", reason = "Lightroom returned /out/New.jpg instead of /out/B.jpg" },
+        }, reply.failed)
+        assert.is_nil(reply.unknown)
+    end)
+
+    it("version reports a path that changes only after dispatch as unknown", function()
+        local dispatched = false
+        local reply, contents = export({ master() }, { on_existing = "version" }, {
+            paths = { ["/out/IMG_1.jpg"] = false },
+            destinationPaths = function(_, settings, path)
+                if settings.LR_collisionHandling == "overwrite" then return { path } end
+                return { "/out/unexpected.jpg" }
+            end,
+            onExport = function() dispatched = true end,
+            wrapSession = function(session)
+                local iterate = session.renditions
+                session.renditions = function()
+                    local nextRendition = iterate()
+                    return function()
+                        local i, rendition = nextRendition()
+                        if rendition and not dispatched then rendition.destinationPath = "/out/IMG_1.jpg" end
+                        return i, rendition
+                    end
+                end
+            end,
+        })
+        assert.are.same({ ["/out/unexpected.jpg"] = "46891" }, contents)
+        assert.are.same({
+            {
+                photo_id = "46891",
+                reason = "Lightroom returned /out/unexpected.jpg instead of /out/IMG_1.jpg; written before this stopped: Export photo 46891 (one Export history step and the exported mark)",
+            },
+        }, reply.unknown)
+        assert.is_nil(reply.data)
+    end)
 
     it("naming_template_uses_copy_name: names each copy's file by its copy name", function()
         local template = "{{image_name}}_{{copy_name}}"
@@ -1340,14 +1590,14 @@ describe("HandlerExport.exportPhotos file names in one call", function()
             for _, path in ipairs(case.existing) do
                 paths[path] = "file"
             end
-            local reply, contents, exported = export(
+            local reply, contents, _, sessions = export(
                 { master(), photoOf("47832", "warm") },
                 { on_existing = case.handling },
                 { paths = paths }
             )
             assert.are.same(case.contents, contents)
-            assert.is_true(exported[2].exportSettings.LR_renamingTokensOn)
-            assert.are.equal("{{image_name}}_{{copy_name}}", exported[2].exportSettings.LR_tokens)
+            assert.is_true(sessions[#sessions].exportSettings.LR_renamingTokensOn)
+            assert.are.equal("{{image_name}}_{{copy_name}}", sessions[#sessions].exportSettings.LR_tokens)
             assert.are.same(case.skipped, reply.data.skipped)
             assert.is_nil(reply.failed)
         end)
