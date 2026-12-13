@@ -2,6 +2,7 @@ import {
   REQUEST_CANCELLED,
   PluginNotSentError,
   PluginTimeoutError,
+  requireCallBudget,
   type Dispatcher,
   type CallOptions,
 } from "../bridge/dispatcher.js";
@@ -77,6 +78,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         const reason = withdrawn();
         if (reason !== null) throw new PluginNotSentError(reason);
         const dispatch = (budget: number) => {
+          requireCallBudget(budget, callOptions);
           dispatched?.();
           return deps.dispatcher.call(action, params, budget, callOptions);
         };

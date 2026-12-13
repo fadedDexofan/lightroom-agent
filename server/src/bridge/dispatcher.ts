@@ -10,6 +10,7 @@ export interface ToolProgress {
 }
 
 export interface CallOptions {
+  minimumMs?: number;
   signal?: AbortSignal;
   onProgress?: (progress: ToolProgress) => void;
 }
@@ -21,6 +22,10 @@ export class PluginNotSentError extends Error {
     super(message);
     this.name = "PluginNotSentError";
   }
+}
+
+export function requireCallBudget(remainingMs: number, options?: CallOptions): void {
+  if (options?.minimumMs !== undefined && remainingMs <= options.minimumMs) throw new PluginNotSentError("out_of_time");
 }
 
 const MIN_CALL_MS = 1_000;

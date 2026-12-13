@@ -188,10 +188,7 @@ export const pagingProperties = (items: string) => ({
   offset: { type: "integer", minimum: 0, description: `Number of ${items} to skip (default 0)` },
 });
 
-export const startLimitOf = (duration: keyof typeof TIMEOUT_MS_BY_DURATION) =>
-  `${batchStartLimitMs(TIMEOUT_MS_BY_DURATION[duration]) / 1000} s`;
-
-export const BATCH_START_LIMIT = startLimitOf("quick");
+export const BATCH_START_LIMIT = `${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s`;
 
 export const BULK_FOLDER_PROPERTIES = {
   folder: {

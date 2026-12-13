@@ -19,9 +19,26 @@ for await (const line of createInterface({ input: process.stdin })) {
   const blur = /^blur-([\d.]+)$/.exec(name);
   if (!ORIENTATIONS.has(request.orientation)) {
     send({ kind: 'failed', error: 'bad_request', message: `unknown orientation ${request.orientation}` });
+  } else if (name === 'old_assessed') {
+    send({ kind: 'assessed', blur_on_edges: 0.25, eye: { x: 3, y: 4 } });
+  } else if (name === 'old_no_eye') {
+    send({ kind: 'not_assessed', reason: 'no_confident_eye' });
+  } else if (name === 'r7') {
+    send({
+      kind: 'assessed',
+      blur_on_edges: 0.375,
+      eye: { x: 2088, y: 1624 },
+      stored: {
+        frame_size: [6960, 4640],
+        bounds: [0.2, 0.25, 0.6, 0.55],
+        eye: [0.30007183908045976, 0.35010775862068966],
+      },
+    });
+  } else if (name === 'no_confident_eye') {
+    send({ kind: 'not_assessed', reason: name, stored: { frame_size: [6960, 4640], bounds: [0.2, 0.25, 0.6, 0.55] } });
   } else if (blur) {
-    send({ kind: 'assessed', blur_on_edges: Number(blur[1]), eye: { x: 10, y: 20 } });
-  } else if (name === 'no_bird' || name === 'no_confident_eye') {
+    send({ kind: 'assessed', blur_on_edges: Number(blur[1]), eye: { x: 10, y: 20 }, absent: 'unregistered_crop' });
+  } else if (name === 'no_bird') {
     send({ kind: 'not_assessed', reason: name });
   } else if (name === 'undecodable') {
     send({ kind: 'not_assessed', reason: 'undecodable', detail: 'rawler cannot decode this file' });

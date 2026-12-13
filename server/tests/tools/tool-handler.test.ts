@@ -173,6 +173,16 @@ describe('createCallToolHandler', () => {
     });
   });
 
+  it('leaves an unqueued request unsent at its call minimum', async () => {
+    const call = vi.fn(async () => ({ id: '1', result: { data: {} } }));
+    const handler = makeHandler({ call });
+    expect(envelopeOf(await handler('get_catalog_info', {}, { minimumMs: 30_000 }))).toEqual({
+      outcome: 'failed',
+      error: 'out_of_time',
+    });
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it('forwards action and args to dispatcher', async () => {
     let captured: { action: string; params: unknown } | null = null;
     const handler = makeHandler({

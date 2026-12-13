@@ -1,11 +1,15 @@
 local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
+local ImageFrame = PluginLoader.load "develop/ImageFrame"
+local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoWrites = PluginLoader.load "catalog/PhotoWrites"
 local Log = PluginLoader.load "shared/Log"
+local PathForms = PluginLoader.load "shared/PathForms"
 local Reply = PluginLoader.load "shared/Reply"
+local SavedSettingsBatch = PluginLoader.load "develop/SavedSettingsBatch"
 
 local MetadataHandler = {}
 
@@ -91,6 +95,41 @@ function MetadataHandler.getFocusSources(args)
         data = rows and { photos = rows },
         not_found = #notFound > 0 and notFound or nil,
     })
+end
+
+function MetadataHandler.projectFocusSubjects(args, context)
+    local catalog = LrApplication.activeCatalog()
+    local ids = {}
+    for index, source in ipairs(args.photos) do
+        ids[index] = source.photo_id
+    end
+    local batch = PhotoBatch.run(context, catalog, {
+        inputs = ids,
+        progress = "Locating birds in saved frames",
+        reserveSeconds = SavedSettingsBatch.REPLY_RESERVE_SECONDS,
+        each = function(photo, entry)
+            local source = args.photos[entry.index]
+            local read, path
+            catalog:withReadAccessDo(function()
+                path = photo:getRawMetadata("path")
+                read = ImageFrame.readInGate(photo)
+            end)
+            local frame = ImageFrame.of(read)
+            if
+                not PathForms.same(path, source.path)
+                or frame.storedSize.width ~= source.frame_size[1]
+                or frame.storedSize.height ~= source.frame_size[2]
+            then
+                return { subject = { absent = "source_changed" } }
+            end
+            local left, top, right, bottom = unpack(source.bounds)
+            local bounds = { left = left, top = top, right = right, bottom = bottom }
+            local eye = source.eye and { x = source.eye[1], y = source.eye[2] }
+            return { subject = ImageFrame.projectSubject(frame, bounds, eye) }
+        end,
+    })
+    local problem = #batch.remaining > 0 and context:isCanceled() and "cancelled" or nil
+    return PhotoBatch.reply(batch, function(rows) return { results = rows } end, { problem = problem })
 end
 
 function MetadataHandler.setGps(args, context)

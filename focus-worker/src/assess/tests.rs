@@ -9,13 +9,14 @@ use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 use serde::Deserialize;
 
-use super::{Assessment, Eye, StoredSubject, Unassessed, assess};
+use super::{Assessment, DetectionResize, Eye, StoredBox, StoredSubject, Unassessed, assess};
 use crate::decode::{DecodeError, Frame, decode};
 use crate::grid::{Degenerate, Grid};
 use crate::letterbox::Letterbox;
 use crate::metric::blur_on_edges_half;
 use crate::network::{Candidate, InferenceError, Network, OnnxNetwork, Prediction};
 use crate::orientation::Orientation;
+use crate::protocol::Reply;
 use crate::raster::ResizeError;
 use crate::test_support::{Outcome, ScratchFolder, linear_dng};
 
@@ -131,10 +132,23 @@ fn decodes_synthetic_raws_as_libraw_develops_them() -> Outcome {
         decode(&malformed, Orientation::Normal),
         Err(DecodeError::Undecodable(_))
     );
-    std::assert_matches!(
-        decode(&folder.path().join("absent.CR3"), Orientation::Normal),
-        Err(DecodeError::Unreadable(_))
+    let Err(missing @ DecodeError::Unreadable(_)) =
+        decode(&folder.path().join("absent.CR3"), Orientation::Normal)
+    else {
+        return Err("expected an unreadable file".into());
+    };
+    assert!(
+        missing
+            .source()
+            .is_some_and(<dyn Error>::is::<std::io::Error>)
     );
+    assert!(missing.to_string().starts_with("the file cannot be read: "));
+    let dark = Frame::developed(
+        &Grid::new(size(1)?, size(1)?, vec![[0.015_625; 3]])?,
+        Orientation::Normal,
+        Ok(()),
+    )?;
+    assert_eq!(Some([17; 3]), dark.rgb().at(0, 0));
     Ok(())
 }
 
@@ -189,6 +203,18 @@ fn grid_errors_describe_the_invalid_image() -> Outcome {
         "a region to measure is empty",
         Degenerate::Empty.to_string()
     );
+    Ok(())
+}
+
+#[test]
+fn detection_resize_fits_the_long_edge_before_allocation() -> Outcome {
+    for (width, height, expected) in [
+        (6960.0, 4640.0, (1600, 1067)),
+        (4640.0, 6960.0, (1067, 1600)),
+    ] {
+        let size = DetectionResize::for_frame(width, height)?;
+        assert_eq!(expected, (size.width.get(), size.height.get()));
+    }
     Ok(())
 }
 
@@ -368,16 +394,103 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
     let environment = ort::init().build()?;
     let mut detector = OnnxNetwork::load(&environment, &fixtures.join("constant-detector.onnx"))?;
     let mut keypoints = OnnxNetwork::load(&environment, &fixtures.join("constant-keypoints.onnx"))?;
+    let measured = assess(&grey_frame()?, &mut detector, &mut keypoints)?;
     assert_eq!(
         Assessment::Assessed {
             blur_on_edges: 0.0,
             eye: Eye { x: 1600, y: 960 },
             stored: Ok(StoredSubject {
-                bounds: [0.45, 0.43, 0.55, 0.53],
+                region: StoredBox {
+                    frame_size: (3200, 2000),
+                    bounds: [0.45, 0.43, 0.55, 0.53]
+                },
                 eye: (0.500_156_25, 0.480_25),
             }),
         },
-        assess(&grey_frame()?, &mut detector, &mut keypoints)?
+        measured
+    );
+    assert_eq!(
+        serde_json::json!({
+            "kind": "assessed", "blur_on_edges": 0.0, "eye": {"x": 1600, "y": 960},
+            "stored": {"frame_size": [3200, 2000], "bounds": [0.45, 0.43, 0.55, 0.53], "eye": [0.500_156_25, 0.48025]}
+        }),
+        serde_json::to_value(Reply::from(measured))?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bird_at_the_threshold_without_an_eye_keeps_its_unpadded_stored_box() -> Outcome {
+    let linear = Grid::new(size(320)?, size(200)?, vec![[0.4; 3]; 320 * 200])?;
+    let frame = Frame::developed(&linear, Orientation::RotatedRight, Ok(()))?;
+    let mut detector = Canned(Prediction::new(
+        &[1, 5, 2],
+        vec![
+            90.0, 208.0, 90.0, 160.0, 20.0, 80.0, 20.0, 128.0, 0.14, 0.15,
+        ],
+    )?);
+    let result = assess(
+        &frame,
+        &mut detector,
+        &mut keypoints_answering(0.8, 0.2, 0.1)?,
+    )?;
+    assert_eq!(
+        serde_json::json!({
+            "kind": "not_assessed", "reason": "no_confident_eye",
+            "stored": {"frame_size": [320, 200], "bounds": [0.15, 0.4, 0.35, 0.6]}
+        }),
+        serde_json::to_value(Reply::from(result))?
+    );
+    Ok(())
+}
+
+#[test]
+fn the_longer_span_sets_the_pose_margin_and_the_scoring_window() -> Outcome {
+    let linear =
+        checker(1920, 1280, (7, 11), &[])?.map(|value| [if value > 0.5 { 1.0 } else { 0.0 }; 3]);
+    let frame = Frame::developed(&linear, Orientation::Normal, Ok(()))?;
+    for (width, height, expected) in [
+        (120.0, 225.0, Eye { x: 1114, y: 532 }),
+        (225.0, 120.0, Eye { x: 960, y: 686 }),
+    ] {
+        let mut detector = Canned(Prediction::new(
+            &[1, 5, 1],
+            vec![320.0, 224.0, width, height, 0.9],
+        )?);
+        let Assessment::Assessed {
+            eye, blur_on_edges, ..
+        } = assess(
+            &frame,
+            &mut detector,
+            &mut keypoints_answering(0.8, 0.9, 0.5)?,
+        )?
+        else {
+            return Err(format!("expected a measured eye for {width} × {height}").into());
+        };
+        assert_eq!(expected, eye, "{width} × {height}");
+        assert!(
+            (blur_on_edges - 0.205_992_524_768).abs() < 1e-6,
+            "{width} × {height}: {blur_on_edges}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_model_with_the_wrong_output_reports_its_shape_and_cause() -> Outcome {
+    let mut detector = detector_answering(0.9)?;
+    let mut pose = detector_answering(0.9)?;
+    let Err(error) = assess(&grey_frame()?, &mut detector, &mut pose) else {
+        return Err("expected a pose inference failure".into());
+    };
+    assert!(
+        error
+            .source()
+            .is_some_and(<dyn Error>::is::<InferenceError>)
+    );
+    assert_eq!(
+        "the model answered with the unexpected shape [1, 5, 1]",
+        error.to_string()
     );
     Ok(())
 }
@@ -417,10 +530,10 @@ fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop()
         assert!(
             expected_bounds
                 .into_iter()
-                .zip(subject.bounds)
+                .zip(subject.region.bounds)
                 .all(|(expected, edge)| (edge - expected).abs() < 1e-12),
             "{orientation:?}: expected {expected_bounds:?}, got {:?}",
-            subject.bounds
+            subject.region.bounds
         );
     }
     Ok(())
@@ -450,6 +563,10 @@ fn an_unregistered_camera_keeps_the_score_without_a_stored_box() -> Outcome {
 #[test]
 fn no_eye_is_not_assessed() -> Outcome {
     let frame = grey_frame()?;
+    let no_eye = Unassessed::NoConfidentEye(Ok(StoredBox {
+        frame_size: (3200, 2000),
+        bounds: [0.45, 0.43, 0.55, 0.53],
+    }));
     for (case, mut detector, mut keypoints, expected) in [
         (
             "no box reaches 0.15",
@@ -461,13 +578,13 @@ fn no_eye_is_not_assessed() -> Outcome {
             "neither eye exceeds 0.3",
             detector_answering(0.9)?,
             keypoints_answering(0.8, 0.299, 0.25)?,
-            Unassessed::NoConfidentEye,
+            no_eye,
         ),
         (
             "the pose stays below 0.1",
             detector_answering(0.9)?,
             keypoints_answering(0.09, 0.9, 0.9)?,
-            Unassessed::NoConfidentEye,
+            no_eye,
         ),
     ] {
         assert_eq!(

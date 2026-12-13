@@ -6,6 +6,7 @@ export type BatchItem<T> = { value: T } | { notFound: Input } | { failed: ItemFa
 export type Read<T> = (input: Input, timeoutMs: number) => Promise<BatchItem<T> | { repeated: Input }>;
 
 export const BATCH_REPLY_RESERVE_MS = 10_000;
+export const SAVED_SETTINGS_REPLY_RESERVE_MS = 5_000;
 
 export const batchStartLimitMs = (budgetMs: number) => budgetMs - BATCH_REPLY_RESERVE_MS;
 

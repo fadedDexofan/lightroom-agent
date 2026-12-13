@@ -6,7 +6,7 @@ import { DETAIL_RENDER_FOLDER } from "../export/photo-detail.js";
 import { INTERNAL_RENDITION_EDGE, RENDITION_JPEG_QUALITY } from "../export/photo-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "./ports.js";
-import { BATCH_REPLY_RESERVE_MS } from "../tools/input-batch.js";
+import { BATCH_REPLY_RESERVE_MS, SAVED_SETTINGS_REPLY_RESERVE_MS } from "../tools/input-batch.js";
 import { VERSION } from "../version.js";
 import { DISPATCHED_ACTIONS } from "../tools/tool-contracts.js";
 import {
@@ -114,6 +114,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     POINT_COLOR,
     PROFILE_UNIT,
     PREVIEW_REPLY_RESERVE_SECONDS: BATCH_REPLY_RESERVE_MS / 1000,
+    SAVED_SETTINGS_REPLY_RESERVE_SECONDS: SAVED_SETTINGS_REPLY_RESERVE_MS / 1000,
     DETAIL_RENDER_FOLDER,
     MAX_IMAGE_BYTES,
     RENDITION_JPEG_QUALITY,
