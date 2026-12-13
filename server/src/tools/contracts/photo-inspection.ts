@@ -1,4 +1,7 @@
 import path from "node:path";
+import { profileNameSchema, profileSelectorSchema } from "./develop-operations.js";
+import { nestedPresetSelectorSchema } from "./develop-presets.js";
+import { developSettingsProperty, developSettingsRules } from "./develop-settings.js";
 import { findDuplicateGroups } from "../../catalog/duplicate-groups.js";
 import {
   CAST_CHROMA_BOUND,
@@ -44,7 +47,7 @@ import {
 } from "../../focus/assess-focus.js";
 import { installedFocusWorker } from "../../focus/focus-component.js";
 import { INSTALL_FOCUS_COMMAND } from "../../focus/focus-worker.js";
-import { type ArgumentRule, localTool, type ToolContract, serverTool } from "./contract.js";
+import { type ArgumentRule, localTool, type ToolArgs, type ToolContract, serverTool } from "./contract.js";
 import {
   MAX_BULK_PHOTO_IDS,
   MAX_METADATA_PHOTO_IDS,
@@ -58,6 +61,36 @@ import {
   BULK_PHOTOS_ONCE,
   BULK_FILES,
 } from "./shared.js";
+
+const development = {
+  profile: { anyOf: [profileNameSchema, profileSelectorSchema] },
+  preset: nestedPresetSelectorSchema,
+  settings: developSettingsProperty,
+  auto_tone: { type: "boolean", enum: [true] },
+};
+
+const renderRules: readonly ArgumentRule[] = [
+  {
+    text: "give variants for exactly one photo",
+    holds: ({ photo_ids, variants }) => !variants || (photo_ids as unknown[]).length === 1,
+  },
+  {
+    text: "give either develop or variants",
+    holds: ({ develop, variants }) => !develop || !variants,
+  },
+  {
+    text: "give each variant a distinct label",
+    holds: ({ variants }) => {
+      const labels = (variants as { label: string }[] | undefined)?.map(({ label }) => label);
+      return !labels || new Set(labels).size === labels.length;
+    },
+  },
+  ...developSettingsRules.map((rule) => ({
+    text: `in develop and each variant, ${rule.text}`,
+    holds: ({ develop, variants }: ToolArgs) =>
+      (!develop || rule.holds(develop as ToolArgs)) && (!variants || (variants as ToolArgs[]).every(rule.holds)),
+  })),
+];
 
 const NORMALIZED_REGION_PROPERTIES = {
   x: { type: "number", minimum: 0, exclusiveMaximum: 1 },
@@ -214,13 +247,27 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     toolset: "core",
     title: "Render photo",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    duration: "long",
     run: { server: serverTool(renderPhoto) },
-    description: `Render one photo's whole frame after crop and rotation, including the photo open in Develop. Waits for its Develop turn, commits a pending slider change and renders the saved settings. A slider still moving or an AI update still pending may be missing. Tries once to render in memory from a final-quality negative Lightroom already holds. The server decodes the JPEG and checks its size. On success route is "private" and left_on_photo is empty. On a miss or error route is "export" and a temporary export adds one Export history step and marks the photo exported (left_on_photo lists "one Export history step" and "the exported mark"). When the plug-in falls back to export, including when the server rejects the private JPEG, it warns that Lightroom may fill in default settings shortly after the call. For the photo open in Develop, take one look before editing and one after. Returns photo_id, route, left_on_photo, width, height, bytes, jpeg_quality and Lightroom's unchanged sRGB JPEG (quality ${RENDITION_JPEG_QUALITY}) at the requested long edge, never enlarged. An export over ${IMAGE_LIMIT} is not re-encoded and answers unknown, so ask for a smaller size. Only the export route needs the export lock. It is refused while another plug-in export holds the lock, which lapses 300 s after the running export last started a photo or a group, plus 60 s for each further photo in that group. An export from Lightroom's own menu takes no lock. ${OUTDATED_AI_SETTINGS} An error after export starts is unknown and names what the export may have left on the photo.`,
+    rules: renderRules,
+    description: `Render whole frames after crop and rotation, including the photo open in Develop. Give 1-20 photo_ids with saved settings or one temporary develop for all, or give one photo and 2-8 variants instead of develop. A variant with only a label renders saved settings. Each render waits for its Develop turn and commits a pending slider change. Temporary changes start from saved settings. A preset (apply_develop_preset selector, e.g. {preset_name: "Film"}) overrides them and settings (set_develop_settings keys) override the preset. Profiles (a name or a set_profile selector such as {profile: "Camera Standard", group: "Camera Matching"} or {uuid: "…"}), auto_tone true, presets with masks, AI settings or profiles, and failed private renders of temporary developments need the temporary copy route and are refused while it is unavailable. Selectors and rounded setting combinations are checked before any render. A slider still moving or an AI update still pending may be missing. Tries once to render in memory from a final-quality negative Lightroom already holds. The server decodes the JPEG and checks its size. On success route is "private" and left_on_photo is empty. For saved settings only, on a miss or error route is "export" and a temporary export adds one Export history step and marks the photo exported (left_on_photo lists "one Export history step" and "the exported mark"). When the plug-in falls back to export, including when the server rejects the private JPEG, it warns that Lightroom may fill in default settings shortly after the call. For the photo open in Develop, take one look before editing and one after. One photo without variants returns a single render. Otherwise results lists the renders in input order with image_index (from 1) and, for variants, label. Check remaining for unstarted photo inputs or variant labels when time or reply space runs low. Seven maximum-size images fit. Each render returns photo_id, route, left_on_photo, width, height, bytes, jpeg_quality and Lightroom's unchanged sRGB JPEG (quality ${RENDITION_JPEG_QUALITY}) at the requested long edge, never enlarged. An export over ${IMAGE_LIMIT} is not re-encoded and answers unknown, so ask for a smaller size. Only the export route needs the export lock. It is refused while another plug-in export holds the lock, which lapses 300 s after the running export last started a photo or a group, plus 60 s for each further photo in that group. An export from Lightroom's own menu takes no lock. ${OUTDATED_AI_SETTINGS} An error after export starts is unknown and names what the export may have left on the photo.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: singlePhotoIds("One photo ID or file path"),
+        photo_ids: { ...photoIdArray("Photo IDs or file paths in render order"), maxItems: 20 },
+        develop: { type: "object", additionalProperties: false, minProperties: 1, properties: development },
+        variants: {
+          type: "array",
+          minItems: 2,
+          maxItems: 8,
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["label"],
+            properties: { label: { type: "string", pattern: "\\S" }, ...development },
+          },
+        },
         size: previewSizeSchema(
           `Long edge of the rendition: cull is ${PREVIEW_SIZES.cull}, review ${PREVIEW_SIZES.review}, the default; numeric ${PREVIEW_EDGES} means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
         ),

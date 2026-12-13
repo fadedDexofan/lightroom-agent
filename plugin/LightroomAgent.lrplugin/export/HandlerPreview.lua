@@ -6,12 +6,18 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
+local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
+local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local DevelopHandler = PluginLoader.load "develop/HandlerDevelop"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
+local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
+local ProfileChoice = PluginLoader.load "profiles/ProfileChoice"
 local Reply = PluginLoader.load "shared/Reply"
+local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 
 local PreviewHandler = {}
 
@@ -93,9 +99,118 @@ local function previewOf(photo, data)
     }
 end
 
-function PreviewHandler.privateRender(photo, edge, quality)
+PreviewHandler.COPY_REQUIRED = "This development requires the temporary copy route, which is unavailable"
+
+local PRIVATE_PROFILES = false
+local COPY_SETTINGS = {
+    MaskGroupBasedCorrections = true,
+    GradientBasedCorrections = true,
+    CircularGradientBasedCorrections = true,
+    PaintBasedCorrections = true,
+    FilterList = true,
+    RetouchAreas = true,
+    RemoveAreas = true,
+    LensBlur = true,
+    AutoTone = true,
+    Look = true,
+    CameraProfile = true,
+}
+
+local function needsCopy(settings)
+    for key in pairs(settings) do
+        if COPY_SETTINGS[key] or key:match("^Table_") then return true end
+    end
+    return false
+end
+
+local function overlay(settings, values)
+    for key, value in pairs(values) do
+        settings[key] = value
+    end
+end
+
+local function presetFor(selector)
+    if not selector then return end
+    local ok, selected, settings = LrTasks.pcall(DevelopHandler.resolvePreset, selector)
+    if not ok then Reply.refuse((selector.preset_name or selector.preset_uuid) .. ": " .. Reply.messageOf(selected)) end
+    return settings
+end
+
+local function preparedRow(photo, selection, preset)
+    if not photo then return { not_found = true } end
+    local row = { photo_id = tostring(photo.localIdentifier) }
+    local base = {}
+    local saved = (selection.keys or selection.profile) and DevelopReadBack.saved(photo)
+    if selection.profile then
+        local profile = ProfileChoice.pick(
+            selection.profile.candidates,
+            selection.profile.bases,
+            ProfileChoice.photoOf(photo, JsonValue.of(saved))
+        )
+        overlay(base, profile.settings)
+    end
+    if preset then overlay(base, preset) end
+    if (selection.profile and not PRIVATE_PROFILES) or (preset and needsCopy(preset)) then
+        row.copy = true
+    elseif next(base) then
+        row.base = base
+    end
+    if selection.keys then
+        row.companions = {}
+        for index, key in ipairs(selection.keys) do
+            local value = base[key]
+            if value == nil then value = saved[key] end
+            row.companions[index] = { key = key, value = value }
+        end
+    end
+    return row
+end
+
+function PreviewHandler.prepareRenders(args)
+    local catalog = LrApplication.activeCatalog()
+    local entries = PhotoLookup.resolveMany(catalog, args.photo_ids)
+    local rows, presets = {}, {}
+    for index, selection in ipairs(args.developments) do
+        presets[index] = presetFor(selection.preset)
+    end
+    catalog:withReadAccessDo(function()
+        for index, selection in ipairs(args.developments) do
+            for _, entry in ipairs(entries) do
+                rows[#rows + 1] = preparedRow(entry.photo, selection, presets[index])
+            end
+        end
+    end)
+    return { rows = rows }
+end
+
+local function frameFor(photo, develop)
+    if develop.auto_tone or develop.copy then Reply.refuse(PreviewHandler.COPY_REQUIRED) end
+    local frame
+    LrApplication.activeCatalog():withReadAccessDo(function()
+        frame = ImageFrame.readInGate(photo)
+        local merged = {}
+        overlay(merged, frame.settings)
+        if develop.base then overlay(merged, develop.base) end
+        for _, companion in ipairs(develop.companions or {}) do
+            if merged[companion.key] ~= companion.value then
+                Reply.refuse(companion.key .. " changed after the development was checked. Request the render again.")
+            end
+        end
+        if develop.settings then
+            local written = DevelopReadBack.withLabel(develop.settings, develop.settings)
+            local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), merged, written)
+            if refusal then Reply.refuse(refusal) end
+            overlay(merged, DevelopCurves.forWrite(written))
+        end
+        frame.settings = merged
+    end)
+    return frame
+end
+
+function PreviewHandler.privateRender(photo, edge, quality, develop)
+    local prepared = develop and frameFor(photo, develop)
     return PrivateNegative.withFinal(photo, edge, function(negative)
-        local frame = ImageFrame.read(LrApplication.activeCatalog(), photo)
+        local frame = prepared or ImageFrame.read(LrApplication.activeCatalog(), photo)
         if not frame.orientation then return end
         local parameters = negative:makeParametersFromSettings(frame.settings, true)
         if not parameters then return end

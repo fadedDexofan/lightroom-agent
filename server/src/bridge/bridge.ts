@@ -5,6 +5,7 @@ import { LockHeldError, type InstanceLock } from "./instance-lock.js";
 import type { CallOptions } from "./dispatcher.js";
 import { refusedResponse, type ToolResponse } from "../tools/tool-result.js";
 import { Jobs } from "../tools/jobs.js";
+import { isReadOnlyTool } from "../tools/tool-contracts.js";
 import { withinReplyLimit } from "../tools/reply-limit.js";
 
 export interface Leader {
@@ -172,7 +173,7 @@ export class Bridge {
     let leader: Leader;
     try {
       const started = this.opts.startLeader(jobs);
-      leader = { ...started, callTool: withinReplyLimit(started.callTool) };
+      leader = { ...started, callTool: withinReplyLimit(started.callTool, isReadOnlyTool) };
     } catch (err) {
       server.close();
       lock.release();

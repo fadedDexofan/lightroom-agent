@@ -198,6 +198,94 @@ describe('the profile cache', () => {
   });
 });
 
+describe('render_photo', () => {
+  it('resolves all profile names before the first render', async () => {
+    const { handler, call } = handlerWith(() => ({ id: '1', error: 'too late' }));
+    const reply = await handler('render_photo', {
+      photo_ids: [7],
+      variants: [{ label: 'base' }, { label: 'missing', profile: 'Absent' }],
+    });
+    expect(call).not.toHaveBeenCalled();
+    expect(envelopeOf(reply)).toMatchObject({ outcome: 'failed', error: expect.stringContaining('Absent') as unknown });
+  });
+
+  it('checks the profile of a later variant against the camera before rendering the saved variant', async () => {
+    const { handler, call } = handlerWith((action) => ({
+      id: 'r',
+      error: action === 'prepare_renders' ? 'Camera mismatch' : 'acquired',
+      effect: 'none',
+    }));
+    const reply = await handler('render_photo', {
+      photo_ids: [7],
+      variants: [{ label: 'base' }, { label: 'trial', profile: 'Camera Standard' }],
+    });
+    expect(call.mock.calls.map(([action]) => action)).toEqual(['prepare_renders']);
+    expect(envelopeOf(reply).error).toContain('Camera mismatch');
+  });
+
+  it('selects installed profiles by group and uuid before rendering', async () => {
+    const { handler, call } = handlerWith(() => ({ id: 'r', error: 'copy route', effect: 'none' }));
+    await handler('render_photo', {
+      photo_ids: [7],
+      variants: [
+        { label: 'group', profile: { profile: 'Camera Standard', group: 'Camera Matching' } },
+        { label: 'uuid', profile: { uuid: 'DEA6FAEE53043AC17C1EB384D11F32F7' } },
+      ],
+    });
+    expect(call.mock.calls.map(([action, params]) => [action, params])).toMatchObject([
+      [
+        'prepare_renders',
+        {
+          developments: [
+            { profile: { candidates: [{ name: 'Camera Standard' }] } },
+            { profile: { candidates: [{ name: 'Artistic 01' }] } },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('supplies complete Look tables, base profiles and DCP settings to the renderer', async () => {
+    const { handler, call } = handlerWith(() => ({ id: '1', error: 'copy route', effect: 'none' }));
+    await handler('render_photo', {
+      photo_ids: [7],
+      variants: [
+        { label: 'look', profile: 'Adobe Color' },
+        { label: 'dcp', profile: 'Camera Standard' },
+      ],
+    });
+    expect(call.mock.calls.map(([action, params]) => [action, params])).toMatchObject([
+      [
+        'prepare_renders',
+        {
+          photo_ids: [7],
+          developments: [
+            {
+              profile: {
+                candidates: [
+                  {
+                    name: 'Adobe Color',
+                    settings: {
+                      CameraProfile: 'Adobe Standard',
+                      Look: { Name: 'Adobe Color' },
+                      Table_E1095149FDB39D7A057BAB208837E2E1: 'fixture-look-table',
+                    },
+                  },
+                ],
+                bases: [
+                  { name: 'Adobe Standard', camera: 'Canon EOS R7' },
+                  { name: 'Adobe Standard', camera: 'Fujifilm X-T4' },
+                ],
+              },
+            },
+            { profile: { candidates: [{ settings: { CameraProfile: 'Camera Standard', Look: {} } }] } },
+          ],
+        },
+      ],
+    ]);
+  });
+});
+
 describe('set_profile', () => {
   const adobeStandard = LISTED.filter((profile) => profile.kind === 'dcp' && profile.name === 'Adobe Standard');
 

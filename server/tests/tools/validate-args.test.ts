@@ -92,7 +92,7 @@ describe('photo id inputs', () => {
       const ids = (contract.inputSchema.properties as Record<string, { maxItems?: number }> | undefined)?.photo_ids;
       return ids?.maxItems === 1;
     }).map((contract) => contract.name);
-    expect(single.length).toBe(39);
+    expect(single.length).toBe(38);
     for (const name of single) {
       const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === name)!;
       const ids = (contract.inputSchema.properties as Record<string, { minItems?: number }>).photo_ids;
@@ -198,6 +198,57 @@ describe('create_develop_preset values', () => {
     expect(problemOf({ WhiteBalance: 'Custom' })).toContain('Temperature and Tint');
     expect(problemOf({ WhiteBalance: 'As Shot' })).toBeNull();
     expect(problemOf({ WhiteBalance: 'Auto' })).toBeNull();
+  });
+});
+
+describe('render_photo', () => {
+  const variants = [{ label: 'base' }, { label: 'cool', settings: { Temperature: 4800 } }];
+
+  it.each([
+    [{ photo_ids: [1, 2], variants }, 'one photo'],
+    [{ variants, develop: { auto_tone: true } }, 'develop'],
+    [{ develop: {} }, 'develop'],
+    [{ develop: { bogus: 1 } }, 'develop.bogus'],
+    [{ develop: { settings: { ConvertToGrayscale: true } } }, 'set_treatment'],
+    [{ develop: { settings: { CameraProfile: 'x' } } }, 'develop.settings.CameraProfile'],
+    [{ develop: { settings: { Temperature: 4800, WhiteBalance: 'As Shot' } } }, 'Custom'],
+    [
+      { variants: [variants[0], { label: 'bad', settings: { Exposure2012: 100 } }] },
+      'variants.1.settings.Exposure2012',
+    ],
+    [{ variants: [variants[0], { label: 'bad', settings: { ToneCurvePV2012: [0, 0, 0, 255] } }] }, 'curve'],
+    [{ develop: { preset: { preset_scope: 'plugin' } } }, 'develop.preset'],
+    [{ develop: { profile: { profile: 'Adobe Color', uuid: 'abc' } } }, 'develop.profile'],
+    [{ develop: { profile: { uuid: 'abc', group: 'No' } } }, 'develop.profile'],
+    [{ develop: { profile: { amount: 100 } } }, 'develop.profile'],
+    [{ develop: { profile: ' ' } }, 'develop.profile'],
+    [{ develop: { auto_tone: 'true' } }, 'develop.auto_tone'],
+    [{ variants: [{ label: ' ' }, variants[1]] }, 'label'],
+    [{ variants: [variants[0]] }, 'variants'],
+    [{ variants: [...variants, {}] }, 'label'],
+    [{ variants: [...variants, { label: 'base' }] }, 'distinct'],
+    [{ variants: Array.from({ length: 9 }, (_, i) => ({ label: String(i) })) }, 'variants'],
+    [{ photo_ids: Array.from({ length: 21 }, (_, i) => i + 1) }, 'photo_ids'],
+  ] as const)('refuses %o before dispatch', (args, why) => {
+    expect(validateToolArgs('render_photo', { photo_ids: [1], ...args })).toContain(why);
+  });
+
+  it.each([
+    { photo_ids: [1], develop: { profile: { profile: 'Adobe Color', group: 'Adobe Raw' } } },
+    { photo_ids: [1], variants: [variants[0], { label: 'look', profile: { uuid: 'abc' } }] },
+    { photo_ids: [1], variants },
+    {
+      photo_ids: [1, 2],
+      develop: {
+        profile: 'Adobe Color',
+        preset: { preset_name: 'Warm' },
+        settings: { Exposure2012: 1 },
+        auto_tone: true,
+      },
+    },
+    { photo_ids: [1], develop: { preset: { preset_uuid: 'abc', preset_scope: 'plugin' } } },
+  ])('admits %o', (args) => {
+    expect(validateToolArgs('render_photo', args)).toBeNull();
   });
 });
 

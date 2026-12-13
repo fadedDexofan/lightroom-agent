@@ -151,7 +151,7 @@ local function settingsForPhoto(baseSettings, photo, index, total)
     return settings
 end
 
-ExportHandler.PHOTO_RESERVE_SECONDS = 60
+ExportHandler.PHOTO_RESERVE_SECONDS = Contract.EXPORT_PHOTO_RESERVE_SECONDS
 
 local function prepareExport(args)
     local preset
@@ -685,10 +685,14 @@ end
 
 local function exportSource(args, context, render)
     if args.tool == "render_photo" then context:warn(PrivateNegative.DEFAULT_FILL_WARNING) end
+    if args.develop then Reply.refuse(PreviewHandler.COPY_REQUIRED) end
     return ExportHandler.withExportLock(args.tool, render)
 end
 
 function ExportHandler.renderSaved(args, context)
+    if context:stopping(ExportHandler.PHOTO_RESERVE_SECONDS) then
+        return Reply.parts({ remaining = { args.label or args.photo_id } })
+    end
     return sourceFor(args, context, function(photo, exported)
         local data = context:timed(
             "render",
@@ -696,9 +700,13 @@ function ExportHandler.renderSaved(args, context)
             PreviewHandler.privateRender,
             photo,
             args.long_edge,
-            RENDITION_QUALITY
+            RENDITION_QUALITY,
+            args.develop
         )
-        if data then return data end
+        if data then
+            data.label = args.label
+            return data
+        end
         return exportSource(args, context, exported)
     end)
 end

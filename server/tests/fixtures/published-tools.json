@@ -483,7 +483,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Render one photo's whole frame after crop and rotation, including the photo open in Develop. Waits for its Develop turn, commits a pending slider change and renders the saved settings. A slider still moving or an AI update still pending may be missing. Tries once to render in memory from a final-quality negative Lightroom already holds. The server decodes the JPEG and checks its size. On success route is \"private\" and left_on_photo is empty. On a miss or error route is \"export\" and a temporary export adds one Export history step and marks the photo exported (left_on_photo lists \"one Export history step\" and \"the exported mark\"). When the plug-in falls back to export, including when the server rejects the private JPEG, it warns that Lightroom may fill in default settings shortly after the call. For the photo open in Develop, take one look before editing and one after. Returns photo_id, route, left_on_photo, width, height, bytes, jpeg_quality and Lightroom's unchanged sRGB JPEG (quality 80) at the requested long edge, never enlarged. An export over 3.5 MiB is not re-encoded and answers unknown, so ask for a smaller size. Only the export route needs the export lock. It is refused while another plug-in export holds the lock, which lapses 300 s after the running export last started a photo or a group, plus 60 s for each further photo in that group. An export from Lightroom's own menu takes no lock. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the call continues with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. An error after export starts is unknown and names what the export may have left on the photo.",
+      "description": "Render whole frames after crop and rotation, including the photo open in Develop. Give 1-20 photo_ids with saved settings or one temporary develop for all, or give one photo and 2-8 variants instead of develop. A variant with only a label renders saved settings. Each render waits for its Develop turn and commits a pending slider change. Temporary changes start from saved settings. A preset (apply_develop_preset selector, e.g. {preset_name: \"Film\"}) overrides them and settings (set_develop_settings keys) override the preset. Profiles (a name or a set_profile selector such as {profile: \"Camera Standard\", group: \"Camera Matching\"} or {uuid: \"…\"}), auto_tone true, presets with masks, AI settings or profiles, and failed private renders of temporary developments need the temporary copy route and are refused while it is unavailable. Selectors and rounded setting combinations are checked before any render. A slider still moving or an AI update still pending may be missing. Tries once to render in memory from a final-quality negative Lightroom already holds. The server decodes the JPEG and checks its size. On success route is \"private\" and left_on_photo is empty. For saved settings only, on a miss or error route is \"export\" and a temporary export adds one Export history step and marks the photo exported (left_on_photo lists \"one Export history step\" and \"the exported mark\"). When the plug-in falls back to export, including when the server rejects the private JPEG, it warns that Lightroom may fill in default settings shortly after the call. For the photo open in Develop, take one look before editing and one after. One photo without variants returns a single render. Otherwise results lists the renders in input order with image_index (from 1) and, for variants, label. Check remaining for unstarted photo inputs or variant labels when time or reply space runs low. Seven maximum-size images fit. Each render returns photo_id, route, left_on_photo, width, height, bytes, jpeg_quality and Lightroom's unchanged sRGB JPEG (quality 80) at the requested long edge, never enlarged. An export over 3.5 MiB is not re-encoded and answers unknown, so ask for a smaller size. Only the export route needs the export lock. It is refused while another plug-in export holds the lock, which lapses 300 s after the running export last started a photo or a group, plus 60 s for each further photo in that group. An export from Lightroom's own menu takes no lock. A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the call continues with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos (\"Updating may visibly change the photos.\") or to export with the existing settings. Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown. An error after export starts is unknown and names what the export may have left on the photo. Rules: give variants for exactly one photo; give either develop or variants; give each variant a distinct label; in develop and each variant, settings must leave out the keys another tool writes: ConvertToGrayscale is written by set_treatment; in develop and each variant, Temperature, Tint, IncrementalTemperature and IncrementalTint are written with WhiteBalance \"Custom\": leave the label out or give that one; in develop and each variant, a ToneCurvePV2012 curve must start at input 0, end at input 255 and have strictly increasing inputs.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -499,8 +499,2289 @@
               "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
             },
             "minItems": 1,
-            "maxItems": 1,
-            "description": "One photo ID or file path"
+            "maxItems": 20,
+            "description": "Photo IDs or file paths in render order"
+          },
+          "develop": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "profile": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "Name of a profile list_profiles lists for the photos"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "profile": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "description": "Name of a profile list_profiles lists for the photos"
+                      },
+                      "group": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "description": "The profile's group, when two groups use its name"
+                      },
+                      "uuid": {
+                        "type": "string",
+                        "pattern": "\\S",
+                        "description": "uuid of a Look profile list_profiles lists"
+                      }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "profile"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "uuid"
+                        ]
+                      }
+                    ],
+                    "dependencies": {
+                      "group": [
+                        "profile"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "preset": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "preset_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Develop preset name"
+                  },
+                  "preset_uuid": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The uuid list_develop_presets returns, Lightroom's own id for the preset (not the UUID written in its .xmp file); preferred over preset_name"
+                  },
+                  "preset_folder": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Preset folder for disambiguation"
+                  },
+                  "preset_scope": {
+                    "type": "string",
+                    "enum": [
+                      "lightroom",
+                      "plugin"
+                    ],
+                    "description": "Lightroom-visible preset or plugin-managed checkpoint"
+                  }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "preset_uuid"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "preset_name"
+                    ]
+                  }
+                ]
+              },
+              "settings": {
+                "type": "object",
+                "properties": {
+                  "WhiteBalance": {
+                    "enum": [
+                      "As Shot",
+                      "Auto",
+                      "Daylight",
+                      "Cloudy",
+                      "Shade",
+                      "Tungsten",
+                      "Fluorescent",
+                      "Flash",
+                      "Custom"
+                    ]
+                  },
+                  "Temperature": {
+                    "type": "number",
+                    "description": "Range depends on the photo: kelvin 1500 to 50000 on a raw (Lightroom 16.0)"
+                  },
+                  "Tint": {
+                    "type": "number",
+                    "description": "Range depends on the photo"
+                  },
+                  "Exposure2012": {
+                    "type": "number",
+                    "minimum": -5,
+                    "maximum": 5
+                  },
+                  "Contrast2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Highlights2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Shadows2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Whites2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Blacks2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Texture": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Clarity2012": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Dehaze": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Vibrance": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Saturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HDREditMode": {
+                    "enum": [
+                      0,
+                      1
+                    ],
+                    "description": "0 off, 1 on. HDR editing of this photo. Turning it off can remove the four extended tone curves (ExtendedToneCurvePV2012, ExtendedToneCurvePV2012Red, ExtendedToneCurvePV2012Green, ExtendedToneCurvePV2012Blue)"
+                  },
+                  "HDRMaxValue": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)"
+                  },
+                  "SDRBrightness": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SDRContrast": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SDRClarity": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SDRHighlights": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SDRShadows": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SDRWhites": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SDRBlend": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100,
+                    "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                  },
+                  "SaturationAdjustmentRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "SaturationAdjustmentMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "HueAdjustmentMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "LuminanceAdjustmentMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricShadows": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricDarks": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricLights": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricHighlights": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ParametricShadowSplit": {
+                    "type": "number",
+                    "minimum": 10,
+                    "maximum": 70
+                  },
+                  "ParametricMidtoneSplit": {
+                    "type": "number",
+                    "minimum": 20,
+                    "maximum": 80
+                  },
+                  "ParametricHighlightSplit": {
+                    "type": "number",
+                    "minimum": 30,
+                    "maximum": 90
+                  },
+                  "ToneCurvePV2012": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 32,
+                    "anyOf": [
+                      {
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      {
+                        "minItems": 6,
+                        "maxItems": 6
+                      },
+                      {
+                        "minItems": 8,
+                        "maxItems": 8
+                      },
+                      {
+                        "minItems": 10,
+                        "maxItems": 10
+                      },
+                      {
+                        "minItems": 12,
+                        "maxItems": 12
+                      },
+                      {
+                        "minItems": 14,
+                        "maxItems": 14
+                      },
+                      {
+                        "minItems": 16,
+                        "maxItems": 16
+                      },
+                      {
+                        "minItems": 18,
+                        "maxItems": 18
+                      },
+                      {
+                        "minItems": 20,
+                        "maxItems": 20
+                      },
+                      {
+                        "minItems": 22,
+                        "maxItems": 22
+                      },
+                      {
+                        "minItems": 24,
+                        "maxItems": 24
+                      },
+                      {
+                        "minItems": 26,
+                        "maxItems": 26
+                      },
+                      {
+                        "minItems": 28,
+                        "maxItems": 28
+                      },
+                      {
+                        "minItems": 30,
+                        "maxItems": 30
+                      },
+                      {
+                        "minItems": 32,
+                        "maxItems": 32
+                      }
+                    ],
+                    "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                  },
+                  "ToneCurvePV2012Red": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 32,
+                    "anyOf": [
+                      {
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      {
+                        "minItems": 6,
+                        "maxItems": 6
+                      },
+                      {
+                        "minItems": 8,
+                        "maxItems": 8
+                      },
+                      {
+                        "minItems": 10,
+                        "maxItems": 10
+                      },
+                      {
+                        "minItems": 12,
+                        "maxItems": 12
+                      },
+                      {
+                        "minItems": 14,
+                        "maxItems": 14
+                      },
+                      {
+                        "minItems": 16,
+                        "maxItems": 16
+                      },
+                      {
+                        "minItems": 18,
+                        "maxItems": 18
+                      },
+                      {
+                        "minItems": 20,
+                        "maxItems": 20
+                      },
+                      {
+                        "minItems": 22,
+                        "maxItems": 22
+                      },
+                      {
+                        "minItems": 24,
+                        "maxItems": 24
+                      },
+                      {
+                        "minItems": 26,
+                        "maxItems": 26
+                      },
+                      {
+                        "minItems": 28,
+                        "maxItems": 28
+                      },
+                      {
+                        "minItems": 30,
+                        "maxItems": 30
+                      },
+                      {
+                        "minItems": 32,
+                        "maxItems": 32
+                      }
+                    ],
+                    "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                  },
+                  "ToneCurvePV2012Green": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 32,
+                    "anyOf": [
+                      {
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      {
+                        "minItems": 6,
+                        "maxItems": 6
+                      },
+                      {
+                        "minItems": 8,
+                        "maxItems": 8
+                      },
+                      {
+                        "minItems": 10,
+                        "maxItems": 10
+                      },
+                      {
+                        "minItems": 12,
+                        "maxItems": 12
+                      },
+                      {
+                        "minItems": 14,
+                        "maxItems": 14
+                      },
+                      {
+                        "minItems": 16,
+                        "maxItems": 16
+                      },
+                      {
+                        "minItems": 18,
+                        "maxItems": 18
+                      },
+                      {
+                        "minItems": 20,
+                        "maxItems": 20
+                      },
+                      {
+                        "minItems": 22,
+                        "maxItems": 22
+                      },
+                      {
+                        "minItems": 24,
+                        "maxItems": 24
+                      },
+                      {
+                        "minItems": 26,
+                        "maxItems": 26
+                      },
+                      {
+                        "minItems": 28,
+                        "maxItems": 28
+                      },
+                      {
+                        "minItems": 30,
+                        "maxItems": 30
+                      },
+                      {
+                        "minItems": 32,
+                        "maxItems": 32
+                      }
+                    ],
+                    "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                  },
+                  "ToneCurvePV2012Blue": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "minItems": 4,
+                    "maxItems": 32,
+                    "anyOf": [
+                      {
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      {
+                        "minItems": 6,
+                        "maxItems": 6
+                      },
+                      {
+                        "minItems": 8,
+                        "maxItems": 8
+                      },
+                      {
+                        "minItems": 10,
+                        "maxItems": 10
+                      },
+                      {
+                        "minItems": 12,
+                        "maxItems": 12
+                      },
+                      {
+                        "minItems": 14,
+                        "maxItems": 14
+                      },
+                      {
+                        "minItems": 16,
+                        "maxItems": 16
+                      },
+                      {
+                        "minItems": 18,
+                        "maxItems": 18
+                      },
+                      {
+                        "minItems": 20,
+                        "maxItems": 20
+                      },
+                      {
+                        "minItems": 22,
+                        "maxItems": 22
+                      },
+                      {
+                        "minItems": 24,
+                        "maxItems": 24
+                      },
+                      {
+                        "minItems": 26,
+                        "maxItems": 26
+                      },
+                      {
+                        "minItems": 28,
+                        "maxItems": 28
+                      },
+                      {
+                        "minItems": 30,
+                        "maxItems": 30
+                      },
+                      {
+                        "minItems": 32,
+                        "maxItems": 32
+                      }
+                    ],
+                    "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                  },
+                  "ToneCurveName2012": {
+                    "type": "string"
+                  },
+                  "CurveRefineSaturation": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ConvertToGrayscale": {
+                    "type": "boolean",
+                    "description": "Written by set_treatment, not here"
+                  },
+                  "GrayMixerRed": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerOrange": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerYellow": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerGreen": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerAqua": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerBlue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerPurple": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GrayMixerMagenta": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "Sharpness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 150
+                  },
+                  "SharpenRadius": {
+                    "type": "number",
+                    "minimum": 0.5,
+                    "maximum": 3
+                  },
+                  "SharpenDetail": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SharpenEdgeMasking": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "LuminanceSmoothing": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "LuminanceNoiseReductionDetail": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "LuminanceNoiseReductionContrast": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorNoiseReduction": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorNoiseReductionDetail": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorNoiseReductionSmoothness": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "LensProfileEnable": {
+                    "enum": [
+                      0,
+                      1
+                    ],
+                    "description": "0 off, 1 on"
+                  },
+                  "LensProfileDistortionScale": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 200,
+                    "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+                  },
+                  "LensProfileVignettingScale": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 200,
+                    "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+                  },
+                  "AutoLateralCA": {
+                    "enum": [
+                      0,
+                      1
+                    ],
+                    "description": "0 off, 1 on"
+                  },
+                  "DefringePurpleAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 20,
+                    "description": "While the photo is black and white, Defringe reads back but renders nothing"
+                  },
+                  "DefringePurpleHueLo": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 60
+                  },
+                  "DefringePurpleHueHi": {
+                    "type": "number",
+                    "minimum": 40,
+                    "maximum": 100
+                  },
+                  "DefringeGreenAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 20,
+                    "description": "While the photo is black and white, Defringe reads back but renders nothing"
+                  },
+                  "DefringeGreenHueLo": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 50
+                  },
+                  "DefringeGreenHueHi": {
+                    "type": "number",
+                    "minimum": 50,
+                    "maximum": 100
+                  },
+                  "LensManualDistortionAmount": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "VignetteAmount": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "VignetteMidpoint": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Renders nothing while VignetteAmount is 0"
+                  },
+                  "PerspectiveVertical": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveHorizontal": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveRotate": {
+                    "type": "number",
+                    "minimum": -10,
+                    "maximum": 10
+                  },
+                  "PerspectiveScale": {
+                    "type": "number",
+                    "minimum": 50,
+                    "maximum": 150
+                  },
+                  "PerspectiveAspect": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveX": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveY": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PerspectiveUpright": {
+                    "enum": [
+                      0,
+                      1,
+                      2,
+                      3,
+                      4
+                    ],
+                    "description": "0 off, 1 auto, 2 full, 3 level, 4 vertical. Inspect the render after an Upright write: on an image without real structure Lightroom rotated the frame by about 35 degrees"
+                  },
+                  "ReshapeAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteAmount": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteMidpoint": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteRoundness": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteFeather": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "PostCropVignetteHighlightContrast": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "Renders nothing while PostCropVignetteAmount is 0 or PostCropVignetteStyle is 3 (Paint Overlay)"
+                  },
+                  "PostCropVignetteStyle": {
+                    "enum": [
+                      1,
+                      2,
+                      3
+                    ]
+                  },
+                  "GrainAmount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GrainSize": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GrainFrequency": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SplitToningShadowHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "SplitToningShadowSaturation": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SplitToningHighlightHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "SplitToningHighlightSaturation": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "SplitToningBalance": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeShadowLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeHighlightLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeMidtoneHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "ColorGradeMidtoneSat": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorGradeMidtoneLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeGlobalHue": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 360
+                  },
+                  "ColorGradeGlobalSat": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "ColorGradeGlobalLum": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "ColorGradeBlending": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "Glow": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GlowStyle": {
+                    "enum": [
+                      0,
+                      1,
+                      2,
+                      3,
+                      4
+                    ],
+                    "description": "0 diffusion, 1 bloom, 2 halation, 3 motion, 4 streak"
+                  },
+                  "GlowRange": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GlowSpread": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "GlowWarmth": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GlowDirection": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180
+                  },
+                  "ShadowTint": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "RedHue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "RedSaturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GreenHue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "GreenSaturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "BlueHue": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "BlueSaturation": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  },
+                  "CropTop": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropLeft": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropBottom": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropRight": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "CropAngle": {
+                    "type": "number",
+                    "minimum": -45,
+                    "maximum": 45
+                  },
+                  "IncrementalTemperature": {
+                    "type": "number",
+                    "minimum": -150,
+                    "maximum": 100
+                  },
+                  "IncrementalTint": {
+                    "type": "number",
+                    "minimum": -100,
+                    "maximum": 100
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              },
+              "auto_tone": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
+          },
+          "variants": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "profile": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "description": "Name of a profile list_profiles lists for the photos"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "profile": {
+                          "type": "string",
+                          "pattern": "\\S",
+                          "description": "Name of a profile list_profiles lists for the photos"
+                        },
+                        "group": {
+                          "type": "string",
+                          "pattern": "\\S",
+                          "description": "The profile's group, when two groups use its name"
+                        },
+                        "uuid": {
+                          "type": "string",
+                          "pattern": "\\S",
+                          "description": "uuid of a Look profile list_profiles lists"
+                        }
+                      },
+                      "oneOf": [
+                        {
+                          "required": [
+                            "profile"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "uuid"
+                          ]
+                        }
+                      ],
+                      "dependencies": {
+                        "group": [
+                          "profile"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "preset": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "preset_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Develop preset name"
+                    },
+                    "preset_uuid": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The uuid list_develop_presets returns, Lightroom's own id for the preset (not the UUID written in its .xmp file); preferred over preset_name"
+                    },
+                    "preset_folder": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Preset folder for disambiguation"
+                    },
+                    "preset_scope": {
+                      "type": "string",
+                      "enum": [
+                        "lightroom",
+                        "plugin"
+                      ],
+                      "description": "Lightroom-visible preset or plugin-managed checkpoint"
+                    }
+                  },
+                  "anyOf": [
+                    {
+                      "required": [
+                        "preset_uuid"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "preset_name"
+                      ]
+                    }
+                  ]
+                },
+                "settings": {
+                  "type": "object",
+                  "properties": {
+                    "WhiteBalance": {
+                      "enum": [
+                        "As Shot",
+                        "Auto",
+                        "Daylight",
+                        "Cloudy",
+                        "Shade",
+                        "Tungsten",
+                        "Fluorescent",
+                        "Flash",
+                        "Custom"
+                      ]
+                    },
+                    "Temperature": {
+                      "type": "number",
+                      "description": "Range depends on the photo: kelvin 1500 to 50000 on a raw (Lightroom 16.0)"
+                    },
+                    "Tint": {
+                      "type": "number",
+                      "description": "Range depends on the photo"
+                    },
+                    "Exposure2012": {
+                      "type": "number",
+                      "minimum": -5,
+                      "maximum": 5
+                    },
+                    "Contrast2012": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Highlights2012": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Shadows2012": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Whites2012": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Blacks2012": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Texture": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Clarity2012": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Dehaze": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Vibrance": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Saturation": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HDREditMode": {
+                      "enum": [
+                        0,
+                        1
+                      ],
+                      "description": "0 off, 1 on. HDR editing of this photo. Turning it off can remove the four extended tone curves (ExtendedToneCurvePV2012, ExtendedToneCurvePV2012Red, ExtendedToneCurvePV2012Green, ExtendedToneCurvePV2012Blue)"
+                    },
+                    "HDRMaxValue": {
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 8,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): its HDR headroom limit, on Lightroom's stored scale (default 2.3; the panel shows 0 to 100)"
+                    },
+                    "SDRBrightness": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRContrast": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRClarity": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRHighlights": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRShadows": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRWhites": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SDRBlend": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100,
+                      "description": "Acts only on an HDR-edited photo (HDREditMode 1): adjusts its SDR rendition, not the HDR one"
+                    },
+                    "SaturationAdjustmentRed": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentOrange": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentYellow": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentGreen": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentAqua": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentBlue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentPurple": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "SaturationAdjustmentMagenta": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentRed": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentOrange": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentYellow": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentGreen": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentAqua": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentBlue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentPurple": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "HueAdjustmentMagenta": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentRed": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentOrange": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentYellow": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentGreen": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentAqua": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentBlue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentPurple": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "LuminanceAdjustmentMagenta": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ParametricShadows": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ParametricDarks": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ParametricLights": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ParametricHighlights": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ParametricShadowSplit": {
+                      "type": "number",
+                      "minimum": 10,
+                      "maximum": 70
+                    },
+                    "ParametricMidtoneSplit": {
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 80
+                    },
+                    "ParametricHighlightSplit": {
+                      "type": "number",
+                      "minimum": 30,
+                      "maximum": 90
+                    },
+                    "ToneCurvePV2012": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "minItems": 4,
+                      "maxItems": 32,
+                      "anyOf": [
+                        {
+                          "minItems": 4,
+                          "maxItems": 4
+                        },
+                        {
+                          "minItems": 6,
+                          "maxItems": 6
+                        },
+                        {
+                          "minItems": 8,
+                          "maxItems": 8
+                        },
+                        {
+                          "minItems": 10,
+                          "maxItems": 10
+                        },
+                        {
+                          "minItems": 12,
+                          "maxItems": 12
+                        },
+                        {
+                          "minItems": 14,
+                          "maxItems": 14
+                        },
+                        {
+                          "minItems": 16,
+                          "maxItems": 16
+                        },
+                        {
+                          "minItems": 18,
+                          "maxItems": 18
+                        },
+                        {
+                          "minItems": 20,
+                          "maxItems": 20
+                        },
+                        {
+                          "minItems": 22,
+                          "maxItems": 22
+                        },
+                        {
+                          "minItems": 24,
+                          "maxItems": 24
+                        },
+                        {
+                          "minItems": 26,
+                          "maxItems": 26
+                        },
+                        {
+                          "minItems": 28,
+                          "maxItems": 28
+                        },
+                        {
+                          "minItems": 30,
+                          "maxItems": 30
+                        },
+                        {
+                          "minItems": 32,
+                          "maxItems": 32
+                        }
+                      ],
+                      "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                    },
+                    "ToneCurvePV2012Red": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "minItems": 4,
+                      "maxItems": 32,
+                      "anyOf": [
+                        {
+                          "minItems": 4,
+                          "maxItems": 4
+                        },
+                        {
+                          "minItems": 6,
+                          "maxItems": 6
+                        },
+                        {
+                          "minItems": 8,
+                          "maxItems": 8
+                        },
+                        {
+                          "minItems": 10,
+                          "maxItems": 10
+                        },
+                        {
+                          "minItems": 12,
+                          "maxItems": 12
+                        },
+                        {
+                          "minItems": 14,
+                          "maxItems": 14
+                        },
+                        {
+                          "minItems": 16,
+                          "maxItems": 16
+                        },
+                        {
+                          "minItems": 18,
+                          "maxItems": 18
+                        },
+                        {
+                          "minItems": 20,
+                          "maxItems": 20
+                        },
+                        {
+                          "minItems": 22,
+                          "maxItems": 22
+                        },
+                        {
+                          "minItems": 24,
+                          "maxItems": 24
+                        },
+                        {
+                          "minItems": 26,
+                          "maxItems": 26
+                        },
+                        {
+                          "minItems": 28,
+                          "maxItems": 28
+                        },
+                        {
+                          "minItems": 30,
+                          "maxItems": 30
+                        },
+                        {
+                          "minItems": 32,
+                          "maxItems": 32
+                        }
+                      ],
+                      "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                    },
+                    "ToneCurvePV2012Green": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "minItems": 4,
+                      "maxItems": 32,
+                      "anyOf": [
+                        {
+                          "minItems": 4,
+                          "maxItems": 4
+                        },
+                        {
+                          "minItems": 6,
+                          "maxItems": 6
+                        },
+                        {
+                          "minItems": 8,
+                          "maxItems": 8
+                        },
+                        {
+                          "minItems": 10,
+                          "maxItems": 10
+                        },
+                        {
+                          "minItems": 12,
+                          "maxItems": 12
+                        },
+                        {
+                          "minItems": 14,
+                          "maxItems": 14
+                        },
+                        {
+                          "minItems": 16,
+                          "maxItems": 16
+                        },
+                        {
+                          "minItems": 18,
+                          "maxItems": 18
+                        },
+                        {
+                          "minItems": 20,
+                          "maxItems": 20
+                        },
+                        {
+                          "minItems": 22,
+                          "maxItems": 22
+                        },
+                        {
+                          "minItems": 24,
+                          "maxItems": 24
+                        },
+                        {
+                          "minItems": 26,
+                          "maxItems": 26
+                        },
+                        {
+                          "minItems": 28,
+                          "maxItems": 28
+                        },
+                        {
+                          "minItems": 30,
+                          "maxItems": 30
+                        },
+                        {
+                          "minItems": 32,
+                          "maxItems": 32
+                        }
+                      ],
+                      "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                    },
+                    "ToneCurvePV2012Blue": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "minItems": 4,
+                      "maxItems": 32,
+                      "anyOf": [
+                        {
+                          "minItems": 4,
+                          "maxItems": 4
+                        },
+                        {
+                          "minItems": 6,
+                          "maxItems": 6
+                        },
+                        {
+                          "minItems": 8,
+                          "maxItems": 8
+                        },
+                        {
+                          "minItems": 10,
+                          "maxItems": 10
+                        },
+                        {
+                          "minItems": 12,
+                          "maxItems": 12
+                        },
+                        {
+                          "minItems": 14,
+                          "maxItems": 14
+                        },
+                        {
+                          "minItems": 16,
+                          "maxItems": 16
+                        },
+                        {
+                          "minItems": 18,
+                          "maxItems": 18
+                        },
+                        {
+                          "minItems": 20,
+                          "maxItems": 20
+                        },
+                        {
+                          "minItems": 22,
+                          "maxItems": 22
+                        },
+                        {
+                          "minItems": 24,
+                          "maxItems": 24
+                        },
+                        {
+                          "minItems": 26,
+                          "maxItems": 26
+                        },
+                        {
+                          "minItems": 28,
+                          "maxItems": 28
+                        },
+                        {
+                          "minItems": 30,
+                          "maxItems": 30
+                        },
+                        {
+                          "minItems": 32,
+                          "maxItems": 32
+                        }
+                      ],
+                      "description": "Flat input/output pairs for a Lightroom point curve, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to 16 pairs, so its length is always even. The curve must start at input 0, end at input 255 and have strictly increasing inputs."
+                    },
+                    "ToneCurveName2012": {
+                      "type": "string"
+                    },
+                    "CurveRefineSaturation": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ConvertToGrayscale": {
+                      "type": "boolean",
+                      "description": "Written by set_treatment, not here"
+                    },
+                    "GrayMixerRed": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerOrange": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerYellow": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerGreen": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerAqua": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerBlue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerPurple": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GrayMixerMagenta": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "Sharpness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 150
+                    },
+                    "SharpenRadius": {
+                      "type": "number",
+                      "minimum": 0.5,
+                      "maximum": 3
+                    },
+                    "SharpenDetail": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "SharpenEdgeMasking": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "LuminanceSmoothing": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "LuminanceNoiseReductionDetail": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "LuminanceNoiseReductionContrast": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ColorNoiseReduction": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ColorNoiseReductionDetail": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ColorNoiseReductionSmoothness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "LensProfileEnable": {
+                      "enum": [
+                        0,
+                        1
+                      ],
+                      "description": "0 off, 1 on"
+                    },
+                    "LensProfileDistortionScale": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 200,
+                      "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+                    },
+                    "LensProfileVignettingScale": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 200,
+                      "description": "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)"
+                    },
+                    "AutoLateralCA": {
+                      "enum": [
+                        0,
+                        1
+                      ],
+                      "description": "0 off, 1 on"
+                    },
+                    "DefringePurpleAmount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 20,
+                      "description": "While the photo is black and white, Defringe reads back but renders nothing"
+                    },
+                    "DefringePurpleHueLo": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 60
+                    },
+                    "DefringePurpleHueHi": {
+                      "type": "number",
+                      "minimum": 40,
+                      "maximum": 100
+                    },
+                    "DefringeGreenAmount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 20,
+                      "description": "While the photo is black and white, Defringe reads back but renders nothing"
+                    },
+                    "DefringeGreenHueLo": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 50
+                    },
+                    "DefringeGreenHueHi": {
+                      "type": "number",
+                      "minimum": 50,
+                      "maximum": 100
+                    },
+                    "LensManualDistortionAmount": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "VignetteAmount": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "VignetteMidpoint": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "Renders nothing while VignetteAmount is 0"
+                    },
+                    "PerspectiveVertical": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PerspectiveHorizontal": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PerspectiveRotate": {
+                      "type": "number",
+                      "minimum": -10,
+                      "maximum": 10
+                    },
+                    "PerspectiveScale": {
+                      "type": "number",
+                      "minimum": 50,
+                      "maximum": 150
+                    },
+                    "PerspectiveAspect": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PerspectiveX": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PerspectiveY": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PerspectiveUpright": {
+                      "enum": [
+                        0,
+                        1,
+                        2,
+                        3,
+                        4
+                      ],
+                      "description": "0 off, 1 auto, 2 full, 3 level, 4 vertical. Inspect the render after an Upright write: on an image without real structure Lightroom rotated the frame by about 35 degrees"
+                    },
+                    "ReshapeAmount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "PostCropVignetteAmount": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PostCropVignetteMidpoint": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "PostCropVignetteRoundness": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "PostCropVignetteFeather": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "PostCropVignetteHighlightContrast": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "Renders nothing while PostCropVignetteAmount is 0 or PostCropVignetteStyle is 3 (Paint Overlay)"
+                    },
+                    "PostCropVignetteStyle": {
+                      "enum": [
+                        1,
+                        2,
+                        3
+                      ]
+                    },
+                    "GrainAmount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "GrainSize": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "GrainFrequency": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "SplitToningShadowHue": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 360
+                    },
+                    "SplitToningShadowSaturation": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "SplitToningHighlightHue": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 360
+                    },
+                    "SplitToningHighlightSaturation": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "SplitToningBalance": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ColorGradeShadowLum": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ColorGradeHighlightLum": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ColorGradeMidtoneHue": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 360
+                    },
+                    "ColorGradeMidtoneSat": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ColorGradeMidtoneLum": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ColorGradeGlobalHue": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 360
+                    },
+                    "ColorGradeGlobalSat": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "ColorGradeGlobalLum": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "ColorGradeBlending": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "Glow": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "GlowStyle": {
+                      "enum": [
+                        0,
+                        1,
+                        2,
+                        3,
+                        4
+                      ],
+                      "description": "0 diffusion, 1 bloom, 2 halation, 3 motion, 4 streak"
+                    },
+                    "GlowRange": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "GlowSpread": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "GlowWarmth": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GlowDirection": {
+                      "type": "number",
+                      "minimum": -180,
+                      "maximum": 180
+                    },
+                    "ShadowTint": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "RedHue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "RedSaturation": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GreenHue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "GreenSaturation": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "BlueHue": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "BlueSaturation": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "CropTop": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "CropLeft": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "CropBottom": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "CropRight": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "CropAngle": {
+                      "type": "number",
+                      "minimum": -45,
+                      "maximum": 45
+                    },
+                    "IncrementalTemperature": {
+                      "type": "number",
+                      "minimum": -150,
+                      "maximum": 100
+                    },
+                    "IncrementalTint": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    }
+                  },
+                  "additionalProperties": false,
+                  "minProperties": 1
+                },
+                "auto_tone": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            }
           },
           "size": {
             "description": "Long edge of the rendition: cull is 864, review 1728, the default; numeric 64-2048 means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
@@ -527,7 +2808,16 @@
       "toolsets": [
         "core"
       ],
-      "run": "server"
+      "run": "server",
+      "duration": "long",
+      "rules": [
+        "give variants for exactly one photo",
+        "give either develop or variants",
+        "give each variant a distinct label",
+        "in develop and each variant, settings must leave out the keys another tool writes: ConvertToGrayscale is written by set_treatment",
+        "in develop and each variant, Temperature, Tint, IncrementalTemperature and IncrementalTint are written with WhiteBalance \"Custom\": leave the label out or give that one",
+        "in develop and each variant, a ToneCurvePV2012 curve must start at input 0, end at input 255 and have strictly increasing inputs"
+      ]
     },
     {
       "name": "get_subject_box",
@@ -11513,6 +13803,11 @@
     {
       "name": "render_duplicate_preview",
       "plugin": "export/HandlerPreview.renderDuplicatePreview"
+    },
+    {
+      "name": "prepare_renders",
+      "plugin": "export/HandlerPreview.prepareRenders",
+      "develop": "reads"
     },
     {
       "name": "render_saved",

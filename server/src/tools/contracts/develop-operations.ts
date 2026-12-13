@@ -17,6 +17,26 @@ export const RESET_LANDING_WAIT_SECONDS = 4;
 
 export const ENHANCE_SETTLE_WAIT_SECONDS = 40;
 
+export const profileNameSchema = {
+  type: "string",
+  pattern: "\\S",
+  description: "Name of a profile list_profiles lists for the photos",
+};
+
+const profileSelectorProperties = {
+  profile: profileNameSchema,
+  group: { type: "string", pattern: "\\S", description: "The profile's group, when two groups use its name" },
+  uuid: { type: "string", pattern: "\\S", description: "uuid of a Look profile list_profiles lists" },
+};
+
+export const profileSelectorSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: profileSelectorProperties,
+  oneOf: [{ required: ["profile"] }, { required: ["uuid"] }],
+  dependencies: { group: ["profile"] },
+};
+
 export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
   {
     name: "create_virtual_copies",
@@ -66,13 +86,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
-        profile: {
-          type: "string",
-          pattern: "\\S",
-          description: "Name of a profile list_profiles lists for the photos",
-        },
-        group: { type: "string", pattern: "\\S", description: "The profile's group, when two groups use its name" },
-        uuid: { type: "string", pattern: "\\S", description: "uuid of a Look profile list_profiles lists" },
+        ...profileSelectorProperties,
         amount: {
           type: "integer",
           minimum: 0,

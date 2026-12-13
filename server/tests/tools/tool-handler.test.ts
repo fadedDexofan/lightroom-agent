@@ -328,6 +328,7 @@ const LONG_TOOLS = [
   'match_photo_style',
   'remove_distracting_people',
   'remove_photos_from_catalog',
+  'render_photo',
   'reset_develop_adjustments',
   'rotate_photos',
   'set_develop_settings_batch',
@@ -565,6 +566,25 @@ describe('Develop call queue', () => {
     expect(pending.map((entry) => entry.action)).toEqual(['reset_develop_adjustments', 'get_develop_settings']);
     pending[1].resolve(done('2'));
     expect((await read).isError).toBeUndefined();
+  });
+
+  it('keeps a single photo remaining when its Develop turn expires before dispatch', async () => {
+    vi.useFakeTimers();
+    try {
+      const { handler, pending, settle } = gatedDispatcher();
+      const held = handler(...develop(2));
+      const waiting = handler('render_photo', { photo_ids: [7] });
+      await settle();
+      await vi.advanceTimersByTimeAsync(300000);
+      const result = envelopeOf(await waiting);
+      pending[0].resolve(done('1'));
+      await held;
+      expect(pending).toHaveLength(1);
+      expect(result).toMatchObject({ outcome: 'failed', remaining: [7] });
+      expect(result.error).toContain('busy');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('waits for Denoise to finish before rendering the saved settings', async () => {
