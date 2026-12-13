@@ -1,4 +1,5 @@
 mod bytes;
+mod colour;
 mod crop;
 mod encode;
 mod exif;
@@ -41,6 +42,7 @@ enum GridSize {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    Colour(colour::Request),
     Measure {
         max_pixels: u64,
         size: GridSize,
@@ -85,6 +87,7 @@ struct EncodedCrops {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Reply<'a> {
+    Colour(Vec<colour::Measures>),
     Measured {
         width: usize,
         height: usize,
@@ -225,6 +228,10 @@ fn refused(refusal: &Refusal) -> Result<Vec<u8>, serde_json::Error> {
 
 fn reply(file: &[u8], request: &Request) -> Result<Vec<u8>, serde_json::Error> {
     let (head, body) = match request {
+        Request::Colour(request) => match request.measure(file) {
+            Ok(values) => (serde_json::to_vec(&Reply::Colour(values))?, Vec::new()),
+            Err(refusal) => (refused(&refusal)?, Vec::new()),
+        },
         Request::Measure { max_pixels, size } => match measure(file, *max_pixels, *size) {
             Ok((facts, grid)) => (
                 serde_json::to_vec(&Reply::Measured {
@@ -318,6 +325,139 @@ mod tests {
     use super::*;
 
     const PROGRESSIVE: &[u8] = include_bytes!("../fixtures/progressive.jpg");
+
+    #[test]
+    fn measures_colourfulness_and_log_average_lightness() -> Result<(), serde_json::Error> {
+        let request = serde_json::from_str(
+            r#"{"colour":{"width":2,"boxes":[{"x":0,"y":0,"width":2,"height":1}],
+                 "mode":{"grid":{"min":20,"max":90,"chroma":10,"min_fraction":0.01}}}}"#,
+        )?;
+        for (rgba, colourfulness, lightness) in [
+            (
+                [255, 0, 0, 255, 0, 0, 255, 255],
+                272.618_693_881,
+                41.830_751_497,
+            ),
+            ([0, 0, 0, 255, 8, 4, 2, 255], 3.676_955_262, 0.262_811_627),
+        ] {
+            let result: serde_json::Value = serde_json::from_slice(&reply(&rgba, &request)?)?;
+            for (field, expected) in [
+                ("colourfulness", colourfulness),
+                ("log_average_lightness", lightness),
+            ] {
+                let actual = result
+                    .pointer(&format!("/colour/0/{field}"))
+                    .and_then(serde_json::Value::as_f64);
+                assert!(
+                    actual.is_some_and(|value| (expected - value).abs() <= 1e-6),
+                    "{rgba:?}: expected {field} {expected}, received {result}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn log_average_rounds_uniform_lightness_once_for_the_whole_grid()
+    -> Result<(), serde_json::Error> {
+        let request = serde_json::from_str(
+            r#"{"colour":{"width":512,"boxes":[{"x":0,"y":0,"width":512,"height":512}],
+                 "mode":{"native":{"near_clip":250,"crushed":3,"chroma":50}}}}"#,
+        )?;
+        for (pixel, expected) in [
+            ([235, 241, 241, 255], 94.705_862),
+            ([32, 63, 64, 255], 24.424_868),
+        ] {
+            let result: serde_json::Value =
+                serde_json::from_slice(&reply(&pixel.repeat(512 * 512), &request)?)?;
+            assert_eq!(
+                Some(expected),
+                result
+                    .pointer("/colour/0/log_average_lightness")
+                    .and_then(serde_json::Value::as_f64),
+                "{pixel:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn measures_only_the_selected_pixels_for_cast_and_native_clipping()
+    -> Result<(), serde_json::Error> {
+        let rgba = [
+            100, 121, 130, 255, 100, 121, 130, 255, 255, 72, 28, 255, 0, 3, 240, 255, 0, 0, 0, 255,
+            100, 121, 130, 255, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 3, 3, 3, 255,
+            250, 249, 249, 255, 4, 3, 3, 255,
+        ];
+        let read = |mode: serde_json::Value| -> Result<serde_json::Value, serde_json::Error> {
+            let request = serde_json::from_value(serde_json::json!({
+                "colour": {
+                    "width": 4, "boxes": [
+                        {"x":1,"y":1,"width":3,"height":2},
+                        {"x":0,"y":0,"width":4,"height":1}
+                    ],
+                    "mode": mode
+                }
+            }))?;
+            serde_json::from_slice(&reply(&rgba, &request)?)
+        };
+        let grid =
+            read(serde_json::json!({"grid":{"min":20,"max":90,"chroma":10,"min_fraction":0.01}}))?;
+        assert_eq!(
+            Some(&serde_json::json!({"a":-5.510_655,"b":-7.464_566,"pixels":0.166_667})),
+            grid.pointer("/colour/0/cast")
+        );
+        assert_eq!(
+            Some(&serde_json::json!({"a":-5.510_655,"b":-7.464_566,"pixels":0.5})),
+            grid.pointer("/colour/1/cast")
+        );
+        let native = read(serde_json::json!({"native":{"near_clip":250,"crushed":3,"chroma":50}}))?;
+        for (key, expected) in [
+            ("0/near_clip_any_channel", 0.5),
+            ("0/full_clip_all_channels", 0.166_667),
+            ("0/crushed", 0.166_667),
+            ("0/gamut_clip", 0.166_667),
+            ("0/lightness_percentiles/p1", 0.8),
+            ("0/lightness_percentiles/p50", 49.5),
+            ("0/lightness_percentiles/p99", 100.0),
+            ("1/near_clip_any_channel", 0.25),
+            ("1/gamut_clip", 0.5),
+        ] {
+            assert_eq!(
+                Some(expected),
+                native
+                    .pointer(&format!("/colour/{key}"))
+                    .and_then(serde_json::Value::as_f64),
+                "{key}: {native}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_empty_colour_regions() -> Result<(), serde_json::Error> {
+        for (width, height, reason) in [
+            (0, 1, "The crop 0×1 at 0,0 lies outside the 1×1 image."),
+            (1, 0, "The crop 1×0 at 0,0 lies outside the 1×1 image."),
+        ] {
+            let request = serde_json::from_value(serde_json::json!({
+                "colour": {
+                    "width":1, "boxes":[{"x":0,"y":0,"width":width,"height":height}],
+                    "mode":{"native":{"near_clip":250,"crushed":3,"chroma":50}}
+                }
+            }))?;
+            let result: serde_json::Value =
+                serde_json::from_slice(&reply(&[0, 0, 0, 255], &request)?)?;
+            assert_eq!(
+                Some(reason),
+                result
+                    .pointer("/unmeasurable/reason")
+                    .and_then(serde_json::Value::as_str),
+                "{width}×{height}: {result}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn refuses_an_image_over_the_pixel_cap_by_its_stored_size() {

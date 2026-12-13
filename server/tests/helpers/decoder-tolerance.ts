@@ -4,8 +4,11 @@ import { expect } from 'vitest';
 import type { fullResolutionMeasures, measures } from '../../src/catalog/image-measures.js';
 import { readJpegHeader } from '../../src/export/rendered-image.js';
 
-type Measures = ReturnType<typeof measures>;
-type FullResolution = ReturnType<typeof fullResolutionMeasures>;
+type Measures = Omit<Awaited<ReturnType<typeof measures>>[number], 'colourfulness' | 'log_average_lightness'>;
+type FullResolution = Omit<
+  Awaited<ReturnType<typeof fullResolutionMeasures>>[number],
+  'colourfulness' | 'log_average_lightness'
+>;
 
 export const F11 = { luma: 0.04, channel: 0.06, clipping: 0.001, cast: 0.1 };
 export const BLOWN_SATURATED_420_CLIPPING = 0.003;

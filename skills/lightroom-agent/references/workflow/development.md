@@ -50,7 +50,7 @@ Choose white balance by the scene's intent: a fixed Kelvin number is not a trans
 When the person approves a reference picture (a phone shot, an earlier edit, another photographer's frame), measure the gap instead of guessing it; no tool writes settings from the measures.
 
 1. Measure the reference with `measure_image` and the target with `get_photo_stats`, naming the same `regions` over corresponding content (the subject, the sky, a neutral surface): whole-frame figures differ whenever the two pictures hold different amounts of sky or shadow. `measure_image` reads sRGB, Display P3 (a phone's pictures) and Adobe RGB (1998) files; ask for any other reference as an sRGB JPEG or PNG export first.
-2. Compare what you mean to bring closer: luma mean and histogram for tone, each channel's clipping, the cast's a\*/b\* for white balance. Skip the cast when either side's `a` and `b` are `null`.
+2. Compare what you mean to bring closer: luma mean and histogram for tone, `log_average_lightness` for the overall tone of a region (log-average linear luminance expressed as CIELAB L\*), `colourfulness` for the strength and variation of colours, each channel's clipping and the cast's a\*/b\* for white balance. Compare the 512 px measures on both sides. Skip the cast when either side's `a` and `b` are `null`.
 3. Write one concern at a time with `set_develop_settings`, as in the passes above.
 4. Measure the target again and look at its render.
 

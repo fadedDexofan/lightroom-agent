@@ -88,7 +88,7 @@ pub(crate) struct ColourSource<'a> {
     pub(crate) exif_adobe_rgb: bool,
 }
 
-fn srgb_decode(v: f64) -> f64 {
+pub(crate) fn srgb_decode(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -120,7 +120,7 @@ fn transpose(m: &Matrix) -> Matrix {
     ]
 }
 
-fn applied(m: &Matrix, v: &[f64; 3]) -> [f64; 3] {
+pub(crate) fn applied(m: &Matrix, v: &[f64; 3]) -> [f64; 3] {
     m.map(|row| dot(&row, v))
 }
 

@@ -49,16 +49,17 @@ function turnedBack6(image) {
 }
 
 const decoder = spawnSync("djpeg", ["-version"], { encoding: "utf8" }).stderr.trim();
-const fixtures = Object.fromEntries(
-  Object.entries(FIXTURES).map(([name, orientation]) => {
-    const decoded = ppm(execFileSync("djpeg", ["-ppm", here(name)], { maxBuffer: 1 << 30 }));
-    const upright = orientation === 6 ? turnedBack6(decoded) : decoded;
-    return [
-      name,
-      { ...measures(resampledToEdge(upright, MEASURE_EDGE)), full_resolution: fullResolutionMeasures(upright) },
-    ];
-  }),
-);
+const fixtures = {};
+function decoderMeasures({ colourfulness, log_average_lightness, ...rest }) {
+  return rest;
+}
+for (const [name, orientation] of Object.entries(FIXTURES)) {
+  const decoded = ppm(execFileSync("djpeg", ["-ppm", here(name)], { maxBuffer: 1 << 30 }));
+  const upright = orientation === 6 ? turnedBack6(decoded) : decoded;
+  const [grid] = await measures(resampledToEdge(upright, MEASURE_EDGE));
+  const [native] = await fullResolutionMeasures(upright);
+  fixtures[name] = { ...decoderMeasures(grid), full_resolution: decoderMeasures(native) };
+}
 writeFileSync(
   here("references.json"),
   `${JSON.stringify({ decoder, command: "djpeg -ppm <fixture>", fixtures }, null, 2)}\n`,

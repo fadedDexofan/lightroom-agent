@@ -8,10 +8,33 @@ use image_orientation::Orientation;
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PixelBox {
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
+    pub(crate) x: usize,
+    pub(crate) y: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+}
+
+impl PixelBox {
+    pub(crate) fn check(self, width: usize, height: usize) -> Result<(), Refusal> {
+        if self.width > 0
+            && self.height > 0
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|right| right <= width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|bottom| bottom <= height)
+        {
+            Ok(())
+        } else {
+            Err(Refusal::because(format!(
+                "The crop {}×{} at {},{} lies outside the {}×{} image.",
+                self.width, self.height, self.x, self.y, width, height
+            )))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,22 +70,7 @@ pub(crate) struct Crops {
 
 impl Crop {
     fn new(area: PixelBox, stored: Stored, edge: Option<usize>) -> Result<Self, Refusal> {
-        let inside = area.width > 0
-            && area.height > 0
-            && area
-                .x
-                .checked_add(area.width)
-                .is_some_and(|right| right <= stored.width)
-            && area
-                .y
-                .checked_add(area.height)
-                .is_some_and(|bottom| bottom <= stored.height);
-        if !inside {
-            return Err(Refusal::because(format!(
-                "The crop {}×{} at {},{} lies outside the {}×{} image.",
-                area.width, area.height, area.x, area.y, stored.width, stored.height
-            )));
-        }
+        area.check(stored.width, stored.height)?;
         let long_edge = stored.width.max(stored.height);
         let target = match edge.filter(|&edge| long_edge > edge) {
             Some(edge) => {
