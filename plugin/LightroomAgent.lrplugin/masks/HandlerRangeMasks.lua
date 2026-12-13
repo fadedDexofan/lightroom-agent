@@ -16,8 +16,9 @@ local RangeMaskHandler = {}
 local SAMPLE_EDGE = 1600
 local STORED_PIN_TOLERANCE = 0.01 + 1e-9
 
-local NO_DEPTH_MAP_PROBLEM = "Lightroom found no depth map on this photo, so a depth range would select nothing;"
-    .. " depth range needs device depth such as an iPhone Portrait HEIC"
+local NO_DEPTH_MAP_PROBLEM = "Lightroom read no depth map for this photo, so a depth range would select nothing;"
+    .. " it reads one only from a depth photo such as an iPhone Portrait HEIC, and only once the photo"
+    .. " has been open in Develop: open it there as the active photo and retry"
 
 local function problemUnlessDepthMapFound(kind, component)
     if kind ~= "depth" or component.CorrectionRangeMask.LuminanceDepthSampleInfo ~= nil then return nil end
