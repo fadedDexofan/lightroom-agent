@@ -15,6 +15,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 ## Working rules
 
+- Every change meets the execution covenant in [`.claude/rules/00-covenant.md`](.claude/rules/00-covenant.md); Claude Code loads it, other agents read it before their first change.
 - Keep the MIT license and its copyright notices.
 - Keep each `AGENTS.md` a symlink to the `CLAUDE.md` beside it. Verify any behavior claim in these files against the current source before relying on it, and fix the file in the change that makes it stale.
 - This repository holds technical API facts, contracts and mechanics. API work supplies capabilities, stable identities, render provenance and verifiable outcomes; it never silently turns an experimental score into a culling rule.
@@ -25,7 +26,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 - For undocumented APIs, distinguish a discovered symbol, a callable signature, a persisted effect and a verified render. Widen a version or format guard only with evidence from that exact Lightroom version.
 - Keep one mutating worker; delegate independent read-only investigation. The parent owns integration, final checks and exact staging. Do not push, release or publish without the maintainer's instruction.
 - Add no source comments, docstrings or diagnostic suppressions unless explicitly required.
-- Test behavior through existing boundaries. Show new behavior failing before the change and passing after it.
+- Test behavior through existing boundaries.
 
 ## Commands and checks
 

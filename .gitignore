@@ -33,7 +33,8 @@ CLAUDE.local.md
 *.swp
 *.swo
 *~
-.claude/
+.claude/*
+!.claude/rules/
 
 # Rust build output
 focus-worker/target/
