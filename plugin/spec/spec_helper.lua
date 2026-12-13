@@ -99,6 +99,9 @@ local function clockedTasks(tasks)
 end
 
 function M.installImport(modules)
+    if modules.LrPathUtils and not modules.LrPathUtils.standardizePath then
+        modules.LrPathUtils.standardizePath = function(path) return path end
+    end
     package.loaded["catalog/CatalogWrite"] = nil
     package.loaded["export/ExportNames"] = nil
     M.clock = 0
@@ -187,8 +190,8 @@ function M.outcomeOf(fn, context)
     context = context or M.requestContext()
     local ok, value = pcall(fn, context)
     local answer = require("shared/Reply").outcome(ok, value, context)
-    if answer.result then return "answered", answer.result end
-    return answer.effect == "none" and "failed" or "unknown", answer.error
+    if answer.result then return "answered", answer.result, answer.created_folders end
+    return answer.effect == "none" and "failed" or "unknown", answer.error, answer.created_folders
 end
 
 function M.admitMaskWrites(decision)
@@ -270,6 +273,7 @@ for _, key in ipairs({
     "uuid",
     "isVirtualCopy",
     "isExported",
+    "smartPreviewInfo",
     "croppedDimensions",
     "dateTimeOriginalISO8601",
     "masterPhoto",
@@ -1110,7 +1114,7 @@ function M.fakeExports(disk, hooks)
                             photo = file.photo,
                             destinationPath = file.path,
                             waitForRender = function()
-                                local cancelled = M.aiUpdatesCancelled(file.photo)
+                                local cancelled = hooks.renderMessage or M.aiUpdatesCancelled(file.photo)
                                 if cancelled then return false, cancelled end
                                 return true, file.path
                             end,
@@ -1205,9 +1209,17 @@ function M.temporaryRender(develop, opts)
         if opts.slowCreate then M.clock = M.clock + 251 end
         return { copy }
     end
-    local files = { ["/tmp"] = "directory" }
-    local function exists(path) return files[path] end
-    local exports = M.fakeExports({ exists = exists, write = function(path) files[path] = "file" end }, {
+    local files = { ["/tmp"] = "directory", [source.path] = "file" }
+    trial.files = files
+    local function exists(path) return files[path] or false end
+    local exports = M.fakeExports({
+        exists = exists,
+        write = function(path)
+            files[path] = "file"
+            trial.renderPath = path
+        end,
+    }, {
+        renderMessage = opts.renderMessage,
         onSession = function()
             if opts.slowPlan then M.clock = M.clock + 260 end
         end,
@@ -1287,9 +1299,16 @@ function M.temporaryRender(develop, opts)
         },
         LrFileUtils = {
             exists = exists,
-            createAllDirectories = function(path) files[path] = "directory" end,
-            files = function()
-                return function() end
+            createAllDirectories = function(path)
+                files[path] = "directory"
+                return true, true
+            end,
+            files = function(directory)
+                local paths = {}
+                for path, kind in pairs(files) do
+                    if kind == "file" and path:match("^(.+)/[^/]+$") == directory then paths[path] = true end
+                end
+                return next, paths
             end,
             delete = function(path) files[path] = nil end,
         },
@@ -1312,7 +1331,7 @@ function M.temporaryRender(develop, opts)
     M.admitMaskWrites(opts.admission)
     context = M.requestContext(opts.seconds or 300)
     local handler = require "export/HandlerExport"
-    trial.class, trial.answer = M.outcomeOf(
+    trial.class, trial.answer, trial.createdFolders = M.outcomeOf(
         function()
             return handler.renderCopy(
                 { photo_id = "7", long_edge = 864, tool = "render_photo", sheet = opts.sheet, develop = develop },

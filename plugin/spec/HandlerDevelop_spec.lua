@@ -929,28 +929,42 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         assert.is_nil(r.remaining)
     end)
 
-    it("preset_no_data_unconfirmed: returns no data when the read-back confirms no photo", function()
-        local before = { Exposure2012 = 0, Contrast2012 = 0 }
-        local p1 = droppingAfterApply(
-            helper.fakePhoto({ id = "1", path = "/a.jpg", developSettings = deepCopy(before) }),
-            "Exposure2012"
-        )
-        local p2 = droppingAfterApply(
-            helper.fakePhoto({ id = "2", path = "/b.jpg", developSettings = deepCopy(before) }),
-            "Contrast2012"
-        )
-        local preset = fakePreset("Vibrant", { settings = { Exposure2012 = 0.5, Contrast2012 = 10 } })
-        local _, Handler = setup({ photos = { p1, p2 }, folders = { fakeFolder("User", { preset }) } })
+    for _, case in ipairs({
+        { name = "returns no data when the read-back confirms no photo" },
+        {
+            name = "keeps only a separate call write",
+            earlier = "the crop of photo 9",
+            written = { "the crop of photo 9" },
+        },
+    }) do
+        it("preset_no_data_unconfirmed: " .. case.name, function()
+            local before = { Exposure2012 = 0, Contrast2012 = 0 }
+            local p1 = droppingAfterApply(
+                helper.fakePhoto({ id = "1", path = "/a.jpg", developSettings = deepCopy(before) }),
+                "Exposure2012"
+            )
+            local p2 = droppingAfterApply(
+                helper.fakePhoto({ id = "2", path = "/b.jpg", developSettings = deepCopy(before) }),
+                "Contrast2012"
+            )
+            local preset = fakePreset("Vibrant", { settings = { Exposure2012 = 0.5, Contrast2012 = 10 } })
+            local _, Handler = setup({ photos = { p1, p2 }, folders = { fakeFolder("User", { preset }) } })
 
-        local r = Handler.applyDevelopPreset({ photo_ids = { "1", "2" }, preset_name = "Vibrant" })
+            local class, r = helper.outcomeOf(function(context)
+                if case.earlier then context.ledger:record(case.earlier) end
+                return Handler.applyDevelopPreset({ photo_ids = { "1", "2" }, preset_name = "Vibrant" }, context)
+            end)
+            assert.are.equal("answered", class)
+            assert.are.same(case.written, r.written)
 
-        assert.are.same({
-            { photo_id = "1", reason = "Lightroom shows no Exposure2012 after the write" },
-            { photo_id = "2", reason = "Lightroom shows no Contrast2012 after the write" },
-        }, r.unknown)
-        assert.is_nil(r.failed)
-        assert.is_nil(r.data)
-    end)
+            assert.are.same({
+                { photo_id = "1", reason = "Lightroom shows no Exposure2012 after the write" },
+                { photo_id = "2", reason = "Lightroom shows no Contrast2012 after the write" },
+            }, r.unknown)
+            assert.is_nil(r.failed)
+            assert.is_nil(r.data)
+        end)
+    end
 
     it("preset_progress_per_photo: reports progress for each photo under its title, then Done", function()
         local photos = {

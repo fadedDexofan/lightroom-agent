@@ -67,12 +67,13 @@ describe("PhotoBatch.run", function()
 
     it("finishes the dispatched group on cancel and accounts for each rendition by its own write", function()
         local photos, inputs = {}, {}
+        local files = { ["/out"] = "directory" }
         for i = 1, 22 do
             inputs[i] = tostring(i)
             photos[i] = helper.fakePhoto({ id = inputs[i], path = "/" .. i .. ".jpg" })
+            files["/" .. i .. ".jpg"] = "file"
         end
         local catalog = helper.fakeCatalog({ photos = photos })
-        local files = { ["/out"] = "directory" }
         local context, dispatched, stopped
         local disk = {
             exists = function(path) return files[path] or false end,

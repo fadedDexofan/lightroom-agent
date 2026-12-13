@@ -669,19 +669,15 @@ describe("CatalogWrite.createFolder", function()
         end
     )
 
-    it(
-        "keeps the record of a folder still missing after it created a missing parent, and answers the topmost folder"
-            .. " it created",
-        function()
-            local imports = folders({ ["/out"] = "directory" }, { ["/out/set/day"] = true })
-            local CatalogWrite, context = load(imports)
+    it("records only the parent that was created when the requested directory is still missing", function()
+        local imports = folders({ ["/out"] = "directory" }, { ["/out/set/day"] = true })
+        local CatalogWrite, context = load(imports)
 
-            local topmost = CatalogWrite.createFolder(context, "/out/set/day")
+        local created = CatalogWrite.createFolder(context, "/out/set/day")
 
-            assert.are.same({ "/out/set/day" }, context.ledger:live())
-            assert.are.equal("/out/set", topmost)
-        end
-    )
+        assert.are.same({ "/out/set" }, context.ledger:live())
+        assert.are.same({ "/out/set" }, created)
+    end)
 end)
 
 describe("Develop controller writes", function()

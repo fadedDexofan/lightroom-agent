@@ -1,6 +1,7 @@
 local Reply = {}
 
 local PARTS = {}
+local WRITTEN = setmetatable({}, { __mode = "k" })
 local REFUSAL = { __tostring = function(refusal) return refusal.message end }
 local NOT_FOUND = { __tostring = function(missing) return "Photo not found: " .. tostring(missing.input) end }
 
@@ -62,6 +63,40 @@ function Reply.stopped(value, written)
     return "unknown", reason .. "; written before this stopped: " .. table.concat(written, ", ")
 end
 
+function Reply.item(item, reason, written)
+    item.reason = reason
+    WRITTEN[item] = written
+    return item
+end
+
+function Reply.stoppedItem(item, value, written)
+    local class, reason = Reply.stopped(value, written)
+    return class, Reply.item(item, reason, written)
+end
+
+local function unreported(written, unknown)
+    local named, remaining = {}, {}
+    for _, item in ipairs(unknown) do
+        local own = WRITTEN[item]
+        if own then
+            for _, name in ipairs(own) do
+                named[name] = true
+            end
+        end
+    end
+    for _, name in ipairs(written) do
+        if not named[name] then remaining[#remaining + 1] = name end
+    end
+    return remaining
+end
+
+local function appendWarnings(parts, warnings)
+    for _, warning in ipairs(warnings) do
+        parts.warnings = parts.warnings or {}
+        parts.warnings[#parts.warnings + 1] = warning
+    end
+end
+
 function Reply.outcome(ok, value, context)
     local written = context.ledger:live()
     local missing = Reply.notFoundOf(value)
@@ -70,18 +105,21 @@ function Reply.outcome(ok, value, context)
     end
     if ok then
         local parts = isParts(value) and value or { data = value }
-        if parts.data == nil and parts.unknown == nil and #written > 0 then parts.written = written end
-        if #context.warnings > 0 then
-            parts.warnings = parts.warnings or {}
-            for _, warning in ipairs(context.warnings) do
-                parts.warnings[#parts.warnings + 1] = warning
-            end
+        if parts.data == nil then
+            if parts.unknown then written = unreported(written, parts.unknown) end
+            if #written > 0 then parts.written = written end
         end
-        return { result = parts }
+        appendWarnings(parts, context.warnings)
+        if parts.data ~= nil and context.dataWarnings then appendWarnings(parts, context.dataWarnings) end
+        return { result = parts, created_folders = context.ledger.createdFolders }
     end
     local class, message = Reply.stopped(value, written)
     if #context.warnings > 0 then message = message .. " Warnings: " .. table.concat(context.warnings, "; ") end
-    return { error = message, effect = class == "failed" and "none" or "unknown" }
+    return {
+        error = message,
+        effect = class == "failed" and "none" or "unknown",
+        created_folders = context.ledger.createdFolders,
+    }
 end
 
 return Reply

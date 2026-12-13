@@ -24,11 +24,18 @@ function Ledger:undone(mark, upTo)
     end
 end
 
+function Ledger:deferFolderRemoval(folder)
+    local entry = self.entries[folder.after]
+    entry.deferred = true
+    self.createdFolders = self.createdFolders or {}
+    self.createdFolders[#self.createdFolders + 1] = entry.what
+end
+
 function Ledger:since(mark, upTo)
     local seen, names = {}, {}
     for index = mark + 1, upTo or #self.entries do
         local entry = self.entries[index]
-        if not entry.undone and not seen[entry.what] then
+        if not entry.undone and not entry.deferred and not seen[entry.what] then
             seen[entry.what] = true
             names[#names + 1] = entry.what
         end

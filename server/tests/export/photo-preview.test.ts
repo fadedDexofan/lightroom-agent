@@ -6,7 +6,7 @@ import path from 'node:path';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
-import type { PluginResponse } from '../../src/bridge/dispatcher.js';
+import { pluginCaller, type PluginResponse } from '../../src/bridge/dispatcher.js';
 import type { PixelBox, RgbaImage } from '../../src/export/rendered-image.js';
 import { decodedGrid, encodedCrops } from '../../src/catalog/image-codec.js';
 import type * as Codec from '../../src/catalog/image-codec.js';
@@ -1019,10 +1019,12 @@ describe('one JPEG codec', () => {
       const detail = await getPhotoDetail(
         { photo_ids: [914], regions: [fitting], max_edge: MAX_DETAIL_EDGE },
         {
-          call: async (action: string): Promise<PluginResponse> =>
-            action === 'get_crop'
-              ? { id: 'crop', result: { data: { size: { width: decoded.width, height: decoded.height } } } }
-              : { id: 'render', result: { data: { photo_id: 914, path, source: 'fixture', left_on_photo: [] } } },
+          call: pluginCaller({
+            call: async (action: string): Promise<PluginResponse> =>
+              action === 'get_crop'
+                ? { id: 'crop', result: { data: { size: { width: decoded.width, height: decoded.height } } } }
+                : { id: 'render', result: { data: { photo_id: 914, path, source: 'fixture', left_on_photo: [] } } },
+          }),
         },
         30_000,
       );

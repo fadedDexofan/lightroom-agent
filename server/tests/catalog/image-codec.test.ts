@@ -188,14 +188,24 @@ describe('server image codec refusals', () => {
     const call = async (action: string): Promise<PluginResponse> =>
       action === 'get_crop'
         ? { id: 'c', result: { data: { size: { width: 1088, height: 816 } } } }
-        : { id: 'r', result: { data: { photo_id: '7', path: render, route: 'export', left_on_photo: [] } } };
+        : {
+            id: 'r',
+            result: {
+              data: {
+                photo_id: '7',
+                path: render,
+                route: 'export',
+                left_on_photo: ['one Export history step', 'the exported mark'],
+              },
+            },
+          };
     const response = await createCallToolHandler({ admitted: () => 0, dispatcher: { call } })('get_photo_detail', {
       photo_ids: [7],
       regions: [{ x: 0, y: 0, width: 0.05, height: 0.05 }],
     });
 
     expect(envelopeOf(response).error).toBe(
-      `Region 1 exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality 30; the render left  on the photo`,
+      `Region 1 exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality 30; the render left one Export history step and the exported mark on the photo; Left the render file ${render}: the plug-in did not confirm its render directory`,
     );
   });
 });

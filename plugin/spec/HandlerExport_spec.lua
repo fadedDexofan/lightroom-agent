@@ -25,7 +25,12 @@ local function setup(opts)
             exists = exists,
             createAllDirectories = function(path)
                 table.insert(createdDirs, path)
-                if not opts.createFails then paths[path] = "directory" end
+                local folder = path
+                while folder and not exists(folder) do
+                    if not opts.createFails or folder ~= path then paths[folder] = "directory" end
+                    folder = folder:match("^(.+)/[^/]+$")
+                end
+                if opts.createFails == "raise" then error("Permission denied", 0) end
             end,
         },
         LrPathUtils = {
@@ -57,7 +62,13 @@ local function requestFor(photos, args)
 end
 
 local function photoOf(id, copyName, path, ai)
-    return helper.fakePhoto({ id = id, copyName = copyName, path = path or "/p/IMG_1.CR2", __aiSettings = ai })
+    return helper.fakePhoto({
+        id = id,
+        copyName = copyName,
+        path = path or "/p/IMG_1.CR2",
+        __aiSettings = ai,
+        smartPreviewInfo = {},
+    })
 end
 
 local function plainSessions(sessions)
@@ -551,7 +562,7 @@ describe("HandlerExport.exportPhotos", function()
         local function exportWith(renditions, args, writtenFiles, child)
             local p = helper.fakePhoto({ localIdentifier = 1, path = "/a.jpg" })
             local catalog = helper.fakeCatalog({ photos = { p } })
-            local written = {}
+            local written = { ["/a.jpg"] = "file" }
             for _, path in ipairs(writtenFiles or {}) do
                 written[path] = "file"
             end
@@ -806,6 +817,172 @@ describe("HandlerExport.exportPhotos", function()
         assert.are.equal(1, #calls)
     end)
 
+    for _, case in ipairs({
+        { destination = "desktop", written = { "/Users/someone/Desktop/Delivery" } },
+        { destination = "sourceFolder" },
+    }) do
+        it(
+            "reports only the folder left by " .. case.destination .. " planning when both originals are missing",
+            function()
+                local files = {
+                    [FakeExportPresets.ROOT .. "/F/Delivery.lrtemplate"] = 's = { title = "Delivery", type = "Export", value = { '
+                        .. 'format = "JPEG", export_destinationType = "'
+                        .. case.destination
+                        .. '", '
+                        .. 'export_destinationPathPrefix = "/Users/someone/Desktop", '
+                        .. 'export_useSubfolder = true, export_destinationPathSuffix = "Delivery" } }',
+                }
+                local _, Handler, calls = FakeExportPresets.setup({
+                    photos = numbered(2),
+                    files = files,
+                    destinationPaths = function(_, settings, path)
+                        if settings.LR_export_destinationType == "desktop" then
+                            (import "LrFileUtils").createAllDirectories("/Users/someone/Desktop/Delivery")
+                        end
+                        return { path }
+                    end,
+                    onExport = function() error("The file could not be found.", 0) end,
+                })
+                files["/p/1.CR2"], files["/p/2.CR2"] = nil, nil
+                local class, reply = helper.outcomeOf(
+                    function(context)
+                        return Handler.exportPhotos({ photo_ids = { "1", "2" }, export_preset = "Delivery" }, context)
+                    end
+                )
+                assert.are.equal("answered", class)
+                assert.are.same({
+                    failed = {
+                        { photo_id = "1", reason = "The file could not be found." },
+                        { photo_id = "2", reason = "The file could not be found." },
+                    },
+                    written = case.written,
+                }, reply)
+                assert.are.same({}, calls)
+            end
+        )
+    end
+
+    it("reports a new preset folder alongside files only on the call that made it", function()
+        local files = {
+            [FakeExportPresets.ROOT .. "/F/Beside.lrtemplate"] = 's = { title = "Beside", type = "Export", value = { '
+                .. 'format = "JPEG", export_destinationType = "sourceFolder", '
+                .. 'export_useSubfolder = true, export_destinationPathSuffix = "Delivery" } }',
+        }
+        local _, Handler = FakeExportPresets.setup({
+            photos = numbered(2),
+            files = files,
+            onExport = function() (import "LrFileUtils").createAllDirectories("/p/Delivery") end,
+        })
+        local function export(context)
+            return Handler.exportPhotos({ photo_ids = { "1", "2" }, export_preset = "Beside" }, context)
+        end
+        local _, first = helper.outcomeOf(export)
+        assert.are.same({ "New export folder: /p/Delivery" }, first.warnings)
+        assert.are.equal(2, #first.data.files)
+        assert.is_nil(first.written)
+        local _, second = helper.outcomeOf(export)
+        assert.is_nil(second.warnings)
+        assert.is_nil(second.written)
+    end)
+
+    it("keeps skips and Smart Previews when another original is missing", function()
+        local photos = numbered(3)
+        photos[3] = helper.fakePhoto({
+            id = "3",
+            path = "/p/3.CR2",
+            smartPreviewInfo = { smartPreviewPath = "/previews/3.dng" },
+        })
+        local _, Handler, calls = setup({
+            photos = photos,
+            paths = { ["/p/1.CR2"] = false, ["/p/2.CR2"] = false, ["/p/3.CR2"] = false, ["/out/1.jpg"] = "file" },
+        })
+        local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }))
+        assert.are.same({ { photo_id = "2", reason = "The file could not be found." } }, reply.failed)
+        assert.are.same({ "1" }, reply.data.skipped)
+        assert.are.same({ { photo_id = "3", path = "/out/3.jpg" } }, reply.data.files)
+        assert.are.same({ { "3" } }, sessionPhotos(calls))
+    end)
+
+    it("refuses an offline ORIGINAL even with a Smart Preview", function()
+        local photos = {
+            helper.fakePhoto({
+                id = "1",
+                path = "/p/1.CR2",
+                smartPreviewInfo = { smartPreviewPath = "/previews/1.dng" },
+            }),
+        }
+        local _, Handler, calls = setup({ photos = photos, paths = { ["/p/1.CR2"] = false } })
+        local reply = Handler.exportPhotos(requestFor(photos, { format = "original" }))
+        assert.are.same({ failed = { { photo_id = "1", reason = "The file could not be found." } } }, reply)
+        assert.are.same({}, calls)
+    end)
+
+    it("checks sources at allocation and prepares the next numbered run again after a gap", function()
+        local photos = numbered(4)
+        local paths =
+            { ["/out/001.jpg"] = false, ["/out/002.jpg"] = false, ["/out/003.jpg"] = false, ["/out/004.jpg"] = false }
+        local _, Handler, calls = setup({
+            photos = photos,
+            paths = paths,
+            onSession = function(session)
+                if #session.photosToExport == 4 then paths["/p/2.CR2"] = false end
+            end,
+            onExport = function(photo)
+                if photo == photos[1] then paths["/p/3.CR2"] = false end
+            end,
+        })
+        local reply = Handler.exportPhotos(requestFor(photos, { settings = sequence }))
+        assert.are.same({ { "1" }, { "4" } }, sessionPhotos(calls))
+        assert.are.same(
+            { { photo_id = "1", path = "/out/001.jpg" }, { photo_id = "4", path = "/out/004.jpg" } },
+            reply.data.files
+        )
+        assert.are.same({
+            { photo_id = "2", reason = "The file could not be found." },
+            { photo_id = "3", reason = "The file could not be found." },
+        }, reply.failed)
+        assert.is_nil(reply.unknown)
+    end)
+
+    for _, case in ipairs({
+        { failure = "return", problem = "could not create destination folder: /out/set/day" },
+        { failure = "raise", problem = "could not create folder /out/set/day: Permission denied" },
+    }) do
+        it("reports only the created parent on a directory creation " .. case.failure, function()
+            local _, Handler, calls = setup({
+                photos = numbered(1),
+                paths = { ["/out/set"] = false, ["/out/set/day"] = false },
+                createFails = case.failure,
+            })
+            local class, problem = helper.outcomeOf(
+                function(context)
+                    return Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out/set/day" }, context)
+                end
+            )
+            assert.are.equal("unknown", class)
+            assert.are.equal(case.problem .. "; written before this stopped: /out/set", problem)
+            assert.are.same({}, calls)
+        end)
+    end
+
+    it("names the new destination once alongside an unknown export", function()
+        local _, Handler = setup({
+            photos = numbered(1),
+            paths = { ["/out/new"] = false },
+            onExport = function() error("session lost", 0) end,
+        })
+        local _, reply = helper.outcomeOf(
+            function(context) return Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out/new" }, context) end
+        )
+        assert.are.same({ "/out/new" }, reply.written)
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "session lost; written before this stopped: Export photo 1 (one Export history step and the exported mark)",
+            },
+        }, reply.unknown)
+    end)
+
     it("creates a missing destination folder before exporting", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local _, Handler, calls, createdDirs = setup({ photos = { p }, paths = { ["/out/new"] = false } })
@@ -818,32 +995,42 @@ describe("HandlerExport.exportPhotos", function()
     end)
 
     for _, case in ipairs({
+        { parent = "directory", written = { "/out/set/day" }, warnings = { "New export folder: /out/set/day" } },
         {
-            what = "with the destination it created as written when it reached no photo",
-            canceled = true,
-            written = { "/out/new" },
-            remaining = { "1" },
+            parent = false,
+            written = { "/out/set", "/out/set/day" },
+            warnings = { "New export folder: /out/set", "New export folder: /out/set/day" },
         },
-        { what = "without written when a photo was exported into the folder it created", canceled = false },
     }) do
-        it("answers " .. case.what, function()
-            local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
-            local _, Handler, calls, createdDirs = setup({ photos = { p }, paths = { ["/out/new"] = false } })
-            local context = helper.requestContext(nil, {
-                isCanceled = function() return case.canceled and #createdDirs > 0 end,
-            })
-
-            local class, result = helper.outcomeOf(
-                function(ctx) return Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out/new" }, ctx) end,
-                context
+        for _, canceled in ipairs({ false, true }) do
+            it(
+                "reports new folders with parent "
+                    .. tostring(case.parent)
+                    .. " and cancellation "
+                    .. tostring(canceled),
+                function()
+                    local _, Handler, calls, createdDirs = setup({
+                        photos = numbered(1),
+                        paths = { ["/out/set"] = case.parent, ["/out/set/day"] = false },
+                    })
+                    local context = helper.requestContext(nil, {
+                        isCanceled = function() return canceled and #createdDirs > 0 end,
+                    })
+                    local class, result = helper.outcomeOf(
+                        function(ctx)
+                            return Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out/set/day" }, ctx)
+                        end,
+                        context
+                    )
+                    assert.are.equal("answered", class)
+                    assert.are.same({ "/out/set/day" }, createdDirs)
+                    assert.are.equal(canceled and 0 or 1, #calls)
+                    assert.are.same(canceled and case.written or nil, result.written)
+                    assert.are.same(not canceled and case.warnings or nil, result.warnings)
+                    assert.are.same(canceled and { "1" } or nil, result.remaining)
+                end
             )
-
-            assert.are.equal("answered", class)
-            assert.are.same({ "/out/new" }, createdDirs)
-            assert.are.equal(case.canceled and 0 or 1, #calls)
-            assert.are.same(case.written, result.written)
-            assert.are.same(case.remaining, result.remaining)
-        end)
+        end
     end
 
     it("leaves an existing destination folder alone", function()
@@ -1042,7 +1229,7 @@ describe("HandlerExport.exportPhotos", function()
             realWithRead(self, fn)
             insideReadAccess = false
         end
-        local paths = { ["/out"] = "directory" }
+        local paths = { ["/out"] = "directory", ["/a.jpg"] = "file" }
         local function exists(path) return paths[path] or false end
         local exports = helper.fakeExports({ exists = exists, write = function(path) paths[path] = "file" end }, {
             onExport = function() exportRanInsideReadAccess = insideReadAccess end,
@@ -1865,19 +2052,81 @@ describe("HandlerExport.exportPhotos file names in one call", function()
         assert.are.same({ "/out/IMG_1.jpg" }, pathsOf(export({ photo, photo })))
     end)
 
-    it("source_folders_are_compared: adds a suffix only within one source folder, however it is spelled", function()
-        local files = {
+    local function besidePreset()
+        return {
             [FakeExportPresets.ROOT .. "/F/Beside.lrtemplate"] = 's = { title = "Beside", type = "Export", value = { '
-                .. 'format = "JPEG", export_destinationType = "sourceFolder" } }',
+                .. 'format = "JPEG", export_destinationType = "sourceFolder", export_useSubfolder = true, export_destinationPathSuffix = "Delivery" } }',
         }
+    end
+
+    for _, case in ipairs({
+        { name = "only the second folder", missing = true, warnings = { "New export folder: /Photos/Raw/Delivery" } },
+        {
+            name = "both folders",
+            warnings = { "New export folder: /Photos/RAW/Delivery", "New export folder: /Photos/Raw/Delivery" },
+        },
+        {
+            name = "only the second folder on a lost reply",
+            missing = true,
+            lost = true,
+            written = { "/Photos/Raw/Delivery" },
+        },
+    }) do
+        it("keeps case-sensitive source paths for " .. case.name, function()
+            local files = besidePreset()
+            local _, Handler = FakeExportPresets.setup({
+                photos = { photoOf("1", nil, "/Photos/RAW/1.CR2"), photoOf("2", nil, "/Photos/Raw/2.CR2") },
+                files = files,
+                onExport = function()
+                    local disk = import "LrFileUtils"
+                    if not case.missing then disk.createAllDirectories("/Photos/RAW/Delivery") end
+                    disk.createAllDirectories("/Photos/Raw/Delivery")
+                    if case.lost then error("lost", 0) end
+                end,
+            })
+            if case.missing then files["/Photos/RAW/1.CR2"] = nil end
+            local class, reply = helper.outcomeOf(
+                function(context)
+                    return Handler.exportPhotos({ photo_ids = { "1", "2" }, export_preset = "Beside" }, context)
+                end
+            )
+            assert.are.equal("answered", class)
+            assert.are.same(case.warnings, reply.warnings)
+            assert.are.same(case.written, reply.written)
+            if case.missing then assert.are.equal("1", reply.failed[1].photo_id) end
+            if case.lost then assert.are.equal("2", reply.unknown[1].photo_id) end
+        end)
+    end
+
+    it("source_folders_are_compared: adds a suffix only within one source folder, however it is spelled", function()
+        local files = besidePreset()
         local photos = {
             photoOf("1", nil, "/private/tmp/a/X.CR2"),
             photoOf("2", nil, "/b/X.CR2"),
             photoOf("3", "warm", "/tmp/a/X.CR2"),
         }
-        local _, Handler = FakeExportPresets.setup({ photos = photos, files = files })
-        local reply = Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, export_preset = "Beside" })
-        assert.are.same({ "/private/tmp/a/X.jpg", "/b/X.jpg", "/tmp/a/X_warm.jpg" }, pathsOf(reply))
+        local _, Handler = FakeExportPresets.setup({
+            photos = photos,
+            files = files,
+            onExport = function() (import "LrFileUtils").createAllDirectories("/tmp/a/Delivery") end,
+        })
+        local disk = import "LrFileUtils"
+        local paths = import "LrPathUtils"
+        local exists = disk.exists
+        paths.standardizePath = function(path) return (path:gsub("^/private/tmp/", "/tmp/")) end
+        disk.exists = function(path)
+            return exists(path == "/private/tmp/a/Delivery" and paths.standardizePath(path) or path)
+        end
+        local _, reply = helper.outcomeOf(
+            function(context)
+                return Handler.exportPhotos({ photo_ids = { "1", "2", "3" }, export_preset = "Beside" }, context)
+            end
+        )
+        assert.are.same(
+            { "/private/tmp/a/Delivery/X.jpg", "/b/Delivery/X.jpg", "/tmp/a/Delivery/X_warm.jpg" },
+            pathsOf(reply)
+        )
+        assert.are.same({ "New export folder: /private/tmp/a/Delivery" }, reply.warnings)
     end)
 
     it("taken_photo_id_fails_that_photo: writes nothing for it and exports the photos after it", function()
@@ -2723,6 +2972,7 @@ describe("HandlerExport.renderSource", function()
             LrDate = { currentTime = function() return opts.now or 0 end },
             LrFileUtils = {
                 exists = function(path)
+                    if path == "/p/a.arw" and not opts.offline then return "file" end
                     if path == "/tmp" or folders[path] then return "directory" end
                     for name in pairs(files) do
                         if name:sub(1, #path + 1) == path .. "/" then return "directory" end
@@ -2745,23 +2995,6 @@ describe("HandlerExport.renderSource", function()
                         return list[i]
                     end
                 end,
-                directoryEntries = function(directory)
-                    local seen, list = {}, {}
-                    for path in pairs(files) do
-                        local child = path:sub(1, #directory + 1) == directory .. "/"
-                            and path:match("^[^/]+", #directory + 2)
-                        if child and not seen[child] then
-                            seen[child] = true
-                            list[#list + 1] = directory .. "/" .. child
-                        end
-                    end
-                    table.sort(list)
-                    local i = 0
-                    return function()
-                        i = i + 1
-                        return list[i]
-                    end
-                end,
                 delete = function(path)
                     if opts.deleteFails then return end
                     for name in pairs(files) do
@@ -2773,12 +3006,18 @@ describe("HandlerExport.renderSource", function()
                 createAllDirectories = function(path)
                     if opts.noBase then folders["/tmp/lightroom-agent-detail"] = true end
                     folders[path] = true
+                    if opts.collision then
+                        files[path .. "/user.jpg"] = true
+                        return true, false
+                    end
+                    return true, true
                 end,
             },
             LrPathUtils = {
                 parent = function(path) return path:match("^(.+)/[^/]+$") end,
                 child = function(dir, name) return dir .. "/" .. name end,
                 leafName = function(path) return path:match("[^/]+$") end,
+                replaceExtension = function(path, ext) return helper.removeExtension(path) .. "." .. ext end,
                 getStandardFilePath = function(name)
                     assert(name == "temp")
                     return "/tmp"
@@ -2798,15 +3037,18 @@ describe("HandlerExport.renderSource", function()
                             local rendered = args.photosToExport[index]
                             if not rendered then return nil end
                             local name = helper.removeExtension(helper.leafName(rendered:getRawMetadata("path")))
-                            local path = args.exportSettings.LR_export_destinationPathPrefix .. "/" .. name .. ".jpg"
-                            files[path] = true
+                            local extension = args.exportSettings.LR_format == "ORIGINAL" and ".arw" or ".jpg"
+                            local path = args.exportSettings.LR_export_destinationPathPrefix .. "/" .. name .. extension
+                            if opts.unconfirmedFile then files[path] = true end
                             return index,
                                 {
                                     photo = rendered,
+                                    destinationPath = path,
                                     waitForRender = function()
                                         if opts.duringRender then opts.duringRender() end
                                         local problem = opts.renderMessage or helper.aiUpdatesCancelled(rendered)
                                         if problem then return false, problem end
+                                        files[path] = true
                                         return true, path
                                     end,
                                 }
@@ -2820,15 +3062,34 @@ describe("HandlerExport.renderSource", function()
         return require "export/HandlerExport", sessions, files, deleted, folders, photo
     end
 
+    it("leaves an offline render prepared without an Export write", function()
+        local Handler, _, files, _, folders, photo = detailSetup({ offline = true, noBase = true })
+        local context = helper.requestContext()
+        local render, problem, _, stage = Handler.render(context, photo, {}, {})
+        assert.are.equal("prepared", stage)
+        assert.is_nil(render)
+        assert.are.equal("The file could not be found.", problem)
+        assert.are.same({}, context.ledger:live())
+        assert.are.same({}, files)
+        assert.are.same({ ["/tmp/lightroom-agent-detail"] = true, ["/tmp/lightroom-agent-detail/0-1"] = true }, folders)
+    end)
+
     local RENDER = { photo_id = 7, long_edge = 1728, tool = "render_photo" }
 
     local function renderWith(args, opts)
         local Handler, sessions, files, _, folders = detailSetup(opts)
         local context = helper.requestContext()
         local render = args == RENDER and Handler.renderSaved or Handler.renderSource
-        local class, reply = helper.outcomeOf(function() return render(args, context) end, context)
+        local class, reply, created = helper.outcomeOf(function() return render(args, context) end, context)
         assert.are.equal("answered", class)
-        return { reply = reply, sessions = sessions, files = files, folders = folders, written = context.ledger:live() }
+        return {
+            reply = reply,
+            sessions = sessions,
+            files = files,
+            folders = folders,
+            created = created,
+            written = context.ledger:live(),
+        }
     end
 
     it("names the original photo rather than the exported JPEG for a sheet cell", function()
@@ -2875,7 +3136,8 @@ describe("HandlerExport.renderSource", function()
                     local before, run = renderWith(args, {}), renderWith(args, { ai = case.ai })
                     assert.are.equal("7", run.reply.data.photo_id)
                     assert.are.equal(1, #run.sessions)
-                    assert.are.equal(2, #run.written)
+                    assert.are.equal(1, #run.written)
+                    assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
                     assert.are.same(before.reply, run.reply)
                     assert.are.same(plainSessions(before.sessions), plainSessions(run.sessions))
                     assert.are.same(before.written, run.written)
@@ -2949,7 +3211,76 @@ describe("HandlerExport.renderSource", function()
         assert.are.same({}, deleted)
     end)
 
-    it("removes render folders started longer ago than a hung export can last, and keeps newer ones", function()
+    for _, case in ipairs({
+        { name = "already exists", leftovers = { "0-1/user.jpg" }, sessionError = "refused" },
+        { name = "appears during creation", collision = true },
+    }) do
+        it("refuses an unowned render folder that " .. case.name, function()
+            local Handler, sessions, files, deleted = detailSetup(case)
+            local class, reply = helper.outcomeOf(function(context) return Handler.renderSource(DETAIL, context) end)
+            assert.are.equal("answered", class)
+            assert.is_true(files["/tmp/lightroom-agent-detail/0-1/user.jpg"])
+            assert.are.same({}, deleted)
+            assert.are.same({}, sessions)
+            assert.are.equal("7", reply.failed[1].photo_id)
+            assert.is_nil(reply.written)
+        end)
+    end
+
+    for _, name in ipairs({ ".DS_Store", "user.jpg" }) do
+        it("removes only the confirmed rendition beside " .. name, function()
+            local Handler, _, files, deleted, folders, photo = detailSetup()
+            local context = helper.requestContext()
+            local render = Handler.render(context, photo, {}, {})
+            local other = render.directory .. "/" .. name
+            files[other] = true
+            (import "LrFileUtils").isEmptyDirectory = function() return true end
+            Handler.discardRender(render)
+            assert.is_true(files[other])
+            assert.is_nil(files[render.path])
+            assert.are.same({ render.path }, deleted)
+            assert.is_true(folders[render.directory])
+        end)
+    end
+
+    it("removes the planned file but keeps the Export write when Lightroom did not confirm the render", function()
+        local run = renderWith(DETAIL, { renderMessage = "render failed", unconfirmedFile = true })
+        assert.is_nil(run.files["/tmp/lightroom-agent-detail/0-1/a.jpg"])
+        assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
+        assert.are.same({
+            unknown = {
+                {
+                    photo_id = "7",
+                    reason = "render failed; written before this stopped: Export photo 7 (one Export history step and the exported mark)",
+                },
+            },
+        }, run.reply)
+    end)
+
+    it("removes only the failed Original and its own sidecars", function()
+        local opts = { renderMessage = "render failed", unconfirmedFile = true }
+        local Handler, _, files, deleted, _, photo = detailSetup(opts)
+        local folder = "/tmp/lightroom-agent-detail/0-1/"
+        opts.duringRender = function()
+            for _, name in ipairs({ "a.acr", "a.xmp", "other.xmp", "a.jpg" }) do
+                files[folder .. name] = true
+            end
+        end
+        local render, problem = Handler.render(helper.requestContext(), photo, {}, { format = "ORIGINAL" })
+        assert.is_nil(render)
+        assert.are.equal("render failed", problem)
+        assert.are.same({ folder .. "a.acr", folder .. "a.arw", folder .. "a.xmp" }, deleted)
+        assert.are.same({ [folder .. "other.xmp"] = true, [folder .. "a.jpg"] = true }, files)
+    end)
+
+    it("hands only the child to the server when the shared base is new", function()
+        local run = renderWith(DETAIL, { noBase = true })
+        assert.are.equal("/tmp/lightroom-agent-detail/0-1/a.jpg", run.reply.data.path)
+        assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
+        assert.is_true(run.folders["/tmp/lightroom-agent-detail"])
+    end)
+
+    it("leaves pre-existing render folders untouched regardless of age", function()
         local base = "/tmp/lightroom-agent-detail/"
         local Handler, sessions, files = detailSetup({
             now = 1000,
@@ -2962,7 +3293,7 @@ describe("HandlerExport.renderSource", function()
 
         Handler.renderSource(DETAIL)
 
-        assert.is_nil(files[base .. "700000-1/abandoned.jpg"])
+        assert.is_true(files[base .. "700000-1/abandoned.jpg"])
         assert.is_true(files[base .. "700001-2/recent.jpg"])
         assert.is_true(files[base .. "other/b.jpg"])
         assert.is_true(files[sessions[1].exportSettings.LR_export_destinationPathPrefix .. "/a.jpg"])
@@ -3003,47 +3334,19 @@ describe("HandlerExport.renderSource", function()
         end
     end
 
-    for _, case in ipairs({
-        { name = "into an existing detail folder", opts = { sessionError = "session refused" }, removed = {} },
-        {
-            name = "after it created the detail folder too",
-            opts = { sessionError = "session refused", noBase = true },
-            removed = { "/tmp/lightroom-agent-detail" },
-        },
-    }) do
-        it(
-            "reports an export session that could not start "
-                .. case.name
-                .. " as failed, naming nothing left on the"
-                .. " photo, and removes the folders it created",
-            function()
-                local Handler, _, files, deleted = detailSetup(case.opts)
-                local r = Handler.renderSource(DETAIL)
-                assert.is_nil(r.unknown)
-                assert.are.same({ { photo_id = "7", reason = "session refused" } }, r.failed)
-                assert.are.same({}, files)
-                assert.matches("^/tmp/lightroom%-agent%-detail/[^/]+$", deleted[1])
-                assert.are.same(case.removed, { unpack(deleted, 2) })
-            end
-        )
-    end
-
-    it(
-        "answers unknown, naming the folder, when the folder it created could not be removed after the render"
-            .. " failed to start",
-        function()
-            local Handler = detailSetup({ sessionError = "session refused", deleteFails = true })
-
-            local r = Handler.renderSource(DETAIL)
-
-            assert.is_nil(r.failed)
-            assert.are.equal("7", r.unknown[1].photo_id)
-            assert.matches(
-                "^session refused; written before this stopped: /tmp/lightroom%-agent%-detail/[^/]+$",
-                r.unknown[1].reason
+    for _, case in ipairs({ { name = "existing base" }, { name = "new base", noBase = true } }) do
+        it("hands cleanup to the server after session refusal with " .. case.name, function()
+            local run = renderWith(DETAIL, { sessionError = "session refused", noBase = case.noBase })
+            assert.are.same({ failed = { { photo_id = "7", reason = "session refused" } } }, run.reply)
+            assert.are.same({}, run.files)
+            assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
+            assert.are.same({}, run.written)
+            assert.are.same(
+                { ["/tmp/lightroom-agent-detail"] = true, ["/tmp/lightroom-agent-detail/0-1"] = true },
+                run.folders
             )
-        end
-    )
+        end)
+    end
 
     it("answers an unknown photo with not_found", function()
         local Handler = detailSetup()

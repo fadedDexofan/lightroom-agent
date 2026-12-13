@@ -21,7 +21,9 @@ local function rotateIfLarge(path, size)
     if size <= MAX_LOG_BYTES then return end
     pcall(function()
         local rolled = path .. ".1"
-        if LrFileUtils.exists(rolled) then LrFileUtils.delete(rolled) end
+        local existing = LrFileUtils.exists(rolled)
+        if existing == "directory" then return end
+        if existing == "file" then LrFileUtils.delete(rolled) end
         LrFileUtils.move(path, rolled)
     end)
 end

@@ -4,6 +4,7 @@ local LrDate = import "LrDate"
 local LrDevelopController = import "LrDevelopController"
 local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
+local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
@@ -184,16 +185,56 @@ function CatalogWrite.invokeAlone(context, catalog, photo, what, fn, ...)
     return recordAndCall(context, what, fn, ...)
 end
 
-function CatalogWrite.createFolder(context, path)
-    if LrFileUtils.exists(path) then return end
-    local topmost, parent = path, LrPathUtils.parent(path)
-    while parent and not LrFileUtils.exists(parent) do
-        topmost, parent = parent, LrPathUtils.parent(parent)
+function CatalogWrite.trackFolders(context, pending, path)
+    local missing = {}
+    while path and not pending[path] and not LrFileUtils.exists(path) do
+        missing[#missing + 1] = path
+        path = LrPathUtils.parent(path)
     end
-    local mark = context.ledger:mark()
-    CatalogWrite.invoke(context, path, LrFileUtils.createAllDirectories, path)
-    if not LrFileUtils.exists(topmost) then context.ledger:undone(mark) end
-    return topmost
+    for index = #missing, 1, -1 do
+        local folder = missing[index]
+        local before = context.ledger:mark()
+        CatalogWrite.recordPending(context, folder)
+        pending[folder] = { path = folder, before = before, after = context.ledger:mark() }
+    end
+end
+
+function CatalogWrite.confirmFolders(context, pending)
+    local ordered, seen, created = {}, {}, {}
+    for _, folder in pairs(pending) do
+        ordered[#ordered + 1] = folder
+    end
+    table.sort(ordered, function(left, right) return left.before < right.before end)
+    for _, folder in ipairs(ordered) do
+        local path = folder.path
+        local key = LrFileUtils.exists(path) == "directory" and LrPathUtils.standardizePath(path)
+        if key and not seen[key] then
+            seen[key] = true
+            created[#created + 1] = path
+        else
+            context.ledger:undone(folder.before, folder.after)
+        end
+    end
+    table.sort(created)
+    return created
+end
+
+function CatalogWrite.createFolder(context, path)
+    if LrFileUtils.exists(path) then return {} end
+    prepareInvocation(context, path)
+    local pending = {}
+    CatalogWrite.trackFolders(context, pending, path)
+    local ok, success, made = LrTasks.pcall(LrFileUtils.createAllDirectories, path)
+    if ok and success and made == false then
+        for _, folder in pairs(pending) do
+            context.ledger:undone(folder.before, folder.after)
+        end
+        return {}
+    end
+    local created = CatalogWrite.confirmFolders(context, pending)
+    if not ok then error("could not create folder " .. path .. ": " .. Reply.messageOf(success), 0) end
+    if success and made == true and #created == 1 and created[1] == path then return created, pending[path] end
+    return created
 end
 
 function CatalogWrite.copyFile(context, source, target)

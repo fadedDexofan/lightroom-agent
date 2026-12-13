@@ -425,7 +425,7 @@ describe("rendering a photo with its saved settings", function()
         end
         local catalog = helper.fakeCatalog({ photos = { photo } })
         catalog.getTargetPhoto = function() return photo end
-        local files = { ["/tmp"] = "directory" }
+        local files = { ["/tmp"] = "directory", ["/p/a.arw"] = "file" }
         local function exists(path) return files[path] end
         local exports = helper.fakeExports({ exists = exists, write = function(path) files[path] = "file" end })
         helper.installImport({
@@ -444,13 +444,19 @@ describe("rendering a photo with its saved settings", function()
                 end,
             },
             LrApplicationView = { getCurrentModuleName = function() return module end },
-            LrStringUtils = { encodeBase64 = function(s) return "b64(" .. s .. ")" end },
+            LrStringUtils = { lower = string.lower, encodeBase64 = function(s) return "b64(" .. s .. ")" end },
             LrPathUtils = {
                 getStandardFilePath = function() return "/tmp" end,
                 child = function(dir, name) return dir .. "/" .. name end,
                 parent = function(path) return path:match("^(.+)/[^/]+$") end,
             },
-            LrFileUtils = { exists = exists, createAllDirectories = function(path) files[path] = "directory" end },
+            LrFileUtils = {
+                exists = exists,
+                createAllDirectories = function(path)
+                    files[path] = "directory"
+                    return true, true
+                end,
+            },
             LrExportSession = exports.LrExportSession,
         })
         package.loaded["export/HandlerPreview"] = nil
@@ -839,8 +845,22 @@ describe("rendering a photo with its saved settings", function()
         local trial = helper.temporaryRender({ auto_tone = true }, { sheet = true })
         assert.are.equal("answered", trial.class, tostring(trial.answer))
         assert.are.equal("photo.cr3", trial.answer.data.file_name)
+        assert.are.same({ trial.answer.data.path:match("^(.+)/[^/]+$") }, trial.createdFolders)
+        assert.are.same({}, trial.written)
         assert.are.equal("9", trial.exported)
         assert.are.same({ "9" }, trial.removed)
+    end)
+
+    it("removes a failed copy rendition and reports its folder to the server", function()
+        local trial = helper.temporaryRender({ auto_tone = true }, { renderMessage = "render failed" })
+        assert.are.equal("failed", trial.class)
+        assert.are.equal("Temporary copy 9 was removed. Render failed: render failed", trial.answer)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({}, trial.written)
+        local directory = trial.renderPath:match("^(.+)/photo%.jpg$")
+        assert.are.same({ directory }, trial.createdFolders)
+        assert.are.equal("directory", trial.files[directory])
+        assert.is_nil(trial.files[trial.renderPath])
     end)
 
     it("applies a profile, preset, explicit settings and Auto to the temporary copy in order", function()

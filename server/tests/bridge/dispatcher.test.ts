@@ -1,10 +1,15 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
   Dispatcher,
   LATE_REPLY_GRACE_MS,
   PluginNotSentError,
   PluginTimeoutError,
+  pluginCaller,
 } from '../../src/bridge/dispatcher.js';
+import { DETAIL_RENDER_FOLDER } from '../../src/tools/tool-result.js';
 import { logTimingTo } from '../../src/bridge/timing-log.js';
 
 interface SentRequest {
@@ -221,15 +226,67 @@ describe('Dispatcher', () => {
     expect(settled).toBe(true);
   });
 
+  it.each(['empty directory', 'JPEG'])('settles only the matched late reply after cleaning its %s', async (kind) => {
+    const root = mkdtempSync(join(tmpdir(), 'lragent-late-'));
+    vi.useFakeTimers();
+    try {
+      const base = join(root, DETAIL_RENDER_FOLDER);
+      const own = join(base, '1-1');
+      const other = join(base, '2-2');
+      mkdirSync(own, { recursive: true });
+      mkdirSync(other);
+      const path = join(own, 'a.jpg');
+      const unrelated = join(other, 'b.jpg');
+      writeFileSync(unrelated, 'keep');
+      const jpeg = kind === 'JPEG';
+      if (jpeg) writeFileSync(path, 'late');
+      const consume = vi.fn();
+      const pending = pluginCaller(dispatcher)(jpeg ? 'render_source' : 'get_subject_box', {}, 1000, { consume });
+      const id = parseSent(sent[0]).id;
+      vi.advanceTimersByTime(1000);
+      const error = await pending.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(PluginTimeoutError);
+      if (!(error instanceof PluginTimeoutError)) throw error;
+      expect(error.timeoutMs).toBe(1000);
+      expect(parseSent(sent[1]).params).toEqual({ request_id: id });
+      let settled = false;
+      void error.settled.then(() => {
+        settled = true;
+      });
+      dispatcher.handleResponseLine(
+        JSON.stringify({
+          id: 'unrelated',
+          created_folders: [other],
+          result: { data: { path: unrelated, route: 'export' } },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(LATE_REPLY_GRACE_MS - 1);
+      expect(settled).toBe(false);
+      dispatcher.handleResponseLine(
+        JSON.stringify({
+          id,
+          created_folders: [own],
+          result: { data: jpeg ? { path, route: 'export' } : { photo_id: '7' } },
+        }),
+      );
+      await error.settled;
+      expect(settled).toBe(true);
+      expect(consume).not.toHaveBeenCalled();
+      expect(existsSync(own)).toBe(false);
+      expect(existsSync(unrelated)).toBe(true);
+      expect(existsSync(base)).toBe(true);
+      await expect(pending).rejects.toBe(error);
+    } finally {
+      vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('settles a timed-out request after the late-reply grace when no reply comes', async () => {
     vi.useFakeTimers();
     try {
-      const graced = new Dispatcher({
-        send: () => true,
-        getToken: () => 'test-token',
-        connectionGeneration: () => 0,
-      });
-      const pending = graced.call('slow', {}, 1000);
+      const pending = pluginCaller(dispatcher)('slow', {}, 1000);
+      const id = parseSent(sent[0]).id;
       const caught = pending.catch((error: unknown) => error);
       vi.advanceTimersByTime(1000);
       const error = (await caught) as PluginTimeoutError;
@@ -243,6 +300,8 @@ describe('Dispatcher', () => {
       vi.advanceTimersByTime(1);
       await error.settled;
       expect(settled).toBe(true);
+      dispatcher.handleResponseLine(JSON.stringify({ id, result: { data: {} } }));
+      expect(logs.at(-1)).toContain('unknown id');
     } finally {
       vi.useRealTimers();
     }

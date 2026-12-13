@@ -1,5 +1,5 @@
 import { logTiming } from "./timing-log.js";
-import type { PluginReply } from "../tools/tool-result.js";
+import { settlePluginReply, type PluginReply, type ReplyConsumer } from "../tools/tool-result.js";
 
 export const REQUEST_CANCELLED = "Request cancelled";
 
@@ -13,9 +13,35 @@ export interface CallOptions {
   minimumMs?: number;
   signal?: AbortSignal;
   onProgress?: (progress: ToolProgress) => void;
+  consume?: ReplyConsumer;
 }
 
 export type PluginResponse = PluginReply & { id: string };
+
+export function pluginCaller(dispatcher: Pick<Dispatcher, "call">): Dispatcher["call"] {
+  return async (action, params, timeoutMs, options) => {
+    let response: PluginResponse;
+    try {
+      response = await dispatcher.call(action, params, timeoutMs, options);
+    } catch (error) {
+      if (!(error instanceof PluginTimeoutError)) throw error;
+      const settled = error.settled.then(settleLateReply).catch((cause: unknown) => {
+        console.error(`Late reply cleanup failed for ${action}: ${String(cause)}`);
+      });
+      throw new PluginTimeoutError(error.timeoutMs, settled);
+    }
+    const { id, ...reply } = response;
+    return { id, ...(await settlePluginReply(reply, options?.consume)) };
+  };
+}
+
+async function settleLateReply(late: PluginResponse | void): Promise<void> {
+  if (!late?.created_folders) return;
+  await settlePluginReply(late, async (raw) => ({
+    answer: raw,
+    file: (raw.result?.data as { path?: string } | undefined)?.path,
+  }));
+}
 
 export class PluginNotSentError extends Error {
   constructor(message: string) {
@@ -35,7 +61,7 @@ export const LATE_REPLY_GRACE_MS = 60_000;
 export class PluginTimeoutError extends Error {
   constructor(
     readonly timeoutMs: number,
-    readonly settled: Promise<void>,
+    readonly settled: Promise<PluginResponse | void>,
   ) {
     super(`Plugin response timeout (${timeoutMs / 1000}s)`);
     this.name = "PluginTimeoutError";
@@ -62,7 +88,7 @@ export class Dispatcher {
   private readonly send: (line: string) => boolean;
   private readonly getToken: () => string;
   private readonly connectionGeneration: () => number;
-  private readonly lingering = new Map<string, () => void>();
+  private readonly lingering = new Map<string, (reply?: PluginResponse) => void>();
 
   constructor(opts: DispatcherOptions) {
     this.send = opts.send;
@@ -93,7 +119,7 @@ export class Dispatcher {
       const finish = this.lingering.get(resp.id);
       if (finish) {
         console.error(`Late response for timed-out id: ${resp.id}`);
-        finish();
+        finish(resp);
         return;
       }
       console.error(`Response for unknown id: ${resp.id}`);
@@ -175,12 +201,12 @@ export class Dispatcher {
     return responsePromise.finally(() => logTiming(`id=${id} action=${action} phase=plugin`, sentAt));
   }
 
-  private lingerFor(id: string): Promise<void> {
-    return new Promise<void>((resolve) => {
-      const finish = () => {
+  private lingerFor(id: string): Promise<PluginResponse | undefined> {
+    return new Promise((resolve) => {
+      const finish = (reply?: PluginResponse) => {
         clearTimeout(grace);
         this.lingering.delete(id);
-        resolve();
+        resolve(reply);
       };
       const grace = setTimeout(finish, LATE_REPLY_GRACE_MS);
       grace.unref?.();

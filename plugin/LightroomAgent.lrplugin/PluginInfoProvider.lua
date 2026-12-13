@@ -188,6 +188,7 @@ local function sendResponse(response, waitLimitSeconds)
         addLog("JSON encode failed id=" .. tostring(response.id) .. ": " .. tostring(payload))
         payload = JSON:encode({
             id = response.id,
+            created_folders = response.created_folders,
             effect = "unknown",
             error = "The plug-in's reply could not be encoded as JSON ("
                 .. tostring(payload)
