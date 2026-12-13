@@ -248,13 +248,9 @@ fn rgb_of(
     } else {
         pixels
     };
-    if !to_srgb.is_identity() {
-        for pixel in rgb.as_chunks_mut::<3>().0 {
-            *pixel = to_srgb.convert(pixel.map(u16::from)).ok_or_else(|| {
-                Refusal::because("The JPEG's colours could not be converted to sRGB.")
-            })?;
-        }
-    }
+    to_srgb
+        .convert_pixels(rgb.as_chunks_mut::<3>().0)
+        .ok_or_else(|| Refusal::because("The JPEG's colours could not be converted to sRGB."))?;
     Ok(rgb)
 }
 
@@ -317,7 +313,7 @@ mod tests {
         let strips = split(file).ok_or_else(|| Refusal::because("not split"))?;
         let mut rows = Vec::new();
         for strip in &strips {
-            rows.extend(strip_rows(strip, headers.width, &ToSrgb::Scale(1.0))?);
+            rows.extend(strip_rows(strip, headers.width, &ToSrgb::Identity)?);
         }
         Ok(rows)
     }
@@ -335,7 +331,7 @@ mod tests {
             ),
         ] {
             let headers = headers(file)?;
-            let whole = rgb_of(file, (headers.width, headers.height), &ToSrgb::Scale(1.0))?;
+            let whole = rgb_of(file, (headers.width, headers.height), &ToSrgb::Identity)?;
             let stripped = stripped_pixels(file)?;
             let differing = whole.iter().zip(&stripped).filter(|(a, b)| a != b).count();
             assert_eq!(

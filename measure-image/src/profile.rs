@@ -175,10 +175,7 @@ struct Tag<'a> {
 }
 
 fn tags_of(profile: &[u8]) -> HashMap<&[u8], Tag<'_>> {
-    let Some(count) = be_u32(profile, 128)
-        .and_then(offset)
-        .filter(|_| profile.len() >= 132)
-    else {
+    let Some(count) = be_u32(profile, 128).and_then(offset) else {
         return HashMap::new();
     };
     (0..count)
@@ -309,13 +306,7 @@ impl Curve {
                 e,
                 f,
             } => {
-                let power = |x: f64| {
-                    if a * x + b > 0.0 {
-                        (a * x + b).powf(*g)
-                    } else {
-                        0.0
-                    }
-                };
+                let power = |x: f64| (a * x + b).max(0.0).powf(*g);
                 match kind {
                     Parametric::Power => x.powf(*g),
                     Parametric::Cie122 => {
@@ -359,28 +350,25 @@ fn s15_fixed16(bytes: &[u8], at: usize) -> Option<f64> {
 fn curve_of(tag: Option<&Tag>) -> Option<Curve> {
     let Tag { kind, body } = tag?;
     match *kind {
-        b"curv" if body.len() >= 12 => {
+        b"curv" => {
             let count = be_u32(body, 8).and_then(offset)?;
-            if body.len() < count.checked_mul(2)?.checked_add(12)? {
-                return None;
-            }
             Some(match count {
                 0 => Curve::Identity,
                 1 => Curve::Gamma(f64::from(be_u16(body, 12)?) / 256.0),
-                _ => Curve::Table(
-                    (0..count)
-                        .map(|i| be_u16(body, 12 + i * 2).map(|v| f64::from(v) / 65535.0))
-                        .collect::<Option<_>>()?,
-                ),
+                _ => {
+                    let samples = body.get(12..)?.as_chunks::<2>().0.get(..count)?;
+                    Curve::Table(
+                        samples
+                            .iter()
+                            .map(|&pair| f64::from(u16::from_be_bytes(pair)) / 65535.0)
+                            .collect(),
+                    )
+                }
             })
         }
-        b"para" if body.len() >= 16 => {
+        b"para" => {
             let kind = Parametric::of(be_u16(body, 8)?)?;
-            let count = kind.parameters();
-            if body.len() < 12 + count * 4 {
-                return None;
-            }
-            let p: Vec<f64> = (0..count)
+            let p: Vec<f64> = (0..kind.parameters())
                 .map(|i| s15_fixed16(body, 12 + i * 4))
                 .collect::<Option<_>>()?;
             let at = |i: usize, default: f64| p.get(i).copied().unwrap_or(default);
@@ -400,7 +388,7 @@ fn curve_of(tag: Option<&Tag>) -> Option<Curve> {
 }
 
 fn xyz_tag(tag: Option<&Tag>) -> Option<[f64; 3]> {
-    let tag = tag.filter(|tag| tag.kind == b"XYZ " && tag.body.len() >= 20)?;
+    let tag = tag.filter(|tag| tag.kind == b"XYZ ")?;
     Some([
         s15_fixed16(tag.body, 8)?,
         s15_fixed16(tag.body, 12)?,
@@ -427,9 +415,6 @@ fn profile_id(profile: &[u8]) -> Option<String> {
 }
 
 fn recognised(profile: &[u8], tags: &HashMap<&[u8], Tag>) -> Option<Space> {
-    if profile.len() < 128 {
-        return None;
-    }
     if profile_id(profile).as_deref() == Some(PUBLISHED_SRGB_PROFILE_ID) {
         return Some(Space::Srgb);
     }
@@ -509,6 +494,7 @@ pub(crate) fn read_profile(source: &ColourSource) -> Result<Reading, Refusal> {
 
 #[derive(Debug)]
 pub(crate) enum ToSrgb {
+    Identity,
     Scale(f64),
     Matrix {
         m: Matrix,
@@ -525,7 +511,11 @@ impl ToSrgb {
     pub(crate) fn new(space: Space, max_level: u16) -> Option<Self> {
         let max = f64::from(max_level);
         if space == Space::Srgb {
-            return Some(ToSrgb::Scale(255.0 / max));
+            return Some(if max_level == 255 {
+                Self::Identity
+            } else {
+                Self::Scale(255.0 / max)
+            });
         }
         let m = multiply(&inverse(&to_xyz(Space::Srgb)), &to_xyz(space));
         let linear = (0..=max_level)
@@ -534,24 +524,32 @@ impl ToSrgb {
         let encoded = (0..=ENCODE_STEPS)
             .map(|step| level_of(255.0 * srgb_encode(f64::from(step) / f64::from(ENCODE_STEPS))))
             .collect::<Option<_>>()?;
-        Some(ToSrgb::Matrix { m, linear, encoded })
+        Some(Self::Matrix { m, linear, encoded })
     }
 
-    pub(crate) fn is_identity(&self) -> bool {
+    pub(crate) fn convert_pixels(&self, pixels: &mut [[u8; 3]]) -> Option<()> {
         match self {
-            ToSrgb::Scale(scale) => (scale - 1.0).abs() < f64::EPSILON,
-            ToSrgb::Matrix { .. } => false,
+            Self::Identity => Some(()),
+            Self::Scale(_) | Self::Matrix { .. } => pixels.iter_mut().try_for_each(|pixel| {
+                *pixel = self.convert(pixel.map(u16::from))?;
+                Some(())
+            }),
         }
     }
 
     pub(crate) fn convert(&self, [red, green, blue]: [u16; 3]) -> Option<[u8; 3]> {
         match self {
-            ToSrgb::Scale(scale) => Some([
+            Self::Identity => Some([
+                u8::try_from(red).ok()?,
+                u8::try_from(green).ok()?,
+                u8::try_from(blue).ok()?,
+            ]),
+            Self::Scale(scale) => Some([
                 level_of(f64::from(red) * scale)?,
                 level_of(f64::from(green) * scale)?,
                 level_of(f64::from(blue) * scale)?,
             ]),
-            ToSrgb::Matrix { m, linear, encoded } => {
+            Self::Matrix { m, linear, encoded } => {
                 let lin = |level: u16| linear.get(usize::from(level)).copied();
                 let v = [lin(red)?, lin(green)?, lin(blue)?];
                 let clip = |x: f64| {
@@ -572,6 +570,8 @@ impl ToSrgb {
 
 #[cfg(test)]
 mod tests {
+    mod curves;
+
     use super::*;
 
     #[test]
@@ -600,7 +600,9 @@ mod tests {
         Ok(())
     }
 
-    fn profile(tags: &[(&[u8; 4], Option<u32>, Vec<u8>)]) -> Vec<u8> {
+    type ProfileTag = (&'static [u8; 4], Option<u32>, Vec<u8>);
+
+    fn profile(tags: &[ProfileTag]) -> Vec<u8> {
         let mut header = vec![0u8; 128];
         if let Some(space) = header.get_mut(16..24) {
             space.copy_from_slice(b"RGB XYZ ");
@@ -645,6 +647,7 @@ mod tests {
     }
 
     const UNNAMED: &str = "The image carries the colour profile of an unnamed ICC profile, which is neither sRGB, Display P3 nor Adobe RGB (1998).";
+    const PROBE_REFUSAL: &str = "The image carries the colour profile \"Probe\", which is neither sRGB, Display P3 nor Adobe RGB (1998).";
 
     #[test]
     fn ignores_a_tag_that_ends_past_the_address_space() {
@@ -653,13 +656,16 @@ mod tests {
     }
 
     #[test]
-    fn ignores_a_description_record_that_ends_past_the_address_space() {
-        let mut mluc = b"mluc\0\0\0\0".to_vec();
-        for value in [1, 12, 0x656e_5553, 0x20, u32::MAX - 15] {
-            mluc.extend(u32::to_be_bytes(value));
+    fn ignores_absent_or_out_of_bounds_description_records() {
+        for (count, length, start) in [(0, 2, 28), (1, 0x20, u32::MAX - 15)] {
+            let mut mluc = b"mluc\0\0\0\0".to_vec();
+            for value in [count, 12, 0x656e_5553, length, start] {
+                mluc.extend(u32::to_be_bytes(value));
+            }
+            mluc.extend(b"\0A");
+            let icc = profile(&[(b"desc", None, mluc)]);
+            assert_eq!(refusal(&icc), UNNAMED, "count {count}, offset {start}");
         }
-        let icc = profile(&[(b"desc", None, mluc)]);
-        assert_eq!(refusal(&icc), UNNAMED);
     }
 
     #[test]
@@ -681,9 +687,6 @@ mod tests {
             (b"gTRC", None, curve()),
             (b"bTRC", None, curve()),
         ]);
-        assert_eq!(
-            refusal(&icc),
-            "The image carries the colour profile \"Probe\", which is neither sRGB, Display P3 nor Adobe RGB (1998)."
-        );
+        assert_eq!(PROBE_REFUSAL, refusal(&icc));
     }
 }

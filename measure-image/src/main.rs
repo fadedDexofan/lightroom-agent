@@ -322,6 +322,8 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    mod png;
+
     use super::*;
 
     const PROGRESSIVE: &[u8] = include_bytes!("../fixtures/progressive.jpg");

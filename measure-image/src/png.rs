@@ -1,3 +1,5 @@
+use std::ops::BitOr;
+
 use miniz_oxide::inflate::core::inflate_flags::{
     TINFL_FLAG_HAS_MORE_INPUT, TINFL_FLAG_PARSE_ZLIB_HEADER,
     TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
@@ -127,53 +129,46 @@ fn header_of(data: &[u8]) -> Result<Header, Refusal> {
     })
 }
 
-fn zlib_words(status: TINFLStatus) -> &'static str {
-    match status {
+fn inflate_error(status: TINFLStatus, too_large: &str) -> Refusal {
+    Refusal::because(match status {
+        TINFLStatus::HasMoreOutput => too_large,
         TINFLStatus::FailedCannotMakeProgress | TINFLStatus::NeedsMoreInput => {
             "unexpected end of file"
         }
         TINFLStatus::Adler32Mismatch => "incorrect data check",
-        TINFLStatus::Failed
-        | TINFLStatus::BadParam
-        | TINFLStatus::Done
-        | TINFLStatus::HasMoreOutput => "invalid compressed data",
-    }
-}
-
-fn inflated(data: &[u8], limit: usize, too_large: &str) -> Result<Vec<u8>, Refusal> {
-    decompress_to_vec_zlib_with_limit(data, limit).map_err(|error| match error.status {
-        TINFLStatus::HasMoreOutput => Refusal::because(too_large),
-        status => Refusal::because(zlib_words(status)),
+        TINFLStatus::Failed | TINFLStatus::BadParam | TINFLStatus::Done => {
+            "invalid compressed data"
+        }
     })
 }
 
 fn image_data(parts: &[&[u8]], expected: usize, too_large: &str) -> Result<Vec<u8>, Refusal> {
+    let flags = [
+        TINFL_FLAG_PARSE_ZLIB_HEADER,
+        TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+        TINFL_FLAG_HAS_MORE_INPUT,
+    ]
+    .into_iter()
+    .fold(0, u32::bitor);
+    let mut decoder = Box::<DecompressorOxide>::default();
     let mut out = vec![0; expected + 1];
-    let mut decompressor = Box::<DecompressorOxide>::default();
     let mut written = 0;
-    let base = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    for (index, part) in parts.iter().enumerate() {
-        let flags = if index + 1 == parts.len() {
-            base
-        } else {
-            base | TINFL_FLAG_HAS_MORE_INPUT
-        };
-        let (status, _, produced) = decompress(&mut decompressor, part, &mut out, written, flags);
+    for part in parts {
+        let (status, _, produced) = decompress(&mut decoder, part, &mut out, written, flags);
         written += produced;
         if written > expected {
             return Err(Refusal::because(too_large));
         }
         match status {
+            TINFLStatus::NeedsMoreInput => {}
             TINFLStatus::Done => {
                 out.truncate(written);
                 return Ok(out);
             }
-            TINFLStatus::NeedsMoreInput if flags & TINFL_FLAG_HAS_MORE_INPUT != 0 => {}
-            TINFLStatus::HasMoreOutput => return Err(Refusal::because(too_large)),
-            status => return Err(Refusal::because(zlib_words(status))),
+            error => return Err(inflate_error(error, too_large)),
         }
     }
-    Err(Refusal::because(zlib_words(TINFLStatus::NeedsMoreInput)))
+    Err(inflate_error(TINFLStatus::NeedsMoreInput, too_large))
 }
 
 pub(crate) fn read(file: &[u8]) -> Result<Png<'_>, Refusal> {
@@ -218,11 +213,11 @@ pub(crate) fn read(file: &[u8]) -> Result<Png<'_>, Refusal> {
                     .filter(|&name_end| body.get(name_end + 1) == Some(&0))
                     .and_then(|name_end| body.get(name_end + 2..))
                     .ok_or_else(|| Refusal::because("The PNG colour profile cannot be read."))?;
-                icc = Some(inflated(
-                    profile,
-                    MAX_PROFILE_BYTES,
-                    "The PNG colour profile inflates past 16 MiB.",
-                )?);
+                let too_large = "The PNG colour profile inflates past 16 MiB.";
+                icc = Some(
+                    decompress_to_vec_zlib_with_limit(profile, MAX_PROFILE_BYTES)
+                        .map_err(|error| inflate_error(error.status, too_large))?,
+                );
             }
             b"IEND" => {
                 ended = true;
