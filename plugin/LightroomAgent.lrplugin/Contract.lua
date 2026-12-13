@@ -56,6 +56,7 @@ return {
         list_spots = { "spots/HandlerSpots", "list" },
         match_photo_style = { "develop/HandlerDevelop", "matchPhotoStyle" },
         plan_crop = { "develop/HandlerCrop", "plan" },
+        prepare_renders = { "export/HandlerPreview", "prepareRenders" },
         project_focus_subjects = { "catalog/HandlerMetadata", "projectFocusSubjects" },
         read_develop_ranges = { "develop/HandlerDevelopKeys", "ranges" },
         read_focus_sources = { "catalog/HandlerMetadata", "getFocusSources" },
@@ -487,6 +488,7 @@ return {
     SAVED_SETTINGS_REPLY_RESERVE_SECONDS = 5,
     DETAIL_RENDER_FOLDER = "lightroom-agent-detail",
     MAX_IMAGE_BYTES = 3670016,
+    EXPORT_PHOTO_RESERVE_SECONDS = 60,
     RENDITION_JPEG_QUALITY = 80,
     INTERNAL_RENDITION_EDGE = 864,
     DEFAULT_PAGE_LIMIT = 100,
@@ -508,5 +510,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.7.0",
-    BUILD = "e904ed375987515c",
+    BUILD = "f874c7b5761cea4f",
 }

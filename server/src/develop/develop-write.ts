@@ -107,7 +107,7 @@ export function roundingNote(rounded: Rounded[], photoId?: Input): string[] {
   ];
 }
 
-function unreadKeys(settings: Record<string, unknown>): string[] {
+export function unreadKeys(settings: Record<string, unknown>): string[] {
   return [...new Set(rulesTouchedBy(settings).flatMap((rule) => rule.reads))].filter((key) => !(key in settings));
 }
 

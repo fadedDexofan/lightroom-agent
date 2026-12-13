@@ -566,10 +566,14 @@ local function previewDevelopSettings(catalog, entries, resolved, targetOf, list
     return result, remaining
 end
 
+function DevelopHandler.resolvePreset(args)
+    local selected = findPreset(args)
+    return selected, normalizedPresetSettings(selected.preset)
+end
+
 function DevelopHandler.applyDevelopPreset(args, context)
-    local selectedPreset = findPreset(args)
+    local selectedPreset, presetSettings = DevelopHandler.resolvePreset(args)
     local catalog = LrApplication.activeCatalog()
-    local presetSettings = normalizedPresetSettings(selectedPreset.preset)
     if args.dry_run then
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
         local target = { plan = previewPlan(presetSettings) }

@@ -40,7 +40,7 @@ const WHITE_BALANCE_WRITE =
 const HDR_EDITING =
   "HDR editing is per photo: HDREditMode 1 turns it on, and HDRMaxValue and the SDR sliders (SDRBrightness, SDRContrast, SDRClarity, SDRHighlights, SDRShadows, SDRWhites, SDRBlend) act only on an HDR-edited photo, the SDR sliders on its SDR rendition. These nine keys are sent as given, without rounding, because their storage increments are not established: a value Lightroom stores differently comes back in adjusted. Turning HDR editing off can remove the extended tone curves: a write of HDREditMode 0 also reads them back and lists those Lightroom removed in removed ({photo_id, keys}) with a warning, without changing the outcome.";
 
-const developSettingsRules: readonly ArgumentRule[] = [
+export const developSettingsRules: readonly ArgumentRule[] = [
   {
     text: `settings must leave out the keys another tool writes: ${WRITTEN_ELSEWHERE}`,
     holds: (args) => keysRefusedFor("set_develop_settings", Object.keys(settingsOf(args))).length === 0,
@@ -94,7 +94,7 @@ const cropRules: readonly ArgumentRule[] = [
   },
 ];
 
-const developSettingsProperty = developSettingsSchema(DEVELOP_KEYS, "set_develop_settings");
+export const developSettingsProperty = developSettingsSchema(DEVELOP_KEYS, "set_develop_settings");
 
 const DEVELOP_SETTING_NAMES = {
   type: "array",

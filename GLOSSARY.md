@@ -186,9 +186,13 @@ One of `red`, `yellow`, `green`, `blue`, `purple` or `none`. A photo without a l
 
 The first free name `export_photos` finds with `on_existing: "version"`. It tries the name assigned within the call, including any copy name or photo id suffix, then adds `-v2`, `-v3` and so on before the extension. A probe reserves no file on disk.
 
+### Temporary development
+
+A set of Develop changes for a render only. `render_photo` takes one in `develop` for all the requested photos or a list of labelled variants for one photo. Each variant starts from the photo's saved settings. A label alone requests those settings unchanged.
+
 ### Render route
 
-How `render_photo` made the image. The private route (`private`) renders the saved settings in memory from a final-quality negative Lightroom already holds. The export route (`export`) makes a temporary JPEG through Lightroom's export session. Only the export route leaves an Export history step and the exported mark. The reply lists these effects in `left_on_photo`.
+How `render_photo` made the image. The private route (`private`) renders the saved settings or a temporary development in memory from a final-quality negative Lightroom already holds. The export route (`export`) makes a temporary JPEG through Lightroom's export session. Only the export route leaves an Export history step and the exported mark. The reply lists these effects in `left_on_photo`.
 
 ### Displayed frame
 

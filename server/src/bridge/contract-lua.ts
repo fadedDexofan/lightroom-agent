@@ -3,7 +3,11 @@ import { DEVELOP_KEYS, LOCAL_KEYS, WHITE_BALANCE_KEYS, transfersStyle } from "..
 import { EXPORT_FORMATS, EXPORT_SETTINGS, HDR_OUTPUTS, HDR_OUTPUTS_TEXT } from "../export/export-settings.js";
 import { MAX_IMAGE_BYTES } from "../export/preview-sizes.js";
 import { DETAIL_RENDER_FOLDER } from "../export/photo-detail.js";
-import { INTERNAL_RENDITION_EDGE, RENDITION_JPEG_QUALITY } from "../export/photo-render.js";
+import {
+  EXPORT_PHOTO_RESERVE_SECONDS,
+  INTERNAL_RENDITION_EDGE,
+  RENDITION_JPEG_QUALITY,
+} from "../export/photo-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "./ports.js";
 import { BATCH_REPLY_RESERVE_MS, SAVED_SETTINGS_REPLY_RESERVE_MS } from "../tools/input-batch.js";
@@ -117,6 +121,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     SAVED_SETTINGS_REPLY_RESERVE_SECONDS: SAVED_SETTINGS_REPLY_RESERVE_MS / 1000,
     DETAIL_RENDER_FOLDER,
     MAX_IMAGE_BYTES,
+    EXPORT_PHOTO_RESERVE_SECONDS,
     RENDITION_JPEG_QUALITY,
     INTERNAL_RENDITION_EDGE,
     DEFAULT_PAGE_LIMIT,

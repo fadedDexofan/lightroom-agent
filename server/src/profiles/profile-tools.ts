@@ -6,10 +6,9 @@ export interface ListProfilesArgs {
   photo_ids: OnePhoto;
 }
 
-export type SetProfileArgs =
-  | { photo_ids: readonly Input[]; amount: number }
-  | { photo_ids: readonly Input[]; profile: string; group?: string }
-  | { photo_ids: readonly Input[]; uuid: string };
+export type ProfileSelector = { profile: string; group?: string } | { uuid: string };
+
+export type SetProfileArgs = { photo_ids: readonly Input[] } & (ProfileSelector | { amount: number });
 
 interface Choices {
   photo_id: string;
@@ -78,12 +77,12 @@ export async function listProfiles(
   };
 }
 
-function wanted(args: Exclude<SetProfileArgs, { amount: number }>): (profile: ProfileFile) => boolean {
+function wanted(args: ProfileSelector): (profile: ProfileFile) => boolean {
   if ("uuid" in args) return (profile) => profile.kind === "look" && profile.uuid === args.uuid;
   return (profile) => profile.name === args.profile && (args.group === undefined || profile.group === args.group);
 }
 
-function nameOf(args: Exclude<SetProfileArgs, { amount: number }>): string {
+function nameOf(args: ProfileSelector): string {
   if ("uuid" in args) return `with the uuid ${args.uuid}`;
   return `named ${args.profile}${args.group === undefined ? "" : ` in ${args.group}`}`;
 }
@@ -97,9 +96,21 @@ export async function setProfile(
   if ("amount" in args) {
     return dispatcher.call("write_profile", { photo_ids: args.photo_ids, amount: args.amount }, budgetMs, options);
   }
+  const choice = profileCandidates(args);
+  if (!("candidates" in choice)) return choice;
+  return dispatcher.call("write_profile", { photo_ids: args.photo_ids, ...choice }, budgetMs, options);
+}
+
+export interface ProfileCandidates {
+  candidates: (ProfileFile & Pick<ReadProfile, "settings">)[];
+  bases: ProfileFile[];
+}
+
+export function profileCandidates(args: ProfileSelector): ProfileCandidates | PluginReply {
   const read = installedProfiles();
   if (!Array.isArray(read)) return read;
-  const candidates = read.filter(({ profile }) => wanted(args)(profile));
+  const matches = wanted(args);
+  const candidates = read.filter(({ profile }) => matches(profile));
   if (candidates.length === 0) {
     return {
       error: `No installed profile is ${nameOf(args)}: list_profiles lists the profiles a photo can take; nothing was written`,
@@ -109,14 +120,8 @@ export async function setProfile(
   const bases = new Set(
     candidates.flatMap(({ profile }) => (profile.kind === "look" && profile.base ? [profile.base] : [])),
   );
-  return dispatcher.call(
-    "write_profile",
-    {
-      photo_ids: args.photo_ids,
-      candidates: candidates.map(({ profile, settings }) => ({ ...profile, settings })),
-      bases: read.flatMap(({ profile }) => (profile.kind === "dcp" && bases.has(profile.name) ? [profile] : [])),
-    },
-    budgetMs,
-    options,
-  );
+  return {
+    candidates: candidates.map(({ profile, settings }) => ({ ...profile, settings })),
+    bases: read.flatMap(({ profile }) => (profile.kind === "dcp" && bases.has(profile.name) ? [profile] : [])),
+  };
 }

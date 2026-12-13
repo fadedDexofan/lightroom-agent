@@ -114,7 +114,7 @@ const presetSelectorSchema: InputSchema = {
   properties: presetSelectorProperties,
 };
 
-const nestedPresetSelectorSchema = {
+export const nestedPresetSelectorSchema = {
   ...presetSelectorSchema,
   anyOf: [{ required: ["preset_uuid"] }, { required: ["preset_name"] }],
 };

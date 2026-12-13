@@ -369,7 +369,7 @@ describe("HandlerPreview.renderPreview", function()
 end)
 
 describe("rendering a photo with its saved settings", function()
-    local function render(case, module, locked)
+    local function render(case, module, locked, unit)
         local calls, released, settings = {}, {}, { Exposure2012 = 1.25 }
         local raw = { __index = function(_, key) error("Bad key for raw parameters: " .. key, 0) end }
         local params = setmetatable({}, raw)
@@ -407,6 +407,12 @@ describe("rendering a photo with its saved settings", function()
         if case == "no cancel" then request.cancel = nil end
         if case == "cannot invalidate" then negative.invalidateReference = nil end
         local meta = { id = "7", path = "/p/a.arw", developSettings = settings, orientation = "BC" }
+        if unit then
+            meta.id = tostring(unit.photo_id)
+            meta.fileFormat, meta.cameraModel = unit.format or "RAW", "Canon EOS R7"
+            settings.Temperature, settings.Tint = 5500, unit.photo_id
+            if unit.before then meta.developSettings = unit.before end
+        end
         if case == "no orientation" then meta.orientation = nil end
         if case == "AI check raises" then
             meta.__aiSettings = { answer = function() error("the query failed", 0) end }
@@ -423,7 +429,20 @@ describe("rendering a photo with its saved settings", function()
         local function exists(path) return files[path] end
         local exports = helper.fakeExports({ exists = exists, write = function(path) files[path] = "file" end })
         helper.installImport({
-            LrApplication = { activeCatalog = function() return catalog end },
+            LrApplication = {
+                activeCatalog = function() return catalog end,
+                developPresetFolders = function() return {} end,
+                getDevelopPresetsForPlugin = function()
+                    local presets = {}
+                    for _, values in ipairs(unit.presets or {}) do
+                        presets[#presets + 1] = {
+                            getName = function() return "Film" end,
+                            getSetting = function() return values end,
+                        }
+                    end
+                    return presets
+                end,
+            },
             LrApplicationView = { getCurrentModuleName = function() return module end },
             LrStringUtils = { encodeBase64 = function(s) return "b64(" .. s .. ")" end },
             LrPathUtils = {
@@ -436,10 +455,49 @@ describe("rendering a photo with its saved settings", function()
         })
         package.loaded["export/HandlerPreview"] = nil
         package.loaded["export/HandlerExport"] = nil
+        package.loaded["develop/HandlerDevelop"] = nil
         local handler = require "export/HandlerExport"
-        local context = helper.requestContext()
+        local context = helper.requestContext(unit and unit.seconds)
         local function saved()
-            return handler.renderSaved({ photo_id = 7, long_edge = 864, tool = "render_photo" }, context)
+            local develop = unit and unit.develop
+            if unit and (unit.variants or develop) then
+                local selections = {}
+                for i, variant in ipairs(unit.variants or { { develop = develop } }) do
+                    selections[i] = variant.develop or {}
+                end
+                local prepared = require("export/HandlerPreview").prepareRenders({
+                    photo_ids = { unit.photo_id },
+                    developments = selections,
+                })
+                local row = prepared.rows[1]
+                if unit.after then meta.developSettings = unit.after end
+                if develop then
+                    develop = {
+                        base = row.base,
+                        companions = row.companions,
+                        copy = row.copy,
+                        settings = develop.settings,
+                        auto_tone = develop.auto_tone,
+                    }
+                end
+            end
+            return handler.renderSaved({
+                photo_id = unit and unit.photo_id or 7,
+                long_edge = 864,
+                tool = "render_photo",
+                develop = develop,
+                label = unit and unit.label,
+            }, context)
+        end
+        if unit then
+            local class, reply = helper.outcomeOf(saved, context)
+            assert.are.same({}, context.ledger:live())
+            assert.are.equal(0, #exports.sessions)
+            assert.are.same(
+                unit.after or { Exposure2012 = 1.25, Temperature = 5500, Tint = unit.photo_id },
+                meta.developSettings
+            )
+            return reply, calls, class, context.warnings
         end
         local result
         if locked then
@@ -488,6 +546,204 @@ describe("rendering a photo with its saved settings", function()
             assert.are.same({ "negative", "request" }, released)
         end)
     end
+
+    local film = { preset_name = "Film" }
+
+    it("merges an ordinary resolved preset over each warm photo in order without a write", function()
+        local rendered = {}
+        for _, id in ipairs({ 7, 4, 9 }) do
+            local reply, calls = render("hit", "library", false, {
+                photo_id = id,
+                develop = { preset = film },
+                presets = { { Exposure2012 = -0.5, Vibrance = 15 } },
+            })
+            rendered[#rendered + 1] = { reply.data.photo_id, reply.data.route, calls.settings }
+        end
+        assert.are.same({
+            { "7", "private", { Exposure2012 = -0.5, Vibrance = 15, Temperature = 5500, Tint = 7 } },
+            { "4", "private", { Exposure2012 = -0.5, Vibrance = 15, Temperature = 5500, Tint = 4 } },
+            { "9", "private", { Exposure2012 = -0.5, Vibrance = 15, Temperature = 5500, Tint = 9 } },
+        }, rendered)
+    end)
+
+    it("labels both the saved frame and a cool variant, with explicit keys last", function()
+        local base, saved = render("hit", "library", false, { photo_id = 7, label = "base" })
+        local cool, changed = render("hit", "library", false, {
+            photo_id = 7,
+            label = "cool",
+            develop = { settings = { Temperature = 4800 } },
+        })
+        local _, layered = render("hit", "library", false, {
+            photo_id = 7,
+            develop = { preset = film, settings = { Exposure2012 = 2 } },
+            presets = { { Exposure2012 = -1, Vibrance = 5 } },
+        })
+        assert.are.same({ Exposure2012 = 1.25, Temperature = 5500, Tint = 7 }, saved.settings)
+        assert.are.same(
+            { Exposure2012 = 1.25, Temperature = 4800, Tint = 7, WhiteBalance = "Custom" },
+            changed.settings
+        )
+        assert.are.same({ Exposure2012 = 2, Temperature = 5500, Tint = 7, Vibrance = 5 }, layered.settings)
+        assert.are.same(
+            { "base", "private", "cool", "private" },
+            { base.data.label, base.data.route, cool.data.label, cool.data.route }
+        )
+    end)
+
+    local function camera(model)
+        return {
+            candidates = {
+                {
+                    kind = "dcp",
+                    name = "Standard",
+                    group = "Camera Matching",
+                    camera = model,
+                    settings = { CameraProfile = "Standard", Look = {} },
+                },
+            },
+            bases = {},
+        }
+    end
+
+    for _, item in ipairs({
+        { "Preset not found", { preset = film } },
+        { "ambiguous", { preset = film }, { {}, {} } },
+        { "Nikon", { profile = camera("Nikon") } },
+        { "copy route", { profile = camera("Canon EOS R7") } },
+        { "copy route", { auto_tone = true } },
+        { "copy route", { preset = film }, { { MaskGroupBasedCorrections = { { CorrectionID = "m" } } } } },
+        { "copy route", { preset = film }, { { Look = { Name = "Artistic" } } } },
+        { "copy route", { preset = film }, { { Table_ABC = "table" } } },
+        { "copy route", { preset = film }, { { FilterList = { Filters = { { Name = "Enhance" } } } } } },
+        { "copy route", { preset = film }, { { LensBlur = { Amount = 20 } } } },
+        { "copy route", { preset = film }, { { AutoTone = true } } },
+        { "JPG", { settings = { Temperature = 4800 } }, nil, "JPG" },
+    }) do
+        it("refuses before acquisition: " .. item[1], function()
+            local reason, calls, class = render("hit", "library", false, {
+                photo_id = 7,
+                develop = item[2],
+                presets = item[3],
+                format = item[4],
+            })
+            assert.are.same({}, calls)
+            assert.are.equal("failed", class)
+            assert.matches(item[1], reason, 1, true)
+            if item[1] == "Preset not found" or item[1] == "ambiguous" then assert.matches("Film", reason, 1, true) end
+        end)
+    end
+
+    for _, item in ipairs({
+        { "Preset not found", { preset = film } },
+        { "ambiguous", { preset = film }, { {}, {} } },
+        { "Nikon", { profile = camera("Nikon") } },
+    }) do
+        it("checks the second variant before touching a cold saved frame: " .. item[1], function()
+            local reason, calls, class = render("miss", "library", false, {
+                photo_id = 7,
+                presets = item[3],
+                variants = { {}, { develop = item[2] } },
+            })
+            assert.are.same({}, calls)
+            assert.are.equal("failed", class)
+            assert.matches(item[1], reason, 1, true)
+        end)
+    end
+
+    for _, change in ipairs({
+        {
+            key = "Glow",
+            before = { Glow = 32, Exposure2012 = 0 },
+            after = { Glow = 0, Exposure2012 = 1 },
+            edits = { GlowStyle = 2 },
+        },
+        { key = "Glow", before = { Glow = 32 }, after = {}, edits = { GlowStyle = 2 } },
+        { key = "CropRight", before = {}, after = { CropRight = 0.3 }, edits = { CropLeft = 0.5 } },
+    }) do
+        it("refuses before acquisition when the validated " .. change.key .. " changes between turns", function()
+            local reason, calls, class = render("hit", "library", false, {
+                photo_id = 7,
+                before = change.before,
+                after = change.after,
+                develop = { keys = { change.key }, settings = change.edits },
+            })
+            assert.are.same({}, calls)
+            assert.are.equal("failed", class)
+            assert.matches(change.key, reason, 1, true)
+        end)
+    end
+
+    it("uses the fresh exposure and the preset's Glow even if saved Glow changed", function()
+        local _, calls = render("hit", "library", false, {
+            photo_id = 7,
+            before = { Glow = 32, Exposure2012 = 0 },
+            after = { Glow = 0, Exposure2012 = 1 },
+            develop = { preset = film, keys = { "Glow" }, settings = { GlowStyle = 2 } },
+            presets = { { Glow = 25 } },
+        })
+        assert.are.same({ Glow = 25, GlowStyle = 2, Exposure2012 = 1 }, calls.settings)
+    end)
+
+    it("returns only the effective companions, with preset values ahead of stored values", function()
+        local photo = helper.fakePhoto({
+            id = "7",
+            path = "/a.cr3",
+            developSettings = { Glow = 4, ConvertToGrayscale = false, Tint = 20 },
+        })
+        local catalog = helper.fakeCatalog({ photos = { photo } })
+        local lookups = 0
+        helper.installImport({
+            LrApplication = {
+                activeCatalog = function() return catalog end,
+                developPresetFolders = function() return {} end,
+                getDevelopPresetsForPlugin = function()
+                    return {
+                        {
+                            getName = function() return "Film" end,
+                            getSetting = function()
+                                lookups = lookups + 1
+                                return { Glow = 25, Exposure2012 = 1 }
+                            end,
+                        },
+                    }
+                end,
+            },
+        })
+        package.loaded["develop/HandlerDevelop"] = nil
+        package.loaded["export/HandlerPreview"] = nil
+        local prepared = require("export/HandlerPreview").prepareRenders({
+            photo_ids = { "/a.cr3", 7, 999 },
+            developments = { { preset = film, keys = { "Glow", "ConvertToGrayscale" } } },
+        })
+        assert.are.equal(1, lookups)
+        assert.are.same({
+            {
+                photo_id = "7",
+                base = { Glow = 25, Exposure2012 = 1 },
+                companions = { { key = "Glow", value = 25 }, { key = "ConvertToGrayscale", value = false } },
+            },
+            {
+                photo_id = "7",
+                base = { Glow = 25, Exposure2012 = 1 },
+                companions = { { key = "Glow", value = 25 }, { key = "ConvertToGrayscale", value = false } },
+            },
+            { not_found = true },
+        }, prepared.rows)
+    end)
+
+    it("leaves a unit remaining if queue time consumed its render reserve", function()
+        local reply, calls = render("hit", "library", false, { photo_id = 7, seconds = 59 })
+        assert.are.same({}, calls)
+        assert.are.same({ 7 }, reply.remaining)
+    end)
+
+    it("refuses a cold development without exporting the saved settings", function()
+        local reason, _, class =
+            render("miss", "library", false, { photo_id = 7, develop = { settings = { Exposure2012 = 1 } } })
+        assert.are.equal("failed", class)
+        assert.matches("copy route", reason, 1, true)
+        assert.matches("default settings", reason, 1, true)
+    end)
 
     it("invalidates the copied negative even when the request has no cancel method", function()
         local data, _, released = render("no cancel", "develop")
