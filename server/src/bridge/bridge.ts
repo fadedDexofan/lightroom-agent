@@ -52,7 +52,7 @@ export class Bridge {
   private stopped = false;
   private started: Promise<void> | null = null;
   private unreachableOwner: number | null = null;
-  private lockError: string | null = null;
+  private electionError: string | null = null;
   private terminal: string | null = null;
   private waiters: Array<() => void> = [];
   constructor(private readonly opts: BridgeOptions) {}
@@ -82,7 +82,7 @@ export class Bridge {
   private noOwnerMessage(): string {
     if (this.terminal !== null) return this.terminal;
     if (this.unreachableOwner !== null) return unreachableOwnerMessage(this.unreachableOwner);
-    if (this.lockError !== null) return `${NO_OWNER_MESSAGE} Last error: ${this.lockError}`;
+    if (this.electionError !== null) return `${NO_OWNER_MESSAGE} Last error: ${this.electionError}`;
     return NO_OWNER_MESSAGE;
   }
 
@@ -130,14 +130,13 @@ export class Bridge {
     } catch (err) {
       if (err instanceof LockHeldError) {
         holder = err.pid;
-        this.lockError = null;
+        this.electionError = null;
       } else {
-        this.noteLockError((err as Error).message);
+        this.noteElectionError("cannot take the bridge lock", err);
       }
     }
     if (lock) {
       this.unreachableOwner = null;
-      this.lockError = null;
       await this.lead(lock);
     } else {
       await this.follow(holder);
@@ -157,7 +156,7 @@ export class Bridge {
     try {
       await server.listen();
     } catch (err) {
-      console.error(`[bridge] failed to serve other bridges: ${(err as Error).message}`);
+      this.noteElectionError("failed to serve other bridges", err);
       lock.release();
       this.scheduleElection();
       return;
@@ -178,11 +177,12 @@ export class Bridge {
         this.terminate(err.message);
         return;
       }
-      console.error(`[bridge] failed to start as owner: ${(err as Error).message}`);
+      this.noteElectionError("failed to start as owner", err);
       this.scheduleElection();
       return;
     }
     callTool = leader.callTool;
+    this.electionError = null;
     this.state = { kind: "leader", leader, server, lock };
     console.error("[bridge] owning the plugin connection");
     lock.onLost(() => this.stepDown(lock));
@@ -234,6 +234,7 @@ export class Bridge {
       return;
     }
     this.state = { kind: "follower", client, watch: this.watchHolder(client, holder) };
+    this.electionError = null;
     console.error("[bridge] another bridge owns the plugin connection, forwarding to it");
     this.notify();
   }
@@ -264,9 +265,10 @@ export class Bridge {
     return watch;
   }
 
-  private noteLockError(message: string): void {
-    if (message !== this.lockError) console.error(`[bridge] cannot take the bridge lock: ${message}`);
-    this.lockError = message;
+  private noteElectionError(stage: string, err: unknown): void {
+    const message = (err as Error).message;
+    if (message !== this.electionError) console.error(`[bridge] ${stage}: ${message}`);
+    this.electionError = message;
   }
 
   /** Jittered so followers orphaned together do not race for the lock in step. */

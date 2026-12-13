@@ -71,8 +71,10 @@ npm --prefix server run build
 # Claude Code, in this directory only (add --scope user for all projects)
 claude mcp add lightroom -e LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
 # Codex
-codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all -- node "$PWD/server/dist/index.js"
+codex mcp add lightroom --env LIGHTROOM_AGENT_TOOLSETS=all --env LIGHTROOM_AGENT_REQUEST_PORT=58763 --env LIGHTROOM_AGENT_RESPONSE_PORT=58764 --env LIGHTROOM_AGENT_READ_ONLY=false -- node "$PWD/server/dist/index.js"
 ```
+
+Before running the Codex command, adjust the ports to match Plug-in Manager and change `LIGHTROOM_AGENT_READ_ONLY=false` to `LIGHTROOM_AGENT_READ_ONLY=true` for read-only access.
 
 To update, pull, run `npm --prefix server run build`, quit every client, run `node server/dist/index.js install-plugin`, restart Lightroom, then start the clients. A server updates an older plug-in on its own; a checkout whose version equals the installed one but whose build differs needs this explicit install. [CONTRIBUTING.md](../CONTRIBUTING.md) covers working on the code.
 

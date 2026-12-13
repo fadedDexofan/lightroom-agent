@@ -103,7 +103,7 @@ const COULD_NOT_CHECK = 'Could not check whether the AI settings of photo 7 are 
 describe.each<[string, Record<string, unknown>]>([
   ['get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] }],
   ['render_photo', { photo_ids: [7] }],
-])('%s with a warning from the plug-in', (tool, args) => {
+])('%s with and without plug-in warnings', (tool, args) => {
   async function answer(contents: Buffer | null, warnings: string[] | undefined, folderStays: boolean) {
     const path = renderedFile(contents ?? Buffer.alloc(0));
     if (contents === null) rmSync(path);
@@ -145,33 +145,23 @@ describe.each<[string, Record<string, unknown>]>([
       ['cannot be read', null, /^ENOENT/],
       ['cannot be decoded', Buffer.from('broken'), /^The decoder was given neither a JPEG nor a PNG\./],
     ])(
-      `render_error_names_plugin_warnings: names the warning${beside} when the file %s`,
+      `render_error_names_plugin_warnings: reports the cause and any warnings${beside} when the file %s`,
       async (_what, contents, cause) => {
-        const { envelope, folder } = await answer(contents, [COULD_NOT_CHECK], folderStays);
-
-        expect(envelope.outcome).toBe('unknown');
-        expect(envelope.error).toMatch(cause);
-        expect(envelope.error).toContain(
-          `${LEFT}; ${COULD_NOT_CHECK}${folderStays ? `; ${folderWarning(folder)}` : ''}`,
-        );
-        expect(envelope.warnings).toBeUndefined();
-        if (!folderStays) expect(existsSync(folder)).toBe(false);
+        for (const warnings of [undefined, [COULD_NOT_CHECK]]) {
+          const { envelope, folder } = await answer(contents, warnings, folderStays);
+          const left = warnings ? `${LEFT}; ${COULD_NOT_CHECK}` : LEFT;
+          expect(envelope.outcome).toBe('unknown');
+          expect(envelope.error).toMatch(cause);
+          expect(envelope.warnings).toBeUndefined();
+          if (folderStays) {
+            expect(envelope.error).toContain(`${left}; ${folderWarning(folder)}`);
+          } else {
+            expect(String(envelope.error).endsWith(left)).toBe(true);
+            expect(existsSync(folder)).toBe(false);
+          }
+        }
       },
     );
-
-    test(`render_error_without_plugin_warnings: answers an undecodable file unknown${beside}`, async () => {
-      const { envelope, folder } = await answer(Buffer.from('broken'), undefined, folderStays);
-
-      expect(envelope.outcome).toBe('unknown');
-      expect(envelope.error).toMatch(/^The decoder was given neither a JPEG nor a PNG\./);
-      if (folderStays) {
-        expect(envelope.error).toContain(`${LEFT}; ${folderWarning(folder)}`);
-      } else {
-        expect(String(envelope.error).endsWith(LEFT)).toBe(true);
-        expect(existsSync(folder)).toBe(false);
-      }
-      expect(envelope.warnings).toBeUndefined();
-    });
   }
 
   it('reply_without_data_is_unchanged: passes a refused photo and its warning through', async () => {

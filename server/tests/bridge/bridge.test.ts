@@ -740,34 +740,57 @@ describe('Bridge', () => {
     expect(stopped).toEqual(['a']);
   });
 
-  it('releases the lock and retries when the owner fails to start', async () => {
-    const dir = tmpDir();
-    let attempts = 0;
+  it.each(['startup', 'promotion'])(
+    'reports a %s error while retrying and clears it after taking ownership',
+    async (when) => {
+      const clock = fakeTimers();
+      const dir = tmpDir();
+      const logs = capturedErrors();
+      const owner = when === 'promotion' ? makeBridge(dir, 'owner', []) : undefined;
+      await owner?.start();
+      let attempts = 0;
+      let denied = true;
+      const bridge = new Bridge({
+        server: SERVER,
+        ipcPath: ipcPath(dir),
+        acquireLock: () => acquireInstanceLock(58763, 58764, dir),
+        startLeader: () => {
+          attempts += 1;
+          if (denied) throw new Error('EACCES: permission denied, lstat Info.lua');
+          return { callTool: async () => ok('second'), stop: () => {} };
+        },
+        readToken: () => 'tok',
+        holderUnresponsive: () => false,
+        lockHolder: () => null,
+      });
+      bridges.push(bridge);
+
+      await bridge.start();
+      if (owner) {
+        expect(text(await bridge.callTool('ping', {}))).toBe('owner:ping');
+        owner.stop();
+        await clock.until(() => attempts > 0);
+        const failure = await clock.settled(bridge.callTool('ping', {}));
+        expect(errorText(failure)).toBe(`${NO_OWNER_MESSAGE} Last error: EACCES: permission denied, lstat Info.lua`);
+      }
+      expect(logs.filter((line) => line.includes('failed to start as owner'))).toEqual([
+        '[bridge] failed to start as owner: EACCES: permission denied, lstat Info.lua',
+      ]);
+      denied = false;
+      const failedAttempts = attempts;
+      expect(text(await clock.settled(bridge.callTool('ping', {})))).toBe('second');
+      expect(attempts).toBe(failedAttempts + 1);
+      bridge.stop();
+      expect(errorText(await clock.settled(bridge.callTool('ping', {})))).toBe(NO_OWNER_MESSAGE);
+    },
+  );
+
+  it.each(['startup', 'promotion'])('wakes calls and stops electing when pairing is lost at %s', async (when) => {
+    const clock = fakeTimers();
     const logs = capturedErrors();
-    const bridge = new Bridge({
-      server: SERVER,
-      ipcPath: ipcPath(dir),
-      acquireLock: () => acquireInstanceLock(58763, 58764, dir),
-      startLeader: () => {
-        attempts += 1;
-        if (attempts === 1) throw new Error('boom');
-        return { callTool: async () => ok('second'), stop: () => {} };
-      },
-      readToken: () => null,
-      holderUnresponsive: () => false,
-      lockHolder: () => null,
-    });
-    bridges.push(bridge);
-
-    await bridge.start();
-
-    await waitFor(() => attempts === 2);
-    expect(logs[0]).toMatch(/failed to start as owner: boom/);
-    expect(text(await bridge.callTool('ping', {}))).toBe('second');
-  });
-
-  it('answers its reason from then on, without electing again, once starting as owner finds its pairing lost', async () => {
     const dir = tmpDir();
+    const owner = when === 'promotion' ? makeBridge(dir, 'owner', []) : undefined;
+    await owner?.start();
     let attempts = 0;
     const bridge = new Bridge({
       server: SERVER,
@@ -783,8 +806,17 @@ describe('Bridge', () => {
     });
     bridges.push(bridge);
 
-    expect(errorText(await bridge.callTool('ping', {}))).toBe('rebuild it');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (owner) {
+      await bridge.start();
+      expect(text(await bridge.callTool('ping', {}))).toBe('owner:ping');
+      owner.stop();
+      await clock.until(() => logs.includes('[bridge] owning bridge went away, re-electing'), 0);
+    }
+    const pending = bridge.callTool('ping', {}).then(errorText);
+    await vi.advanceTimersByTimeAsync(500);
+    await clock.until(() => attempts === 1, 0);
+    expect(await Promise.race([pending, Promise.resolve('still waiting')])).toBe('rebuild it');
+    await vi.advanceTimersByTimeAsync(500);
     expect(attempts).toBe(1);
     expect(errorText(await bridge.callTool('ping', {}))).toBe('rebuild it');
     const next = makeBridge(dir, 'next', []);
@@ -792,6 +824,7 @@ describe('Bridge', () => {
   });
 
   unixOnly('releases the lock without taking the plugin when it cannot serve other bridges', async () => {
+    const clock = fakeTimers();
     const dir = tmpDir();
     const blocked = path.join(dir, 'b.sock');
     fs.mkdirSync(blocked, { mode: 0o700 });
@@ -817,6 +850,7 @@ describe('Bridge', () => {
     expect(started).toEqual([]);
     expect(logs[0]).toMatch(/failed to serve other bridges/);
     expect(() => acquireInstanceLock(58763, 58764, dir).release()).not.toThrow();
+    expect(errorText(await clock.settled(bridge.callTool('ping', {})))).toContain(blocked);
   });
 
   function fakeLock(): { lock: InstanceLock; lose: () => void } {
