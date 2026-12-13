@@ -1,4 +1,7 @@
-export function compareRanges(described) {
+const isIncrement = ({ key }) => key === "IncrementalTemperature" || key === "IncrementalTint";
+
+export function compareRanges(rawKeys, jpegKeys, localKeys) {
+  const described = [...rawKeys.filter((entry) => !isIncrement(entry)), ...jpegKeys.filter(isIncrement), ...localKeys];
   const ranges = { compared: [], stale_ranges: [], not_compared: [] };
   for (const entry of described.filter((candidate) => "range" in candidate)) {
     if (!Array.isArray(entry.range)) {

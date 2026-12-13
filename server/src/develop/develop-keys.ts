@@ -43,8 +43,12 @@ const B_AND_W_DEFRINGE = "While the photo is black and white, Defringe reads bac
 const LENS_PROFILE_SCALE =
   "100 is the lens profile's full correction. Renders nothing until an enabled lens profile resolves for the photo (get_photo_metadata lens_profile shows enabled with a name or filename)";
 const COLORS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"];
-const INCREMENTAL_WHITE_BALANCE = ["IncrementalTemperature", "IncrementalTint"];
 const CUSTOM_WHITE_BALANCE: WrittenWith = { key: "WhiteBalance", value: "Custom" };
+const JPEG_WHITE_BALANCE: readonly DevelopKey[] = [
+  slider("IncrementalTemperature", [-150, 100]),
+  slider("IncrementalTint"),
+].map((key) => ({ ...key, photo: true, writtenWith: CUSTOM_WHITE_BALANCE }));
+const INCREMENTAL_WHITE_BALANCE = JPEG_WHITE_BALANCE.map((key) => key.name);
 const CURVE_NAME = ["ToneCurveName2012"];
 const hdrSlider = (name: string, range: Bounds, effect: string): DevelopKey => ({
   name,
@@ -58,7 +62,7 @@ const SDR_SLIDERS = ["Brightness", "Contrast", "Clarity", "Highlights", "Shadows
 
 export const WHITE_BALANCE_KEYS = ["WhiteBalance", "Temperature", "Tint"] as const;
 
-export const DEVELOP_KEYS: readonly DevelopKey[] = [
+export const PRESET_KEYS: readonly DevelopKey[] = [
   {
     name: "WhiteBalance",
     kind: "enum",
@@ -214,6 +218,8 @@ export const DEVELOP_KEYS: readonly DevelopKey[] = [
   geometry("CropAngle", [-45, 45], 0.0001),
 ];
 
+export const DEVELOP_KEYS: readonly DevelopKey[] = [...PRESET_KEYS, ...JPEG_WHITE_BALANCE];
+
 export interface LocalKey {
   name: string;
   range: Bounds;
@@ -323,17 +329,13 @@ function valueSchema(key: DevelopKey, writer?: string): JSONObject {
   }
 }
 
-export function developSettingsSchema(writer?: string): JSONObject {
+export function developSettingsSchema(keys = DEVELOP_KEYS, writer?: string): JSONObject {
   return {
     type: "object",
-    properties: Object.fromEntries(DEVELOP_KEYS.map((key) => [key.name, valueSchema(key, writer)])),
+    properties: Object.fromEntries(keys.map((key) => [key.name, valueSchema(key, writer)])),
     additionalProperties: false,
     minProperties: 1,
   };
-}
-
-export function developKeyNamesSchema(): JSONObject {
-  return { type: "string", enum: DEVELOP_KEYS.map((key) => key.name) };
 }
 
 export interface Rounded {
@@ -476,37 +478,40 @@ export function keepsWrittenWith(settings: Readonly<Record<string, unknown>>): b
 }
 
 export function labelsKeepTheirValues(settings: Readonly<Record<string, unknown>>): boolean {
-  return DEVELOP_KEYS.every(
+  return PRESET_KEYS.every(
     (key) => !key.writtenWith || settings[key.writtenWith.key] !== key.writtenWith.value || key.name in settings,
   );
 }
 
-function keyNamesBy(groupOf: (key: DevelopKey) => string | undefined): [string, string[]][] {
+function keyNamesBy(
+  keys: readonly DevelopKey[],
+  groupOf: (key: DevelopKey) => string | undefined,
+): [string, string[]][] {
   const groups = new Map<string, string[]>();
-  for (const key of DEVELOP_KEYS) {
+  for (const key of keys) {
     const group = groupOf(key);
     if (group !== undefined) groups.set(group, [...(groups.get(group) ?? []), key.name]);
   }
   return [...groups];
 }
 
-const keyNamesByLabel = () =>
-  keyNamesBy((key) => key.writtenWith && `${key.writtenWith.key} "${key.writtenWith.value}"`);
+const keyNamesByLabel = (keys: readonly DevelopKey[]) =>
+  keyNamesBy(keys, (key) => key.writtenWith && `${key.writtenWith.key} "${key.writtenWith.value}"`);
 
-export function writtenWithText(): string {
-  return keyNamesByLabel()
-    .map(([label, names]) => `${names.join(" and ")} are written with ${label}`)
+export function writtenWithText(keys: readonly DevelopKey[]): string {
+  return keyNamesByLabel(keys)
+    .map(([label, names]) => `${new Intl.ListFormat("en-GB").format(names)} are written with ${label}`)
     .join("; ");
 }
 
 export function labelsNeedText(): string {
-  return keyNamesByLabel()
+  return keyNamesByLabel(PRESET_KEYS)
     .map(([label, names]) => `${label} needs ${names.join(" and ")}`)
     .join("; ");
 }
 
 export function derivedKeysText(): string {
-  return keyNamesBy((key) => key.derives?.join(" and "))
+  return keyNamesBy(PRESET_KEYS, (key) => key.derives?.join(" and "))
     .map(([derived, names]) => `${derived} from ${names.join(", ")}`)
     .join("; ");
 }

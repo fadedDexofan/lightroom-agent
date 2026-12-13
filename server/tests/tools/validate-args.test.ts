@@ -1595,8 +1595,8 @@ describe('validateToolArgs', () => {
     }
   });
 
-  it('temperature_with_other_white_balance_label_refused: takes only Custom beside Temperature or Tint', () => {
-    const RULE = 'Temperature and Tint are written with WhiteBalance "Custom"';
+  it('takes only Custom beside absolute or incremental white balance', () => {
+    const RULE = 'Temperature, Tint, IncrementalTemperature and IncrementalTint are written with WhiteBalance "Custom"';
     const single = (settings: Record<string, unknown>) =>
       validateToolArgs('set_develop_settings', { photo_ids: [914], settings });
     const second = (settings: Record<string, unknown>) =>
@@ -1607,6 +1607,7 @@ describe('validateToolArgs', () => {
         ],
       });
     for (const settings of [
+      { IncrementalTemperature: 20, IncrementalTint: -5, WhiteBalance: 'As Shot' },
       { Temperature: 5200, WhiteBalance: 'Daylight' },
       { Temperature: 5200, WhiteBalance: 'As Shot' },
       { Tint: 9, WhiteBalance: 'Auto' },
@@ -1617,6 +1618,8 @@ describe('validateToolArgs', () => {
     }
     for (const settings of [
       { Temperature: 5200, Tint: 9, WhiteBalance: 'Custom' },
+      { IncrementalTemperature: 20, IncrementalTint: -5 },
+      { IncrementalTemperature: 0, IncrementalTint: 0, WhiteBalance: 'Custom' },
       { WhiteBalance: 'Daylight' },
       { WhiteBalance: 'As Shot' },
       { Temperature: 5200 },
@@ -2287,7 +2290,7 @@ describe('argument errors', () => {
         ],
       }),
     ).toBe(
-      'Invalid arguments for set_develop_settings_batch: in each photo, Temperature and Tint are written with WhiteBalance "Custom": leave the label out or give that one (photo 2 (photos[1]))',
+      'Invalid arguments for set_develop_settings_batch: in each photo, Temperature, Tint, IncrementalTemperature and IncrementalTint are written with WhiteBalance "Custom": leave the label out or give that one (photo 2 (photos[1]))',
     );
   });
 });

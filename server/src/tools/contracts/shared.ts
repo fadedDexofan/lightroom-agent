@@ -2,6 +2,7 @@ import type { JSONObject } from "@modelcontextprotocol/server";
 import path from "node:path";
 import {
   DEVELOP_KEYS,
+  type DevelopKey,
   isPointCurve,
   keepsWrittenWith,
   pointCurveRuleText,
@@ -22,13 +23,11 @@ const CURVE_KEYS = DEVELOP_KEYS.filter((key) => key.kind === "curve").map((key) 
 
 export const WRITTEN_ELSEWHERE = writtenElsewhereText(DEVELOP_KEYS.filter((key) => key.writtenBy !== undefined));
 
-export const WRITTEN_WITH = writtenWithText();
-
 export const settingsOf = (args: ToolArgs) => (args.settings ?? {}) as Record<string, unknown>;
 
-export const developValueRules: readonly ArgumentRule[] = [
+export const developValueRules = (keys: readonly DevelopKey[]): readonly ArgumentRule[] => [
   {
-    text: `${WRITTEN_WITH}: leave the label out or give that one`,
+    text: `${writtenWithText(keys)}: leave the label out or give that one`,
     holds: (args) => keepsWrittenWith(settingsOf(args)),
   },
   {

@@ -1,13 +1,13 @@
 import {
-  DEVELOP_KEYS,
+  PRESET_KEYS,
   DEVELOP_RULES,
   WHITE_BALANCE_KEYS,
   derivedKeysText,
-  developKeyNamesSchema,
   developSettingsSchema,
   keysRefusedFor,
   labelsKeepTheirValues,
   labelsNeedText,
+  writtenWithText,
   roundToPrecision,
   rulesBrokenBy,
   type DevelopRule,
@@ -18,7 +18,6 @@ import { type InputSchema, type ToolContract, type ToolArgs, type ArgumentRule, 
 import {
   anyGiven,
   WRITTEN_ELSEWHERE,
-  WRITTEN_WITH,
   developValueRules,
   photoIdSchema,
   photoIdArray,
@@ -34,7 +33,8 @@ import {
 
 const valuesOf = (args: ToolArgs) => (args.values ?? {}) as Record<string, unknown>;
 
-const WHITE_BALANCE_PAIR = DEVELOP_KEYS.filter((key) => key.writtenWith !== undefined).map((key) => key.name);
+const WRITTEN_WITH = writtenWithText(PRESET_KEYS);
+const WHITE_BALANCE_PAIR = PRESET_KEYS.filter((key) => key.writtenWith !== undefined).map((key) => key.name);
 
 function roundedReadsOf(args: ToolArgs, rule: DevelopRule): ReturnType<typeof roundToPrecision> {
   const values = valuesOf(args);
@@ -63,7 +63,7 @@ const presetRules: readonly ArgumentRule[] = [
         ? args.photo_ids !== undefined && (args.settings !== undefined || args.masks === true)
         : args.photo_ids === undefined && args.settings === undefined && args.masks === undefined,
   },
-  ...developValueRules.map((rule) => ({
+  ...developValueRules(PRESET_KEYS).map((rule) => ({
     text: `in values, ${rule.text}`,
     holds: (args: ToolArgs) => rule.holds({ settings: args.values }),
   })),
@@ -90,7 +90,7 @@ const presetSelectorRule: ArgumentRule = {
   holds: anyGiven("preset_uuid", "preset_name"),
 };
 
-const developSettingKeyItems = developKeyNamesSchema();
+const presetKeyNames = PRESET_KEYS.map((key) => key.name);
 
 const presetSelectorProperties = {
   preset_name: { type: "string", minLength: 1, description: "Develop preset name" },
@@ -195,9 +195,9 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
         },
         settings: {
           type: "array",
-          items: developSettingKeyItems,
+          items: { type: "string", enum: presetKeyNames },
           minItems: 1,
-          maxItems: DEVELOP_KEYS.length,
+          maxItems: PRESET_KEYS.length,
           uniqueItems: true,
           description: "Explicit SDK setting keys from set_develop_settings to capture from the source photo",
         },
@@ -206,7 +206,7 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
           description: "Also save the source photo's masks, AI masks included, without what Lightroom computed for it",
         },
         values: {
-          ...developSettingsSchema(),
+          ...developSettingsSchema(PRESET_KEYS),
           description:
             'SDK setting key/value pairs to save without a source photo (e.g., {"Exposure2012": 0.5, "ConvertToGrayscale": true, "GrayMixerBlue": -30})',
         },
@@ -301,9 +301,9 @@ export const DEVELOP_PRESET_TOOLS: readonly ToolContract[] = [
         photo_ids: photoIdArray("Target photo IDs or file paths"),
         settings: {
           type: "array",
-          items: { type: "string", enum: [...DEVELOP_KEYS.map((key) => key.name), PROFILE_UNIT] },
+          items: { type: "string", enum: [...presetKeyNames, PROFILE_UNIT] },
           minItems: 1,
-          maxItems: DEVELOP_KEYS.length + 1,
+          maxItems: PRESET_KEYS.length + 1,
           description: `Optional SDK setting keys to copy, from set_develop_settings, and "${PROFILE_UNIT}" for the profile unit. Omit to copy all.`,
         },
       },
