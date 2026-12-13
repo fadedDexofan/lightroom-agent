@@ -37,6 +37,8 @@ Every tool answers `{outcome, data, error, failed, unknown, not_found, remaining
 | `failed` | read the reason, fix the cause, retry is safe |
 | `unknown` | read the photo's current state before anything else; a blind retry duplicates |
 
+For a long Auto, Denoise or export batch over MCP, use `background: true` to keep working. Save `data.job_id` and poll `get_job` until `data.state` is `finished`. Apply the table to **`data.result.outcome`**. To stop, call `cancel_job` and keep polling. If the job is `not_found`, check the photos or files before retrying.
+
 `warnings` never change the outcome but often matter (a mask placed through Upright, a mask shown again, a key a JPEG cannot store). Cancelled batches, photo-list recovery and ordering: [tools](references/tools/tools.md#outcomes-ordering-and-time); a tool's time budget, where it has one, is in its description.
 
 ## Judge pictures on the right evidence

@@ -128,6 +128,10 @@ One of four statements about a call. `done`: everything asked for happened and w
 
 - `status` is not an alias of `outcome`.
 
+### Background job
+
+A batch the bridge leader runs after returning a `job_id`. Each slice is one execution with its own time budget. Auto and Denoise continue with unstarted photos when time runs out. Export takes one slice. The job's result is the original tool's result envelope across all its slices.
+
 ### Write ledger
 
 The record of what one call wrote, kept on the call's request context. A write enters it where it can no longer be taken back, and only a read that shows its effect undone voids it. When a call stops, no live entry means `failed` and any live entry means `unknown`; a successful reply's data and lists decide the rest.

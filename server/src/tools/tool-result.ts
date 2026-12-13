@@ -3,7 +3,14 @@ export type Input = string | number;
 export type OnePhoto = readonly [Input];
 export type ItemFailure = { photo_id: string; reason: string } | { path: string; reason: string };
 
+export function inputFailure(input: Input, reason: string): ItemFailure {
+  return typeof input === "number" || /^\d+$/.test(input)
+    ? { photo_id: String(input), reason }
+    : { path: input, reason };
+}
+
 export interface ReplyParts {
+  stop_cause?: "cancelled" | "out_of_time";
   data?: unknown;
   failed?: ItemFailure[];
   unknown?: ItemFailure[];
@@ -15,6 +22,7 @@ export interface ReplyParts {
 }
 
 export interface PluginReply {
+  cancelled_before_start?: true;
   result?: ReplyParts;
   error?: string;
   effect?: "none" | "unknown";
@@ -71,7 +79,11 @@ export function finishReply(readOnly: boolean, reply: PluginReply): ToolResult {
   return { outcome: "done", data: parts.data, ...warningsOf(parts) };
 }
 
-export function finishLost(readOnly: boolean, message: string, sent: boolean): ToolResult {
+export function finishLost(
+  readOnly: boolean,
+  message: string,
+  sent: boolean,
+): Extract<ToolResult, { outcome: "failed" | "unknown" }> {
   return { outcome: readOnly || !sent ? "failed" : "unknown", error: message };
 }
 

@@ -12,8 +12,14 @@ import { DEFAULT_READ_ONLY, parseBooleanSetting } from "./cli/settings.js";
 import { serveMcp } from "./cli/create-server.js";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import { servedSkills } from "./cli/skill-catalog.js";
+import type { Jobs } from "./tools/jobs.js";
 import { createToolAccess } from "./tools/tool-access.js";
-import { createCallToolHandler, NOT_CONNECTED_DETAILS, NOT_CONNECTED_MESSAGE } from "./tools/tool-handler.js";
+import {
+  BACKGROUND_UNAVAILABLE,
+  createCallToolHandler,
+  NOT_CONNECTED_DETAILS,
+  NOT_CONNECTED_MESSAGE,
+} from "./tools/tool-handler.js";
 import { Bridge, type Leader } from "./bridge/bridge.js";
 import { brokerPath, type ToolCaller } from "./bridge/broker.js";
 import { parseCli, helpText, unsupportedSettings } from "./cli/cli.js";
@@ -143,6 +149,15 @@ async function main() {
     return;
   }
 
+  if (cli.command === "call" && cli.args.background === true) {
+    await printCall(
+      access.restrict(async () => refusedResponse(BACKGROUND_UNAVAILABLE)),
+      cli.name,
+      cli.args,
+    );
+    return;
+  }
+
   if (cli.command === "call" && isLocalTool(cli.name)) {
     await printCall(access.restrict(withLocalTools(async (name) => unknownToolResponse(name))), cli.name, cli.args);
     return;
@@ -167,7 +182,7 @@ async function main() {
           ipcPath: brokerPath(REQUEST_PORT, RESPONSE_PORT),
           server: serverIdentity(here, pairing.plugin.build),
           acquireLock: () => acquireInstanceLock(REQUEST_PORT, RESPONSE_PORT),
-          startLeader: () => startLeader(pairing, REQUEST_PORT, RESPONSE_PORT, cli.command === "stdio"),
+          startLeader: (jobs) => startLeader(pairing, REQUEST_PORT, RESPONSE_PORT, cli.command === "stdio", jobs),
           readToken: tryReadToken,
           holderUnresponsive: () => lockHolderUnresponsive(REQUEST_PORT, RESPONSE_PORT),
           lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
@@ -223,9 +238,15 @@ function tryReadToken(): string | null {
   }
 }
 
-function startLeader(pairing: Paired, REQUEST_PORT: number, RESPONSE_PORT: number, install: boolean): Leader {
+function startLeader(
+  pairing: Paired,
+  REQUEST_PORT: number,
+  RESPONSE_PORT: number,
+  longLived: boolean,
+  jobs: Jobs,
+): Leader {
   confirmPairing(pairing);
-  admitLeader(pairing, install, (m) => console.error(m));
+  admitLeader(pairing, longLived, (m) => console.error(m));
   let requestSocket: PluginSocket;
   let responseSocket: PluginSocket | null = null;
   let responseConnectTimer: NodeJS.Timeout | null = null;
@@ -306,6 +327,8 @@ function startLeader(pairing: Paired, REQUEST_PORT: number, RESPONSE_PORT: numbe
   let loggedIncompatibility: string | null = null;
 
   const callTool = createCallToolHandler({
+    jobs,
+    oneShot: !longLived,
     dispatcher,
     admitted: () => (socketsConnected() ? liveness.admitted() : null),
     notReadyMessage: () => {

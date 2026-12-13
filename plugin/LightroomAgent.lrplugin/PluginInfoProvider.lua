@@ -248,10 +248,15 @@ local function dispatchAction(request)
         return handler(params, context)
     end)
     if handlerStartedAt and not isHeartbeat then context:phaseSince("handler", handlerStartedAt) end
-    if context:isCanceled() then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
+    local cancelled = context:isCanceled()
+    if cancelled then addLog("Cancelled " .. action .. " id=" .. tostring(id)) end
     context:finish()
     if not execOk then addLog("Handler " .. action .. " error: " .. tostring(resultOrErr)) end
     local answer = Reply.outcome(execOk, resultOrErr, context)
+    if cancelled and answer.result and answer.result.stop_cause then answer.result.stop_cause = "cancelled" end
+    if not handlerStartedAt and answer.effect == "none" and Reply.causeOf(resultOrErr) == "cancelled" then
+        answer.cancelled_before_start = true
+    end
     answer.id = id
     local repliedAt = LrDate.currentTime()
     sendResponse(answer, context:timeLeft())

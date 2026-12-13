@@ -25,7 +25,7 @@ export interface ToolContract {
     openWorldHint: boolean;
   };
   description: string;
-  run: { plugin: string } | { server: ServerTool } | { local: LocalTool };
+  run: { plugin: string } | { server: ServerTool } | { local: LocalTool } | { job: "get" | "cancel" };
   duration?: "long";
   develop?: DevelopUse;
   closesCropTool?: true;

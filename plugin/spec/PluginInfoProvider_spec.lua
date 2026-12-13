@@ -24,7 +24,7 @@ local function installStubs(prefs, asyncTasks, opts)
                 setCancelable = function() end,
                 setPortionComplete = function() end,
                 setCaption = function() end,
-                isCanceled = function() return false end,
+                isCanceled = opts.isCanceled or function() return false end,
                 done = function() end,
             }
         end,
@@ -1049,6 +1049,55 @@ describe("PluginInfoProvider server task", function()
     end)
 
     describe("a stopped request", function()
+        it("lets Lightroom Cancel during view restoration override a time stop", function()
+            local clock, cancelled = { now = 0 }, false
+            local binds, sends, state = serving({
+                clock = clock,
+                isCanceled = function() return cancelled end,
+            })
+            local photos = { helper.fakePhoto({ id = "1" }), helper.fakePhoto({ id = "2" }) }
+            local catalog = helper.fakeCatalog({ photos = photos })
+            catalog.getActiveSources = function() return {} end
+            catalog.getTargetPhoto = function()
+                if clock.now > 0 then cancelled = true end
+                return photos[1]
+            end
+            package.loaded["catalog/PhotoBatch"] = nil
+            package.loaded["develop/DevelopBatch"] = nil
+            package.loaded["develop/HandlerDevelop"] = {
+                applyDenoise = function(args, context)
+                    return require("develop/DevelopBatch").run(context, catalog, {
+                        inputs = args.photo_ids,
+                        progress = "Applying Denoise",
+                        restoreView = true,
+                        reserveSeconds = 60,
+                        each = function()
+                            clock.now = 245
+                            return { status = "applied" }
+                        end,
+                    })
+                end,
+            }
+            local JSON = require "shared/JSON"
+            binds[1].onMessage(
+                nil,
+                JSON:encode({
+                    hello = state.token,
+                    id = "r1",
+                    action = "apply_denoise",
+                    params = { photo_ids = { 1, 2 } },
+                    budget_ms = 300000,
+                    expires_at_ms = helper.FAR_EXPIRY_MS,
+                })
+            )
+            local answer = JSON:decode(sends[#sends])
+            assert.is_true(cancelled)
+            assert.is_nil(answer.error)
+            assert.are.same({ { photo_id = "1", status = "applied" } }, answer.result.data.results)
+            assert.are.same({ 2 }, answer.result.remaining)
+            assert.are.equal("cancelled", answer.result.stop_cause)
+        end)
+
         local function dispatching(budgetMs, duringCommit, expiresAtMs)
             local events = {}
             local clock = { now = 0 }
@@ -1127,6 +1176,7 @@ describe("PluginInfoProvider server task", function()
                         assert.are.equal("none", answer.effect)
                         assert.is_nil(answer.result)
                         assert.are.equal(case.reason .. " before " .. action .. " started", answer.error)
+                        assert.are.equal(case.cancelled or nil, answer.cancelled_before_start)
                     end
                 )
             end
@@ -1135,6 +1185,7 @@ describe("PluginInfoProvider server task", function()
         for _, case in ipairs({
             {
                 what = "is cancelled during the commit",
+                cancelled = true,
                 stop = function(_, _, binds, state)
                     binds[1].onMessage(
                         nil,
@@ -1159,6 +1210,7 @@ describe("PluginInfoProvider server task", function()
 
                     assert.are.same({ "commit true" }, events)
                     assert.are.same({ case.reason, "none" }, { answer.error, answer.effect })
+                    assert.are.equal(case.cancelled, answer.cancelled_before_start)
                 end
             )
 

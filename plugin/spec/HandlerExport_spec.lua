@@ -206,6 +206,7 @@ describe("HandlerExport.exportPhotos", function()
         context = helper.requestContext()
         local reply = Handler.exportPhotos(requestFor(photos), context)
         assert.are.same({ "1", "2", "3" }, reply.remaining)
+        assert.are.equal("cancelled", reply.stop_cause)
         assert.is_nil(reply.failed)
         assert.are.same({}, calls)
         assert.are.same({}, context.ledger:live())
@@ -224,6 +225,7 @@ describe("HandlerExport.exportPhotos", function()
         local reply = Handler.exportPhotos(requestFor(photos), helper.requestContext(70))
         assert.are.same({ { "1", "2" } }, sessionPhotos(calls))
         assert.are.same({ "3" }, reply.remaining)
+        assert.are.equal("out_of_time", reply.stop_cause)
         assert.are.same(
             { { photo_id = "1", path = "/out/1.jpg" }, { photo_id = "2", path = "/out/2.jpg" } },
             reply.data.files

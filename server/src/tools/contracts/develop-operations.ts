@@ -1,3 +1,4 @@
+import { developBackground } from "./jobs.js";
 import { listProfiles, setProfile } from "../../profiles/profile-tools.js";
 import { serverTool, type ToolContract } from "./contract.js";
 import {
@@ -228,6 +229,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        background: developBackground,
         photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
         tone: { type: "boolean", description: "Apply Lightroom Auto Tone (default false)" },
         white_balance: { type: "boolean", description: "Apply Lightroom Auto White Balance (default false)" },
@@ -286,6 +288,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        background: developBackground,
         photo_ids: {
           ...photoIdArray("Photo IDs or file paths"),
           maxItems: MAX_DENOISE_PHOTO_IDS,

@@ -20,6 +20,7 @@ import { serverIdentityIn, type ServerIdentity } from "./server-identity.js";
 import { LineBuffer } from "./line-buffer.js";
 import { REQUEST_CANCELLED, type CallOptions, type ToolProgress } from "./dispatcher.js";
 import { isReadOnlyTool } from "../tools/tool-contracts.js";
+import { CHECKED_CONTRACTS } from "../tools/validate-args.js";
 import { finishLost, refusedResponse, toolResponse, type ToolResponse } from "../tools/tool-result.js";
 import { MAX_REPLY_BYTES } from "../tools/reply-limit.js";
 
@@ -138,6 +139,7 @@ export interface BrokerServerOptions {
 export class BrokerServer {
   private server: net.Server | null = null;
   private readonly clients = new Set<net.Socket>();
+  private draining = false;
   private inFlight = 0;
   private idleWaiters: Array<() => void> = [];
 
@@ -232,6 +234,13 @@ export class BrokerServer {
       return;
     }
     if (calls.has(req.id)) return;
+    if (this.draining) {
+      const run = CHECKED_CONTRACTS.get(req.name)?.contract.run;
+      if (!run || !("job" in run)) {
+        this.reply(sock, req.id, refusedResponse("The bridge is shutting down. Nothing was sent to Lightroom."));
+        return;
+      }
+    }
     const controller = new AbortController();
     calls.set(req.id, controller);
     this.inFlight++;
@@ -269,6 +278,10 @@ export class BrokerServer {
     const waiters = this.idleWaiters;
     this.idleWaiters = [];
     for (const w of waiters) w();
+  }
+
+  beginDrain(): void {
+    this.draining = true;
   }
 
   /** Follower calls being served right now. */

@@ -494,6 +494,7 @@ local function runExport(args, plan, context, run)
         unknown = #batch.unknown > 0 and batch.unknown or nil,
         not_found = #batch.not_found > 0 and batch.not_found or nil,
         remaining = #batch.remaining > 0 and batch.remaining or nil,
+        stop_cause = batch.stop_cause,
     })
 end
 
