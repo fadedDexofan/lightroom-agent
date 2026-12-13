@@ -841,6 +841,27 @@ describe("rendering a photo with its saved settings", function()
         assert.are.same({ "9" }, trial.removed)
     end)
 
+    it("refuses an offline photo without a Smart Preview before the Develop session or copy", function()
+        local trial = helper.temporaryRender({ auto_tone = true }, { offline = true })
+        assert.are.equal("failed", trial.class)
+        assert.are.same(
+            { reason = "The file could not be found.", created = 0 },
+            { reason = trial.answer, created = trial.created, sourcesRead = trial.sourcesRead }
+        )
+        assert.are.same({}, trial.written)
+    end)
+
+    it("renders a temporary copy of an offline photo with a Smart Preview", function()
+        local trial = helper.temporaryRender(
+            { auto_tone = true },
+            { offline = true, smartPreviewInfo = { smartPreviewPath = "/previews/7.dng" } }
+        )
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.equal("temporary_copy", trial.answer.data.route)
+        assert.are.equal("9", trial.exported)
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
     it("returns the original filename for a temporary copy sheet cell", function()
         local trial = helper.temporaryRender({ auto_tone = true }, { sheet = true })
         assert.are.equal("answered", trial.class, tostring(trial.answer))

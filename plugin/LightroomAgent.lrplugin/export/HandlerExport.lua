@@ -78,6 +78,7 @@ end
 
 local function jpegQuality(quality) return quality / 100 end
 
+local RENDITION_FORMAT = "JPEG"
 local RENDITION_QUALITY = jpegQuality(Contract.RENDITION_JPEG_QUALITY)
 
 local function defaultSettings(args)
@@ -284,11 +285,10 @@ local function hasSequenceToken(settings)
     return template and template:find("{{naming_sequence", 1, true) ~= nil
 end
 
-local function sourceMissing(item)
-    if LrFileUtils.exists(item.photo:getRawMetadata("path")) ~= false then return false end
-    if item.settings.LR_format == "ORIGINAL" then return true end
-    local preview = item.photo:getRawMetadata("smartPreviewInfo")
-    return not (preview and preview.smartPreviewPath)
+local function sourceProblem(photo, format)
+    if LrFileUtils.exists(photo:getRawMetadata("path")) ~= false then return nil end
+    local preview = format ~= "ORIGINAL" and photo:getRawMetadata("smartPreviewInfo")
+    if not (preview and preview.smartPreviewPath) then return "The file could not be found." end
 end
 
 local function allocatedItems(plan, session, items, byId)
@@ -304,7 +304,7 @@ local function allocatedItems(plan, session, items, byId)
     local allocated, changed = {}, false
     for _, item in ipairs(items) do
         if not seen or seen[item] then
-            if not item.problem and sourceMissing(item) then item.problem = "The file could not be found." end
+            item.problem = item.problem or sourceProblem(item.photo, item.settings.LR_format)
             if item.problem then
                 changed = true
             else
@@ -603,7 +603,7 @@ end
 
 local function detailSettings(directory)
     return {
-        LR_format = "JPEG",
+        LR_format = RENDITION_FORMAT,
         LR_jpeg_quality = 1,
         LR_export_colorSpace = "sRGB",
         LR_size_doConstrain = false,
@@ -803,6 +803,8 @@ function ExportHandler.renderCopy(args, context)
     if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end
+    local problem = sourceProblem(photo, RENDITION_FORMAT)
+    if problem then Reply.refuse(problem) end
     local ready, issue = checkRenderAI(context, photo)
     if not ready then error(issue, 0) end
     return ExportHandler.withExportLock("render_photo", function(run)
