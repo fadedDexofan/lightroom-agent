@@ -248,8 +248,8 @@ function ImageFrame.projectSubject(frame, stored, eye)
     if frame.subjectWarp == "manual_distortion" then
         subject.warning = "Positions ignore lens distortion correction, including manual adjustments. Check the render."
     elseif frame.subjectWarp == "profile_distortion" then
-        subject.warning = "Positions ignore lens distortion correction. On one RF 100-400 photo the RMS error was"
-            .. " about 0.3% of the long edge (4.6 px at 1600 px)."
+        subject.warning = "Positions ignore lens distortion correction; the error grows with the lens's distortion."
+            .. " Check the render."
     end
     if not subject.box then
         subject.absent = "outside_frame"
