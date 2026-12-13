@@ -1647,6 +1647,60 @@ describe("HandlerDevelop presets that carry masks", function()
         },
     }
 
+    local function profileAndMaskPreset(admission)
+        return helper.temporaryRender({
+            profile = {
+                candidates = {
+                    {
+                        kind = "look",
+                        raw = true,
+                        name = "Adobe Color",
+                        group = "Adobe",
+                        settings = { Look = { Name = "Adobe Color", UUID = "COLOR" } },
+                    },
+                },
+                bases = {},
+            },
+            preset = { preset_name = "Trial" },
+        }, {
+            preset = { MaskGroupBasedCorrections = { SUBJECT_SEED } },
+            admission = admission,
+        })
+    end
+
+    it("applies an admitted temporary mask preset after the profile", function()
+        local trial = profileAndMaskPreset()
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.same({ Name = "Adobe Color", UUID = "COLOR" }, trial.beforePreset.Look)
+        assert.are.equal("digest-9", trial.rendered.MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskDigest)
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
+    it("refuses the mask preset on an uncertified temporary copy before applying the profile", function()
+        local trial = profileAndMaskPreset({ refuse = "uncertified build" })
+        assert.are.equal("failed", trial.class)
+        assert.is_nil(trial.copy.__writes)
+        assert.is_nil(trial.copy.__appliedPreset)
+        assert.matches("uncertified build", trial.answer, 1, true)
+        assert.is_nil(trial.exported)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({}, trial.written)
+    end)
+
+    it("keeps inherited masks unless replacement was authorized on the temporary copy", function()
+        local trial = helper.temporaryRender({ preset = { preset_name = "Trial" } }, {
+            preset = { MaskGroupBasedCorrections = { SUBJECT_SEED } },
+            inherited = { subjectCorrection() },
+        })
+        assert.are.equal("failed", trial.class)
+        assert.matches("inherited masks", trial.answer, 1, true)
+        assert.matches("preset without masks", trial.answer, 1, true)
+        assert.is_nil(trial.answer:find("replace_masks", 1, true))
+        assert.is_nil(trial.answer:find("Photo 9", 1, true))
+        assert.is_nil(trial.copy.__appliedPreset)
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
     local function gradientCorrection(id, name)
         return {
             What = "Correction",

@@ -99,8 +99,6 @@ local function previewOf(photo, data)
     }
 end
 
-PreviewHandler.COPY_REQUIRED = "This development requires the temporary copy route, which is unavailable"
-
 local PRIVATE_PROFILES = false
 local COPY_SETTINGS = {
     MaskGroupBasedCorrections = true,
@@ -184,18 +182,13 @@ function PreviewHandler.prepareRenders(args)
 end
 
 local function frameFor(photo, develop)
-    if develop.auto_tone or develop.copy then Reply.refuse(PreviewHandler.COPY_REQUIRED) end
     local frame
     LrApplication.activeCatalog():withReadAccessDo(function()
         frame = ImageFrame.readInGate(photo)
         local merged = {}
         overlay(merged, frame.settings)
         if develop.base then overlay(merged, develop.base) end
-        for _, companion in ipairs(develop.companions or {}) do
-            if merged[companion.key] ~= companion.value then
-                Reply.refuse(companion.key .. " changed after the development was checked. Request the render again.")
-            end
-        end
+        DevelopHandler.checkCompanions(merged, develop.companions)
         if develop.settings then
             local written = DevelopReadBack.withLabel(develop.settings, develop.settings)
             local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), frame.settings, written, merged)

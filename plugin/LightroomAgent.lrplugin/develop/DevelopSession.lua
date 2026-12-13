@@ -332,16 +332,15 @@ function DevelopSession.releaseTracking() return LrDevelopController.stopTrackin
 
 local function runBody(context, catalog, restore, body)
     local state = {}
-    local view
     local mark = context.ledger:mark()
     local ok, result = LrTasks.pcall(function()
-        if restore then view = DevelopSession.captureView(catalog) end
+        if restore then state.view = DevelopSession.captureView(catalog) end
         return body(state)
     end)
     if context.ledger:controllerWroteSince(mark) then DevelopSession.commitPendingEdits() end
-    if view then
+    if state.view then
         local restoringAt = LrDate.currentTime()
-        local restored, problems = LrTasks.pcall(DevelopSession.restoreView, catalog, view, state, restore)
+        local restored, problems = LrTasks.pcall(DevelopSession.restoreView, catalog, state.view, state, restore)
         context:phaseSince("view_restore", restoringAt)
         DevelopSession.warnUnrestored(context, restored and problems or { tostring(problems) })
     end

@@ -9,6 +9,10 @@ local PluginLoader = require "PluginLoader"
 local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
+local DevelopHandler = PluginLoader.load "develop/HandlerDevelop"
+local DevelopSession = PluginLoader.load "develop/DevelopSession"
+local VirtualCopies = PluginLoader.load "catalog/HandlerVirtualCopies"
+local Removal = PluginLoader.load "catalog/HandlerRemoveFromCatalog"
 local JSON = PluginLoader.load "shared/JSON"
 local CatalogFolders = PluginLoader.load "catalog/CatalogFolders"
 local PathForms = PluginLoader.load "shared/PathForms"
@@ -358,7 +362,7 @@ local function renderSession(context, run, plan, items, reserve)
     return context:timed("render", detail, exportRenditions, context, run, plan, items, reserve)
 end
 
-local function requireCurrentAISettings(photo)
+local function requireCurrentAISettings(photo, temporary)
     local state, detail = AIMaskCompute.freshness(photo)
     if state == "raised" then
         return string.format(
@@ -367,6 +371,7 @@ local function requireCurrentAISettings(photo)
             detail
         )
     elseif state == "outdated" then
+        if temporary then Reply.refuse("Lightroom reports that the temporary copy's AI settings are out of date") end
         Reply.refuse(
             "Lightroom reports that this photo's AI settings are out of date. Exporting it could wait on"
                 .. " Lightroom's AI Updates Recommended dialog, so this export was not started: run"
@@ -648,8 +653,8 @@ function ExportHandler.discardRender(context, render)
     )
 end
 
-local function checkRenderAI(context, photo)
-    local ready, issue = LrTasks.pcall(requireCurrentAISettings, photo)
+local function checkRenderAI(context, photo, temporary)
+    local ready, issue = LrTasks.pcall(requireCurrentAISettings, photo, temporary)
     if ready and issue then context:warn(issue) end
     return ready, issue
 end
@@ -663,22 +668,28 @@ local function renderFile(context, photo, run, rendition)
     local plan = { files = {} }
     local beforeExport = context.ledger:mark()
     local item = { photo = photo, settings = exportSettings }
-    local rendered, outcome = LrTasks.pcall(renderSession, context, run, plan, { item })
+    local rendered, outcome = LrTasks.pcall(renderSession, context, run, plan, { item }, rendition.reserve)
     if rendered and #plan.files == 1 and not item.problem then
         render.path = plan.files[1].path
         return render
     end
     ExportHandler.discardRender(context, render)
+    if rendered and outcome.finished == 0 then item.problem = "Too little time to export and finish cleanup" end
     return nil,
         not rendered and outcome or item.problem or "Lightroom rendered no file",
         render.beforeFolder,
-        context.ledger:mark() > beforeExport and "attempted" or "prepared"
+        context.ledger:mark() > beforeExport and "attempted" or "prepared",
+        render.afterFolder
 end
 
 function ExportHandler.render(context, photo, run, rendition)
-    local ready, issue = checkRenderAI(context, photo)
+    local ready, issue = checkRenderAI(context, photo, rendition.temporary)
     if not ready then return nil, issue, context.ledger:mark(), "refused" end
     return renderFile(context, photo, run, rendition)
+end
+
+local function sheetFileName(args, photo)
+    if args.sheet then return photo:getFormattedMetadata("fileName") end
 end
 
 local function sourceFor(args, context, serve)
@@ -691,7 +702,7 @@ local function sourceFor(args, context, serve)
     end
     local ready, issue = checkRenderAI(context, photo)
     if not ready then return stopped(issue, context.ledger:mark()) end
-    local fileName = args.sheet and photo:getFormattedMetadata("fileName") or nil
+    local fileName = sheetFileName(args, photo)
     local function exported(run)
         local render, problem, mark = renderFile(context, photo, run, { long_edge = args.long_edge })
         if not render then return stopped(problem, mark) end
@@ -706,9 +717,83 @@ local function sourceFor(args, context, serve)
     return serve(photo, exported, fileName)
 end
 
-local function exportSource(args, context, render)
-    if args.tool == "render_photo" then context:warn(PrivateNegative.DEFAULT_FILL_WARNING) end
-    if args.develop then Reply.refuse(PreviewHandler.COPY_REQUIRED) end
+local CLEANUP_RESERVE = Removal.CLEANUP_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
+local COPY_EXPORT_RESERVE = CLEANUP_RESERVE + ExportHandler.PHOTO_RESERVE_SECONDS
+
+local function temporaryRender(context, catalog, state, photo, args, run, apply, reserve)
+    local ledger = context.ledger
+    local fileName = sheetFileName(args, photo)
+    local beforeCopy = ledger:mark()
+    local identity, copy =
+        VirtualCopies.createOne(context, catalog, photo, state, "Lightroom Agent temporary render", reserve)
+    if not copy then return Reply.parts({ remaining = { args.label or args.photo_id } }) end
+    local photoId = tostring(photo.localIdentifier)
+    local beforeFolder, afterFolder
+    local ok, value = LrTasks.pcall(function()
+        apply(copy, state, CLEANUP_RESERVE)
+        beforeFolder = ledger:mark()
+        local render, problem, _, _, folderEnd = ExportHandler.render(
+            context,
+            copy,
+            run,
+            { long_edge = args.long_edge, reserve = COPY_EXPORT_RESERVE, temporary = true }
+        )
+        afterFolder = folderEnd
+        if not render then error(problem, 0) end
+        afterFolder = render.afterFolder
+        return render.path
+    end)
+    local beforeRemoval = ledger:mark()
+    local removed, problem, written = ledger:attempt(Removal.removeTemporary, context, catalog, state, copy, identity)
+    local data = { photo_id = photoId, file_name = fileName, route = "temporary_copy", left_on_photo = {} }
+    if ok then data.path = value end
+    if removed then
+        ledger:undone(beforeCopy, beforeFolder or beforeRemoval)
+        if afterFolder then ledger:undone(afterFolder, beforeRemoval) end
+        ledger:undone(beforeRemoval)
+        if not ok then
+            error(
+                "Temporary copy " .. identity.copy_photo_id .. " was removed. Render failed: " .. Reply.messageOf(value),
+                0
+            )
+        end
+        return data
+    end
+    local class, reason = Reply.stopped(problem, written)
+    local id = identity.copy_photo_id
+    local detail = class == "failed" and "left in the catalog"
+        or Reply.causeOf(problem) == Removal.CONFIRMED and "was removed"
+        or "removal sent but not confirmed"
+    local message = "Temporary copy " .. id .. " " .. detail .. ": " .. reason
+    if not ok then
+        message = message .. "; render failed: " .. Reply.messageOf(value)
+        data.copy_photo_id = id
+    end
+    return Reply.parts({ data = data, [class] = { { photo_id = photoId, copy_photo_id = id, reason = message } } })
+end
+
+function ExportHandler.renderCopy(args, context)
+    local catalog = LrApplication.activeCatalog()
+    local photo = PhotoLookup.requireOne(catalog, args.photo_id)
+    local apply, developmentSeconds = DevelopHandler.temporaryDevelopment(context, catalog, args.develop)
+    local reserve = developmentSeconds + COPY_EXPORT_RESERVE
+    if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
+        return Reply.parts({ remaining = { args.label or args.photo_id } })
+    end
+    local ready, issue = checkRenderAI(context, photo)
+    if not ready then error(issue, 0) end
+    return ExportHandler.withExportLock("render_photo", function(run)
+        return DevelopSession.run(
+            context,
+            catalog,
+            DevelopSession.VIEW_RESTORE,
+            function(state) return temporaryRender(context, catalog, state, photo, args, run, apply, reserve) end
+        )
+    end)
+end
+
+local function exportSource(args, render)
+    if args.develop then Reply.refuse("Cannot export the original with a temporary development") end
     return ExportHandler.withExportLock(args.tool, render)
 end
 
@@ -731,12 +816,14 @@ function ExportHandler.renderSaved(args, context)
             data.file_name = fileName
             return data
         end
-        return exportSource(args, context, exported)
+        context:warn(PrivateNegative.DEFAULT_FILL_WARNING)
+        if args.develop then return { photo_id = tostring(photo.localIdentifier), needs_copy = true } end
+        return exportSource(args, exported)
     end)
 end
 
 function ExportHandler.renderSource(args, context)
-    return exportSource(args, context, function(run)
+    return exportSource(args, function(run)
         return sourceFor(args, context, function(_, exported) return exported(run) end)
     end)
 end

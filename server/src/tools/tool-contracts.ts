@@ -25,6 +25,7 @@ export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "render_duplicate_preview", plugin: "export/HandlerPreview.renderDuplicatePreview" },
   { name: "prepare_renders", plugin: "export/HandlerPreview.prepareRenders", develop: "reads" },
   { name: "render_saved", plugin: "export/HandlerExport.renderSaved", develop: "reads" },
+  { name: "render_copy", plugin: "export/HandlerExport.renderCopy", develop: "drives" },
   { name: "render_source", plugin: "export/HandlerExport.renderSource" },
   { name: "write_exports", plugin: "export/HandlerExport.exportPhotos" },
   { name: "read_settings_by_input", plugin: "develop/HandlerRawDevelopSettings.byInput", develop: "reads" },

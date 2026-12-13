@@ -29,6 +29,12 @@ end
 
 function PhotoLookup.masterOf(photo) return photo:getRawMetadata("masterPhoto") or photo end
 
+function PhotoLookup.copyMaster(photo)
+    if photo:getRawMetadata("isVirtualCopy") ~= true then return end
+    local master = photo:getRawMetadata("masterPhoto")
+    if master and tostring(master.localIdentifier) ~= tostring(photo.localIdentifier) then return master end
+end
+
 local function localIdOf(id)
     if type(id) == "number" then return id end
     if type(id) == "string" and id:match("^[1-9]%d*$") then return tonumber(id) end

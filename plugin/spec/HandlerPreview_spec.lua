@@ -470,14 +470,13 @@ describe("rendering a photo with its saved settings", function()
                     developments = selections,
                 })
                 local row = prepared.rows[1]
+                if unit.prepareOnly then return row end
                 if unit.after then meta.developSettings = unit.after end
                 if develop then
                     develop = {
                         base = row.base,
                         companions = row.companions,
-                        copy = row.copy,
                         settings = develop.settings,
-                        auto_tone = develop.auto_tone,
                     }
                 end
             end
@@ -611,7 +610,7 @@ describe("rendering a photo with its saved settings", function()
         }
     end
 
-    it("uses the B&W profile treatment for Gray Mixer before requiring the temporary copy route", function()
+    it("renders Gray Mixer after a B&W profile and preset on a temporary copy", function()
         local photo = helper.fakePhoto({
             id = "7",
             path = "/a.cr3",
@@ -638,10 +637,30 @@ describe("rendering a photo with its saved settings", function()
         assert.are.same({
             { photo_id = "7", copy = true, companions = { { key = "ConvertToGrayscale", value = true } } },
         }, prepared.rows)
-        assert.matches(
-            "temporary copy route",
-            helper.failedOf(function() preview.privateRender(photo, 864, 80, prepared.rows[1]) end)
-        )
+        local trial = helper.temporaryRender({
+            profile = { candidates = { profile }, bases = {} },
+            companions = prepared.rows[1].companions,
+            preset = { preset_name = "Trial" },
+            settings = { GrayMixerRed = -40 },
+        }, { preset = { GrayMixerRed = -5, Contrast2012 = 5 } })
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.is_true(trial.beforePreset.ConvertToGrayscale)
+        assert.are.same({ Name = "B&W 01" }, trial.beforePreset.Look)
+        assert.is_nil(trial.beforePreset.GrayMixerRed)
+        assert.are.same({
+            CameraProfile = "Adobe Standard",
+            Exposure2012 = 0,
+            Look = { Name = "B&W 01" },
+            ConvertToGrayscale = true,
+            Contrast2012 = 5,
+            GrayMixerRed = -40,
+        }, trial.rendered)
+        assert.are.equal("9", trial.exported)
+        assert.is_string(trial.answer.data.path)
+        assert.are.equal("temporary_copy", trial.answer.data.route)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({ CameraProfile = "Adobe Standard", Exposure2012 = 0 }, trial.source.developSettings)
+        assert.is_nil(trial.source.__writes)
         assert.is_false(photo:getDevelopSettings().ConvertToGrayscale)
     end)
 
@@ -649,14 +668,6 @@ describe("rendering a photo with its saved settings", function()
         { "Preset not found", { preset = film } },
         { "ambiguous", { preset = film }, { {}, {} } },
         { "Nikon", { profile = camera("Nikon") } },
-        { "copy route", { profile = camera("Canon EOS R7") } },
-        { "copy route", { auto_tone = true } },
-        { "copy route", { preset = film }, { { MaskGroupBasedCorrections = { { CorrectionID = "m" } } } } },
-        { "copy route", { preset = film }, { { Look = { Name = "Artistic" } } } },
-        { "copy route", { preset = film }, { { Table_ABC = "table" } } },
-        { "copy route", { preset = film }, { { FilterList = { Filters = { { Name = "Enhance" } } } } } },
-        { "copy route", { preset = film }, { { LensBlur = { Amount = 20 } } } },
-        { "copy route", { preset = film }, { { AutoTone = true } } },
         { "JPG", { settings = { Temperature = 4800 } }, nil, "JPG" },
         {
             "DNG",
@@ -785,12 +796,212 @@ describe("rendering a photo with its saved settings", function()
         assert.are.same({ 7 }, reply.remaining)
     end)
 
-    it("refuses a cold development without exporting the saved settings", function()
-        local reason, _, class =
-            render("miss", "library", false, { photo_id = 7, develop = { settings = { Exposure2012 = 1 } } })
-        assert.are.equal("failed", class)
-        assert.matches("copy route", reason, 1, true)
-        assert.matches("default settings", reason, 1, true)
+    it("requests a copy on a private miss without exporting the saved settings", function()
+        local reply = render("miss", "library", false, { photo_id = 7, develop = { settings = { Exposure2012 = 1 } } })
+        assert.are.same({ photo_id = "7", needs_copy = true }, reply.data)
+        assert.are.same(
+            { "Lightroom may fill in default settings on this photo shortly after the call." },
+            reply.warnings
+        )
+    end)
+
+    for _, item in ipairs({
+        { { profile = camera("Canon EOS R7") } },
+        { { preset = film }, { { MaskGroupBasedCorrections = { { CorrectionID = "m" } } } } },
+        { { preset = film }, { { Look = { Name = "Artistic" } } } },
+        { { preset = film }, { { Table_ABC = "table" } } },
+        { { preset = film }, { { FilterList = { Filters = { { Name = "Enhance" } } } } } },
+        { { preset = film }, { { LensBlur = { Amount = 20 } } } },
+        { { preset = film }, { { AutoTone = true } } },
+    }) do
+        it("requires a copy at preparation for " .. tostring(item[2] and next(item[2][1]) or "profile"), function()
+            local reply, calls = render(
+                "hit",
+                "library",
+                false,
+                { photo_id = 7, develop = item[1], presets = item[2], prepareOnly = true }
+            )
+            assert.are.same({}, calls)
+            assert.are.same({ photo_id = "7", copy = true }, reply.data)
+        end)
+    end
+
+    it("rejects a changed companion before writing explicit keys on a temporary copy", function()
+        local trial =
+            helper.temporaryRender({ settings = { GlowStyle = 2 }, companions = { { key = "Glow", value = 32 } } })
+        assert.are.equal("failed", trial.class)
+        assert.matches("Glow changed", trial.answer, 1, true)
+        assert.is_nil(trial.copy.__writes)
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
+    it("returns the original filename for a temporary copy sheet cell", function()
+        local trial = helper.temporaryRender({ auto_tone = true }, { sheet = true })
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.equal("photo.cr3", trial.answer.data.file_name)
+        assert.are.equal("9", trial.exported)
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
+    it("applies a profile, preset, explicit settings and Auto to the temporary copy in order", function()
+        local trial = helper.temporaryRender({
+            profile = {
+                candidates = {
+                    {
+                        kind = "xmp",
+                        raw = true,
+                        name = "Adobe Color",
+                        group = "Adobe",
+                        settings = { Look = { Name = "Adobe Color", UUID = "COLOR" } },
+                    },
+                },
+                bases = {},
+            },
+            preset = { preset_name = "Trial" },
+            settings = { Exposure2012 = 1 },
+            auto_tone = true,
+        }, { preset = { Contrast2012 = 25, Exposure2012 = -1 } })
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.matches("Lightroom Agent", trial.name, 1, true)
+        assert.are.same({ "develop", "9", 1 }, trial.auto)
+        assert.are.same({
+            CameraProfile = "Adobe Standard",
+            Look = { Name = "Adobe Color", UUID = "COLOR" },
+            Contrast2012 = 25,
+            Exposure2012 = 2,
+        }, trial.rendered)
+        assert.are.equal("9", trial.exported)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.equal(2, #trial.photos)
+        assert.are.same({ CameraProfile = "Adobe Standard", Exposure2012 = 0 }, trial.source.developSettings)
+        assert.is_nil(trial.source.__writes)
+        assert.is_nil(trial.source.__appliedPreset)
+        assert.are.same({ "map", { "collection" }, "8", "8", "7" }, {
+            trial.view.module,
+            trial.view.sources,
+            trial.view.active.localIdentifier,
+            trial.view.selected[1].localIdentifier,
+            trial.view.selected[2].localIdentifier,
+        })
+        local data = trial.answer.data
+        assert.are.same({ "7", "temporary_copy", {} }, { data.photo_id, data.route, data.left_on_photo })
+        assert.is_string(data.path)
+    end)
+
+    for _, case in ipairs({
+        { "refuse", "failed", "left in the catalog" },
+        { "promoted", "failed", "left in the catalog" },
+        { "dangling", "failed", "left in the catalog" },
+        { "unreadable", "failed", "left in the catalog" },
+        { "promotedDuringSelection", "failed", "left in the catalog" },
+        { "expireCleanup", "failed", "left in the catalog" },
+        { "slowSource", "failed", "left in the catalog" },
+        { "afterSelection", "failed", "left in the catalog" },
+        { "changedMaster", "failed", "left in the catalog" },
+    }) do
+        it("reports temporary copy cleanup: " .. case[1], function()
+            local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { [case[1]] = true })
+            assert.are.equal("answered", trial.class, tostring(trial.answer))
+            assert.is_string(trial.answer.data.path)
+            assert.are.equal(0, #trial.removed)
+            assert.is_table(trial.answer[case[2]])
+            local issue = trial.answer[case[2]][1]
+            assert.are.same({ "7", "9" }, { issue.photo_id, issue.copy_photo_id })
+            assert.matches("9", issue.reason, 1, true)
+            assert.matches(case[3], issue.reason, 1, true)
+        end)
+    end
+
+    it("leaves the copy selected for a command that runs after the full confirmation wait", function()
+        local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { unconfirmed = true })
+        trial.land()
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({ "all" }, trial.view.sources)
+        assert.are.equal("library", trial.view.module)
+        assert.is_true(helper.clock - trial.sentAt >= 10)
+        assert.is_string(trial.answer.data.path)
+        assert.are.same({ "7", "9" }, { trial.answer.unknown[1].photo_id, trial.answer.unknown[1].copy_photo_id })
+        assert.matches("not confirmed", trial.answer.unknown[1].reason, 1, true)
+        assert.matches("before changing", trial.answer.warnings[1], 1, true)
+    end)
+
+    it("checks the master outside the previous selection even when the copy disappeared", function()
+        local trial = helper.temporaryRender(
+            { settings = { Exposure2012 = 1 } },
+            { masterOutside = true, loseMaster = true }
+        )
+        assert.is_table(trial.answer.unknown)
+        assert.matches("missing from the catalog: 7", trial.answer.unknown[1].reason, 1, true)
+        assert.matches("copy 9 was removed", trial.answer.unknown[1].reason, 1, true)
+        assert.is_nil(trial.answer.unknown[1].reason:find("not confirmed", 1, true))
+    end)
+
+    it("confirms a temporary copy through its family despite a stale UUID and an earlier count drop", function()
+        local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { stale = true, familyLag = 0.5 })
+        assert.is_nil(trial.answer.unknown)
+        assert.is_true(helper.clock - trial.sentAt >= 0.5)
+        assert.are.equal("map", trial.view.module)
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
+    it("warns when making the temporary copy expanded a collapsed stack", function()
+        local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { collapsed = true })
+        assert.are.same({ "9" }, trial.removed)
+        assert.is_table(trial.answer.warnings)
+        assert.matches("expanded", trial.answer.warnings[1], 1, true)
+        assert.matches("7", trial.answer.warnings[1], 1, true)
+    end)
+
+    for _, case in ipairs({
+        { "unchanged Auto", { settings = { Exposure2012 = 2 }, auto_tone = true }, {}, "Auto Tone", "read this photo" },
+        { "stale copy", { settings = { Exposure2012 = 1 } }, { staleAI = true }, "AI settings", "update_ai_settings" },
+    }) do
+        it("attributes the failure to the removed copy: " .. case[1], function()
+            local trial = helper.temporaryRender(case[2], case[3])
+            assert.are.equal("failed", trial.class)
+            assert.matches("copy 9 was removed", trial.answer, 1, true)
+            assert.matches(case[4], trial.answer, 1, true)
+            assert.is_nil(trial.answer:find(case[5], 1, true))
+        end)
+    end
+
+    for _, metadata in ipairs({ "intact", "dangling", "unreadable" }) do
+        it("accepts a copy already gone without sending removal with " .. metadata .. " metadata", function()
+            local trial = helper.temporaryRender(
+                { settings = { Exposure2012 = 1 } },
+                { gone = true, [metadata] = true }
+            )
+            assert.is_nil(trial.answer.failed)
+            assert.is_nil(trial.answer.unknown)
+            assert.is_nil(trial.sentAt)
+            assert.is_string(trial.answer.data.path)
+            for _, write in ipairs(trial.written) do
+                assert.matches("/tmp/", write, 1, true)
+            end
+        end)
+    end
+
+    for _, kind in ipairs({ "notVirtual", "sameId" }) do
+        it("never develops or removes an unverified creation: " .. kind, function()
+            local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { [kind] = true })
+            assert.is_nil(trial.copy.__writes)
+            assert.is_nil(trial.sentAt)
+            assert.are.equal("unknown", trial.class)
+        end)
+    end
+
+    it("reserves removal time before applying a development after a slow creation", function()
+        local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { slowCreate = true })
+        assert.is_nil(trial.copy.__writes)
+        assert.is_nil(trial.exported)
+        assert.are.same({ "9" }, trial.removed)
+        assert.matches("cleanup", trial.answer, 1, true)
+    end)
+    it("protects the cleanup reserve after export planning", function()
+        local trial = helper.temporaryRender({ settings = { Exposure2012 = 1 } }, { slowPlan = true, refuse = true })
+        assert.is_nil(trial.exported)
+        assert.are.equal("9", trial.answer.failed[1].copy_photo_id)
+        assert.matches("cleanup", trial.answer.failed[1].reason, 1, true)
     end)
 
     it("invalidates the copied negative even when the request has no cancel method", function()

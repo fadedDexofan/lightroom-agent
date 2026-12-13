@@ -15,10 +15,26 @@ local function setup(opts)
     for _, p in ipairs(photos) do
         alive[p] = true
     end
+    catalog.getAllPhotos = function()
+        local current = {}
+        for _, photo in ipairs(photos) do
+            if alive[photo] then table.insert(current, photo) end
+        end
+        return current
+    end
+    if opts.masterSelf then photos[3]:setRawMetadata("masterPhoto", photos[3]) end
+    if opts.virtualCopies then
+        photos[1]:setRawMetadata("virtualCopies", opts.loseSibling and { photos[2], photos[3] } or { photos[2] })
+        photos[2]:setRawMetadata("masterPhoto", photos[1])
+        photos[2]:setRawMetadata("isVirtualCopy", true)
+    end
     local calls = { selections = {}, removes = 0, sources = {}, grids = 0, restores = {}, logged = {} }
     local now, autoSelectAt = 0, nil
     local function advance(seconds)
         now = now + seconds
+        if opts.familyLag and not alive[photos[2]] and now >= opts.familyLag then
+            photos[1]:setRawMetadata("virtualCopies", {})
+        end
         if autoSelectAt and now >= autoSelectAt then
             active, selected, autoSelectAt = photos[3], { photos[3] }, nil
         end
@@ -55,8 +71,7 @@ local function setup(opts)
     catalog.batchGetRawMetadata = function(self, list, keys)
         local raw = batch(self, list, keys)
         for _, p in ipairs(list) do
-            if not alive[p] then raw[p].uuid = nil end
-            if opts.virtualCopies and p == photos[1] then raw[p].virtualCopies = { photos[2] } end
+            if not alive[p] and not opts.stale then raw[p].uuid = nil end
             if opts.stack and p.localIdentifier <= "3" then
                 raw[p].isInStackInFolder = true
                 raw[p].stackInFolderIsCollapsed = opts.stack == "collapsed"
@@ -77,10 +92,20 @@ local function setup(opts)
             assert.are.equal(1, calls.grids)
             calls.removes = calls.removes + 1
             calls.removed = selected
+            calls.land = function()
+                for _, photo in ipairs(selected) do
+                    alive[photo] = nil
+                end
+            end
             if opts.failRemoval then error("removal failed") end
             if opts.ignoreRemoval then return end
-            for _, p in ipairs(selected) do
-                alive[p] = nil
+            calls.land()
+            if opts.extra then alive[photos[3]] = nil end
+            if opts.wrong then
+                alive[photos[2]], alive[photos[3]] = true, nil
+            end
+            if opts.loseOthers then
+                alive[photos[4]], alive[photos[1]] = nil, nil
             end
             active, selected = nil, {}
             if opts.autoSelectAfter then autoSelectAt = now + opts.autoSelectAfter end
@@ -146,6 +171,63 @@ describe("remove_photos_from_catalog by path", function()
 end)
 
 describe("HandlerRemoveFromCatalog.removePhotos", function()
+    it("confirms the count drop despite stale UUIDs and never restores a removed input", function()
+        local handler, calls, photos = setup({ stale = true })
+        local class, reply = helper.outcomeOf(
+            function(context) return handler.removePhotos({ photo_ids = { "1", "2" } }, context) end
+        )
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.equal(2, reply.data.removed)
+        local selection = calls.state()
+        assert.are.same({ photos[4] }, selection)
+    end)
+
+    it("waits for the family after the count drops when removing a virtual copy", function()
+        local handler, calls = setup({ virtualCopies = true, familyLag = 0.8 })
+        local result = handler.removePhotos({ photo_ids = { "2" } })
+        assert.are.equal(1, result.data.removed)
+        assert.is_true(calls.elapsed() >= 0.8)
+    end)
+
+    it("names a missing sibling even if the overall count dropped by exactly one", function()
+        local handler = setup({ virtualCopies = true, familyLag = 0.5, loseSibling = true })
+        local class, reason = helper.outcomeOf(
+            function(context) return handler.removePhotos({ photo_ids = { "2" } }, context) end
+        )
+        assert.are.equal("unknown", class)
+        assert.matches("missing from the catalog: 3", reason, 1, true)
+    end)
+
+    for _, change in ipairs({ "extra", "wrong" }) do
+        it("does not confirm a different catalog delta: " .. change, function()
+            local handler, calls = setup({ [change] = true })
+            local class = helper.outcomeOf(
+                function(context) return handler.removePhotos({ photo_ids = { "2" } }, context) end
+            )
+            assert.are.equal("unknown", class)
+            assert.are.equal(0, #calls.restores)
+        end)
+    end
+
+    it("reserves ten seconds before posting a public removal", function()
+        local handler, calls = setup()
+        local class, reason = helper.outcomeOf(
+            function(context) return handler.removePhotos({ photo_ids = { "2" } }, context) end,
+            helper.requestContext(9)
+        )
+        assert.are.equal("failed", class, tostring(reason))
+        assert.are.equal(0, calls.removes)
+    end)
+
+    it("accepts a path for a master reporting itself without any virtual copies", function()
+        local handler = setup({ masterSelf = true })
+        local class, reply = helper.outcomeOf(
+            function(context) return handler.removePhotos({ photo_ids = { "/3.jpg" } }, context) end
+        )
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.equal(1, reply.data.removed)
+    end)
+
     it("selects only resolved unique photos and restores surviving selection and module", function()
         local handler, calls, photos, alive, catalog = setup()
         local result = handler.removePhotos({ photo_ids = { "1", "/1.jpg", 2, "999", "999" } })
@@ -369,23 +451,39 @@ describe("HandlerRemoveFromCatalog.removePhotos", function()
         end
     end)
 
-    it("restores the view after an SDK error and never reports ignored removal as success", function()
-        for _, opts in ipairs({ { failRemoval = true }, { ignoreRemoval = true } }) do
-            local handler, calls, photos = setup(opts)
-            assert.are.same({
-                "unknown",
-                (
-                    opts.failRemoval and "removal failed"
-                    or "Lightroom did not remove every requested photo; check the catalog before retrying"
-                ) .. "; written before this stopped: Remove from Catalog",
-            }, {
-                helper.outcomeOf(function(context) handler.removePhotos({ photo_ids = { "2" } }, context) end),
-            })
-            local selected, active, module = calls.state()
-            assert.are.same({ photos[4], photos[1] }, selected)
-            assert.are.equal(photos[4], active)
-            assert.are.equal("develop", module)
-        end
+    for _, case in ipairs({
+        { "failRemoval", "removal failed" },
+        {
+            "ignoreRemoval",
+            "did not remove every requested photo",
+        },
+    }) do
+        it("leaves only the requested selection for a late command after " .. case[1], function()
+            local handler, calls, photos, alive = setup({ [case[1]] = true })
+            local class, reason = helper.outcomeOf(
+                function(context) return handler.removePhotos({ photo_ids = { "2" } }, context) end
+            )
+            assert.are.equal("unknown", class)
+            calls.land()
+            assert.is_true(alive[photos[1]])
+            assert.is_true(alive[photos[4]])
+            assert.is_nil(alive[photos[2]])
+            assert.are.equal(1, #calls.sources)
+            assert.are.equal(0, #calls.restores)
+            assert.is_true(calls.elapsed() >= 10)
+            assert.matches(case[2], reason, 1, true)
+            assert.matches("before changing", reason, 1, true)
+            assert.matches("written before this stopped: Remove from Catalog", reason, 1, true)
+        end)
+    end
+
+    it("names every previously selected photo lost outside the requested removal", function()
+        local handler = setup({ loseOthers = true })
+        local class, reason = helper.outcomeOf(
+            function(context) return handler.removePhotos({ photo_ids = { "2" } }, context) end
+        )
+        assert.are.equal("unknown", class)
+        assert.matches("4, 1", reason, 1, true)
     end)
 
     it("refuses a master whose virtual copies were not explicitly requested", function()

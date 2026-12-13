@@ -570,20 +570,13 @@ function DevelopHandler.resolvePreset(args)
     return selected, normalizedPresetSettings(selected.preset)
 end
 
-function DevelopHandler.applyDevelopPreset(args, context)
-    local selectedPreset, presetSettings = DevelopHandler.resolvePreset(args)
-    local catalog = LrApplication.activeCatalog()
-    if args.dry_run then
-        local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
-        local target = { plan = previewPlan(presetSettings) }
-        return (previewDevelopSettings(catalog, entries, resolved, function() return target end, {}, true))
-    end
+local function presetOperation(context, catalog, selectedPreset, presetSettings, replaceMasks)
     local aiPreset = containsAIMasks(presetSettings)
     local replacesMasks = selectedPreset.scope == "plugin" and PresetMasks.carried(presetSettings)
     local computes = aiPreset or replacesMasks
     local admit = replacesMasks
         and function(photo, settings, presetMasks)
-            return PresetMasks.admit(catalog, photo, settings, presetMasks, args.replace_masks)
+            return PresetMasks.admit(catalog, photo, settings, presetMasks, replaceMasks)
         end
 
     local function settle(photo, held, admitted, entry)
@@ -619,15 +612,36 @@ function DevelopHandler.applyDevelopPreset(args, context)
         return { written = written, replaced = replaced }
     end
 
+    local preflight = admit
+        and function(photo)
+            admit(photo, DevelopReadBack.savedIn(catalog, photo), presetSettings.MaskGroupBasedCorrections)
+        end
+    return {
+        apply = applyOne,
+        reserve = batchReserve(computes and 2 or 1, computes),
+        ai = aiPreset,
+        preflight = preflight,
+    }
+end
+
+function DevelopHandler.applyDevelopPreset(args, context)
+    local selectedPreset, presetSettings = DevelopHandler.resolvePreset(args)
+    local catalog = LrApplication.activeCatalog()
+    if args.dry_run then
+        local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
+        local target = { plan = previewPlan(presetSettings) }
+        return (previewDevelopSettings(catalog, entries, resolved, function() return target end, {}, true))
+    end
+    local operation = presetOperation(context, catalog, selectedPreset, presetSettings, args.replace_masks)
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
-        reserveSeconds = batchReserve(computes and 2 or 1, computes),
+        reserveSeconds = operation.reserve,
         progress = "Applying develop preset",
-        each = applyOne,
+        each = operation.apply,
         confirm = DevelopReadBack.confirm(context, catalog),
     })
     local applied = #batch.results
-    local aiUpdated = aiPreset and applied or 0
+    local aiUpdated = operation.ai and applied or 0
     Log.info(
         string.format(
             "Applied preset %s to %d photos (AI masks recomputed: %d)",
@@ -1190,13 +1204,22 @@ end
 
 local READ_BACK_PER_PHOTO_SECONDS = 0.1
 
-local function writeSettings(context, catalog, photo, requested)
+function DevelopHandler.checkCompanions(settings, companions)
+    for _, companion in ipairs(companions or {}) do
+        if settings[companion.key] ~= companion.value then
+            Reply.refuse(companion.key .. " changed after the development was checked. Request the render again.")
+        end
+    end
+end
+
+local function writeSettings(context, catalog, photo, requested, companions)
     local settings = DevelopReadBack.withLabel(requested, requested)
     local written = DevelopCurves.forWrite(settings)
     local before
     local from = context.ledger:mark()
     CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
         local saved = DevelopReadBack.saved(photo)
+        DevelopHandler.checkCompanions(saved, companions)
         local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
         if refusal then Reply.refuse(refusal) end
         before = DevelopReadBack.before(saved)
@@ -1457,14 +1480,16 @@ local function autoOperation(context, catalog, photo, name, keys, controllerFunc
 end
 
 local TONE_UNCHANGED = "%s was requested but Lightroom made no change within %d s: the tone may already equal its"
-    .. " Auto result, or the write may still land; read this photo's settings to judge before writing to it"
+    .. " Auto result, or the write may still land"
 local WHITE_BALANCE_UNCHANGED = "%s was requested but no slider changed within %d s. The values may already match Auto"
     .. " or the write may still land. Read this photo's settings before writing to it"
 
 local function autoPhoto(context, catalog, photo, args)
     local result = { status = "applied" }
     if args.tone then
-        autoOperation(context, catalog, photo, "Auto Tone", AUTO_TONE_KEYS, "setAutoTone", TONE_UNCHANGED)
+        local unchanged = args.temporary and TONE_UNCHANGED
+            or TONE_UNCHANGED .. "; read this photo's settings to judge before writing to it"
+        autoOperation(context, catalog, photo, "Auto Tone", AUTO_TONE_KEYS, "setAutoTone", unchanged)
         result.tone = "applied"
     end
     if args.white_balance then
@@ -1494,6 +1519,59 @@ function DevelopHandler.applyAutoAdjustments(args, context)
             return autoPhoto(context, catalog, photo, args)
         end,
     })
+end
+
+local function confirmTemporary(context, catalog, written)
+    local verdict = DevelopReadBack.confirm(context, catalog)({ { written = written } })
+    local issue = verdict.failed[1] or verdict.unknown[1]
+    if issue then Reply.refuse(issue.reason) end
+    local report = verdict.report()
+    if report.problem then Reply.refuse(report.problem) end
+    for _, warning in ipairs(report.warnings or {}) do
+        context:warn(warning)
+    end
+end
+
+function DevelopHandler.temporaryDevelopment(context, catalog, develop)
+    local preset
+    if develop.preset then
+        local selected, settings = DevelopHandler.resolvePreset(develop.preset)
+        preset = presetOperation(context, catalog, selected, settings, "temporary_copy")
+    end
+    local reserve = (preset and preset.reserve or 0)
+        + (develop.profile and CatalogWrite.WAIT_SECONDS + DevelopReadBack.WRITE_SETTLE_SECONDS or 0)
+        + (develop.settings and batchReserve(1) or 0)
+        + (develop.auto_tone and AUTO_PHOTO_AND_RESTORE_SECONDS or 0)
+    local function apply(photo, state, held)
+        local function requireRoom()
+            if context:timeLeft() < held then
+                Reply.refuse("Too little time to continue development and finish cleanup")
+            end
+        end
+        if develop.profile then
+            requireRoom()
+            if preset and preset.preflight then preset.preflight(photo) end
+            profilePhoto(context, catalog, photo, develop.profile)
+        end
+        if preset then
+            requireRoom()
+            confirmTemporary(context, catalog, preset.apply(photo).written)
+        end
+        if develop.settings then
+            requireRoom()
+            confirmTemporary(
+                context,
+                catalog,
+                writeSettings(context, catalog, photo, develop.settings, develop.companions)
+            )
+        end
+        if develop.auto_tone then
+            requireRoom()
+            DevelopSession.openPhoto(context, catalog, photo, state)
+            autoPhoto(context, catalog, photo, { tone = true, temporary = true })
+        end
+    end
+    return apply, reserve
 end
 
 local RESET_PHOTO_AND_RESTORE_SECONDS = 60
