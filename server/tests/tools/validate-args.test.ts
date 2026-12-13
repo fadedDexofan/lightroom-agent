@@ -1466,6 +1466,16 @@ describe('validateToolArgs', () => {
     ).toContain('unknown property "adjustments.vibrance"');
   });
 
+  it.each([
+    ['get_mask_status', {}],
+    ['create_mask_batch', { type: 'sky' }],
+  ] as const)('accepts 1 to 200 photos for %s', (tool, args) => {
+    const photo_ids = Array.from({ length: 200 }, (_, index) => index + 1);
+    expect(validateToolArgs(tool, { ...args, photo_ids: [] })).toContain('photo_ids');
+    expect(validateToolArgs(tool, { ...args, photo_ids })).toBeNull();
+    expect(validateToolArgs(tool, { ...args, photo_ids: [...photo_ids, 201] })).toContain('photo_ids');
+  });
+
   it('validates create_mask_batch photo ids, type and adjustment ranges', () => {
     expect(validateToolArgs('create_mask_batch', { photo_ids: [914, '/a.dng'], type: 'sky' })).toBeNull();
     expect(
@@ -1477,19 +1487,6 @@ describe('validateToolArgs', () => {
     ).toBeNull();
     expect(validateToolArgs('create_mask_batch', { type: 'sky' })).toContain('photo_ids');
     expect(validateToolArgs('create_mask_batch', { photo_ids: [914] })).toContain('type');
-    expect(validateToolArgs('create_mask_batch', { photo_ids: [], type: 'sky' })).toContain('photo_ids');
-    expect(
-      validateToolArgs('create_mask_batch', {
-        photo_ids: Array.from({ length: 201 }, (_, index) => index + 1),
-        type: 'sky',
-      }),
-    ).toContain('photo_ids');
-    expect(
-      validateToolArgs('create_mask_batch', {
-        photo_ids: Array.from({ length: 200 }, (_, index) => index + 1),
-        type: 'sky',
-      }),
-    ).toBeNull();
     expect(validateToolArgs('create_mask_batch', { photo_ids: [914], type: 'people' })).toContain('type');
     expect(validateToolArgs('create_mask_batch', { photo_ids: 914, type: 'sky' })).toContain('photo_ids');
     expect(

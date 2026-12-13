@@ -534,3 +534,141 @@ describe("HandlerMasks.listMasks", function()
         assert.is_false(catalog.getQueriedInsideReadAccess())
     end)
 end)
+
+describe("HandlerMasks.getMaskStatus", function()
+    it("keeps each AI component's saved state in mask order, even without ids or a known selector", function()
+        local subject = subjectComponent()
+        subject.MaskDigest, subject.ErrorReason = "computed", 0
+        local mixed = {
+            { CorrectionMasks = { { What = "Mask/Image", MaskSubType = 99 } } },
+            correction("m", { subject, { What = "Mask/Image", MaskSubType = 2, MaskDigest = "" } }, {
+                CorrectionActive = false,
+            }),
+        }
+        local failed = subjectComponent()
+        failed.MaskDigest, failed.ErrorReason = "stale", 3
+        local Handler = setup({
+            photos = {
+                { id = "1", developSettings = { MaskGroupBasedCorrections = { correction("f", { failed }) } } },
+                { id = "2" },
+                { id = "3", developSettings = { MaskGroupBasedCorrections = mixed } },
+            },
+        })
+
+        local reply = Handler.getMaskStatus({ photo_ids = { 3, "1", "2" } }, helper.requestContext())
+
+        assert.is_nil(reply.failed)
+        assert.are.same({
+            {
+                photo_id = "3",
+                masks = {
+                    {
+                        id = "m",
+                        name = "Mask m",
+                        hidden = true,
+                        tools = {
+                            { id = "t-subject", type = "aiSelection", subtype = "subject", state = "computed" },
+                            { type = "aiSelection", subtype = "sky", state = "pending" },
+                        },
+                    },
+                    { hidden = false, tools = { { type = "Mask/Image", state = "pending" } } },
+                },
+            },
+            {
+                photo_id = "1",
+                masks = {
+                    {
+                        id = "f",
+                        name = "Mask f",
+                        hidden = false,
+                        tools = {
+                            {
+                                id = "t-subject",
+                                type = "aiSelection",
+                                subtype = "subject",
+                                state = "failed",
+                                error_reason = 3,
+                            },
+                        },
+                    },
+                },
+            },
+            { photo_id = "2", masks = {} },
+        }, reply.data.results)
+    end)
+
+    it("reads each distinct photo once and omits strokes, ranges and manual states", function()
+        local brush = {
+            What = "Mask/Aggregate",
+            Masks = { { What = "Mask/Paint", Dabs = { "d 0.200000 0.300000" } } },
+        }
+        local entries = {
+            correction("a", { brush, { What = "Mask/Gradient" }, COLOR, PEOPLE[1].CorrectionMasks[1] }),
+        }
+        local Handler, catalog = setup({
+            photos = {
+                { id = "7", developSettings = { MaskGroupBasedCorrections = entries } },
+                { id = "8" },
+            },
+        })
+        local photo = catalog:getPhotoByLocalId(7)
+        local read, reads = photo.getDevelopSettings, 0
+        photo.getDevelopSettings = function(self)
+            reads = reads + 1
+            return read(self)
+        end
+        catalog:getPhotoByLocalId(8).getDevelopSettings = function() return nil end
+
+        local reply = Handler.getMaskStatus({ photo_ids = { "7", "/7.jpg", "404", 8 } }, helper.requestContext())
+
+        assert.are.equal(1, reads)
+        assert.are.equal(0, catalog.getWriteAccessCount())
+        assert.are.same({ "404" }, reply.not_found)
+        assert.are.same(
+            { { photo_id = "8", reason = "Lightroom returned no saved settings for photo 8" } },
+            reply.failed
+        )
+        assert.are.equal(1, #reply.data.results)
+        assert.are.same({
+            { type = "brush" },
+            { type = "gradient" },
+            { id = "t-color", type = "rangeMask", subtype = "color" },
+            {
+                id = "B3E20173-ED0E-460D-B6F5-DE1ABA11CF7E",
+                type = "aiSelection",
+                subtype = "people",
+                part = "face_skin",
+                state = "pending",
+            },
+        }, reply.data.results[1].masks[1].tools)
+    end)
+
+    it("fails a photo whose mask status alone is one byte over 1 MB and returns the next photo", function()
+        local large = { MaskGroupBasedCorrections = { { CorrectionName = string.rep("x", 999923) } } }
+        local Handler = setup({ photos = { { id = "1", developSettings = large }, { id = "2" } } })
+
+        local reply = Handler.getMaskStatus({ photo_ids = { "/1.jpg", 2 } }, helper.requestContext())
+
+        assert.is_nil(reply.remaining)
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = "The mask status of this photo takes 1000001 bytes, over the 1000000-byte limit",
+            },
+        }, reply.failed)
+        assert.are.same({ { photo_id = "2", masks = {} } }, reply.data.results)
+    end)
+
+    it("leaves the first photo past 1 MB of encoded results and all later photos remaining", function()
+        local large = { MaskGroupBasedCorrections = { { CorrectionName = string.rep('"', 250000) } } }
+        local Handler = setup({
+            photos = { { id = "1", developSettings = large }, { id = "2", developSettings = large }, { id = "3" } },
+        })
+
+        local reply = Handler.getMaskStatus({ photo_ids = { 1, "/2.jpg", "3" } }, helper.requestContext())
+
+        assert.are.same({ "/2.jpg", "3" }, reply.remaining)
+        assert.are.equal(1, #reply.data.results)
+        assert.are.equal("1", reply.data.results[1].photo_id)
+    end)
+end)

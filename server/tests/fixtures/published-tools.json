@@ -8404,6 +8404,43 @@
       "develop": "reads"
     },
     {
+      "name": "get_mask_status",
+      "title": "Get mask status",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Check saved masks on up to 200 photos without committing pending edits, opening Develop or running AI. Returns results in input order, once per photo, with photo_id and masks (newest first, empty if none). Each mask has id and name when available, hidden and tools with id when available, type, subtype and part as in list_masks. Only Mask/Image tools have state. A nonzero ErrorReason means failed with error_reason even if a digest exists. Otherwise a nonempty mask digest means computed and its absence means pending. A failed component is still a successful read. Computed guarantees neither coverage nor freshness. Pending does not imply AI is running. A photo whose mask status alone exceeds 1 MB is failed and the batch continues. Photos past the time or cumulative 1 MB data limit are remaining. Waits for the Develop calls before it, across every client; fails without effect if its turn does not come within its time budget.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "pattern": "^(?:[1-9][0-9]*$|/|[A-Za-z]:[\\\\/]|\\\\\\\\)"
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "description": "Photo IDs or file paths"
+          }
+        },
+        "required": [
+          "photo_ids"
+        ]
+      },
+      "toolsets": [
+        "masks"
+      ],
+      "run": "masks/HandlerMasks.getMaskStatus",
+      "develop": "reads"
+    },
+    {
       "name": "get_mask_write_admission",
       "title": "Get mask write admission",
       "annotations": {

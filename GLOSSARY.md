@@ -146,6 +146,10 @@ An error a tool raises to say a rule stopped it. It words the problem; it does n
 
 A mask's `CorrectionID` in the photo's saved mask array, and a component's `MaskID` inside it. Mask tools address masks by these, not by what Develop has selected.
 
+### AI mask component state
+
+The saved computation result of one `Mask/Image` component, reported by `get_mask_status`. A nonzero numeric `ErrorReason` means `failed` and supplies `error_reason`, even when a digest is present. Otherwise a nonempty `MaskDigest` string means `computed` and any other value means `pending`. The state says nothing about coverage, freshness or whether a computation is running.
+
 ### Develop key
 
 The name of one develop setting of a photo, exactly as Lightroom's SDK spells it (for example `Exposure2012`). The same name is used to write and to read.
