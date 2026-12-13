@@ -219,7 +219,7 @@ describe("ImageFrame.projectSubject", function()
     local eye = { x = 0.3, y = 0.4 }
 
     local profileWarning =
-        "Positions ignore lens distortion correction. On one RF 100-400 photo the RMS error was about 0.3% of the long edge (4.6 px at 1600 px)."
+        "Positions ignore lens distortion correction; the error grows with the lens's distortion. Check the render."
     local manualWarning = "Positions ignore lens distortion correction, including manual adjustments. Check the render."
     for _, case in ipairs({
         {
