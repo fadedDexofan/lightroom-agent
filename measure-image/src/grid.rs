@@ -1,5 +1,10 @@
-use num_traits::ToPrimitive;
+use std::num::NonZeroUsize;
 
+use num_traits::ToPrimitive;
+use serde::Deserialize;
+
+use crate::Cells;
+use crate::crop::{Layout, Pixels};
 use crate::refusal::Refusal;
 use crate::source::{RowBlock, Rows, Stored};
 use image_orientation::Orientation;
@@ -265,9 +270,322 @@ impl Rows for Sampler {
     }
 }
 
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 2, 2, 2],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+
+fn number(
+    rows: &mut [u8],
+    stride: usize,
+    x: usize,
+    side: usize,
+    index: usize,
+) -> Result<(), Refusal> {
+    let scale = (side / 63).clamp(1, 5);
+    let label = index.to_string();
+    let width = (4 * label.len() + 1) * scale;
+    for (y, row) in rows.chunks_exact_mut(stride).take(7 * scale).enumerate() {
+        let badge = row
+            .get_mut(x..x + width * 4)
+            .ok_or_else(|| fault("the cell number"))?;
+        badge.fill(0);
+        let Some(line) = (y / scale).checked_sub(1) else {
+            continue;
+        };
+        for (i, digit) in label.bytes().enumerate() {
+            let bitmap = DIGITS
+                .get(usize::from(digit - b'0'))
+                .ok_or_else(|| fault("a digit"))?;
+            let Some(bits) = bitmap.get(line) else {
+                continue;
+            };
+            for (bit, block) in badge
+                .chunks_exact_mut(4 * scale)
+                .skip(1 + 4 * i)
+                .take(3)
+                .enumerate()
+            {
+                if bits & (4 >> bit) != 0 {
+                    block.fill(255);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Sheet {
+    max_pixels: u64,
+    columns: NonZeroUsize,
+    side: NonZeroUsize,
+    cells: Vec<Option<Cells>>,
+    pub(crate) quality: u8,
+    pub(crate) max_bytes: usize,
+}
+
+impl Sheet {
+    pub(crate) fn compose(&self, mut input: &[u8]) -> Result<Pixels, Refusal> {
+        let columns = self.columns.get();
+        let side = self.side.get();
+        let invalid = || Refusal::because("Invalid sheet dimensions.");
+        let pitch = side.checked_add(1).ok_or_else(invalid)?;
+        let extent = |count: usize| {
+            count
+                .checked_mul(pitch)
+                .and_then(|n| n.checked_sub(1))
+                .ok_or_else(invalid)
+        };
+        let rgba_capacity = (isize::MAX / 4).to_u64().ok_or_else(invalid)?;
+        let Stored { width, height } = Stored {
+            width: extent(columns)?,
+            height: extent(self.cells.len().div_ceil(columns))?,
+        }
+        .admitted(self.max_pixels.min(rgba_capacity))?;
+        let stride = width * 4;
+        let mut data = vec![0; stride * height];
+        for (y, row) in data.chunks_exact_mut(stride).enumerate() {
+            if y % pitch == side {
+                row.fill(128);
+            } else {
+                for pixel in row
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .skip(side)
+                    .step_by(pitch)
+                {
+                    pixel.fill(128);
+                }
+            }
+        }
+        for (i, cell) in self.cells.iter().enumerate() {
+            let x = i % columns * pitch * 4;
+            let y = i / columns * pitch;
+            let rows = data
+                .get_mut(y * stride..)
+                .ok_or_else(|| fault("a sheet row"))?;
+            if let Some(cell) = cell {
+                let (w, h) = (cell.width.get(), cell.height.get());
+                let left = x + side.checked_sub(w).ok_or_else(invalid)? / 2 * 4;
+                let top = side.checked_sub(h).ok_or_else(invalid)? / 2;
+                for row in rows.chunks_exact_mut(stride).skip(top).take(h) {
+                    let (line, rest) = input
+                        .split_at_checked(w * 4)
+                        .ok_or_else(|| fault("a sheet input row"))?;
+                    row.get_mut(left..left + w * 4)
+                        .ok_or_else(|| fault("a sheet cell"))?
+                        .copy_from_slice(line);
+                    input = rest;
+                }
+            }
+            number(rows, stride, x, side, i + 1)?;
+        }
+        if !input.is_empty() {
+            return Err(fault("extra sheet input"));
+        }
+        Ok(Pixels {
+            width,
+            height,
+            layout: Layout::Rgba,
+            data,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compose_refuses_a_canvas_larger_than_the_allocation_or_request_limit()
+    -> Result<(), serde_json::Error> {
+        let oversized = if usize::BITS == 32 {
+            24_000
+        } else {
+            1_600_000_000
+        };
+        for (side, max_pixels) in [(63, 3968), (oversized, u64::MAX)] {
+            let request = serde_json::from_value(serde_json::json!({
+                "compose": {"max_pixels":max_pixels,"columns":1,"side":side,"cells":[null],"quality":95,"max_bytes":1}
+            }))?;
+            let result: serde_json::Value = serde_json::from_slice(&crate::reply(&[], &request)?)?;
+            assert_eq!(
+                serde_json::json!({"too_many_pixels":{"width":side,"height":side}}),
+                result
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compose_refuses_an_extra_pixel_sent_for_a_blank_cell() -> Result<(), serde_json::Error> {
+        let request = serde_json::from_value(serde_json::json!({
+            "compose": {"max_pixels":16129,"columns":2,"side":63,
+                "cells":[{"width":1,"height":1},null,{"width":1,"height":1}],"quality":95,"max_bytes":1}
+        }))?;
+        let result: serde_json::Value =
+            serde_json::from_slice(&crate::reply(&[255; 12], &request)?)?;
+        assert_eq!(
+            Some("The decoder lost its place: extra sheet input."),
+            result
+                .pointer("/unmeasurable/reason")
+                .and_then(serde_json::Value::as_str)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compose_refuses_an_empty_sheet_or_a_frame_larger_than_its_cell()
+    -> Result<(), serde_json::Error> {
+        for cells in [
+            serde_json::json!([]),
+            serde_json::json!([{"width":64,"height":32}]),
+            serde_json::json!([{"width":32,"height":64}]),
+        ] {
+            let request = serde_json::from_value(serde_json::json!({
+                "compose": {"max_pixels":3969,"columns":1,"side":63,"cells":cells,"quality":95,"max_bytes":10000}
+            }))?;
+            let result: serde_json::Value = serde_json::from_slice(&crate::reply(&[], &request)?)?;
+            assert_eq!(
+                Some("Invalid sheet dimensions."),
+                result
+                    .pointer("/unmeasurable/reason")
+                    .and_then(serde_json::Value::as_str)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compose_draws_the_tenth_number_at_double_scale_on_the_photo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let sheet: Sheet = serde_json::from_value(serde_json::json!({
+            "max_pixels":192_660,"columns":4,"side":126,"quality":95,"max_bytes":100_000,
+            "cells":[null,null,null,null,null,null,null,null,null,{"width":126,"height":126}]
+        }))?;
+        let frame = sheet
+            .compose(&[96, 96, 96, 255].repeat(126 * 126))
+            .map_err(|err| format!("{err:?}"))?;
+        assert_eq!((507, 380), (frame.width, frame.height));
+        let rows = frame.data.chunks_exact(frame.width * 4).skip(254);
+        let expected = [
+            "..................-",
+            "..................-",
+            "....##....######..-",
+            "....##....######..-",
+            "..####....##..##..-",
+            "..####....##..##..-",
+            "....##....##..##..-",
+            "....##....##..##..-",
+            "....##....##..##..-",
+            "....##....##..##..-",
+            "..######..######..-",
+            "..######..######..-",
+            "..................-",
+            "..................-",
+            "-------------------",
+        ];
+        let actual: Vec<String> = rows
+            .take(15)
+            .map(|row| {
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .skip(127)
+                    .take(19)
+                    .map(|[r, ..]| match r {
+                        0 => '.',
+                        255 => '#',
+                        96 => '-',
+                        _ => '?',
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(expected.as_slice(), actual.as_slice());
+        Ok(())
+    }
+
+    #[test]
+    fn compose_numbers_even_blank_cells_and_centres_the_frames()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let cells = serde_json::json!([{"width":63,"height":31},null,{"width":31,"height":63}]);
+        let input = [
+            [170, 170, 170, 255].repeat(63 * 31),
+            [90, 90, 90, 255].repeat(31 * 63),
+        ]
+        .concat();
+        let compose = |limit| {
+            let request = serde_json::from_value(serde_json::json!({
+                "compose": {"max_pixels":16129,"columns":2,"side":63,"cells":cells,"quality":95,"max_bytes":limit}
+            }))?;
+            crate::reply(&input, &request)
+        };
+        let bytes = compose(100_000)?;
+        let mut parts = bytes.splitn(2, |byte| *byte == b'\n');
+        let header: serde_json::Value = serde_json::from_slice(parts.next().ok_or("no reply")?)?;
+        assert_eq!(
+            Some(95),
+            header
+                .pointer("/encoded/crops/0/fitted/quality")
+                .and_then(serde_json::Value::as_u64)
+        );
+        let mut decoder = jpeg_decoder::Decoder::new(parts.next().ok_or("no JPEG")?);
+        let pixels = decoder.decode()?;
+        let info = decoder.info().ok_or("no frame")?;
+        assert_eq!((127, 127), (info.width, info.height));
+        for (x, y, level) in [
+            (0, 30, 170),
+            (62, 30, 170),
+            (31, 15, 0),
+            (31, 16, 170),
+            (31, 46, 170),
+            (31, 47, 0),
+            (63, 30, 128),
+            (32, 63, 128),
+            (96, 32, 0),
+            (15, 94, 0),
+            (16, 94, 90),
+            (46, 94, 90),
+            (47, 94, 0),
+            (32, 126, 90),
+            (1, 1, 0),
+            (2, 1, 255),
+            (65, 1, 255),
+            (65, 2, 0),
+            (67, 2, 255),
+            (65, 4, 255),
+            (67, 4, 0),
+            (3, 68, 255),
+            (65, 65, 0),
+            (96, 96, 0),
+        ] {
+            let actual = pixels.get((y * 127 + x) * 3).ok_or("no pixel")?;
+            assert!(
+                actual.abs_diff(level) <= 12,
+                "at {x},{y} expected {level}, got {actual}"
+            );
+        }
+        let limited: serde_json::Value = serde_json::from_slice(&compose(1)?)?;
+        assert_eq!(
+            Some(30),
+            limited
+                .pointer("/encoded/crops/0/too_large/quality")
+                .and_then(serde_json::Value::as_u64)
+        );
+        Ok(())
+    }
 
     fn pixel(n: u8) -> [u8; 3] {
         [n, n + 10, n + 20]

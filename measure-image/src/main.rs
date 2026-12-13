@@ -43,6 +43,7 @@ enum GridSize {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Colour(colour::Request),
+    Compose(grid::Sheet),
     Measure {
         max_pixels: u64,
         size: GridSize,
@@ -183,9 +184,18 @@ fn encode(
     let source = source::open(file, max_pixels)?;
     let mut crops = Crops::new(source.stored, areas, edge)?;
     source.feed(&mut crops)?;
+    encode_pixels(source.stored, crops.finish()?, quality, max_bytes)
+}
+
+fn encode_pixels(
+    stored: Stored,
+    frames: Vec<crop::Pixels>,
+    quality: u8,
+    max_bytes: usize,
+) -> Result<EncodedCrops, Refusal> {
     let mut replies = Vec::new();
     let mut jpegs = Vec::new();
-    for pixels in crops.finish()? {
+    for pixels in frames {
         let (width, height) = (pixels.width, pixels.height);
         replies.push(match encode_within(&pixels, quality, max_bytes)? {
             Encoded::Fitted { quality, jpeg } => {
@@ -207,7 +217,7 @@ fn encode(
         });
     }
     Ok(EncodedCrops {
-        stored: source.stored,
+        stored,
         crops: replies,
         jpegs,
     })
@@ -224,6 +234,22 @@ fn refused(refusal: &Refusal) -> Result<Vec<u8>, serde_json::Error> {
             remedy: *remedy,
         }),
     }
+}
+
+fn encoded_reply(
+    result: Result<EncodedCrops, Refusal>,
+) -> Result<(Vec<u8>, Vec<u8>), serde_json::Error> {
+    Ok(match result {
+        Ok(encoded) => (
+            serde_json::to_vec(&Reply::Encoded {
+                width: encoded.stored.width,
+                height: encoded.stored.height,
+                crops: &encoded.crops,
+            })?,
+            encoded.jpegs,
+        ),
+        Err(refusal) => (refused(&refusal)?, Vec::new()),
+    })
 }
 
 fn reply(file: &[u8], request: &Request) -> Result<Vec<u8>, serde_json::Error> {
@@ -259,30 +285,27 @@ fn reply(file: &[u8], request: &Request) -> Result<Vec<u8>, serde_json::Error> {
             ),
             Err(refusal) => (refused(&refusal)?, Vec::new()),
         },
+        Request::Compose(sheet) => encoded_reply(sheet.compose(file).and_then(|frame| {
+            let stored = Stored {
+                width: frame.width,
+                height: frame.height,
+            };
+            encode_pixels(stored, vec![frame], sheet.quality, sheet.max_bytes)
+        }))?,
         Request::Encode {
             max_pixels,
             crops,
             edge,
             quality,
             max_bytes,
-        } => match encode(
+        } => encoded_reply(encode(
             file,
             *max_pixels,
             crops.as_deref(),
             *edge,
             *quality,
             *max_bytes,
-        ) {
-            Ok(encoded) => (
-                serde_json::to_vec(&Reply::Encoded {
-                    width: encoded.stored.width,
-                    height: encoded.stored.height,
-                    crops: &encoded.crops,
-                })?,
-                encoded.jpegs,
-            ),
-            Err(refusal) => (refused(&refusal)?, Vec::new()),
-        },
+        ))?,
     };
     Ok([head, b"\n".to_vec(), body].concat())
 }

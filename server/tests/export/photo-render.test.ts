@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { envelopeOf } from '../helpers/envelope.js';
 import { png } from '../helpers/reference-files.js';
-import { jpegOfPixels, paddedJpeg } from '../helpers/jpeg.js';
+import { jpegOfPixels, paddedJpeg, pixelsOf } from '../helpers/jpeg.js';
 import { runWasiCommand } from '../../src/catalog/wasi-command.js';
 import type * as WasiCommand from '../../src/catalog/wasi-command.js';
 
@@ -51,7 +51,10 @@ const DEFAULT_FILL = 'Lightroom may fill in default settings on this photo short
 const LEFT = `; the render left one Export history step and the exported mark on the photo; ${DEFAULT_FILL}`;
 const source = (path: string): PluginResponse => ({
   id: 'r',
-  result: { data: { photo_id: '914', path, route: 'export', left_on_photo: LEFT_ON_PHOTO }, warnings: [DEFAULT_FILL] },
+  result: {
+    data: { photo_id: '914', file_name: 'a.arw', path, route: 'export', left_on_photo: LEFT_ON_PHOTO },
+    warnings: [DEFAULT_FILL],
+  },
 });
 
 type Call = (action: string, params: unknown, timeoutMs?: number, options?: CallOptions) => Promise<PluginResponse>;
@@ -93,6 +96,7 @@ describe('render_photo', () => {
       result: {
         data: {
           photo_id: '914',
+          file_name: 'a.arw',
           route: 'private',
           width,
           height,
@@ -104,6 +108,165 @@ describe('render_photo', () => {
   }
 
   const twenty = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+
+  function digitMask({ data, width }: Awaited<ReturnType<typeof pixelsOf>>, x: number, y: number, scale: number) {
+    return Array.from({ length: 15 }, (_, i) => {
+      const at = (y + scale * Math.floor(i / 3)) * width + x + scale * (i % 3);
+      return data[at * 4] > 127 ? '1' : '0';
+    }).join('');
+  }
+
+  it('returns one numbered sheet of seven mixed frames in input order', async () => {
+    const frames = [
+      [9, 160, 80, 50, 0, 0, '010110010010111'],
+      [4, 80, 160, 75, 128, 0, '111001111100111'],
+      [8, 120, 120, 100, 256, 0, '111001111001111'],
+      [1, 160, 80, 125, 0, 128, '101101111001001'],
+      [7, 80, 160, 150, 128, 128, '111100111001111'],
+      [5, 120, 120, 175, 256, 128, '111100111101111'],
+      [2, 160, 80, 200, 0, 256, '111001010010010'],
+    ] as const;
+    const { handler } = handlerFor(async (_action, params) => {
+      const { photo_id, sheet } = params as { photo_id: number; sheet?: boolean };
+      const frame = frames.find(([id]) => id === photo_id);
+      if (!frame) throw new Error(`Unexpected photo ${photo_id}`);
+      const [id, width, height, level] = frame;
+      const jpeg = await jpegOfPixels({ width, height, data: Buffer.alloc(width * height * 4, level) });
+      const reply = privateReply(jpeg, width, height);
+      return {
+        id: 'r',
+        result: {
+          data: {
+            ...(reply.result?.data as object),
+            photo_id: String(id),
+            file_name: sheet ? id + '.arw' : undefined,
+          },
+        },
+      };
+    });
+    const response = await handler('render_photo', { photo_ids: [9, 4, 8, 1, 7, 5, 2], size: 383, sheet: true });
+    expect(response.content).toHaveLength(2);
+    const image = response.content[1];
+    if (image.type !== 'image') throw new Error('No sheet JPEG');
+    const jpeg = Buffer.from(image.data, 'base64');
+    expect(jpeg.length).toBeLessThanOrEqual(3670016);
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'done',
+      data: {
+        width: 383,
+        height: 383,
+        bytes: jpeg.length,
+        jpeg_quality: 95,
+        cells: frames.map(([id], i) => ({
+          index: i + 1,
+          photo_id: String(id),
+          file_name: id + '.arw',
+          route: 'private',
+          left_on_photo: [],
+        })),
+      },
+    });
+    const pixels = await pixelsOf(jpeg);
+    const { data, width, height } = pixels;
+    expect([width, height]).toEqual([383, 383]);
+    const pixel = (x: number, y: number) => data[(width * y + x) * 4];
+    for (const [id, , , level, x, y, mask] of frames) {
+      expect(Math.abs(pixel(x + 63, y + 63) - level), String(id)).toBeLessThan(6);
+      expect(digitMask(pixels, x + 3, y + 3, 2), String(id)).toBe(mask);
+    }
+    expect(pixel(4, 63)).toBeGreaterThan(40);
+    expect(pixel(63, 20)).toBeLessThan(10);
+    expect(pixel(191, 4)).toBeGreaterThan(65);
+    expect(pixel(150, 63)).toBeLessThan(10);
+    expect(pixel(191, 319)).toBeLessThan(10);
+    expect(pixel(319, 319)).toBeLessThan(10);
+  });
+
+  it('keeps a numbered blank on a sheet between two variants and preserves export effects', async () => {
+    const file = await jpegOf(48, 32);
+    const { handler, calls } = handlerFor(async () => {
+      if (calls.length === 2) return { id: 'r', result: { failed: [{ photo_id: '914', reason: 'unavailable' }] } };
+      return calls.length === 1 ? source(renderedFile(file)) : privateReply(file);
+    });
+    const response = await handler('render_photo', {
+      photo_ids: ['/p/a.arw'],
+      size: 255,
+      sheet: true,
+      variants: [{ label: 'saved' }, { label: 'b' }, { label: 'c' }],
+    });
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'partial',
+      failed: [{ photo_id: '914', label: 'b', reason: 'unavailable' }],
+      warnings: ['saved: ' + DEFAULT_FILL],
+      data: {
+        cells: [
+          {
+            index: 1,
+            label: 'saved',
+            photo_id: '914',
+            file_name: 'a.arw',
+            route: 'export',
+            left_on_photo: LEFT_ON_PHOTO,
+          },
+          { index: 2, label: 'b', photo_id: '914' },
+          { index: 3, label: 'c', photo_id: '914', file_name: 'a.arw', route: 'private' },
+        ],
+      },
+    });
+    const image = response.content[1];
+    if (image.type !== 'image') throw new Error('No sheet JPEG');
+    const { data, width } = await pixelsOf(Buffer.from(image.data, 'base64'));
+    expect(data[(width * 3 + 131) * 4]).toBeGreaterThan(220);
+    expect(data[(width * 63 + 191) * 4]).toBeLessThan(10);
+    expect(data[(width * 191 + 63) * 4]).toBeGreaterThan(10);
+  });
+
+  it('keeps the original identity and effects if composing a single exported sheet fails', async () => {
+    const path = renderedFile(await jpegOf(48, 32));
+    const { handler } = handlerFor(async () => source(path));
+    const real = await vi.importActual<typeof WasiCommand>('../../src/catalog/wasi-command.js');
+    vi.mocked(runWasiCommand)
+      .mockImplementationOnce(real.runWasiCommand)
+      .mockImplementationOnce(() => {
+        throw new Error('codec interrupted');
+      });
+    const response = await handler('render_photo', { photo_ids: ['/p/a.arw'], sheet: true });
+    expect(response.content).toHaveLength(1);
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'partial',
+      error: 'Could not compose the sheet: codec interrupted',
+      data: {
+        cells: [{ index: 1, photo_id: '914', file_name: 'a.arw', route: 'export', left_on_photo: LEFT_ON_PHOTO }],
+      },
+    });
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('reserves only one image for a sheet of twenty maximum-size renders', async () => {
+    const file = paddedJpeg(await jpegOf(48, 32), 3670016);
+    const { handler, calls } = handlerFor(async () => privateReply(file));
+    const response = await withinReplyLimit(handler, isReadOnlyTool)('render_photo', {
+      photo_ids: twenty,
+      sheet: true,
+      size: 64,
+    });
+    expect(calls).toHaveLength(20);
+    expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { width: 64, height: 51 } });
+    expect(response.content).toHaveLength(2);
+    const image = response.content[1];
+    if (image.type !== 'image') throw new Error('No sheet JPEG');
+    const pixels = await pixelsOf(Buffer.from(image.data, 'base64'));
+    for (const [x, y, mask] of [
+      [27, 14, '111101111101111'],
+      [40, 14, '111101111001111'],
+      [53, 14, '010110010010111'],
+      [57, 14, '111101101101111'],
+      [53, 40, '111001111100111'],
+      [57, 40, '111101101101111'],
+    ] as const) {
+      expect(digitMask(pixels, x, y, 1), `digit at ${x},${y}`).toBe(mask);
+    }
+  });
 
   it.each([
     [3670016, 7, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]],

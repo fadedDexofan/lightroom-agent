@@ -406,7 +406,7 @@ describe("rendering a photo with its saved settings", function()
         }
         if case == "no cancel" then request.cancel = nil end
         if case == "cannot invalidate" then negative.invalidateReference = nil end
-        local meta = { id = "7", path = "/p/a.arw", developSettings = settings, orientation = "BC" }
+        local meta = { id = "7", path = "/p/a.arw", fileName = "a.arw", developSettings = settings, orientation = "BC" }
         if unit then
             meta.id = tostring(unit.photo_id)
             meta.fileFormat, meta.cameraModel = unit.format or "RAW", "Canon EOS R7"
@@ -487,6 +487,7 @@ describe("rendering a photo with its saved settings", function()
                 tool = "render_photo",
                 develop = develop,
                 label = unit and unit.label,
+                sheet = unit and unit.sheet,
             }, context)
         end
         if unit then
@@ -546,6 +547,11 @@ describe("rendering a photo with its saved settings", function()
             assert.are.same({ "negative", "request" }, released)
         end)
     end
+
+    it("names the original photo for a private sheet cell", function()
+        local reply = render("hit", "library", false, { photo_id = 7, sheet = true })
+        assert.are.equal("a.arw", reply.data.file_name)
+    end)
 
     local film = { preset_name = "Film" }
 

@@ -2715,7 +2715,8 @@ describe("HandlerExport.renderSource", function()
         for _, name in ipairs(opts.leftovers or {}) do
             files["/tmp/lightroom-agent-detail/" .. name] = true
         end
-        local photo = helper.fakePhoto({ localIdentifier = 7, path = "/p/a.arw", __aiSettings = opts.ai })
+        local photo =
+            helper.fakePhoto({ localIdentifier = 7, path = "/p/a.arw", fileName = "a.arw", __aiSettings = opts.ai })
         local catalog = helper.fakeCatalog({ photos = { photo } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
@@ -2829,6 +2830,11 @@ describe("HandlerExport.renderSource", function()
         assert.are.equal("answered", class)
         return { reply = reply, sessions = sessions, files = files, folders = folders, written = context.ledger:live() }
     end
+
+    it("names the original photo rather than the exported JPEG for a sheet cell", function()
+        local run = renderWith({ photo_id = 7, long_edge = 864, tool = "render_photo", sheet = true })
+        assert.are.equal("a.arw", run.reply.data.file_name)
+    end)
 
     local function assertRefusedRender(args)
         for _, opts in ipairs({ {}, { deleteFails = true }, { noBase = true, deleteFails = true } }) do

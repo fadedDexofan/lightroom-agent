@@ -691,17 +691,19 @@ local function sourceFor(args, context, serve)
     end
     local ready, issue = checkRenderAI(context, photo)
     if not ready then return stopped(issue, context.ledger:mark()) end
+    local fileName = args.sheet and photo:getFormattedMetadata("fileName") or nil
     local function exported(run)
         local render, problem, mark = renderFile(context, photo, run, { long_edge = args.long_edge })
         if not render then return stopped(problem, mark) end
         return {
             photo_id = photoId,
+            file_name = fileName,
             path = render.path,
             route = "export",
             left_on_photo = ExportHandler.LEFT_BY_EXPORT,
         }
     end
-    return serve(photo, exported)
+    return serve(photo, exported, fileName)
 end
 
 local function exportSource(args, context, render)
@@ -714,7 +716,7 @@ function ExportHandler.renderSaved(args, context)
     if context:stopping(ExportHandler.PHOTO_RESERVE_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end
-    return sourceFor(args, context, function(photo, exported)
+    return sourceFor(args, context, function(photo, exported, fileName)
         local data = context:timed(
             "render",
             "photo " .. tostring(photo.localIdentifier),
@@ -726,6 +728,7 @@ function ExportHandler.renderSaved(args, context)
         )
         if data then
             data.label = args.label
+            data.file_name = fileName
             return data
         end
         return exportSource(args, context, exported)

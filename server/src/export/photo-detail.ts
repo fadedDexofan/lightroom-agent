@@ -4,7 +4,7 @@ import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { beforeWrite } from "../develop/develop-write.js";
 import { pixelBox, readJpegHeader, type NormalizedRegion, type PixelBox } from "./rendered-image.js";
 import { decodedSize, encodedCrops } from "../catalog/image-codec.js";
-import { IMAGE_LIMIT, MAX_IMAGE_BYTES } from "./preview-sizes.js";
+import { fittedJpeg, MAX_IMAGE_BYTES } from "./preview-sizes.js";
 import { reasonOf } from "../tools/input-batch.js";
 import { withWarnings, type OnePhoto, type PluginReply } from "../tools/tool-result.js";
 
@@ -15,7 +15,8 @@ export interface DetailArgs {
   fit?: "clamp";
 }
 
-interface RenderSource {
+export interface RenderSource {
+  file_name?: string;
   photo_id: string | number;
   path: string;
   route: "export";
@@ -55,12 +56,7 @@ function clamped(region: NormalizedRegion, width: number, height: number, limit:
 
 async function regionJpegs(file: Buffer, boxes: PixelBox[]): Promise<{ quality: number; jpeg: Buffer }[]> {
   const { crops } = await encodedCrops(file, { crops: boxes, maxBytes: MAX_IMAGE_BYTES });
-  return crops.map((crop, index) => {
-    if (!crop.fitted) {
-      throw new Error(`Region ${index + 1} exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality ${crop.quality}`);
-    }
-    return { quality: crop.quality, jpeg: crop.jpeg };
-  });
+  return crops.map((crop, index) => ({ quality: crop.quality, jpeg: fittedJpeg(crop, `Region ${index + 1}`) }));
 }
 
 export async function getPhotoDetail(

@@ -3,10 +3,12 @@ export type Input = string | number;
 export type OnePhoto = readonly [Input];
 export type ItemFailure = { photo_id: string; reason: string } | { path: string; reason: string };
 
+export function inputIdentity(input: Input) {
+  return typeof input === "number" || /^\d+$/.test(input) ? { photo_id: String(input) } : { path: input };
+}
+
 export function inputFailure(input: Input, reason: string): ItemFailure {
-  return typeof input === "number" || /^\d+$/.test(input)
-    ? { photo_id: String(input), reason }
-    : { path: input, reason };
+  return { ...inputIdentity(input), reason };
 }
 
 export interface ReplyParts {
