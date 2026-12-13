@@ -100,7 +100,7 @@ end
 function HandlerSpots.list(args, context)
     local catalog, photo = photoOf(args)
     return inDevelop(context, catalog, photo, function()
-        local spots = RemoveTool.readSpots()
+        local spots = DevelopSession.readBack(catalog, photo, RemoveTool.readSpots)
         local result = listed(spots)
         listStrokes(context, catalog, photo, spots, result)
         return { count = #spots, spots = result }
@@ -142,7 +142,7 @@ local function updateInDevelop(context, catalog, photo, spotId, params)
     end
 
     return withSelected(context, catalog, photo, spotId, function(before)
-        local original = copy(LrDevelopController.getSelectedSpotParams())
+        local original = copy(DevelopSession.readBack(catalog, photo, LrDevelopController.getSelectedSpotParams))
         if maskIdOf(original) ~= spotId then
             Reply.refuse(
                 string.format(
@@ -328,6 +328,7 @@ function HandlerSpots.create(args, context)
     local created = GuardedSpotWrite.create(context, catalog, photo, {
         type = args.type,
         position = args.position,
+        stroke = args.stroke,
         size = args.size,
         opacity = args.opacity or DEFAULT_OPACITY,
         feather = args.type == "heal" and (args.feather or DEFAULT_HEAL_FEATHER) or nil,

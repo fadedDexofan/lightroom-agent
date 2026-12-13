@@ -14,7 +14,7 @@ local CERTIFIED = '{"lightroom":{"version":"16.0","build":"'
 local SPOT_CERTIFIED = '{"lightroom":{"version":"16.0","build":"'
     .. RUNNING_BUILD
     .. '"},'
-    .. '"process_versions":["15.4"],"spots":{"process_versions":["15.4"]},'
+    .. '"process_versions":["15.4"],"spots":{"process_versions":["15.4"],"stroke_process_versions":["15.4"]},'
     .. '"certified_at":"2026-11-12T10:00:00Z","checks":["linear create"]}'
 
 local function setup(opts)
@@ -174,6 +174,7 @@ describe("HandlerMaskAdmission.get", function()
 
             assert.are.same({
                 admitted = true,
+                stroke_admitted = true,
                 file_format = case.format,
                 dng_admission = case.dng_admission,
                 operations = case.operations,

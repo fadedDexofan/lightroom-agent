@@ -4,6 +4,7 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
+local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
@@ -117,7 +118,9 @@ local function compareWritten(expected, actual, path, problems)
     for key, value in pairs(expected) do
         local where = type(key) == "number" and path .. "[" .. key .. "]" or path .. "." .. key
         local got = actual[key]
-        if type(value) == "table" then
+        if key == "Dabs" then
+            if not JsonValue.equal(value, got) then problems[#problems + 1] = where .. ": changed after the write" end
+        elseif type(value) == "table" then
             if type(got) == "table" then
                 compareWritten(value, got, where, problems)
             else
@@ -255,6 +258,7 @@ local function ellipse(stored)
 end
 
 local function storedOf(frame, request)
+    if request.stroke then return BrushStrokes.storedPath(frame, request.stroke, "stroke", "size") end
     local x, y = frame.toStored(request.position.x, request.position.y)
     local stored = { x = x, y = y, size = frame.longEdgeToStored(request.size) }
     if request.source then
@@ -271,14 +275,15 @@ local function requireAdmissible(route, spots, settings)
     if settings.RemoveAreas ~= nil then
         Reply.refuse("The photo holds object-aware Remove areas (RemoveAreas), which create_spot does not handle")
     end
-    local automatic = route.keepsSources and spotNames(spots.RetouchAreas or {}, autoSourced) or {}
+    local automatic = route.write == CatalogWrite.nativeDevelopSettings
+            and spotNames(spots.RetouchAreas or {}, autoSourced)
+        or {}
     if #automatic > 0 then
         Reply.refuse(
             "The photo holds spots with an automatic source ("
                 .. table.concat(automatic, ", ")
-                .. "), and writing a Heal beside such a spot made Lightroom Classic 16.0.1 recompute its source,"
-                .. " so create_spot writes no Heal to this photo; add a Remove instead, or add the Heal with"
-                .. " Lightroom's Remove tool"
+                .. "), and the native write used for a Heal or Remove stroke made Lightroom Classic 16.0.1"
+                .. " recompute such a source. Add a circular Remove or use Lightroom's Remove tool"
         )
     end
     if holdsDerivedRowsAlone(spots) then
@@ -314,12 +319,47 @@ local function requireTime(context, route, request)
     end
 end
 
+local function removeEntry(request, stored)
+    local mask, method
+    if request.stroke then
+        mask = {
+            What = BrushStrokes.PAINT_WHAT,
+            MaskActive = true,
+            MaskInverted = false,
+            MaskValue = 1,
+            Radius = stored.radius,
+            Flow = 1,
+            CenterWeight = 1,
+            Dabs = BrushStrokes.dabsAlong(stored),
+        }
+    else
+        mask, method = ellipse(stored), "poisson"
+    end
+    return {
+        SpotType = "heal_patchmatch",
+        Method = method,
+        SourceState = "sourceAutoComputed",
+        Opacity = request.opacity,
+        Seed = 0,
+        Masks = { mask },
+    }
+end
+
+local function removeRoute(write)
+    return {
+        title = "Create Remove Spot",
+        reserveSeconds = RESERVE_SECONDS,
+        write = write,
+        afterWrite = kept,
+        entry = removeEntry,
+    }
+end
+
 local ROUTES = {
     heal = {
         title = "Create Heal Spot",
         reserveSeconds = RESERVE_SECONDS + Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
         write = CatalogWrite.nativeDevelopSettings,
-        keepsSources = true,
         afterWrite = judged,
         entry = function(request, stored)
             return {
@@ -335,22 +375,8 @@ local ROUTES = {
             }
         end,
     },
-    remove = {
-        title = "Create Remove Spot",
-        reserveSeconds = RESERVE_SECONDS,
-        write = CatalogWrite.developSettings,
-        afterWrite = kept,
-        entry = function(request, stored)
-            return {
-                SpotType = "heal_patchmatch",
-                Method = "poisson",
-                SourceState = "sourceAutoComputed",
-                Opacity = request.opacity,
-                Seed = 0,
-                Masks = { ellipse(stored) },
-            }
-        end,
-    },
+    stroke = removeRoute(CatalogWrite.nativeDevelopSettings),
+    remove = removeRoute(CatalogWrite.developSettings),
 }
 
 local function stopText(...)
@@ -713,7 +739,7 @@ end
 
 function GuardedSpotWrite.create(context, catalog, photo, request)
     local photoId = tostring(photo.localIdentifier)
-    local route = ROUTES[request.type]
+    local route = ROUTES[request.stroke and "stroke" or request.type]
     SpotFormats.requireServed(catalog, photo, request)
     requireAdmissible(route, GuardedSettingsWrite.read(catalog, photo, SPOTS))
     requireCurrent(photo)
@@ -727,7 +753,11 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
         build = function(previous, settings)
             requireAdmissible(route, previous, settings)
             state.previous = previous
-            MaskWriteAdmission.requireAdmitted(admission, settings.ProcessVersion, "spots")
+            MaskWriteAdmission.requireAdmitted(
+                admission,
+                settings.ProcessVersion,
+                request.stroke and "strokes" or "spots"
+            )
             state.frame = ImageFrame.of(ImageFrame.readInGate(photo))
             local stored = storedOf(state.frame, request)
             if not JsonValue.equal(planned, stored) then

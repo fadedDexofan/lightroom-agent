@@ -13,6 +13,7 @@ local function photoAdmission(catalog, photoId, status)
     local state = GuardedMaskWrite.inspect(catalog, photo)
     local decision = MaskWriteAdmission.decide(status, state.process_version, "masks")
     local spots = MaskWriteAdmission.decide(status, state.process_version, "spots")
+    local strokes = MaskWriteAdmission.decide(status, state.process_version, "strokes")
     local formats = SpotFormats.of(catalog, photo)
     return {
         photo_id = tostring(photo.localIdentifier),
@@ -24,6 +25,8 @@ local function photoAdmission(catalog, photoId, status)
         spots = {
             admitted = spots.admitted,
             reason = spots.reason,
+            stroke_admitted = strokes.admitted,
+            stroke_reason = strokes.reason,
             file_format = formats.file_format,
             dng_admission = formats.dng_admission,
             operations = formats.operations,

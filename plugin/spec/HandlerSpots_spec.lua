@@ -321,26 +321,6 @@ describe("Remove spots", function()
         assert.are.same(before, spots())
     end)
 
-    it(
-        "update_refuses_after_photo_switch: neither writes nor restores the spot once another photo is active",
-        function()
-            local handler, calls, spots = setup({ switchAfter = "getSelectedSpotParams" })
-            local before = clone(spots())
-            local class, message = helper.outcomeOf(
-                function(context)
-                    return handler.update(
-                        { photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } },
-                        context
-                    )
-                end
-            )
-            assert.are.equal(0, calls.writes)
-            assert.are.equal("failed", class)
-            assert.are.equal("another photo became active before the result was read back", message)
-            assert.are.same(before, spots())
-        end
-    )
-
     it("update_refuses_after_photo_switch: a selection that widens and returns starts no recovery write", function()
         local handler, calls, spots = setup({ widenSelectionOnce = true })
         local before = clone(spots())
@@ -362,19 +342,44 @@ describe("Remove spots", function()
         }
     end
 
-    it("spots_are_read_from_their_own_photo: a switch while Remove opens writes nothing", function()
-        local handler, calls, spots = setup({ switchWhileRemoveOpens = true, otherSpots = healSpots(0.4, 0.7) })
-        local before = clone(spots())
-        local class, message = helper.outcomeOf(
-            function(context)
+    local foreign = { { SpotType = "heal", Opacity = 0.4, Masks = { { MaskID = "foreign" } } } }
+    for _, case in ipairs({
+        {
+            site = "listing spots during a switch",
+            options = { switchDuring = "getAllSpots", otherSpots = foreign },
+            list = true,
+        },
+        {
+            site = "a switch while Remove opens",
+            options = { switchWhileRemoveOpens = true, otherSpots = healSpots(0.4, 0.7) },
+        },
+        {
+            site = "a switch after selection before a refusal could name another photo's MaskID",
+            options = { switchAfter = "getSelectedSpotIndex", otherSpots = foreign },
+        },
+        {
+            site = "a switch to a matching MaskID and Opacity before an unchanged reply",
+            options = { switchDuring = "getSelectedSpotParams", otherSpots = healSpots(0.4, 0.7) },
+        },
+        {
+            site = "a switch after the update snapshot",
+            options = { switchAfter = "getSelectedSpotParams" },
+        },
+    }) do
+        it("spots_are_read_from_their_own_photo: " .. case.site .. " writes nothing", function()
+            local handler, calls, spots = setup(case.options)
+            local before = clone(spots())
+            local class, message = helper.outcomeOf(function(context)
+                if case.list then return handler.list({ photo_ids = { "1" } }, context) end
                 return handler.update({ photo_ids = { "1" }, spot_id = "first", params = { Opacity = 0.4 } }, context)
-            end
-        )
-        assert.are.equal("failed", class)
-        assert.are.equal("another photo became active before the result was read back", message)
-        assert.are.equal(0, calls.writes)
-        assert.are.same(before, spots())
-    end)
+            end)
+            assert.are.equal(0, calls.writes)
+            assert.are.equal(0, calls.deletes)
+            assert.are.same(before, spots())
+            assert.are.equal("failed", class, JSON:encode(message))
+            assert.are.equal("another photo became active before the result was read back", message)
+        end)
+    end
 
     local function updateOutcome(options)
         local handler, calls = setup(options)
@@ -1173,6 +1178,15 @@ local function spotSetup(opts)
 end
 
 local REMOVE = { photo_ids = { "1" }, type = "remove", position = { x = 0.25, y = 0.4 }, size = 0.06, opacity = 0.8 }
+local STROKE = {
+    photo_ids = { "1" },
+    type = "remove",
+    stroke = {
+        size = 0.06,
+        points = { { x = 0.25, y = 0.4 }, { x = 0.29, y = 0.4 }, { x = 0.29, y = 0.48 }, { x = 0.314, y = 0.544 } },
+    },
+}
+
 local GENERATIVE = {
     photo_ids = { "1" },
     type = "remove",
@@ -1351,6 +1365,134 @@ describe("list_spots", function()
 end)
 
 describe("create_spot", function()
+    it("appends a native Remove stroke at half-radius intervals in a BC crop and returns preview dabs", function()
+        local handler, store, calls = spotSetup({
+            raw = { orientation = "BC" },
+            spots = fixedSpots,
+            retouchInfo = fixedInfo,
+        })
+        local class, reply = stoppedOf(handler, STROKE)
+        assert.are.equal("answered", class, tostring(reply))
+        local result = reply.data
+        local written = store.spotWrites[1].RetouchAreas
+        assert.are.equal(3, #written)
+        assert.are.same(store.spotWrites, store.nativeWrites)
+        assert.are.same({
+            SpotType = "heal_patchmatch",
+            SourceState = "sourceAutoComputed",
+            Opacity = 1,
+            Seed = 0,
+            Masks = {
+                {
+                    What = "Mask/Paint",
+                    MaskActive = true,
+                    MaskInverted = false,
+                    MaskValue = 1,
+                    Radius = 0.04,
+                    Flow = 1,
+                    CenterWeight = 1,
+                    Dabs = {
+                        "d 0.300000 0.750000",
+                        "d 0.300000 0.730000",
+                        "d 0.300000 0.710000",
+                        "d 0.320000 0.710000",
+                        "d 0.340000 0.710000",
+                        "d 0.356000 0.698000",
+                        "d 0.372000 0.686000",
+                    },
+                },
+            },
+        }, written[3])
+        local areas = store.settings.RetouchAreas
+        assert.are.same(fixedSpots, { areas[1], areas[2] })
+        assert.are.same(fixedInfo, store.settings.RetouchInfo)
+        assert.are.equal(1, calls.updateAI)
+        assert.is_true(result.ai_settings_updated)
+        assert.are.same(areas[3], result.params)
+        assert.are.equal("SPOT-1", result.spot_id)
+        assert.are.equal("PATCHSPOT-1", result.params.pm_patch)
+        assert.is_nil(result.position)
+        near(0.06, result.size)
+        assert.are.equal(7, #result.points)
+        near(0.302, result.points[6].x)
+        near(0.512, result.points[6].y)
+    end)
+
+    for _, case in ipairs({
+        { what = "a missing patch", problem = "no patch", noPatch = true },
+        {
+            what = "a changed dab",
+            problem = "Dabs",
+            change = function(settings) settings.RetouchAreas[1].Masks[1].Dabs[2] = "d 0.1 0.2" end,
+        },
+        {
+            what = "an extra dab",
+            problem = "Dabs",
+            change = function(settings) table.insert(settings.RetouchAreas[1].Masks[1].Dabs, "d 0.1 0.2") end,
+        },
+        {
+            what = "a derived row",
+            problem = "not processed",
+            change = function(settings) settings.RetouchInfo = { { spotType = "heal_patchmatch" } } end,
+        },
+        {
+            what = "a missing id",
+            problem = "not processed",
+            change = function(settings) settings.RetouchAreas[1].Masks[1].MaskID = nil end,
+        },
+        {
+            what = "a missing patch beside earlier spots",
+            noPatch = true,
+            earlier = true,
+            unknown = "spot_id",
+        },
+        {
+            what = "a missing patch with collateral changes",
+            noPatch = true,
+            change = function(settings) settings.Exposure2012 = 0.25 end,
+            unknown = "Exposure2012",
+        },
+        {
+            what = "an unreadable restore",
+            noPatch = true,
+            unreadable = true,
+            unknown = "could not be confirmed",
+        },
+    }) do
+        it("restores a Remove stroke after " .. case.what, function()
+            local handler, store, calls = spotSetup({
+                noPatch = case.noPatch,
+                aiState = { currentWithoutPatch = true },
+                computeTouches = case.change and function(current) case.change(current.settings) end,
+                spots = case.earlier and fixedSpots,
+                retouchInfo = case.earlier and fixedInfo,
+                restoreReadsFail = case.unreadable,
+            })
+            local class, message = stoppedOf(handler, STROKE)
+            assert.are.equal(case.unknown and "unknown" or "failed", class, tostring(message))
+            assert.are.equal(1, calls.updateAI)
+            assert.are.equal(2, #store.spotWrites)
+            assert.are.same({
+                RetouchAreas = case.earlier and fixedSpots or {},
+                RetouchInfo = case.earlier and fixedInfo or {},
+            }, store.spotWrites[2])
+            assert.is_truthy(message:find(case.problem or "no patch", 1, true), message)
+            if case.unknown then
+                assert.is_truthy(message:find(case.unknown, 1, true), message)
+                assert.is_truthy(message:find("written before this stopped: Create Remove Spot", 1, true), message)
+            else
+                assertRestoredToNoSpots(class, message)
+            end
+        end)
+    end
+
+    it("refuses a native stroke beside an automatic source before writing", function()
+        local handler, store = spotSetup({ spots = CLICKED_SPOTS, retouchInfo = CLICKED_INFO })
+        local message = helper.failedOf(run(handler, STROKE))
+        assert.is_truthy(message:find("automatic source", 1, true), message)
+        assert.are.equal(0, #store.spotWrites)
+    end)
+
     it(
         "creates_a_remove_spot_in_the_stored_frame: one new entry in the stored frame, returned with its index",
         function()

@@ -5,9 +5,11 @@ local CERTIFICATION_FILE = HOME .. "/.config/lightroom-agent/mask-certification.
 local PERSONAL_CATALOG = HOME .. "/Pictures/Lightroom/Lightroom Catalog.lrcat"
 local RUNNING_BUILD = "16.0.0 build 1234567"
 
-local function load(files, versionTable)
+local function load(files, versionTable, active)
     helper.installImport({
+        LrTasks = { pcall = pcall, sleep = function() end },
         LrApplication = {
+            activeCatalog = function() return active end,
             versionTable = function() return versionTable or { major = 16, minor = 0, revision = 0, build = 1234567 } end,
         },
         LrFileUtils = {
@@ -168,6 +170,72 @@ end)
 
 describe("MaskWriteAdmission.decide for spots", function()
     local function withSpots(build, spots) return certification(build):gsub("}$", ',"spots":' .. spots .. "}") end
+
+    for _, case in ipairs({
+        { record = "circle only", circle = true, stroke = false },
+        {
+            record = "failed stroke",
+            extra = ',"spot_failures":["spot stroke: no patch"]',
+            circle = true,
+            stroke = false,
+        },
+        { record = "invalid stroke versions", versions = '["15.4",17]', circle = true, stroke = false },
+        { record = "other stroke version", versions = '["15.3"]', circle = true, stroke = false },
+        { record = "full pass", versions = '["15.4"]', circle = true, stroke = true },
+        { record = "other photo version", versions = '["15.4"]', photo = "11.0", circle = false, stroke = false },
+        { record = "other build", versions = '["15.4"]', build = "other", circle = false, stroke = false },
+    }) do
+        it("reports and enforces circle and stroke admission for " .. case.record, function()
+            local Store = require "fake_mask_store"
+            local photo = helper.fakePhoto({
+                id = "1",
+                fileFormat = "RAW",
+                orientation = "AB",
+                dimensions = { width = 3000, height = 2000 },
+            })
+            local state = Store.attach(photo, { processVersion = case.photo, aiState = {} })
+            photo.updateAISettings = function()
+                Store.processSpots(state)
+                Store.computeSpots(state, true)
+            end
+            local active = helper.fakeCatalog({ photos = { photo } })
+            active.getPath = catalog.getPath
+            Store.trackGates(state, active)
+            local versions = case.versions and ',"stroke_process_versions":' .. case.versions or ""
+            local record = withSpots(case.build or RUNNING_BUILD, '{"process_versions":["15.4"]' .. versions .. "}")
+            load({ [CERTIFICATION_FILE] = record:gsub("}$", (case.extra or "") .. "}") }, nil, active)
+            for _, name in ipairs({
+                "masks/HandlerMaskAdmission",
+                "spots/HandlerSpots",
+                "spots/GuardedSpotWrite",
+                "catalog/PhotoLookup",
+                "develop/GuardedSettingsWrite",
+                "develop/DevelopSession",
+                "masks/AIMaskCompute",
+            }) do
+                package.loaded[name] = nil
+            end
+            local admission = require("masks/HandlerMaskAdmission").get({ photo_ids = { "1" } }).photo.spots
+            local create = require("spots/HandlerSpots").create
+            local function check(geometry, expected, reason)
+                geometry.type, geometry.photo_ids = "remove", { "1" }
+                local writes = #state.spotWrites
+                local class, reply = helper.outcomeOf(function(context) return create(geometry, context) end)
+                assert.are.equal(expected and "answered" or "failed", class, tostring(reply))
+                if not expected then assert.are.equal(reason, reply) end
+                assert.are.equal(writes + (expected and 1 or 0), #state.spotWrites)
+            end
+            local point = { x = 0.4, y = 0.5 }
+            assert.are.equal(case.circle, admission.admitted)
+            check({ position = point, size = 0.05 }, case.circle, admission.reason)
+            assert.are.equal(case.stroke, admission.stroke_admitted)
+            check(
+                { stroke = { points = { point, { x = 0.5, y = 0.5 } }, size = 0.05 } },
+                case.stroke,
+                admission.stroke_reason
+            )
+        end)
+    end
 
     it("refuses spots on a record without passed spot steps and still admits masks", function()
         local Admission = load({ [CERTIFICATION_FILE] = certification(RUNNING_BUILD) })

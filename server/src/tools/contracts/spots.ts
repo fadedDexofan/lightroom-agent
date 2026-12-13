@@ -1,10 +1,28 @@
 import type { ToolContract, ArgumentRule } from "./contract.js";
 import { normalizedPoint, singlePhotoIds, AI_MASK_COMPUTE_WAIT_SECONDS, OPENS_PHOTO_IN_DEVELOP } from "./shared.js";
 
+const SPOT_SIZE = {
+  type: "number",
+  exclusiveMinimum: 0,
+  maximum: 0.5,
+  description: "Radius as a fraction of the preview's longer edge (not pixels)",
+};
+
 const SPOT_ID = {
   type: ["string", "null"],
   minLength: 1,
   description: "The spot's spot_id from list_spots (its MaskID); null, an unprocessed spot, is refused",
+};
+
+const spotGeometry: ArgumentRule = {
+  text: "give either position and size together or a stroke with its own points and size",
+  holds: ({ stroke, position, size }) =>
+    stroke === undefined ? position !== undefined && size !== undefined : position === undefined && size === undefined,
+};
+
+const strokeNeedsRemove: ArgumentRule = {
+  text: 'stroke requires type "remove"',
+  holds: (args) => args.stroke === undefined || args.type === "remove",
 };
 
 const healNeedsSource: ArgumentRule = {
@@ -17,9 +35,9 @@ const removeTakesNoSourceOrFeather: ArgumentRule = {
   holds: (args) => args.type !== "remove" || (args.source === undefined && args.feather === undefined),
 };
 
-const onlyRemoveGenerates: ArgumentRule = {
-  text: 'generative takes type "remove": Lightroom converts only a Remove spot to Generative Remove',
-  holds: (args) => args.generative !== true || args.type === "remove",
+const onlyCircularRemoveGenerates: ArgumentRule = {
+  text: 'generative: true requires a circle with type "remove"',
+  holds: (args) => args.generative !== true || (args.type === "remove" && args.stroke === undefined),
 };
 
 export const GENERATIVE_REMOVE_SECONDS = 30;
@@ -103,8 +121,14 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     duration: "long",
     run: { plugin: "spots/HandlerSpots.create" },
-    description: `Add one Remove or Heal spot, after the photo's existing spots, by writing it into the photo's saved settings, without opening Develop unless generative is asked (needs spot-write admission, which get_mask_write_admission reports; shared coordinate rules apply). Read position, source and size off a fresh preview: size is the spot's radius as a fraction of the preview's longer edge. A Heal copies from source, which it needs (Lightroom does not search for one when a Heal is written); feather 0..1 (default 0.2) and opacity 0..1 (default 1). A Remove takes no source or feather. Lightroom processes a Remove and gives it its patch in one Update AI Settings, which the call runs and waits for. A Heal is written by Lightroom's native settings write, which processes it at once in one history step. Neither renders or exports. A Heal runs Update AI Settings too when it leaves the photo's AI settings out of date, as beside an AI mask or Lens Blur. Keys outside the two spot keys that changed while the spot was processed or computed are named in a warning. Refused before anything is written: with too little time left; a photo whose AI settings are already out of date (run update_ai_settings first) or whose AI state Lightroom does not report; a Remove, generative or not, on anything but a camera raw or a DNG; a Heal on anything but a camera raw, a DNG or a JPEG (TIFF, PNG, PSD, HEIC and video were not tested); a photo that holds object-aware Remove areas (RemoveAreas), which this tool does not handle; a photo holding derived spot rows (RetouchInfo) without spots (RetouchAreas), since putting it back after a failure would make Lightroom rebuild spots; a Heal on a photo holding a Heal or Clone spot with an automatic source, named by spot_id (on Lightroom Classic 16.0.1 writing a Heal recomputed such a source; add a Remove, or the Heal with Lightroom's Remove tool); a crop or orientation change while the call waited for the catalog (read the position from a fresh preview). Every DNG is served for Heal, Remove and generative Remove: they were tried on a film scan and on a camera raw exported as DNG; other DNG kinds, merge DNGs among them, are untried. The call waits until Lightroom has processed the new spot, then requires every value it wrote, and the earlier spots unchanged, after the write and after the compute. Otherwise it puts the photo's spots back. On a photo that had none, both spot keys are emptied, and the call is failed only when both are gone again with its AI settings current and nothing else changed (masks included). On a photo that had spots, the earlier spots are written back and the call is unknown even when they read back exactly, naming their MaskIDs. A restore no read proves is unknown. After any unknown restore, read list_spots before writing to the photo. AI settings still out of date ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute: unknown, and nothing more is written; write nothing to the photo until Lightroom has finished. A Heal that reads current while an AI mask is still computing waits up to ${AI_MASK_COMPUTE_WAIT_SECONDS} s for it before judging, and putting the spots back waits the same for any computing AI mask or an unreadable photo; still computing or unreadable then: unknown, the photo is left as it stands and nothing is written back. Any change to an earlier spot seen during the call makes the result unknown and is named by index with the keys that changed, even when a later read shows the spot as it was. A landed Heal whose AI state Lightroom cannot report stops the call at once: unknown, no compute, and the Heal stays in place. A Heal write that raises after Lightroom took it is unknown, naming the error, and nothing more is written. For a failed or unknown result, the reason says whether the photo was restored to no spots or the restore could not be confirmed. undo_last_step undoes Lightroom's last shared history step, which may be another write. A refused call creates no spot step to undo. generative: true converts the confirmed Remove to Generative Remove, after everything above has confirmed it: the call opens the photo in Develop with the Remove tool, finds the one index of Lightroom's spot list whose MaskID is the confirmed spot's, selects it, checks that the selected spot shows that MaskID and switches it to generative fill. Lightroom generates the fill with Adobe's generative service (Firefly), so it needs an Adobe sign-in, a network connection and generative credits; an alert or failure Lightroom shows for that service, such as an expired sign-in or no credits left, is not something the call can answer. Any stop before the switch is sent (no single index with that MaskID, another spot selected, Develop or Remove not opening, a Lightroom without the switch, too little time left for the wait below) leaves only the confirmed Remove: the call is done for it, with generative.converted false and the reason. Once the switch is sent, even when Lightroom raises on it, the saved settings decide and the switch is never sent again: the call is done when the saved spot with that MaskID reads fill_method "firefly" with a changed patch and the earlier spots unchanged within ${GENERATIVE_REMOVE_SECONDS} s; anything else is unknown, and the reason names the confirmed Remove's MaskID, says what the last saved read showed for it (its index and fill_method, or no spot with that MaskID) and that no restore was attempted. The time a call needs up front includes that wait. The call restores the module, view source, selection, the Develop tool it found and, when Remove was already open, its spot selection; Lightroom offers no call that clears a spot selection, so one that was empty, or one Lightroom does not take back, is named in a warning. Returns spot_id (the new spot's MaskID, which list_spots, update_spot and delete_spot use), type, position, size, opacity, feather and source read back in the preview frame, params (the entry as saved in the photo's settings, after the conversion when one was confirmed), ai_settings_updated and, with generative: true, generative ({ converted: true }, or { converted: false, reason }).`,
-    rules: [healNeedsSource, removeTakesNoSourceOrFeather, onlyRemoveGenerates],
+    description: `Add one Remove or Heal spot, after the photo's existing spots, by writing it into the photo's saved settings, without opening Develop unless generative is asked (needs spot-write admission, which get_mask_write_admission reports; shared coordinate rules apply). Use either position and size for a circle, or stroke: {points, size} for one continuous Remove path (type "remove", no generative fill). Read positions and source from a fresh preview. Size is the radius divided by the preview's longer edge. Give at least two {x, y} points in order, in fractions of preview width and height. Dabs fill the path at most half a radius apart. If sampling requires more than 2,000 dabs, the plug-in refuses the stroke before writing anything. Shorten the path or increase size if nearby detail allows. On two measured strokes the visible strip was about 0.66-0.80 of the diameter. A Heal copies from source, which it needs (Lightroom does not search for one when a Heal is written); feather 0..1 (default 0.2) and opacity 0..1 (default 1). A Remove takes no source or feather. Lightroom processes a Remove and gives it its patch in one Update AI Settings, which the call runs and waits for. A Heal is written by Lightroom's native settings write, which processes it at once in one history step. Neither renders or exports. A Heal runs Update AI Settings too when it leaves the photo's AI settings out of date, as beside an AI mask or Lens Blur. Keys outside the two spot keys that changed while the spot was processed or computed are named in a warning. Refused before anything is written: with too little time left; a photo whose AI settings are already out of date (run update_ai_settings first) or whose AI state Lightroom does not report; a Remove, generative or not, on anything but a camera raw or a DNG; a Heal on anything but a camera raw, a DNG or a JPEG (TIFF, PNG, PSD, HEIC and video were not tested); a photo that holds object-aware Remove areas (RemoveAreas), which this tool does not handle; a photo holding derived spot rows (RetouchInfo) without spots (RetouchAreas), since putting it back after a failure would make Lightroom rebuild spots; a Heal or a Remove stroke on a photo holding a Heal or Clone spot with an automatic source, named by spot_id (on Lightroom Classic 16.0.1 the native write recomputed such a source; add a circular Remove or use Lightroom's Remove tool); a crop or orientation change while the call waited for the catalog (read the position from a fresh preview). Every DNG is served for Heal, Remove and generative Remove. Circles were tried on a film scan and on a camera raw exported as DNG. Strokes on DNG and other DNG kinds, merge DNGs among them, are untried. The call waits until Lightroom has processed the new spot, then requires every value it wrote, and the earlier spots unchanged, after the write and after the compute. Otherwise it puts the photo's spots back. On a photo that had none, both spot keys are emptied, and the call is failed only when both are gone again with its AI settings current and nothing else changed (masks included). On a photo that had spots, the earlier spots are written back and the call is unknown even when they read back exactly, naming their MaskIDs. A restore no read proves is unknown. After any unknown restore, read list_spots before writing to the photo. AI settings still out of date ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute: unknown, and nothing more is written; write nothing to the photo until Lightroom has finished. A Heal that reads current while an AI mask is still computing waits up to ${AI_MASK_COMPUTE_WAIT_SECONDS} s for it before judging, and putting the spots back waits the same for any computing AI mask or an unreadable photo; still computing or unreadable then: unknown, the photo is left as it stands and nothing is written back. Any change to an earlier spot seen during the call makes the result unknown and is named by index with the keys that changed, even when a later read shows the spot as it was. A landed Heal whose AI state Lightroom cannot report stops the call at once: unknown, no compute, and the Heal stays in place. A native write (Heal or Remove stroke) that raises after Lightroom took it is unknown, naming the error, and nothing more is written. For a failed or unknown result, the reason says whether the photo was restored to no spots or the restore could not be confirmed. undo_last_step undoes Lightroom's last shared history step, which may be another write. A refused call creates no spot step to undo. For circles only, generative: true converts the confirmed Remove to Generative Remove, after everything above has confirmed it: the call opens the photo in Develop with the Remove tool, finds the one index of Lightroom's spot list whose MaskID is the confirmed spot's, selects it, checks that the selected spot shows that MaskID and switches it to generative fill. Lightroom generates the fill with Adobe's generative service (Firefly), so it needs an Adobe sign-in, a network connection and generative credits; an alert or failure Lightroom shows for that service, such as an expired sign-in or no credits left, is not something the call can answer. Any stop before the switch is sent (no single index with that MaskID, another spot selected, Develop or Remove not opening, a Lightroom without the switch, too little time left for the wait below) leaves only the confirmed Remove: the call is done for it, with generative.converted false and the reason. Once the switch is sent, even when Lightroom raises on it, the saved settings decide and the switch is never sent again: the call is done when the saved spot with that MaskID reads fill_method "firefly" with a changed patch and the earlier spots unchanged within ${GENERATIVE_REMOVE_SECONDS} s; anything else is unknown, and the reason names the confirmed Remove's MaskID, says what the last saved read showed for it (its index and fill_method, or no spot with that MaskID) and that no restore was attempted. The time a call needs up front includes that wait. The call restores the module, view source, selection, the Develop tool it found and, when Remove was already open, its spot selection; Lightroom offers no call that clears a spot selection, so one that was empty, or one Lightroom does not take back, is named in a warning. Returns spot_id (the new spot's MaskID, which list_spots, update_spot and delete_spot use), type, position (circle) or points (stroke, every dab centre), size, opacity and any feather and source read back in the preview frame, params (the entry as saved in the photo's settings, after the conversion when one was confirmed), ai_settings_updated and, with generative: true, generative ({ converted: true }, or { converted: false, reason }).`,
+    rules: [
+      spotGeometry,
+      strokeNeedsRemove,
+      healNeedsSource,
+      removeTakesNoSourceOrFeather,
+      onlyCircularRemoveGenerates,
+    ],
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -116,11 +140,16 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
           description: "remove: Lightroom fills the spot from around it; heal: copies from source and blends",
         },
         position: normalizedPoint("Centre of the spot in the preview"),
-        size: {
-          type: "number",
-          exclusiveMinimum: 0,
-          maximum: 0.5,
-          description: "Radius of the spot as a fraction of the preview's longer edge (not pixels)",
+        size: SPOT_SIZE,
+        stroke: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            points: { type: "array", minItems: 2, items: normalizedPoint("Point on the path in the preview") },
+            size: SPOT_SIZE,
+          },
+          required: ["points", "size"],
+          description: "One continuous Remove path, in order. Use instead of position and size.",
         },
         opacity: { type: "number", minimum: 0, maximum: 1, description: "Spot opacity (default 1)" },
         feather: {
@@ -133,10 +162,10 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
         generative: {
           type: "boolean",
           description:
-            "Remove only: convert the confirmed Remove to Generative Remove, which uses Adobe's generative service (default false)",
+            "Circular Remove only: convert the confirmed Remove to Generative Remove, which uses Adobe's generative service (default false)",
         },
       },
-      required: ["photo_ids", "type", "position", "size"],
+      required: ["photo_ids", "type"],
     },
   },
   {
