@@ -1,10 +1,10 @@
 import { BulkFolder } from "../tools/bulk-files.js";
 import { REQUEST_CANCELLED, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
-import { IMAGE_LIMIT, MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
+import { fittedJpeg, MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
 import { batchReply, inputBatch, oncePerPhoto, reasonOf, type InputBatch } from "../tools/input-batch.js";
 import { jpegOf, previewBatch, previewItem, type PreviewItem, type RenderedPreview } from "./preview-item.js";
 import { pixelBox, readJpegHeader, type NormalizedRegion } from "./rendered-image.js";
-import { decodedSize, encodedCrops, type EncodedCrop } from "../catalog/image-codec.js";
+import { decodedSize, encodedCrops } from "../catalog/image-codec.js";
 import type { Input, ItemFailure, OnePhoto, PluginReply } from "../tools/tool-result.js";
 
 export interface PreviewArgs {
@@ -62,12 +62,6 @@ function fitted(
 
 function inline({ encoded, ...preview }: FittedPreview) {
   return { ...preview, image: { mime_type: "image/jpeg", data: encoded.toString("base64") } };
-}
-
-function fittedJpeg(crop: EncodedCrop, what: string): Buffer {
-  if (!crop.fitted)
-    throw new Error(`${what} exceeds the ${IMAGE_LIMIT} byte limit even at JPEG quality ${crop.quality}`);
-  return crop.jpeg;
 }
 
 async function fitPreview(preview: RenderedPreview, edge: number): Promise<FittedPreview> {

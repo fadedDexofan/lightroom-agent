@@ -6,6 +6,7 @@ import { runWasiCommand } from "./wasi-command.js";
 const CODEC = new URL("../../dist/measure-image.wasm", import.meta.url);
 
 export const MAX_DECODE_MEGAPIXELS = 200;
+const MAX_DECODE_PIXELS = MAX_DECODE_MEGAPIXELS * 1e6;
 
 export const JPEG_QUALITY = 95;
 
@@ -65,6 +66,16 @@ type ColourRequest = {
 
 type Request =
   | { colour: ColourRequest }
+  | {
+      compose: {
+        max_pixels: number;
+        columns: number;
+        side: number;
+        cells: (Cells | null)[];
+        quality: number;
+        max_bytes: number;
+      };
+    }
   | { measure: { max_pixels: number; size: GridSize } }
   | { sums: { max_pixels: number; cells: Cells } }
   | {
@@ -208,13 +219,13 @@ export async function decodedGrid(
   file: Uint8Array,
   size: GridSize,
 ): Promise<{ width: number; height: number; grid: RgbaImage }> {
-  const answer = await decodeReference(file, MAX_DECODE_MEGAPIXELS * 1e6, size);
+  const answer = await decodeReference(file, MAX_DECODE_PIXELS, size);
   if (answer.kind !== "measured") throw refusalOf(answer);
   return answer;
 }
 
 export async function decodedCellSums(file: Uint8Array, cells: Cells): Promise<CellSums> {
-  const answer = await run({ sums: { max_pixels: MAX_DECODE_MEGAPIXELS * 1e6, cells } }, file, "summed");
+  const answer = await run({ sums: { max_pixels: MAX_DECODE_PIXELS, cells } }, file, "summed");
   if (answer.kind !== "summed") throw refusalOf(answer);
   return answer.sums;
 }
@@ -237,7 +248,7 @@ export async function encodedCrops(
   const answer = await run(
     {
       encode: {
-        max_pixels: MAX_DECODE_MEGAPIXELS * 1e6,
+        max_pixels: MAX_DECODE_PIXELS,
         crops: crops ?? null,
         edge: edge ?? null,
         quality: JPEG_QUALITY,
@@ -249,4 +260,20 @@ export async function encodedCrops(
   );
   if (answer.kind !== "encoded") throw refusalOf(answer);
   return answer;
+}
+
+export async function composeSheet(
+  columns: number,
+  side: number,
+  grids: readonly (RgbaImage | null)[],
+  maxBytes: number,
+): Promise<EncodedCrop> {
+  const cells = grids.map((grid) => grid && { width: grid.width, height: grid.height });
+  const answer = await run(
+    { compose: { max_pixels: MAX_DECODE_PIXELS, columns, side, cells, quality: JPEG_QUALITY, max_bytes: maxBytes } },
+    Buffer.concat(grids.flatMap((grid) => (grid ? [grid.data] : []))),
+    "encoded",
+  );
+  if (answer.kind !== "encoded") throw refusalOf(answer);
+  return answer.crops[0];
 }

@@ -1,12 +1,20 @@
 import { PluginNotSentError, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
 import { jpegOf, type RenderedPreview } from "./preview-item.js";
-import { withRenderedFile } from "./photo-detail.js";
-import { IMAGE_LIMIT, MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
-import { readJpegHeader } from "./rendered-image.js";
-import { decodedSize } from "../catalog/image-codec.js";
+import { withRenderedFile, type RenderSource } from "./photo-detail.js";
+import {
+  fittedJpeg,
+  IMAGE_LIMIT,
+  MAX_IMAGE_BYTES,
+  PREVIEW_SIZES,
+  previewEdge,
+  type PreviewSize,
+} from "./preview-sizes.js";
+import { readJpegHeader, type RgbaImage } from "./rendered-image.js";
+import { composeSheet, decodedGrid, decodedSize } from "../catalog/image-codec.js";
 import {
   finishReply,
   inputFailure,
+  inputIdentity,
   withWarnings,
   type Input,
   type OnePhoto,
@@ -28,7 +36,7 @@ interface Development {
   auto_tone?: true;
 }
 
-export type RenderPhotoArgs = { size?: PreviewSize } & (
+export type RenderPhotoArgs = { size?: PreviewSize; sheet?: boolean } & (
   | { photo_ids: readonly Input[]; develop?: Development; variants?: never }
   | { photo_ids: OnePhoto; variants: (Development & { label: string })[]; develop?: never }
 );
@@ -130,27 +138,40 @@ const DEFAULT_SIZE = PREVIEW_SIZES.review;
 
 interface PrivateRender extends RenderedPreview {
   route: "private";
+  file_name?: string;
   width: number;
   height: number;
   left_on_photo: [];
 }
 
-async function checkedPrivateRender(data: PrivateRender) {
+async function rendition(file: Buffer, source: PrivateRender | RenderSource, sheetSide?: number) {
+  const provenance = { photo_id: String(source.photo_id), route: source.route, left_on_photo: source.left_on_photo };
+  if (sheetSide) {
+    const { width, height, grid } = await decodedGrid(file, { edge: sheetSide });
+    return { width, height, data: { grid, cell: { ...provenance, file_name: source.file_name } } };
+  }
+  const header = source.route === "export" ? readJpegHeader(file) : undefined;
+  const { width, height } = header?.whole && header.frame ? header.frame : await decodedSize(file);
+  return { width, height, data: { ...provenance, ...jpegFields(file, width, height, RENDITION_JPEG_QUALITY) } };
+}
+
+function jpegFields(file: Buffer, width: number, height: number, jpeg_quality: number) {
+  return {
+    width,
+    height,
+    bytes: file.length,
+    jpeg_quality,
+    image: { mime_type: "image/jpeg", data: file.toString("base64") },
+  };
+}
+
+async function checkedPrivateRender(data: PrivateRender, sheetSide?: number) {
   try {
     const file = jpegOf(data);
     if (file.length > MAX_IMAGE_BYTES || !readJpegHeader(file).whole) return;
-    const { width, height } = await decodedSize(file);
-    if (width !== data.width || height !== data.height) return;
-    return {
-      photo_id: data.photo_id,
-      width,
-      height,
-      route: data.route,
-      left_on_photo: data.left_on_photo,
-      image: { mime_type: "image/jpeg", data: file.toString("base64") },
-      bytes: file.length,
-      jpeg_quality: RENDITION_JPEG_QUALITY,
-    };
+    const checked = await rendition(file, data, sheetSide);
+    if (checked.width !== data.width || checked.height !== data.height) return;
+    return checked.data;
   } catch {
     return;
   }
@@ -159,6 +180,7 @@ async function checkedPrivateRender(data: PrivateRender) {
 async function renderUnit(
   unit: RenderUnit,
   edge: number,
+  sheetSide: number | undefined,
   dispatcher: Pick<Dispatcher, "call">,
   budgetMs: number,
   options?: CallOptions,
@@ -167,13 +189,14 @@ async function renderUnit(
   const request = {
     ...unit,
     long_edge: edge,
+    ...(sheetSide && { sheet: true }),
     tool: "render_photo",
   };
   let reply = await dispatcher.call("render_saved", request, budgetMs, options);
   const data = reply.result?.data as PrivateRender | { route: "export"; photo_id: string } | undefined;
   if (data) unit.photo_id = data.photo_id;
   if (data?.route === "private") {
-    const checked = await checkedPrivateRender(data);
+    const checked = await checkedPrivateRender(data, sheetSide);
     if (checked) return { result: { ...reply.result, data: checked } };
     if (unit.develop)
       return {
@@ -205,18 +228,7 @@ async function renderUnit(
         `Lightroom's rendition is ${file.length} bytes, over the ${IMAGE_LIMIT} image limit; ask for a smaller size`,
       );
     }
-    const header = readJpegHeader(file);
-    const { width, height } = header.whole && header.frame ? header.frame : await decodedSize(file);
-    return {
-      photo_id: String(source.photo_id),
-      width,
-      height,
-      bytes: file.length,
-      jpeg_quality: RENDITION_JPEG_QUALITY,
-      route: source.route,
-      left_on_photo: source.left_on_photo,
-      image: { mime_type: "image/jpeg", data: file.toString("base64") },
-    };
+    return (await rendition(file, source, sheetSide)).data;
   });
 }
 
@@ -231,6 +243,9 @@ export async function renderPhoto(
   if (!("units" in plan)) return plan;
   const { units, developments } = plan;
   const edge = previewEdge(args.size ?? DEFAULT_SIZE);
+  const columns = Math.ceil(Math.sqrt(units.length));
+  const sheetSide = args.sheet ? Math.floor((edge + 1) / columns) - 1 : undefined;
+  const grids: (RgbaImage | null)[] = [];
   const results: unknown[] = [];
   const parts: ReplyParts = {};
   const remaining = units.map(({ request }) => request.label ?? request.photo_id);
@@ -248,7 +263,7 @@ export async function renderPhoto(
     try {
       reply = missing
         ? { result: { not_found: [unit.photo_id] } }
-        : withWarnings(await renderUnit(unit, edge, dispatcher, left, options), warnings);
+        : withWarnings(await renderUnit(unit, edge, sheetSide, dispatcher, left, options), warnings);
     } catch (error) {
       if (error instanceof PluginNotSentError) {
         parts.problem = renderDiagnostic(reasonOf(error));
@@ -258,12 +273,27 @@ export async function renderPhoto(
       reply = { error: reasonOf(error), effect: "unknown" };
     }
     if (reply.result?.remaining?.length) break;
-    if (units.length === 1) return reply;
+    if (units.length === 1 && !sheetSide) return reply;
     const result = finishReply(false, reply);
     remaining.shift();
     const label = unit.label === undefined ? {} : { label: unit.label };
-    if ("data" in result && result.data !== undefined) {
-      results.push({ ...(result.data as object), ...label });
+    const data = "data" in result ? result.data : undefined;
+    if (sheetSide) {
+      const index = grids.length + 1;
+      if (data !== undefined) {
+        const { grid, cell } = data as { grid: RgbaImage; cell: object };
+        grids.push(grid);
+        results.push({ index, ...cell, ...label });
+        parts.data = { cells: results };
+      } else {
+        const failure = reply.result?.failed?.[0] ?? reply.result?.unknown?.[0];
+        const identity =
+          failure && "photo_id" in failure ? { photo_id: failure.photo_id } : inputIdentity(unit.photo_id);
+        grids.push(null);
+        results.push({ index, ...identity, ...label });
+      }
+    } else if (data !== undefined) {
+      results.push({ ...(data as object), ...label });
       parts.data = { results };
     }
     if (result.warnings?.length)
@@ -287,6 +317,19 @@ export async function renderPhoto(
       (parts[key] ??= []).push({ ...inputFailure(unit.photo_id, renderDiagnostic(result.error)), ...label });
     }
     if (result.outcome === "unknown") break;
+  }
+  if (sheetSide && parts.data) {
+    try {
+      const sheet = await composeSheet(columns, sheetSide, grids, MAX_IMAGE_BYTES);
+      parts.data = {
+        cells: results,
+        ...jpegFields(fittedJpeg(sheet, "Sheet"), sheet.width, sheet.height, sheet.quality),
+      };
+    } catch (error) {
+      parts.problem = [parts.problem, `Could not compose the sheet: ${renderDiagnostic(reasonOf(error))}`]
+        .filter(Boolean)
+        .join("; ");
+    }
   }
   return { result: { ...parts, remaining } };
 }

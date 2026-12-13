@@ -194,6 +194,10 @@ A set of Develop changes for a render only. `render_photo` takes one in `develop
 
 How `render_photo` made the image. The private route (`private`) renders the saved settings or a temporary development in memory from a final-quality negative Lightroom already holds. The export route (`export`) makes a temporary JPEG through Lightroom's export session. Only the export route leaves an Export history step and the exported mark. The reply lists these effects in `left_on_photo`.
 
+### Contact sheet
+
+One JPEG that `render_photo` returns with `sheet: true`. Its numbered cells follow the input order of the photos or variants. Each number identifies an entry in `data.cells`. A blank numbered cell marks a missing render.
+
 ### Displayed frame
 
 The photo as a preview shows it: after orientation, crop and straighten. It is the frame an agent reads coordinates from. For an image file `measure_image` reads, it is the file turned upright by its EXIF orientation.

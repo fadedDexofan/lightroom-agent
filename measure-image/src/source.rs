@@ -50,7 +50,7 @@ impl<'a> RowBlock<'a> {
 }
 
 impl Stored {
-    fn admitted(self, max_pixels: u64) -> Result<Self, Refusal> {
+    pub(crate) fn admitted(self, max_pixels: u64) -> Result<Self, Refusal> {
         let pixels = u64::try_from(self.width)
             .ok()
             .zip(u64::try_from(self.height).ok())
