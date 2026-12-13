@@ -174,7 +174,7 @@ describe("RangeMaskGeometry", function()
 
             local range = component.CorrectionRangeMask
             assert.are.equal(1, range.Type)
-            assert.are.equal(3, range.Version)
+            assert.are.equal(4, range.Version)
             assert.are.equal(0, range.SampleType)
             assert.are.equal(0.4, range.ColorAmount)
             assert.are.equal(1, #range.PointModels)

@@ -302,7 +302,7 @@ local function requireNamed(entries)
     end
 end
 
-local function nameAdded(proposed)
+function GuardedMaskWrite.nameAdded(proposed)
     for _, entry in ipairs(proposed) do
         if type(entry) == "table" then
             if entry.CorrectionID == nil then entry.CorrectionID = newId() end
@@ -315,7 +315,7 @@ end
 
 function GuardedMaskWrite.constructionProblems(entries)
     local proposed = deepClone(entries)
-    nameAdded(proposed)
+    GuardedMaskWrite.nameAdded(proposed)
     return problemsOf(proposed, "mask")
 end
 
@@ -332,7 +332,7 @@ local function plannedEntries(read, proposed)
 end
 
 local function planConstruction(before, proposed)
-    nameAdded(proposed)
+    GuardedMaskWrite.nameAdded(proposed)
     local plan = plannedEntries(before, proposed)
     local problems = {}
     for index, entry in ipairs(proposed) do

@@ -1180,6 +1180,21 @@ describe('validateToolArgs', () => {
       );
     });
 
+    it('takes a single preview point with an optional color amount', () => {
+      const sample_point = { x: 0, y: 1 };
+      expect(validateToolArgs('create_range_mask', { ...color, color: { sample_point } })).toBeNull();
+      expect(validateToolArgs('create_range_mask', { ...color, color: { sample_point, amount: 0.2 } })).toBeNull();
+    });
+
+    it.each([
+      [{ x: -0.1, y: 0 }, 'color.sample_point.x'],
+      [{ x: 1, y: 1.1 }, 'color.sample_point.y'],
+      [{ x: 0.2 }, "'y'"],
+      [{ x: 0.2, y: 0.5, l: 0.8 }, 'unknown property "color.sample_point.l"'],
+    ] as const)('rejects an invalid preview point %j', (sample_point, reason) => {
+      expect(validateToolArgs('create_range_mask', { ...color, color: { sample_point } })).toContain(reason);
+    });
+
     it('bounds the numbers', () => {
       expect(validateToolArgs('create_range_mask', { ...luminance, luminance: { min: -0.1, max: 0.5 } })).toContain(
         'luminance.min',
@@ -2004,6 +2019,8 @@ describe('export and keyword text rules', () => {
 
 describe('argument rules the contract decides', () => {
   const sample = { x: 0.5, y: 0.5, l: 0.5, a: 0.5, b: 0.5 };
+  const sample_point = { x: 0.25, y: 0.75 };
+  const copy_sample_from = { mask_id: 'C1', tool_id: 'C1T1' };
   const linear = { photo_ids: [1], shape: 'linear', start: { x: 0.5, y: 0.2 }, end: { x: 0.5, y: 0.6 } };
   const band = { min: 0.2, max: 0.6 };
   it.each<readonly [string, unknown, string]>([
@@ -2086,12 +2103,12 @@ describe('argument rules the contract decides', () => {
           'luminance, color and depth each apply only to the type of the same name',
         ] as const,
     ),
-    ...[{ type: 'luminance' }, { type: 'depth' }, { type: 'color' }, { type: 'color', color: { amount: 0.3 } }].map(
+    ...[{ type: 'luminance' }, { type: 'depth' }].map(
       (args) =>
         [
           'create_range_mask',
           { photo_ids: [1], ...args },
-          'type "luminance" needs luminance, type "depth" needs depth, and type "color" needs color.sample or copy_sample_from',
+          'type "luminance" needs luminance and type "depth" needs depth',
         ] as const,
     ),
     ...[
@@ -2105,11 +2122,20 @@ describe('argument rules the contract decides', () => {
           'copy_sample_from applies only to type "color"',
         ] as const,
     ),
-    [
-      'create_range_mask',
-      { photo_ids: [1], type: 'color', color: { sample }, copy_sample_from: { mask_id: 'C1', tool_id: 'C1T1' } },
-      'color.sample and copy_sample_from both give the sample; give one of them',
-    ],
+    ...[
+      {},
+      { color: { amount: 0.3 } },
+      { color: { sample }, copy_sample_from },
+      { color: { sample_point }, copy_sample_from },
+      { color: { sample, sample_point } },
+    ].map(
+      (args) =>
+        [
+          'create_range_mask',
+          { photo_ids: [1], type: 'color', ...args },
+          'give exactly one of color.sample, color.sample_point or copy_sample_from',
+        ] as const,
+    ),
     ...['luminance', 'depth'].flatMap((type) =>
       [
         { min: 0.6, max: 0.4 },

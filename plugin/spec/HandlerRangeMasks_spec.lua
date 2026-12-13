@@ -123,6 +123,21 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.is_nil(result.color)
     end)
 
+    it("replays Lightroom's single color sample with the UI version, pin and amount", function()
+        local Handler, stores = setup()
+        local sample = { x = 0.50605, y = 0.529319, l = 0.5095, a = 0.976834, b = 0.845242 }
+
+        Handler.createRangeMask(colorRequest({ color = { sample = sample, amount = 0.494949 } }))
+
+        assert.are.same({
+            Type = 1,
+            Version = 4,
+            SampleType = 0,
+            ColorAmount = 0.494949,
+            PointModels = { "0.509500 0.976834 0.845242 0.506050 0.529319 0" },
+        }, stores["1"].writes[1][1].CorrectionMasks[1].CorrectionRangeMask)
+    end)
+
     it("writes a color range with exactly one PointModels entry", function()
         local Handler, stores = setup()
 
@@ -300,6 +315,216 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.is_false(result.new_mask)
     end)
 
+    describe("color.sample_point", function()
+        local function withSampler(options)
+            options = options or {}
+            local failure = options.failure
+            local Handler, stores, _, _, photos = setup({
+                photos = {
+                    {
+                        id = "1",
+                        orientation = "BC",
+                        dimensions = options.dimensions,
+                        settings = {
+                            CropLeft = options.left or 0.1,
+                            CropRight = options.right or 0.7,
+                            CropTop = 0.2,
+                            CropBottom = 0.6,
+                            PerspectiveUpright = options.upright,
+                        },
+                        entries = existingGradient(),
+                    },
+                },
+            })
+            local calls, params = {}, {}
+            local negative = {
+                isFinalQuality = function() return true end,
+                invalidateReference = function() calls.released = true end,
+                computeUserRotation = function(_, orientation)
+                    calls.orientation = orientation
+                    if failure ~= "no rotation" then return 90 end
+                end,
+                makeParametersFromSettings = function(_, settings, full)
+                    calls.full = full
+                    params.settings = Store.clone(settings)
+                    if failure ~= "no parameters" then return params end
+                end,
+                addPointToRangeMask = function(_, target, rotation, x, y, correctionId, maskId, shift, kind)
+                    calls.clicked = true
+                    local settings = target.settings
+                    calls.click = { rotation, x, y, shift, kind }
+                    calls.crop = { settings.CropLeft, settings.CropRight, settings.CropTop, settings.CropBottom }
+                    if failure == "raised" then error("sampling unavailable") end
+                    local entry = settings.MaskGroupBasedCorrections[1]
+                    if not correctionId or entry.CorrectionID ~= correctionId or not maskId then return end
+                    local component = Store.storedComponent({ entry }, maskId)
+                    local range = component.CorrectionRangeMask
+                    calls.target = { range.Type, range.Version }
+                    if failure == "no point" then return end
+                    if failure == "wrong correction" then entry.CorrectionID = "OTHER" end
+                    if failure == "wrong tool" then component.MaskID = "OTHER" end
+                    local model = "0.466435 0.976765 0.845978 " .. (options.pin or "0.550000 0.500000") .. " 0"
+                    range.PointModels = { model }
+                    if failure == "two points" then range.PointModels[2] = model end
+                    if failure == "bad point" then range.PointModels[1] = "invalid" end
+                    if failure == "wrong slot" then range.PointModels[1] = "0 1 0 0.55 0.5 1" end
+                    if failure == "invalid rank" then range.PointModels[1] = "0 1.2 0 0.55 0.5 0" end
+                    if failure == "invalid pin" then range.PointModels[1] = "0 1 0 -1 0.5 0" end
+                    range.ColorAmount = 0.494949
+                end,
+            }
+            params.getSettingsForNegative = function(self, source)
+                if source == negative then return self.settings end
+            end
+            photos[1].requestJpegThumbnail = function()
+                return {
+                    requestSet = {
+                        loadNegativeInfo = function()
+                            if failure ~= "cold" then return { negative = negative } end
+                        end,
+                    },
+                    cancel = function() calls.cancelled = true end,
+                }
+            end
+            local function create(context)
+                return Handler.createRangeMask(
+                    colorRequest({
+                        color = { sample_point = { x = 0.25, y = 0.75 }, amount = 0.2 },
+                        mask_id = "C1",
+                        mode = "intersect",
+                    }),
+                    context
+                )
+            end
+            return create, stores["1"], calls
+        end
+
+        it("samples the displayed crop with the photo's rotation and stores the pin once", function()
+            local create, store, calls = withSampler()
+            local result = create()
+
+            assert.are.same({ 90, 0.25, 0.75, false, 1 }, calls.click)
+            assert.are.equal("BC", calls.orientation)
+            assert.are.same({ 0.1, 0.7, 0.2, 0.6 }, calls.crop)
+            assert.is_false(calls.full)
+            assert.are.same({ 1, 4 }, calls.target)
+            assert.is_true(calls.released)
+            assert.is_true(calls.cancelled)
+            assert.are.equal(1, #store.writes)
+            assert.are.equal(1, #store.entries)
+            local tools = store.entries[1].CorrectionMasks
+            assert.are.equal("C1T1", tools[1].MaskID)
+            assert.are.same({
+                Type = 1,
+                Version = 4,
+                SampleType = 0,
+                ColorAmount = 0.2,
+                PointModels = { "0.466435 0.976765 0.845978 0.550000 0.500000 0" },
+            }, tools[2].CorrectionRangeMask)
+            assert.are.equal("intersect", result.mode)
+            assert.are.same({
+                amount = 0.2,
+                samples = { { x = 0.25, y = 0.75, l = 0.466435, a = 0.976765, b = 0.845978 } },
+            }, result.color)
+        end)
+
+        it("warns about delayed defaults and explains how to retry a cold photo", function()
+            local create, store, calls = withSampler({ failure = "cold" })
+            local class, message = helper.outcomeOf(create)
+            assert.are.equal("failed", class)
+            assert.are.equal(0, store.attempts)
+            assert.is_true(calls.cancelled)
+            assert.matches(
+                "Lightroom may fill in default settings on this photo shortly after the call.",
+                message,
+                1,
+                true
+            )
+            assert.matches("full-quality negative", message, 1, true)
+            assert.matches("open in Develop", message, 1, true)
+        end)
+
+        for _, pin in ipairs({ "0.550000 0.510001", "0.539999 0.500000" }) do
+            it("refuses a pin outside the stored tolerance on a turned crop at " .. pin, function()
+                local create, store = withSampler({ pin = pin })
+                local message = helper.failedOf(create)
+                assert.matches("color.sample_point", message, 1, true)
+                assert.matches("copy_sample_from", message, 1, true)
+                assert.are.equal(0, store.attempts)
+            end)
+        end
+
+        for _, case in ipairs({
+            {
+                name = "a 0.002 stored drift inside a tight crop",
+                input = { left = 0.4, right = 0.55, pin = "0.514500 0.500000" },
+                x = 0.25,
+                y = 0.763333,
+            },
+            {
+                name = "a turned pin with 0.004 stored drift",
+                input = { dimensions = { width = 4000, height = 6000 }, pin = "0.550000 0.504000" },
+                x = 0.24,
+                y = 0.75,
+            },
+            {
+                name = "a pin exactly 0.01 away on both stored axes",
+                input = { pin = "0.540000 0.510000" },
+                x = 0.225,
+                y = 0.733333,
+            },
+            {
+                name = "a pin exactly 0.01 away on both displayed axes",
+                input = { pin = "0.544000 0.496000" },
+                x = 0.26,
+                y = 0.74,
+            },
+        }) do
+            it("keeps " .. case.name, function()
+                local create, store = withSampler(case.input)
+                local sample = create().color.samples[1]
+                assert.are.equal(1, store.attempts)
+                assert.are.equal(case.x, sample.x)
+                assert.are.equal(case.y, sample.y)
+            end)
+        end
+
+        it("keeps the warp warning instead of comparing a pin without an inverse", function()
+            local create, store = withSampler({ pin = "0.550000 0.510001", upright = 2 })
+            local class, reply = helper.outcomeOf(create)
+            assert.are.equal("answered", class)
+            assert.are.equal(1, store.attempts)
+            assert.matches("PerspectiveUpright", reply.warnings[1], 1, true)
+        end)
+
+        for _, failure in ipairs({
+            "raised",
+            "no parameters",
+            "no rotation",
+            "no point",
+            "wrong correction",
+            "wrong tool",
+            "two points",
+            "bad point",
+            "wrong slot",
+            "invalid rank",
+            "invalid pin",
+        }) do
+            it("refuses without a write and releases the negative on sampler failure: " .. failure, function()
+                local create, store, calls = withSampler({ failure = failure })
+                local class, message = helper.outcomeOf(create)
+                assert.are.equal("failed", class)
+                assert.matches("color.sample_point", message, 1, true)
+                assert.matches("copy_sample_from", message, 1, true)
+                assert.is_nil(message:find("default settings", 1, true))
+                assert.are.equal(0, store.attempts)
+                if failure == "no parameters" or failure == "no rotation" then assert.is_nil(calls.clicked) end
+                assert.is_true(calls.released)
+                assert.is_true(calls.cancelled)
+            end)
+        end
+    end)
+
     describe("copy_sample_from", function()
         local RED = "0.522527 0.888059 0.758296 0.050000 0.188000 0"
 
@@ -347,6 +572,7 @@ describe("HandlerRangeMasks.createRangeMask", function()
             local entries = written(stores)
             assert.are.equal(2, #entries)
             local range = entries[2].CorrectionMasks[1].CorrectionRangeMask
+            assert.are.equal(4, range.Version)
             assert.are.equal(1, #range.PointModels)
             assert.are.equal(RED, range.PointModels[1])
             assert.are.equal(0.494949, range.ColorAmount)

@@ -19,6 +19,7 @@ local ExportNames = PluginLoader.load "export/ExportNames"
 local ExportOutput = PluginLoader.load "export/ExportOutput"
 local ExportPresets = PluginLoader.load "export/ExportPresets"
 local PreviewHandler = PluginLoader.load "export/HandlerPreview"
+local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -682,9 +683,7 @@ local function sourceFor(args, context, serve)
 end
 
 local function exportSource(args, context, render)
-    if args.tool == "render_photo" then
-        context:warn("Lightroom may fill in default settings on this photo shortly after the call.")
-    end
+    if args.tool == "render_photo" then context:warn(PrivateNegative.DEFAULT_FILL_WARNING) end
     return ExportHandler.withExportLock(args.tool, render)
 end
 

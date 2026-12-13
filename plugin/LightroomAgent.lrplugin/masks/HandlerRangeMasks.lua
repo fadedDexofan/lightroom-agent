@@ -7,10 +7,14 @@ local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
+local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local RangeMaskGeometry = PluginLoader.load "masks/RangeMaskGeometry"
 local Reply = PluginLoader.load "shared/Reply"
 
 local RangeMaskHandler = {}
+
+local SAMPLE_EDGE = 1600
+local STORED_PIN_TOLERANCE = 0.01 + 1e-9
 
 local NO_DEPTH_MAP_PROBLEM = "Lightroom found no depth map on this photo, so a depth range would select nothing;"
     .. " depth range needs device depth such as an iPhone Portrait HEIC"
@@ -20,10 +24,15 @@ local function problemUnlessDepthMapFound(kind, component)
     return NO_DEPTH_MAP_PROBLEM
 end
 
-local function sourceComponent(photo, entries, copy)
-    local maskIndex = MaskAddressing.findMask(entries, copy.maskId)
-    local entryIndex, _, component = MaskAddressing.findTool(entries, copy.toolId)
-    if entryIndex ~= maskIndex then
+local function sourceComponent(entries, maskId, toolId)
+    local maskIndex = MaskAddressing.findMask(entries, maskId)
+    local entryIndex, _, component = MaskAddressing.findTool(entries, toolId)
+    if maskIndex == entryIndex then return component end
+end
+
+local function copiedComponent(photo, entries, copy)
+    local component = sourceComponent(entries, copy.maskId, copy.toolId)
+    if not component then
         Reply.refuse(
             string.format(
                 "copy_sample_from: tool %s is not in mask %s on photo %s",
@@ -55,7 +64,7 @@ local function resolveCopiedSample(catalog, photo, photoId, request, context)
         end
     end
     MaskAddressing.require(addresses)
-    local component = sourceComponent(sourcePhoto, sourceEntries, copy)
+    local component = copiedComponent(sourcePhoto, sourceEntries, copy)
     local sourceFrame = ImageFrame.forPhoto(catalog, sourcePhoto)
     local range, problem = RangeMaskGeometry.copiableColorRange(component, sourceFrame)
     if not range then Reply.refuse(string.format("copy_sample_from: tool %s %s", copy.toolId, problem)) end
@@ -65,6 +74,60 @@ local function resolveCopiedSample(catalog, photo, photoId, request, context)
     request.range.sample = range.sample
     if request.range.amount == nil then request.range.amount = range.amount end
     return sourcePhotoId
+end
+
+local function sampleAt(context, photo, source, frame, range)
+    local point = range.samplePoint
+    local sample, acquired = PrivateNegative.withFinal(photo, SAMPLE_EDGE, function(negative)
+        local component = RangeMaskGeometry.newComponent({
+            kind = RangeMaskGeometry.COLOR,
+            mode = MaskTypes.ADD,
+            range = range,
+        })
+        local entry = MaskTypes.newCorrection(component.MaskName, { component })
+        local settings = source.settings
+        settings.MaskGroupBasedCorrections = { entry }
+        GuardedMaskWrite.nameAdded(settings.MaskGroupBasedCorrections)
+        local params = negative:makeParametersFromSettings(settings, false)
+        local rotation = negative:computeUserRotation(source.orientation)
+        if not params or type(rotation) ~= "number" then return end
+        local correctionId, maskId = entry.CorrectionID, component.MaskID
+        negative:addPointToRangeMask(
+            params,
+            rotation,
+            point.x,
+            point.y,
+            correctionId,
+            maskId,
+            false,
+            component.CorrectionRangeMask.Type
+        )
+        local entries = params:getSettingsForNegative(negative).MaskGroupBasedCorrections
+        local sampled = sourceComponent(entries, correctionId, maskId)
+        return sampled and RangeMaskGeometry.sampledPoint(sampled)
+    end)
+    if not acquired then
+        context:warn(PrivateNegative.DEFAULT_FILL_WARNING)
+        Reply.refuse(
+            "Lightroom could not load a full-quality negative for color.sample_point."
+                .. " Retry after the photo has been open in Develop."
+        )
+    end
+    if not sample then
+        Reply.refuse(
+            "Lightroom could not sample color.sample_point on this photo. Give color.sample or copy_sample_from instead."
+        )
+    end
+    if not frame.warning then
+        local expectedX, expectedY = frame.toStored(point.x, point.y)
+        if math.max(math.abs(sample.x - expectedX), math.abs(sample.y - expectedY)) > STORED_PIN_TOLERANCE then
+            Reply.refuse(
+                "Lightroom sampled a different position from color.sample_point."
+                    .. " Use copy_sample_from to reuse an existing single-sample color range."
+            )
+        end
+    end
+    return sample
 end
 
 local function resultFor(photoId, entries, location, frame)
@@ -84,7 +147,7 @@ local function resultFor(photoId, entries, location, frame)
 end
 
 function RangeMaskHandler.createRangeMask(args, context)
-    local displayedRequest = RangeMaskGeometry.parseCreate(args)
+    local request = RangeMaskGeometry.parseCreate(args)
 
     local catalog = LrApplication.activeCatalog()
 
@@ -92,12 +155,17 @@ function RangeMaskHandler.createRangeMask(args, context)
 
     local photoId = tostring(photo.localIdentifier)
     local copiedFrom
-    if displayedRequest.copy ~= nil then
-        copiedFrom = resolveCopiedSample(catalog, photo, photoId, displayedRequest, context)
+    if request.copy ~= nil then copiedFrom = resolveCopiedSample(catalog, photo, photoId, request, context) end
+    local source = ImageFrame.read(catalog, photo)
+    local frame = ImageFrame.of(source)
+    if request.kind == RangeMaskGeometry.COLOR then
+        if frame.warning then context:warn(frame.warning) end
+        if request.range.samplePoint then
+            request.range.sample = sampleAt(context, photo, source, frame, request.range)
+        else
+            request.range.sample = RangeMaskGeometry.storedSample(request.range.sample, frame)
+        end
     end
-    local frame = ImageFrame.forPhoto(catalog, photo)
-    if displayedRequest.kind == "color" and frame.warning then context:warn(frame.warning) end
-    local request = RangeMaskGeometry.toStoredFrame(displayedRequest, frame)
     request.adjustments = args.adjustments
 
     local location
@@ -117,8 +185,8 @@ function RangeMaskHandler.createRangeMask(args, context)
     if copiedFrom ~= nil then
         result.copied_from = {
             photo_id = copiedFrom,
-            mask_id = displayedRequest.copy.maskId,
-            tool_id = displayedRequest.copy.toolId,
+            mask_id = request.copy.maskId,
+            tool_id = request.copy.toolId,
         }
     end
     Log.info(
