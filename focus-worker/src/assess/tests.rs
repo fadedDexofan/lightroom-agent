@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -10,11 +11,12 @@ use serde::Deserialize;
 
 use super::{Assessment, Eye, StoredSubject, Unassessed, assess};
 use crate::decode::{DecodeError, Frame, decode};
-use crate::grid::Grid;
+use crate::grid::{Degenerate, Grid};
 use crate::letterbox::Letterbox;
 use crate::metric::blur_on_edges_half;
-use crate::network::{InferenceError, Network, OnnxNetwork, Prediction};
+use crate::network::{Candidate, InferenceError, Network, OnnxNetwork, Prediction};
 use crate::orientation::Orientation;
+use crate::raster::ResizeError;
 use crate::test_support::{Outcome, ScratchFolder, linear_dng};
 
 const MANIFEST_VARIABLE: &str = "LIGHTROOM_AGENT_FOCUS_MANIFEST";
@@ -161,6 +163,36 @@ fn orients_frames_by_the_catalog_code() -> Outcome {
 }
 
 #[test]
+fn grid_coordinates_stop_at_each_row_boundary() -> Outcome {
+    let grid = Grid::new(size(3)?, size(2)?, vec![1, 2, 3, 4, 5, 6])?;
+    assert_eq!(Some(3), grid.at(2, 0));
+    assert_eq!(None, grid.at(3, 0));
+    assert_eq!(Some(4), grid.at(0, 1));
+    assert_eq!(None, grid.at(0, 2));
+    Ok(())
+}
+
+#[test]
+fn grid_errors_describe_the_invalid_image() -> Outcome {
+    let mismatch = Grid::new(size(3)?, size(2)?, vec![1, 2])
+        .err()
+        .ok_or("a short grid was accepted")?;
+    assert_eq!(
+        "an image holds 2 pixels where 6 were expected",
+        mismatch.to_string()
+    );
+    assert_eq!(
+        "a computed coordinate or size is outside its range",
+        Degenerate::OutOfRange.to_string()
+    );
+    assert_eq!(
+        "a region to measure is empty",
+        Degenerate::Empty.to_string()
+    );
+    Ok(())
+}
+
+#[test]
 fn letterboxes_frames_for_the_network() -> Outcome {
     let red = Grid::new(size(1600)?, size(1067)?, vec![[255, 0, 0]; 1600 * 1067])?;
     let landscape = Letterbox::of(&red)?;
@@ -198,6 +230,113 @@ fn letterboxes_frames_for_the_network() -> Outcome {
     )?)?;
     assert_eq!([1, 3, 640, 384], portrait.shape());
     Ok(())
+}
+
+#[test]
+fn portrait_samples_blend_neighbours_between_unequal_grey_borders() -> Outcome {
+    let gradient = Grid::new(
+        size(2)?,
+        size(3)?,
+        vec![
+            [0, 0, 240],
+            [200, 0, 200],
+            [0, 100, 160],
+            [200, 100, 120],
+            [0, 200, 80],
+            [200, 200, 40],
+        ],
+    )?;
+    let portrait = Letterbox::of(&gradient)?;
+    assert_eq!([1, 3, 640, 448], portrait.shape());
+    for (x, y, rgb) in [
+        (9, 0, [114_u8, 114, 114]),
+        (10, 0, [0, 0, 240]),
+        (223, 159, [100, 25, 200]),
+        (223, 479, [100, 175, 80]),
+        (436, 639, [200, 200, 40]),
+        (437, 639, [114, 114, 114]),
+    ] {
+        for (channel, byte) in rgb.into_iter().enumerate() {
+            assert_eq!(
+                Some(f32::from(byte) / 255.0),
+                portrait
+                    .tensor()
+                    .get((channel * 640 + y) * 448 + x)
+                    .copied(),
+                "channel {channel} at ({x}, {y})"
+            );
+        }
+    }
+    assert_eq!((2.001_562_5, 3.0), portrait.to_source(437.0, 640.0));
+    assert_eq!((1.0, 1.0), portrait.content_fraction(437.0, 640.0));
+    assert_eq!((0.5, 0.5), portrait.content_fraction(223.5, 320.0));
+    Ok(())
+}
+
+#[test]
+fn detection_follows_the_confidence_row_even_for_a_smaller_box() -> Outcome {
+    let prediction = Prediction::new(
+        &[1, 5, 2],
+        vec![400.0, 120.0, 300.0, 80.0, 90.0, 60.0, 70.0, 40.0, 0.2, 0.9],
+    )?;
+    assert_eq!(
+        Candidate {
+            center: (120.0, 80.0),
+            size: (60.0, 40.0),
+            confidence: 0.9,
+        },
+        prediction.strongest_detection()?
+    );
+    Ok(())
+}
+
+#[test]
+fn inference_errors_identify_the_output_or_runtime_failure() -> Outcome {
+    let shape = Prediction::new(&[1, 5, 2], vec![0.0; 5])
+        .err()
+        .ok_or("a truncated prediction was accepted")?;
+    assert_eq!(
+        "the model answered with the unexpected shape [1, 5, 2]",
+        shape.to_string()
+    );
+    assert!(shape.source().is_none());
+    let missing = InferenceError::MissingOutput;
+    assert_eq!("the model has no output named output0", missing.to_string());
+    assert!(missing.source().is_none());
+    let runtime = InferenceError::from(ort::Error::new("invalid input"));
+    assert_eq!("ONNX Runtime failed: invalid input", runtime.to_string());
+    let cause = runtime.source().ok_or("missing ONNX Runtime cause")?;
+    assert!(cause.is::<ort::Error>());
+    assert_eq!("invalid input", cause.to_string());
+    Ok(())
+}
+
+#[test]
+fn resize_errors_preserve_the_failing_stage_and_cause() {
+    for (error, stage, cause) in [
+        (
+            ResizeError::Buffer(fast_image_resize::ImageBufferError::InvalidBufferSize),
+            "the image buffer cannot be resized",
+            "Size of buffer is smaller than required",
+        ),
+        (
+            ResizeError::Resize(fast_image_resize::ResizeError::PixelTypesAreDifferent),
+            "the image cannot be resized",
+            "Pixel type of source image does not match to destination image",
+        ),
+        (
+            ResizeError::Degenerate(Degenerate::Empty),
+            "the resized image is unusable",
+            "a region to measure is empty",
+        ),
+    ] {
+        assert_eq!(format!("{stage}: {cause}"), error.to_string());
+        assert_eq!(
+            Some(cause.to_owned()),
+            error.source().map(ToString::to_string),
+            "{stage}"
+        );
+    }
 }
 
 #[test]
