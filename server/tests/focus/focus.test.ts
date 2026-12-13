@@ -51,6 +51,11 @@ function catalog(photos: Record<number, Photo>) {
   const actions: string[] = [];
   const call = async (action: string, params: unknown): Promise<PluginResponse> => {
     actions.push(action);
+    if (action === 'project_focus_subjects') {
+      const { photos: detections } = params as { photos: { photo_id: string }[] };
+      const results = detections.map(({ photo_id }) => ({ photo_id, subject: { absent: 'unregistered_crop' } }));
+      return { id: 'test', result: { data: { results } } };
+    }
     if (action !== 'read_focus_sources') return { id: 'test', result: { data: { photos: [{ photo_id: '1' }] } } };
     const given = (params as { photo_ids: (number | string)[] }).photo_ids;
     const ids = given.filter((id, index) => given.findIndex((other) => String(other) === String(id)) === index);
@@ -125,7 +130,7 @@ function exited(pid: number): boolean {
 }
 
 describe('assess_focus', () => {
-  it('projects the R7 detection once for each requested frame including a BC copy cropped to 0.1–0.9', async () => {
+  it('publishes only registered sizes and keeps the score and rank of a size mismatch', async () => {
     const { dispatcher } = catalog({
       1: { file: 'r7', capture_seconds: 0 },
       2: { file: 'copy', master: 1, capture_seconds: 0, orientation: 'BC' },
@@ -140,6 +145,7 @@ describe('assess_focus', () => {
       eye: { x: 0.6873653017241379, y: 0.2500897988505747 },
     };
     const warning = 'Positions ignore lens distortion correction, including manual adjustments. Check the render.';
+    const registered = { stored_size: [6960, 4640] };
     const call = vi
       .fn(dispatcher.call)
       .mockImplementationOnce(dispatcher.call)
@@ -148,10 +154,11 @@ describe('assess_focus', () => {
         result: {
           data: {
             results: [
-              { photo_id: '4', subject: { box } },
-              { photo_id: '3', subject: { absent: 'unsupported_warp' } },
-              { photo_id: '2', subject: turned },
-              { photo_id: '1', subject: { box: clipped, eye_absent: 'outside_frame', warning } },
+              { photo_id: '5', subject: { absent: 'unregistered_crop' } },
+              { photo_id: '4', subject: { ...registered, box } },
+              { photo_id: '3', subject: { ...registered, absent: 'unsupported_warp' } },
+              { photo_id: '2', subject: { ...registered, ...turned } },
+              { photo_id: '1', subject: { ...registered, box: clipped, eye_absent: 'outside_frame', warning } },
             ],
           },
         },
@@ -208,6 +215,13 @@ describe('assess_focus', () => {
           { photo_id: '1', path: '/shoot/1/r7.CR3', ...measured },
           { photo_id: '3', path: '/shoot/3/r7.CR3', ...measured },
           { photo_id: '4', path: '/shoot/4/face.CR3', ...stored },
+          {
+            photo_id: '5',
+            path: '/shoot/5/blur-0.7.CR3',
+            frame_size: [6000, 4000],
+            bounds: [0.2, 0.25, 0.6, 0.55],
+            eye: [0.3000833333333333, 0.400125],
+          },
         ],
       },
     ]);
@@ -305,8 +319,22 @@ describe('assess_focus', () => {
       .mockImplementationOnce(dispatcher.call)
       .mockRejectedValueOnce(new PluginTimeoutError(4000, Promise.resolve()));
     const reply = await assessFocus({ photo_ids: [1] }, { call }, BUDGET_MS, undefined, fakeWorker());
-    expect(reply.result?.data).toMatchObject({
-      bursts: [{ ranked: [{ reading: 'eye', blur_on_edges: 0.375, subject: { absent: 'out_of_time' } }] }],
+    expect(reply.result?.data).toEqual({
+      bursts: [
+        {
+          ranked: [
+            {
+              photo_id: '1',
+              rank: 1,
+              size: 1,
+              reading: 'eye',
+              blur_on_edges: 0.375,
+              subject: { kind: 'bird', absent: 'out_of_time' },
+            },
+          ],
+          not_assessed: [],
+        },
+      ],
     });
   });
 

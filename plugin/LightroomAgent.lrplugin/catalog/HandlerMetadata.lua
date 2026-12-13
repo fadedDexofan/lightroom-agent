@@ -109,23 +109,23 @@ function MetadataHandler.projectFocusSubjects(args, context)
         reserveSeconds = SavedSettingsBatch.REPLY_RESERVE_SECONDS,
         each = function(photo, entry)
             local source = args.photos[entry.index]
-            local read, path
+            local read
             catalog:withReadAccessDo(function()
-                path = photo:getRawMetadata("path")
-                read = ImageFrame.readInGate(photo)
+                if PathForms.same(photo:getRawMetadata("path"), source.path) then
+                    read = ImageFrame.readInGate(photo)
+                end
             end)
+            if not read then return { subject = { absent = "source_changed" } } end
             local frame = ImageFrame.of(read)
-            if
-                not PathForms.same(path, source.path)
-                or frame.storedSize.width ~= source.frame_size[1]
-                or frame.storedSize.height ~= source.frame_size[2]
-            then
-                return { subject = { absent = "source_changed" } }
+            if frame.storedSize.width ~= source.frame_size[1] or frame.storedSize.height ~= source.frame_size[2] then
+                return { subject = { absent = "unregistered_crop" } }
             end
             local left, top, right, bottom = unpack(source.bounds)
             local bounds = { left = left, top = top, right = right, bottom = bottom }
             local eye = source.eye and { x = source.eye[1], y = source.eye[2] }
-            return { subject = ImageFrame.projectSubject(frame, bounds, eye) }
+            local subject = ImageFrame.projectSubject(frame, bounds, eye)
+            subject.stored_size = source.frame_size
+            return { subject = subject }
         end,
     })
     local problem = #batch.remaining > 0 and context:isCanceled() and "cancelled" or nil

@@ -85,10 +85,12 @@ function inputsOf(originals: readonly Original[]): Input[] {
 
 type Answer = Exclude<FocusAnswer, { kind: "failed" }>;
 type Point = { x: number; y: number };
-type Position = { warning?: string } & (
-  | { absent: string }
-  | { box: Point & { width: number; height: number }; eye?: Point; eye_absent?: "outside_frame" }
-);
+type Position =
+  | { absent: string; stored_size?: never }
+  | ({ stored_size: [number, number]; warning?: string } & (
+      | { absent: "outside_frame" | "unsupported_warp" }
+      | { box: Point & { width: number; height: number }; eye?: Point; eye_absent?: "outside_frame" }
+    ));
 
 async function projectSubjects(
   answers: ReadonlyMap<Original, Answer>,
@@ -97,7 +99,7 @@ async function projectSubjects(
   options?: CallOptions,
 ): Promise<Map<string, Position>> {
   const photos = [...answers].flatMap(([{ lead, members }, answer]) =>
-    "stored" in answer ? members.map(({ photo_id }) => ({ photo_id, path: lead.path, ...answer.stored })) : [],
+    answer.kind === "assessed" ? members.map(({ photo_id }) => ({ photo_id, path: lead.path, ...answer.stored })) : [],
   );
   const unavailable = (absent: string) => new Map(photos.map(({ photo_id }) => [photo_id, { absent }] as const));
   if (!photos.length) return new Map();
@@ -134,10 +136,9 @@ function burstReply(
     const answer = answers.get(original);
     if (!answer) return [];
     const photo = ({ photo_id }: PhotoSource) => {
-      if ("absent" in answer) return { photo_id, subject: { kind: answer.subject, absent: answer.absent } };
-      if (!("stored" in answer)) return { photo_id };
+      if (answer.kind === "not_assessed") return { photo_id };
       const position = positions.get(photo_id) ?? { absent: "projection_unavailable" };
-      return { photo_id, subject: { kind: answer.subject, stored_size: answer.stored.frame_size, ...position } };
+      return { photo_id, subject: { kind: answer.subject, ...position } };
     };
     const others = original.members.filter((member) => member !== original.lead).map(photo);
     const row = { ...photo(original.lead), ...(others.length ? { same_original: others } : {}) };

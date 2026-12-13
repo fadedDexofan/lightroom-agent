@@ -72,7 +72,7 @@ fn size(n: u32) -> Outcome<NonZeroU32> {
 
 fn grey_frame() -> Outcome<Frame> {
     let linear = Grid::new(size(3200)?, size(2000)?, vec![[0.4_f32; 3]; 3200 * 2000])?;
-    Ok(Frame::developed(&linear, Orientation::Normal, Ok(()))?)
+    Ok(Frame::developed(&linear, Orientation::Normal)?)
 }
 
 fn checker(width: u32, height: u32, cell: (u32, u32), spots: &[(u32, u32)]) -> Outcome<Grid<f32>> {
@@ -127,7 +127,6 @@ fn decodes_synthetic_raws_as_libraw_develops_them() -> Outcome {
     let red = Frame::developed(
         &Grid::new(size(1)?, size(1)?, vec![[1.0, 0.0, 0.0]])?,
         Orientation::Normal,
-        Ok(()),
     )?;
     assert_eq!(
         Some(0.2126),
@@ -153,7 +152,6 @@ fn decodes_synthetic_raws_as_libraw_develops_them() -> Outcome {
     let dark = Frame::developed(
         &Grid::new(size(1)?, size(1)?, vec![[0.015_625; 3]])?,
         Orientation::Normal,
-        Ok(()),
     )?;
     assert_eq!(Some([17; 3]), dark.rgb().at(0, 0));
     Ok(())
@@ -418,13 +416,13 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
             subject: Subject::Bird,
             blur_on_edges: 0.0,
             eye: Eye { x: 1600, y: 960 },
-            stored: Ok(StoredSubject {
+            stored: StoredSubject {
                 region: StoredBox {
                     frame_size: (3200, 2000),
                     bounds: [0.45, 0.43, 0.55, 0.53]
                 },
                 eye: (0.500_156_25, 0.480_25),
-            }),
+            },
         },
         measured
     );
@@ -441,7 +439,7 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
 #[test]
 fn a_bird_at_the_threshold_without_an_eye_keeps_its_unpadded_stored_box() -> Outcome {
     let linear = Grid::new(size(320)?, size(200)?, vec![[0.4; 3]; 320 * 200])?;
-    let frame = Frame::developed(&linear, Orientation::RotatedRight, Ok(()))?;
+    let frame = Frame::developed(&linear, Orientation::RotatedRight)?;
     let mut detector = Canned(Prediction::new(
         &[1, 5, 2],
         vec![
@@ -468,7 +466,7 @@ fn a_bird_at_the_threshold_without_an_eye_keeps_its_unpadded_stored_box() -> Out
 fn the_longer_span_sets_the_pose_margin_and_the_scoring_window() -> Outcome {
     let linear =
         checker(1920, 1280, (7, 11), &[])?.map(|value| [if value > 0.5 { 1.0 } else { 0.0 }; 3]);
-    let frame = Frame::developed(&linear, Orientation::Normal, Ok(()))?;
+    let frame = Frame::developed(&linear, Orientation::Normal)?;
     for (width, height, expected) in [
         (120.0, 225.0, Eye { x: 1114, y: 532 }),
         (225.0, 120.0, Eye { x: 960, y: 686 }),
@@ -538,11 +536,11 @@ fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop()
             [0.45, 0.0, 0.55, 0.093_676_814_988],
         ),
     ] {
-        let frame = Frame::developed(&linear, orientation, Ok(()))?;
+        let frame = Frame::developed(&linear, orientation)?;
         let mut detector = Canned(Prediction::new(&[1, 5, 1], detection.to_vec())?);
         let Assessment::Eye {
             eye,
-            stored: Ok(subject),
+            stored: subject,
             ..
         } = assess(
             &frame,
@@ -563,28 +561,6 @@ fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop()
             subject.region.bounds
         );
     }
-    Ok(())
-}
-
-#[test]
-fn an_unregistered_camera_keeps_the_score_without_a_stored_box() -> Outcome {
-    let folder = ScratchFolder::new()?;
-    let raw = folder.path().join("synthetic.dng");
-    fs::write(&raw, linear_dng(15000)?)?;
-    let frame = decode(&raw, Orientation::Normal)?;
-    let Assessment::Eye { stored, .. } = assess(
-        &frame,
-        &mut detector_answering(0.9)?,
-        &mut keypoints_answering(0.8, 0.9, 0.5)?,
-        &mut detector_answering(0.9)?,
-    )?
-    else {
-        return Err("expected a measured eye".into());
-    };
-    assert_eq!(
-        Some(serde_json::json!("unregistered_crop")),
-        stored.err().map(serde_json::to_value).transpose()?
-    );
     Ok(())
 }
 
@@ -651,7 +627,6 @@ fn the_sharper_usable_face_eye_sets_the_window_or_the_whole_face_is_measured() -
     let frame = Frame::developed(
         &Grid::new(size(1600)?, size(1000)?, pixels)?,
         Orientation::Normal,
-        Ok(()),
     )?;
     for (case, points, expected, blur) in [
         (
@@ -692,12 +667,12 @@ fn the_sharper_usable_face_eye_sets_the_window_or_the_whole_face_is_measured() -
                 subject: Subject::Person,
                 eye,
                 blur_on_edges,
-                stored: Ok(stored),
+                stored,
             } => (Some(eye), blur_on_edges, stored.region),
             Assessment::Whole {
                 subject: Subject::Person,
                 blur_on_edges,
-                stored: Ok(region),
+                stored: region,
             } => (None, blur_on_edges, region),
             _ => return Err(format!("{case}: expected a face, got {measured:?}").into()),
         };
@@ -714,7 +689,7 @@ fn the_sharper_usable_face_eye_sets_the_window_or_the_whole_face_is_measured() -
 #[test]
 fn face_landmarks_and_pixel_centres_must_both_fit_the_sampled_box() -> Outcome {
     let linear = Grid::new(size(960)?, size(640)?, vec![[0.4; 3]; 960 * 640])?;
-    let frame = Frame::developed(&linear, Orientation::Normal, Ok(()))?;
+    let frame = Frame::developed(&linear, Orientation::Normal)?;
     for (case, cx, point, expected) in [
         (
             "left of the frame before rounding",
@@ -822,7 +797,7 @@ fn the_portrait_has_an_eye_inside_the_detected_face() -> Outcome {
         size(portrait.height())?,
         portrait.pixels().map(|pixel| pixel.0.map(linear)).collect(),
     )?;
-    let frame = Frame::developed(&pixels, Orientation::Normal, Ok(()))?;
+    let frame = Frame::developed(&pixels, Orientation::Normal)?;
     assert!(
         frame
             .rgb()
@@ -840,7 +815,7 @@ fn the_portrait_has_an_eye_inside_the_detected_face() -> Outcome {
     let Assessment::Eye {
         subject: Subject::Person,
         blur_on_edges,
-        stored: Ok(stored),
+        stored,
         ..
     } = measured
     else {

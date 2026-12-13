@@ -5,7 +5,7 @@ use image_orientation::Orientation as Geometry;
 use num_traits::ToPrimitive;
 use serde::Serialize;
 
-use crate::decode::{Frame, RegistrationError};
+use crate::decode::Frame;
 use crate::grid::{Degenerate, Region, extent, rounded_half_even, truncated};
 use crate::letterbox::Letterbox;
 use crate::metric::blur_on_edges_half;
@@ -31,12 +31,12 @@ pub(crate) enum Assessment {
         subject: Subject,
         blur_on_edges: f64,
         eye: Eye,
-        stored: Result<StoredSubject, RegistrationError>,
+        stored: StoredSubject,
     },
     Whole {
         subject: Subject,
         blur_on_edges: f64,
-        stored: Result<StoredBox, RegistrationError>,
+        stored: StoredBox,
     },
     NoSubject,
 }
@@ -164,16 +164,11 @@ pub(crate) fn assess(
     let [(left, top), (right, bottom)] =
         corners.map(|(x, y)| detection_input.content_fraction(x, y));
     let bounds = [left, top, right, bottom];
-    let stored = frame.projection.map(|orientation| {
-        let geometry = orientation.geometry();
-        (
-            geometry,
-            StoredBox {
-                frame_size: geometry.stored_size((rgb.width(), rgb.height())),
-                bounds: geometry.stored_rectangle(bounds, (1.0, 1.0)),
-            },
-        )
-    });
+    let geometry = frame.orientation.geometry();
+    let stored = StoredBox {
+        frame_size: geometry.stored_size((rgb.width(), rgb.height())),
+        bounds: geometry.stored_rectangle(bounds, (1.0, 1.0)),
+    };
     let [(x0, y0), (x1, y1)] = corners.map(|(x, y)| {
         let (x, y) = detection_input.to_source(x, y);
         (
@@ -207,25 +202,22 @@ pub(crate) fn assess(
         return Ok(Assessment::Whole {
             subject,
             blur_on_edges: blur_on_edges_half(&luma.crop(region)?)?,
-            stored: stored.map(|(_, region)| region),
+            stored,
         });
     };
-    let index = eye.pixel_index()?;
+    let size = (
+        f64::from(stored.frame_size.0),
+        f64::from(stored.frame_size.1),
+    );
+    let (x, y) = geometry.stored_pixel_center(eye.pixel_index()?, size);
     Ok(Assessment::Eye {
         subject,
         blur_on_edges,
         eye,
-        stored: stored.map(|(geometry, region)| {
-            let size = (
-                f64::from(region.frame_size.0),
-                f64::from(region.frame_size.1),
-            );
-            let (x, y) = geometry.stored_pixel_center(index, size);
-            StoredSubject {
-                region,
-                eye: (x / size.0, y / size.1),
-            }
-        }),
+        stored: StoredSubject {
+            region: stored,
+            eye: (x / size.0, y / size.1),
+        },
     })
 }
 

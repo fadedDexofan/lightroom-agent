@@ -40,23 +40,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       blur_on_edges: name === 'face' ? 0.85 : 0.2,
       stored: { frame_size: [6960, 4640], bounds: [0.2, 0.25, 0.6, 0.55] },
     });
-  } else if (name === 'portrait') {
+  } else if (name === 'portrait' || blur) {
     send({
       kind: 'assessed',
-      subject: 'person',
+      subject: blur ? 'bird' : 'person',
       reading: 'eye',
-      blur_on_edges: 0.35,
-      eye: { x: 3, y: 4 },
-      absent: 'unregistered_crop',
-    });
-  } else if (blur) {
-    send({
-      kind: 'assessed',
-      subject: 'bird',
-      reading: 'eye',
-      blur_on_edges: Number(blur[1]),
-      eye: { x: 10, y: 20 },
-      absent: 'unregistered_crop',
+      blur_on_edges: blur ? Number(blur[1]) : 0.35,
+      eye: { x: 1800, y: 1600 },
+      stored: { frame_size: [6000, 4000], bounds: [0.2, 0.25, 0.6, 0.55], eye: [0.3000833333333333, 0.400125] },
     });
   } else if (name === 'no_subject') {
     send({ kind: 'not_assessed', reason: name });
