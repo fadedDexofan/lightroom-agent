@@ -12,9 +12,13 @@ export function maskCount(rawAnswer) {
   return entriesOf(rawAnswer).length;
 }
 
+export const STROKE_STEP = "spot stroke";
+const REMOVE_TYPE = "heal_patchmatch";
+const REMOVE_TITLE = "Create Remove Spot";
 const SPOT_STEPS = {
   "spot heal": { spotType: "heal", history: ["Create Heal Spot"] },
-  "spot remove": { spotType: "heal_patchmatch", history: ["Create Remove Spot", "Update AI Settings"] },
+  "spot remove": { spotType: REMOVE_TYPE, history: [REMOVE_TITLE, "Update AI Settings"] },
+  [STROKE_STEP]: { spotType: REMOVE_TYPE, history: [REMOVE_TITLE] },
 };
 const SPOT_TOLERANCE = 1e-5;
 
@@ -449,14 +453,24 @@ const BEFORE = "before the call";
 const ANSWERED = "when the call answered";
 const AFTER = "after the call";
 
-function processedProblemOf(added, before, read, when) {
-  const ellipse = Array.isArray(added.Masks) && isPlainObject(added.Masks[0]) ? added.Masks[0] : null;
-  if (ellipse?.MaskID === undefined || ellipse.MaskID === null)
+function processedProblemOf({ name, before, data }, added, read, when) {
+  const mask = Array.isArray(added.Masks) && isPlainObject(added.Masks[0]) ? added.Masks[0] : null;
+  if (mask?.MaskID === undefined || mask.MaskID === null)
     return `the new spot has no MaskID ${when}, so Lightroom did not process it`;
   const { entries: held, problem: heldProblem } = listOf(before, "RetouchInfo", "derived spot row", BEFORE);
   if (heldProblem) return heldProblem;
   const { entries: now, problem: nowProblem } = listOf(read, "RetouchInfo", "derived spot row", when);
   if (nowProblem) return nowProblem;
+  if (name === STROKE_STEP) {
+    if (!isDeepStrictEqual(now, held)) return `RetouchInfo changed for a stroke ${when}`;
+    if (mask.What !== "Mask/Paint") return `expected Mask/Paint ${when}`;
+    if (!data?.spot_id || mask.MaskID !== data.spot_id) return `the stroke MaskID differs from the reply ${when}`;
+    const paint = data.params?.Masks?.[0];
+    if (!(mask.Radius > 0 && closeTo(paint?.Radius, mask.Radius))) return `wrong stroke Radius ${when}`;
+    if (!Array.isArray(mask.Dabs) || mask.Dabs.length < 2 || !isDeepStrictEqual(mask.Dabs, paint.Dabs))
+      return `missing or changed stroke Dabs ${when}`;
+    return null;
+  }
   if (now.length !== held.length + 1)
     return `expected 1 derived spot row added to RetouchInfo ${when}, found ${now.length - held.length}, so Lightroom did not process the new spot`;
   if (held.some((row, index) => !isDeepStrictEqual(row, now[index])))
@@ -464,9 +478,9 @@ function processedProblemOf(added, before, read, when) {
   const row = now[now.length - 1];
   if (
     row.spotType !== added.SpotType ||
-    !closeTo(ellipse.X, row.centerX) ||
-    !closeTo(ellipse.Y, row.centerY) ||
-    !closeTo(ellipse.SizeX, row.radius)
+    !closeTo(mask.X, row.centerX) ||
+    !closeTo(mask.Y, row.centerY) ||
+    !closeTo(mask.SizeX, row.radius)
   )
     return `the new derived spot row (RetouchInfo) ${when} does not match the new spot: ${JSON.stringify(row)}`;
   return null;
@@ -493,21 +507,22 @@ function pathProblemOf(name, catalog) {
   return null;
 }
 
-function spotReadProblemOf(name, before, held, read, when) {
+function spotReadProblemOf(step, held, read, when) {
   const { entries: now, problem: nowProblem } = listOf(read, "RetouchAreas", "spot", when);
   if (nowProblem) return nowProblem;
   if (now.length !== held.length + 1) return `expected 1 spot added, found ${now.length - held.length} ${when}`;
   if (held.some((spot, index) => !isDeepStrictEqual(spot, now[index])))
     return `a spot that was already there changed ${when}`;
   const added = now[now.length - 1];
-  const { spotType } = SPOT_STEPS[name];
+  const { spotType } = SPOT_STEPS[step.name];
   if (added.SpotType !== spotType) return `expected a ${spotType} spot, found ${added.SpotType} ${when}`;
-  if (added.SpotType === "heal_patchmatch" && !(typeof added.pm_patch === "string" && added.pm_patch !== ""))
+  if (added.SpotType === REMOVE_TYPE && !(typeof added.pm_patch === "string" && added.pm_patch !== ""))
     return `the Remove spot holds no computed patch ${when}`;
-  return processedProblemOf(added, before, read, when);
+  return processedProblemOf(step, added, read, when);
 }
 
-function spotProblemOf({ name, failure, answer, before, answered, after, catalog, rendered }, thresholds) {
+function spotProblemOf(step, thresholds) {
+  const { name, failure, answer, before, answered, after, catalog, rendered } = step;
   if (failure) return failure;
   if (!answer) return "the step recorded no answer";
   if (typeof answer.isError !== "boolean") return "the step recorded no successful answer";
@@ -525,7 +540,7 @@ function spotProblemOf({ name, failure, answer, before, answered, after, catalog
     [answered, ANSWERED],
     [after, AFTER],
   ]) {
-    const problem = spotReadProblemOf(name, before, held, read, when);
+    const problem = spotReadProblemOf(step, held, read, when);
     if (problem) return problem;
   }
   const offPath = pathProblemOf(name, catalog);
@@ -601,17 +616,33 @@ export function judgeRun(evidence, thresholds = THRESHOLDS) {
 }
 
 function spotCertification(steps) {
-  if (steps.length === 0) return {};
-  const failures = Object.keys(SPOT_STEPS).flatMap((name) => {
-    const runs = steps.filter((candidate) => candidate.name === name);
-    if (runs.length === 0) return [`${name}: did not run`];
-    return runs.filter((step) => !step.passed).map((step) => `${name}: ${step.problem}`);
-  });
-  const versions = [...new Set(steps.filter((step) => step.passed).map((step) => step.process_version))];
-  if (failures.length === 0 && versions.length !== 1)
-    failures.push(`the spot steps passed on different process versions (${versions.join(", ")})`);
-  if (failures.length > 0) return { spot_failures: failures };
-  return { spots: { process_versions: versions, checks: Object.keys(SPOT_STEPS) } };
+  const spots = { checks: [] };
+  const failures = [];
+  for (const [field, names] of [
+    ["process_versions", Object.keys(SPOT_STEPS).filter((name) => name !== STROKE_STEP)],
+    ["stroke_process_versions", [STROKE_STEP]],
+  ]) {
+    const runs = steps.filter((step) => names.includes(step.name));
+    if (!runs.length) continue;
+    const problems = names
+      .filter((name) => !runs.some((step) => step.name === name))
+      .map((name) => `${name}: did not run`);
+    for (const step of runs) {
+      if (!step.passed) problems.push(`${step.name}: ${step.problem}`);
+    }
+    const versions = [...new Set(runs.map((step) => step.process_version))];
+    if (!problems.length && versions.length !== 1)
+      problems.push(`the spot steps passed on different process versions (${versions.join(", ")})`);
+    if (problems.length) failures.push(...problems);
+    else {
+      spots[field] = versions;
+      spots.checks.push(...names);
+    }
+  }
+  return {
+    ...(spots.checks.length && { spots }),
+    ...(failures.length && { spot_failures: failures }),
+  };
 }
 
 export function buildCertificationRecord(
@@ -660,8 +691,10 @@ export function certificationResult(status, steps, now, options = {}) {
     lines.push(
       `${lines.length} static range(s) in DEVELOP_KEYS differ from Lightroom ${record.lightroom.build}; the mask record was written, but correct the table before installing`,
     );
-  for (const failure of record.spot_failures ?? [])
-    lines.push(`spot step failed, so the record admits no spot writes: ${failure}`);
+  for (const failure of record.spot_failures ?? []) {
+    const admitted = record.spots?.process_versions ? "circles only" : record.spots ? "strokes only" : "no spot writes";
+    lines.push(`spot step failed, so the record admits ${admitted}: ${failure}`);
+  }
   return { record, exitCode: lines.length ? 1 : 0, lines };
 }
 

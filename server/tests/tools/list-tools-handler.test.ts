@@ -50,7 +50,9 @@ describe('published schema', () => {
     for (const [index, contract] of TOOL_CONTRACTS.entries()) {
       const published = TOOL_DEFINITIONS.find((tool) => tool.name === contract.name)!.inputSchema;
       expect(published).toBe(contract.inputSchema);
-      for (const keyword of ['oneOf', 'anyOf', 'allOf']) expect(published).not.toHaveProperty(keyword);
+      for (const keyword of ['oneOf', 'anyOf', 'allOf', 'if', 'then', 'else', 'not']) {
+        expect(published, contract.name).not.toHaveProperty(keyword);
+      }
       expect(TOOL_DEFINITIONS[index].name).toBe(contract.name);
     }
   });

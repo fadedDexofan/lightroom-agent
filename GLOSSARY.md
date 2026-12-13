@@ -48,7 +48,7 @@ A write of the photo's mask array through Lightroom's undocumented mask setting,
 
 ### Spot
 
-One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. A circle has an equal-axis `Mask/Ellipse` as its first mask and contributes a derived row to `RetouchInfo`. A stroke starts with `Mask/Paint` and contributes no row. `create_spot` writes circles. `create_spot` adds a Remove after the photo's spots through an ordinary settings write of `RetouchAreas` and one Update AI Settings, which makes Lightroom process it, and a Heal after the photo's spots through Lightroom's native settings write, which processes it at once, refused while an earlier Heal or Clone has an automatic source. A spot's `spot_id` is the `MaskID` of its first mask, which Lightroom gives it when it processes the spot (opening the photo in Develop processes an unprocessed one): `list_spots` lists Develop's spots in Lightroom's order, each with its `spot_id` or null, `create_spot` returns it, and `update_spot` and `delete_spot` take it. On a photo without `RemoveAreas` those two rewrite `RetouchAreas` (and, for a deletion, `RetouchInfo` without the spot's derived row) by an ordinary settings write; on a photo with `RemoveAreas` they act through Develop's Remove tool on the selected spot, confirmed to show that `MaskID` before every write. With `generative`, `create_spot` then converts that confirmed Remove to Generative Remove (`fill_method` "firefly") through Develop's Remove tool, addressing it by its `MaskID`.
+One entry of the photo's saved `RetouchAreas`: a Remove (`SpotType` `heal_patchmatch`, whose patch Lightroom computes with Update AI Settings), a Heal (`heal`, which copies from its source), or another kind `list_spots` returns, such as a Clone. A circle has an equal-axis `Mask/Ellipse` as its first mask and contributes a derived row to `RetouchInfo`. A stroke starts with `Mask/Paint` and contributes no row. `create_spot` appends a circular Remove through an ordinary settings write or a free-form Remove stroke through Lightroom's native settings write. Both run Update AI Settings once for the patch. A circular Heal uses the native write and is processed at once. The native write is refused while an earlier Heal or Clone has an automatic source. A spot's `spot_id` is the `MaskID` of its first mask, which Lightroom gives it when it processes the spot (opening the photo in Develop processes an unprocessed one): `list_spots` lists Develop's spots in Lightroom's order, each with its `spot_id` or null, `create_spot` returns it, and `update_spot` and `delete_spot` take it. On a photo without `RemoveAreas` those two rewrite `RetouchAreas` (and, for a deletion, `RetouchInfo` without the spot's derived row) by an ordinary settings write; on a photo with `RemoveAreas` they act through Develop's Remove tool on the selected spot, confirmed to show that `MaskID` before every write. With `generative`, `create_spot` then converts a confirmed circular Remove to Generative Remove (`fill_method` "firefly") through Develop's Remove tool, addressing it by its `MaskID`.
 
 - Avoid: spot removal (Lightroom's old panel name), retouch
 
@@ -78,7 +78,7 @@ The exact set of keys and value types a guarded write accepts for each kind of m
 
 ### Mask-write admission
 
-The decision, taken before a write that constructs a mask or a spot changes anything, whether it may be made in the open catalog on the running Lightroom build. It concerns the build, the catalog and the photo's process version, not the content of the write. Masks and spots are decided apart: a spot needs a record whose spot steps passed for the photo's process version.
+The decision, taken before a write that constructs a mask or a spot changes anything, whether it may be made in the open catalog on the running Lightroom build. For the same build, catalog and process version, masks, circular spots and Remove strokes each need their own passed checks outside the throwaway catalog.
 
 - Avoid: version gate, tested versions
 
@@ -90,7 +90,7 @@ A passed run of the live kit's mask suite on the throwaway catalog of this machi
 
 ### Certification record
 
-The file a certification leaves on this machine, naming the Lightroom version and build, the process versions exercised and the checks that passed, and, when both spot steps passed on one process version, that version under `spots`. Admission reads it; nothing else writes it.
+The file a certification leaves on this machine, naming the Lightroom version and build, the process versions exercised and the checks that passed, and the process versions certified for circles (`spots.process_versions`, Heal and Remove together) and painted Remove strokes (`spots.stroke_process_versions`, a separate step) when those checks passed. Admission reads it; nothing else writes it.
 
 ### Catalog identity
 

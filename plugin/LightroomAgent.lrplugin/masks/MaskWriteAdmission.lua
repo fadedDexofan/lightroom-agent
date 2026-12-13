@@ -30,6 +30,24 @@ local function stringList(value)
     return value
 end
 
+local FAMILIES = {
+    masks = { subject = "writing mask geometry", versions = "process_versions" },
+    spots = {
+        subject = "creating spots",
+        versions = "spot_process_versions",
+        field = "process_versions",
+        problem = "spot_problem",
+        steps = "spot steps",
+    },
+    strokes = {
+        subject = "creating Remove strokes",
+        versions = "stroke_process_versions",
+        field = "stroke_process_versions",
+        problem = "stroke_problem",
+        steps = "Remove stroke step",
+    },
+}
+
 local function readCertification()
     local path = PluginFiles.maskCertification()
     if LrFileUtils.exists(path) ~= "file" then return nil end
@@ -44,19 +62,21 @@ local function readCertification()
     then
         return nil, "the certification file " .. path .. " is not a certification record"
     end
-    local spots = type(record.spots) == "table" and stringList(record.spots.process_versions) or nil
-    return {
+    local certified = {
         version = lightroom.version,
         build = lightroom.build,
         process_versions = record.process_versions,
-        spot_process_versions = spots,
-        spot_problem = record.spots ~= nil
-                and spots == nil
-                and "spots.process_versions is not a list of process versions"
-            or nil,
         certified_at = record.certified_at,
         checks = stringList(record.checks) or {},
     }
+    for _, family in ipairs({ FAMILIES.spots, FAMILIES.strokes }) do
+        local value = type(record.spots) == "table" and record.spots[family.field] or nil
+        certified[family.versions] = stringList(value)
+        if value ~= nil and not certified[family.versions] then
+            certified[family.problem] = "spots." .. family.field .. " is not a list of process versions"
+        end
+    end
+    return certified
 end
 
 local function contains(list, value)
@@ -111,34 +131,6 @@ local function unexercisedReason(status, processVersion, certified)
     )
 end
 
-local FAMILIES = {
-    masks = {
-        subject = "writing mask geometry",
-        refusal = function(status, processVersion)
-            local certified = status.certified.process_versions
-            if contains(certified, tostring(processVersion)) then return nil end
-            return unexercisedReason(status, processVersion, certified)
-        end,
-    },
-    spots = {
-        subject = "creating spots",
-        refusal = function(status, processVersion)
-            local certified = status.certified.spot_process_versions
-            if certified == nil then
-                return string.format(
-                    "The certification of Lightroom Classic %s holds no passed spot steps%s, so it does not admit"
-                        .. " creating spots. Run `%s` on the live kit's throwaway catalog to certify them.",
-                    status.running.version,
-                    status.certified.spot_problem and " (" .. status.certified.spot_problem .. ")" or "",
-                    CERTIFY_COMMAND
-                )
-            end
-            if contains(certified, tostring(processVersion)) then return nil end
-            return unexercisedReason(status, processVersion, certified)
-        end,
-    },
-}
-
 local function refused(status, reason)
     local decision = {}
     for key, value in pairs(status) do
@@ -151,9 +143,27 @@ end
 
 function MaskWriteAdmission.decide(status, processVersion, family)
     if status.throwaway_catalog then return status end
-    if not status.admitted then return refused(status, uncertifiedReason(status, FAMILIES[family].subject)) end
-    local reason = FAMILIES[family].refusal(status, processVersion)
-    if reason then return refused(status, reason) end
+    local rule = FAMILIES[family]
+    if not status.admitted then return refused(status, uncertifiedReason(status, rule.subject)) end
+    local versions = status.certified[rule.versions]
+    if not versions then
+        local problem = status.certified[rule.problem]
+        return refused(
+            status,
+            string.format(
+                "The certification of Lightroom Classic %s holds no passed %s%s, so it does not admit %s."
+                    .. " Run `%s` on the live kit's throwaway catalog to certify them.",
+                status.running.version,
+                rule.steps,
+                problem and " (" .. problem .. ")" or "",
+                rule.subject,
+                CERTIFY_COMMAND
+            )
+        )
+    end
+    if not contains(versions, tostring(processVersion)) then
+        return refused(status, unexercisedReason(status, processVersion, versions))
+    end
     return status
 end
 

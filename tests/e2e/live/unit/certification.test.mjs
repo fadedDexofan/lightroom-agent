@@ -1103,7 +1103,11 @@ const historyOf = (names, exported = 0) => ({
   history: names.map((name, index) => ({ id: index + 1, name })),
   last_export_timestamp: exported,
 });
-const PATH_STEPS = { "spot heal": ["Create Heal Spot"], "spot remove": ["Create Remove Spot", "Update AI Settings"] };
+const PATH_STEPS = {
+  "spot heal": ["Create Heal Spot"],
+  "spot remove": ["Create Remove Spot", "Update AI Settings"],
+  "spot stroke": ["Create Remove Spot"],
+};
 const catalogAfter = (steps, exported = 0) => ({
   before: historyOf(["Import"]),
   after: historyOf(["Import", ...steps], exported),
@@ -1120,7 +1124,40 @@ const spotStep = (name, after, overrides = {}) => ({
   ...overrides,
 });
 
-test("spot_steps_use_the_new_paths: a Heal is one native history step, a Remove its write and one Update AI Settings, nothing exported and the spot processed, and only then does the record admit spots", () => {
+test("a stroke needs one native history step, the same processed paint on both reads and no derived row", () => {
+  const paint = {
+    What: "Mask/Paint",
+    MaskID: "S",
+    Radius: 0.04,
+    Dabs: ["d 0.360000 0.760000", "d 0.380000 0.760000"],
+  };
+  const entry = { ...removed, Masks: [paint] };
+  const read = (mask, rows = [derivedOf(clicked)]) => spotsRead([clicked, { ...entry, Masks: [mask] }], "15.4", rows);
+  const step = spotStep("spot stroke", entry, {
+    data: { spot_id: "S", params: entry },
+    answered: read(paint),
+    after: read(paint),
+  });
+  const judged = evaluateStep(step);
+  assert.equal(judged.passed, true, judged.problem);
+  assert.equal(judged.spot, true);
+  for (const [override, problem] of [
+    [{ answered: read({ ...paint, MaskID: "other" }) }, /MaskID/],
+    [{ after: read({ ...paint, Dabs: ["d 0.1 0.2", "d 0.3 0.4"] }) }, /Dabs/],
+    [{ after: read({ ...paint, Radius: 0.08 }) }, /Radius/],
+    [{ answered: read({ ...paint, What: "Mask/Ellipse" }) }, /Mask\/Paint/],
+    [{ after: read(paint, [derivedOf(clicked), derivedOf(removed)]) }, /RetouchInfo/],
+    [{ after: spotsRead([clicked, { ...entry, pm_patch: "" }]) }, /patch/],
+    [{ rendered: spotRendered(0) }, /changes_within/],
+    [{ catalog: catalogAfter([]) }, /history/],
+    [{ catalog: catalogAfter(["Create Heal Spot"]) }, /history/],
+    [{ catalog: catalogAfter(["Create Remove Spot", "Update AI Settings"]) }, /history/],
+  ]) {
+    assert.match(evaluateStep({ ...step, ...override }).problem, problem);
+  }
+});
+
+test("spot_steps_use_the_new_paths: a Heal is one native history step, a circular Remove its write and one Update AI Settings, nothing exported and the spot processed, and only then does the record admit circles", () => {
   assert.equal(evaluateStep(spotStep("spot heal", healed)).passed, true);
   assert.equal(evaluateStep(spotStep("spot remove", removed)).passed, true);
   const exportedHeal = { catalog: catalogAfter(["Create Heal Spot", "Export"], 1796558702) };
@@ -1434,6 +1471,26 @@ test("the record admits spots only when both spot steps passed on one process ve
   const both = record([...masks, passed("spot heal"), passed("spot remove")]);
   assert.deepEqual(both.record.spots, { process_versions: ["15.4"], checks: ["spot heal", "spot remove"] });
   assert.deepEqual([both.record.checks, both.record.process_versions, both.exitCode], [["linear create"], ["15.4"], 0]);
+
+  const circles = [passed("spot heal"), passed("spot remove")];
+  const full = record([...masks, ...circles, passed("spot stroke")]);
+  assert.deepEqual(full.record.spots, {
+    process_versions: ["15.4"],
+    stroke_process_versions: ["15.4"],
+    checks: ["spot heal", "spot remove", "spot stroke"],
+  });
+  assert.equal(full.exitCode, 0);
+  const failedStroke = record([
+    ...masks,
+    ...circles,
+    { name: "spot stroke", spot: true, passed: false, problem: "no patch" },
+  ]);
+  assert.deepEqual(failedStroke.record.spots, both.record.spots);
+  assert.equal(failedStroke.exitCode, 1);
+  assert.match(failedStroke.lines.join("\n"), /spot stroke: no patch/);
+  const onlyStroke = record([...masks, passed("spot heal"), passed("spot stroke", "15.3")]);
+  assert.deepEqual(onlyStroke.record.spots, { stroke_process_versions: ["15.3"], checks: ["spot stroke"] });
+  assert.match(onlyStroke.lines.join("\n"), /spot remove: did not run/);
 
   const old = record(masks);
   assert.deepEqual([old.record.spots, old.record.spot_failures, old.exitCode], [undefined, undefined, 0]);

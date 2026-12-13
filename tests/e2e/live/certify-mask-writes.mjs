@@ -19,6 +19,7 @@ import {
   regionRender,
   renderPasses,
   requireThrowaway,
+  STROKE_STEP,
   THRESHOLDS,
   uncertifiedFixtures,
   writeCertification,
@@ -710,22 +711,32 @@ await check({
 
 const SPOT_CENTER = { x: 0.42, y: 0.76 };
 const SPOT_SIZE = 0.08;
+const circle = { position: SPOT_CENTER, size: SPOT_SIZE };
 const insideSpot = ellipseInside({ center: SPOT_CENTER, width: SPOT_SIZE * 2.5, height: SPOT_SIZE * 3.75 });
 for (const { name, spot } of [
-  { name: "spot heal", spot: { type: "heal", source: { x: 0.15, y: 0.15 } } },
-  { name: "spot remove", spot: { type: "remove" } },
+  { name: "spot heal", spot: { type: "heal", ...circle, source: { x: 0.15, y: 0.15 } } },
+  { name: "spot remove", spot: { type: "remove", ...circle } },
+  {
+    name: STROKE_STEP,
+    spot: {
+      type: "remove",
+      stroke: {
+        points: [
+          { x: 0.36, y: 0.76 },
+          { x: 0.42, y: 0.73 },
+          { x: 0.48, y: 0.76 },
+        ],
+        size: 0.04,
+      },
+    },
+  },
 ]) {
   let copy;
   await check({
     name,
     setup: async () => (copy = await cleanCopy(ids.arw14, name)),
     spot: true,
-    call: () =>
-      session.tool(
-        "create_spot",
-        { photo_ids: [copy], position: SPOT_CENTER, size: SPOT_SIZE, ...spot },
-        { timeoutMs: AI_TIMEOUT_MS },
-      ),
+    call: () => session.tool("create_spot", { photo_ids: [copy], ...spot }, { timeoutMs: AI_TIMEOUT_MS }),
     render: (before, after) => {
       const changed = changedShare(before, after, insideSpot);
       return { check: "changes_within", measured: { changed: changed.changed, share_in_region: changed.inside } };

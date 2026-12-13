@@ -301,6 +301,29 @@ describe('create_spot', () => {
     expect(problemOf({ ...heal, size: undefined })).toContain('size');
   });
 
+  it('accepts only a complete Remove stroke or a complete circle', () => {
+    const points = [remove.position, heal.source];
+    const stroke = { points, size: 0.04 };
+    const painted = { photo_ids: [914], type: 'remove', stroke };
+    expect(problemOf(painted)).toBeNull();
+    expect(problemOf({ ...painted, generative: false, opacity: 0.7 })).toBeNull();
+    for (const [args, field] of [
+      [{ ...painted, position: remove.position }, 'position'],
+      [{ ...painted, size: 0.04 }, 'size'],
+      [{ ...remove, stroke }, 'position'],
+      [{ ...painted, type: 'heal', source: heal.source }, 'type'],
+      [{ ...painted, generative: true }, 'generative'],
+      [{ ...painted, stroke: { points: [remove.position], size: 0.04 } }, 'points'],
+      [{ ...painted, stroke: { points } }, 'size'],
+      [{ ...painted, stroke: { ...stroke, size: 0 } }, 'size'],
+      [{ ...painted, stroke: { ...stroke, feather: 0.3 } }, 'feather'],
+      [{ ...painted, stroke: { ...stroke, points: [...points, { x: -1, y: 0 }] } }, 'points'],
+      [{ photo_ids: [914], type: 'remove', size: 0.04 }, 'position'],
+    ] as const) {
+      expect.soft(problemOf(args), field).toContain(field);
+    }
+  });
+
   it('create_spot_refuses_bad_arguments: generative is a boolean taken only with a Remove', () => {
     expect(problemOf({ ...remove, generative: true })).toBeNull();
     expect(problemOf({ ...heal, generative: false })).toBeNull();

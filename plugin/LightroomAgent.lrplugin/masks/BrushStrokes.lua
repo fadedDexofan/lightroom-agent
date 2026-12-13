@@ -27,15 +27,9 @@ local function rounded(value, scale) return math.floor(value * scale + 0.5) / sc
 
 local function tokenValue(value) return type(value) == "number" and rounded(value, TOKEN_SCALE) or value end
 
-local function dabCountOf(points, radius)
-    local spacing = radius * DAB_SPACING_IN_RADII
-    local count = 1
-    for index = 2, #points do
-        local distance =
-            math.sqrt((points[index].x - points[index - 1].x) ^ 2 + (points[index].y - points[index - 1].y) ^ 2)
-        count = count + math.ceil(distance / spacing - DISTANCE_EPSILON)
-    end
-    return count
+local function stepsBetween(from, to, radius)
+    local distance = math.sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2)
+    return math.ceil(distance / (radius * DAB_SPACING_IN_RADII) - DISTANCE_EPSILON)
 end
 
 local function requireDabBudget(field, dabCount, radius)
@@ -75,25 +69,28 @@ function BrushStrokes.parseStrokes(strokes)
     return parsed
 end
 
+function BrushStrokes.storedPath(frame, stroke, field, radiusKey)
+    local stored = { points = {}, radius = rounded(frame.longEdgeToStored(stroke[radiusKey]), STORED_SCALE) }
+    if stored.radius <= 0 then fail(field .. "." .. radiusKey .. " is too small to paint") end
+    local count = 1
+    for index, point in ipairs(stroke.points) do
+        local x, y = frame.toStored(point.x, point.y)
+        stored.points[index] = { x = x, y = y }
+        if index > 1 then
+            count = count + stepsBetween(stored.points[index - 1], stored.points[index], stored.radius)
+        end
+    end
+    requireDabBudget(field, count, stored.radius)
+    return stored
+end
+
 function BrushStrokes.toStoredFrame(strokes, frame)
     local mapped = {}
     for index, stroke in ipairs(strokes) do
-        local points = {}
-        for pointIndex, point in ipairs(stroke.points) do
-            local x, y = frame.toStored(point.x, point.y)
-            points[pointIndex] = { x = x, y = y }
-        end
-        local field = "strokes[" .. index .. "]"
-        local radius = rounded(frame.longEdgeToStored(stroke.radius), STORED_SCALE)
-        if radius <= 0 then fail(field .. ".radius is too small to paint") end
-        requireDabBudget(field, dabCountOf(points, radius), radius)
-        local copy = {}
-        for key, item in pairs(stroke) do
-            copy[key] = item
-        end
-        copy.points = points
-        copy.radius = radius
-        mapped[index] = copy
+        local stored = BrushStrokes.storedPath(frame, stroke, "strokes[" .. index .. "]", "radius")
+        stored.flow, stored.centerWeight = stroke.flow, stroke.centerWeight
+        stored.density, stored.erase = stroke.density, stroke.erase
+        mapped[index] = stored
     end
     return mapped
 end
@@ -145,18 +142,21 @@ local function dabText(x, y)
         .. DecimalText.fixed(clampUnit(y), STORED_PLACES)
 end
 
-local function dabsAlong(stroke)
+function BrushStrokes.dabsAlong(stroke)
     local dabs = { dabText(stroke.points[1].x, stroke.points[1].y) }
-    local spacing = stroke.radius * DAB_SPACING_IN_RADII
     for index = 2, #stroke.points do
         local from, to = stroke.points[index - 1], stroke.points[index]
-        local distance = math.sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2)
-        local steps = math.ceil(distance / spacing - DISTANCE_EPSILON)
+        local steps = stepsBetween(from, to, stroke.radius)
         for step = 1, steps do
             local fraction = step / steps
             dabs[#dabs + 1] = dabText(from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction)
         end
     end
+    return dabs
+end
+
+local function brushDabs(stroke)
+    local dabs = BrushStrokes.dabsAlong(stroke)
     local tokens = {}
     if stroke.flow < 1 then tokens[#tokens + 1] = "f " .. DecimalText.fixed(stroke.flow, TOKEN_PLACES) end
     if stroke.centerWeight > 0 and stroke.centerWeight < 1 then
@@ -178,7 +178,7 @@ local function newPaint(stroke)
         Flow = stroke.flow,
         Radius = stroke.radius,
         CenterWeight = stroke.centerWeight,
-        Dabs = dabsAlong(stroke),
+        Dabs = brushDabs(stroke),
     }
 end
 
