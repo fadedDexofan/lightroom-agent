@@ -72,14 +72,14 @@ describe('served prompts vs mcpb manifest', () => {
 });
 
 const SKILL_ROOT = path.resolve(process.cwd(), '..', 'skills', 'lightroom-agent');
-const TOOLS_REFERENCE = path.join(SKILL_ROOT, 'references', 'tools', 'tools.md');
+const TOOLS_DIR = path.join(SKILL_ROOT, 'references', 'tools');
 const NAMED_AS_NOT_SETTABLE = new Set(['ChromaticAberrationR']);
 
 function skillFiles(dir = SKILL_ROOT): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = path.join(dir, entry.name);
     if (entry.isDirectory()) return skillFiles(entryPath);
-    return entry.name.endsWith('.md') ? [entryPath] : [];
+    return [entryPath];
   });
 }
 
@@ -106,6 +106,7 @@ describe('bundled skill vs tool contracts', () => {
     const words = publishedWords();
     const missing: string[] = [];
     for (const file of skillFiles()) {
+      if (!file.endsWith('.md')) continue;
       for (const [, span] of fs.readFileSync(file, 'utf8').matchAll(/`([^`\n]+)`/g)) {
         for (const match of span.matchAll(/([A-Za-z_][A-Za-z0-9_]*)(\*)?/g)) {
           const [, word, wildcard] = match;
@@ -120,7 +121,7 @@ describe('bundled skill vs tool contracts', () => {
 
   it('lists exactly the writers whose descriptions leave remaining what the time budget did not reach', () => {
     const line = fs
-      .readFileSync(TOOLS_REFERENCE, 'utf8')
+      .readFileSync(path.join(TOOLS_DIR, 'tools.md'), 'utf8')
       .split('\n')
       .find((text) => text.startsWith('- Photo-list writers:'));
     const listed = [...(line ?? '').split('. ')[0].matchAll(/`([a-z_]+)`/g)].map(([, name]) => name).sort();
@@ -138,8 +139,8 @@ describe('bundled skill vs tool contracts', () => {
     expect(listed).toEqual(writers);
   });
 
-  it('keeps the tools reference under 25 KB', () => {
-    expect(fs.statSync(TOOLS_REFERENCE).size).toBeLessThan(25 * 1024);
+  it.each(skillFiles(TOOLS_DIR))('keeps %s under 25 KB', (file) => {
+    expect(fs.statSync(file).size).toBeLessThan(25 * 1024);
   });
 });
 

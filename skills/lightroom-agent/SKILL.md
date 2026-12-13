@@ -65,7 +65,8 @@ For a long Auto, Denoise or export batch over MCP, use `background: true` to kee
 
 ## Load the reference for the branch you are on
 
-- A write you have not made in this session, an outcome or error you do not understand, a connection or build error, a catalog switch, finding photos by file name or inside stacks, many previews or settings at once, `assess_focus` failing for a missing focus component (ask the person before installing: its models are AGPL-3.0), a cancelled batch, crop or re-crop, Guided Upright, rotation, black and white, snapshots, exports: [tools](references/tools/tools.md).
+- A write you have not made in this session, an outcome or error you do not understand, a connection or build error, a catalog switch, finding photos by file name or inside stacks, many previews or settings at once, `assess_focus` failing for a missing focus component (ask the person before installing: its models are AGPL-3.0), a cancelled batch, exports: [tools](references/tools/tools.md).
+- Writing develop settings, crop or re-crop, Guided Upright, rotation, spots, Distracting People, Reflection Removal, black and white, snapshots, virtual copies, history, presets, copying and automatic adjustments: [Develop tools](references/tools/develop.md).
 - Any mask: creation, AI masks, values, positions, admission: [masks](references/tools/masks.md).
 - Selecting frames, judging sharpness, sequences, readiness for publication: [cull](references/workflow/cull.md).
 - Developing a RAW, the closed loop of passes, matching a reference picture, copying settings across a set: [development](references/workflow/development.md).
