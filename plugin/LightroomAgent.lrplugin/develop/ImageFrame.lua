@@ -1,5 +1,6 @@
 local PluginLoader = require "PluginLoader"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
 local Reply = PluginLoader.load "shared/Reply"
 local UprightMode = PluginLoader.load "develop/UprightMode"
@@ -23,10 +24,14 @@ local AB_TURNED = { left = "DA", right = "BC" }
 
 local CORNERS = { { 0, 0 }, { 1, 0 } }
 
+local STEPS = 10000
+local STEP_TOLERANCE = 1e-6
+
 local FIT_TOLERANCE = 1e-9
 
 local CROP_DEFAULTS = { CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0 }
 
+local MANUAL_DISTORTION = "LensManualDistortionAmount"
 local WARPS = {
     { key = UprightMode.KEY, neutral = UprightMode.OFF },
     { key = "PerspectiveVertical", neutral = 0 },
@@ -36,7 +41,7 @@ local WARPS = {
     { key = "PerspectiveAspect", neutral = 0 },
     { key = "PerspectiveX", neutral = 0 },
     { key = "PerspectiveY", neutral = 0 },
-    { key = "LensManualDistortionAmount", neutral = 0 },
+    { key = MANUAL_DISTORTION, neutral = 0 },
 }
 
 local function orientationMapOf(orientation)
@@ -117,9 +122,9 @@ function ImageFrame.activeWarps(settings)
     return active
 end
 
-local function warningOf(settings)
+local function warningOf(warps)
     local active = {}
-    for index, warp in ipairs(ImageFrame.activeWarps(settings)) do
+    for index, warp in ipairs(warps) do
         active[index] = warp.key .. " " .. tostring(warp.value)
     end
     if #active == 0 then return nil end
@@ -128,6 +133,14 @@ local function warningOf(settings)
         .. "): Lightroom"
         .. " shows the photo through those corrections and exposes no inverse for them, so a position read off a"
         .. " preview can land up to about 0.05 of the frame away near the edges (none at the centre); check the render"
+end
+
+local function subjectWarp(settings, warps)
+    for _, warp in ipairs(warps) do
+        if warp.key ~= MANUAL_DISTORTION then return "unsupported_warp" end
+    end
+    if #warps > 0 then return "manual_distortion" end
+    if LensProfile.correctsDistortion(settings) then return "profile_distortion" end
 end
 
 function ImageFrame.of(photo)
@@ -139,6 +152,7 @@ function ImageFrame.of(photo)
     end
 
     local settings = photo.settings
+    local warps = ImageFrame.activeWarps(settings)
     local radians = math.rad(settingOf(settings, "CropAngle"))
     local cosine, sine = math.cos(radians), math.sin(radians)
     local originX = settingOf(settings, "CropLeft") * storedWidth
@@ -193,8 +207,63 @@ function ImageFrame.of(photo)
         longEdgeToStored = function(fraction)
             return fraction * math.max(displayedWidth, displayedHeight) / math.max(storedWidth, storedHeight)
         end,
-        warning = warningOf(settings),
+        warning = warningOf(warps),
+        subjectWarp = subjectWarp(settings, warps),
     }
+end
+
+local function clamp(value) return math.max(0, math.min(1, value)) end
+
+local function within(origin, span)
+    while origin + span > 1 do
+        span = span - 1e-12
+    end
+    return span
+end
+
+local function mappedBounds(map, left, top, right, bottom)
+    local x1, y1 = map(left, top)
+    local x2, y2 = map(right, top)
+    local x3, y3 = map(left, bottom)
+    local x4, y4 = map(right, bottom)
+    return math.min(x1, x2, x3, x4), math.min(y1, y2, y3, y4), math.max(x1, x2, x3, x4), math.max(y1, y2, y3, y4)
+end
+
+function ImageFrame.displayedBox(frame, stored)
+    local left, upper, right, lower = mappedBounds(frame.toStored, 0, 0, 1, 1)
+    if stored.right <= left or stored.left >= right or stored.bottom <= upper or stored.top >= lower then return nil end
+    local x0, y0, x1, y1 = mappedBounds(frame.toDisplayed, stored.left, stored.top, stored.right, stored.bottom)
+    local first = math.floor(clamp(x0) * STEPS + STEP_TOLERANCE)
+    local last = math.ceil(clamp(x1) * STEPS - STEP_TOLERANCE)
+    local top = math.floor(clamp(y0) * STEPS + STEP_TOLERANCE)
+    local bottom = math.ceil(clamp(y1) * STEPS - STEP_TOLERANCE)
+    if last <= first or bottom <= top then return nil end
+    local x, y = first / STEPS, top / STEPS
+    return { x = x, y = y, width = within(x, (last - first) / STEPS), height = within(y, (bottom - top) / STEPS) }
+end
+
+function ImageFrame.projectSubject(frame, stored, eye)
+    if frame.subjectWarp == "unsupported_warp" then return { absent = frame.subjectWarp } end
+    local subject = { box = ImageFrame.displayedBox(frame, stored) }
+    if frame.subjectWarp == "manual_distortion" then
+        subject.warning = "Positions ignore lens distortion correction, including manual adjustments. Check the render."
+    elseif frame.subjectWarp == "profile_distortion" then
+        subject.warning = "Positions ignore lens distortion correction. On one RF 100-400 photo the RMS error was"
+            .. " about 0.3% of the long edge (4.6 px at 1600 px)."
+    end
+    if not subject.box then
+        subject.absent = "outside_frame"
+        return subject
+    end
+    if eye then
+        local x, y = frame.toDisplayed(eye.x, eye.y)
+        if x < 0 or x > 1 or y < 0 or y > 1 then
+            subject.eye_absent = "outside_frame"
+        else
+            subject.eye = { x = x, y = y }
+        end
+    end
+    return subject
 end
 
 local function reachOf(crop)

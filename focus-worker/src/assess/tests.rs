@@ -8,7 +8,7 @@ use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 use serde::Deserialize;
 
-use super::{Assessment, Eye, Unassessed, assess};
+use super::{Assessment, Eye, StoredSubject, Unassessed, assess};
 use crate::decode::{DecodeError, Frame, decode};
 use crate::grid::Grid;
 use crate::letterbox::Letterbox;
@@ -62,7 +62,7 @@ fn size(n: u32) -> Outcome<NonZeroU32> {
 
 fn grey_frame() -> Outcome<Frame> {
     let linear = Grid::new(size(3200)?, size(2000)?, vec![[0.4_f32; 3]; 3200 * 2000])?;
-    Ok(Frame::developed(&linear, Orientation::Normal)?)
+    Ok(Frame::developed(&linear, Orientation::Normal, Ok(()))?)
 }
 
 fn checker(width: u32, height: u32, cell: (u32, u32), spots: &[(u32, u32)]) -> Outcome<Grid<f32>> {
@@ -117,6 +117,7 @@ fn decodes_synthetic_raws_as_libraw_develops_them() -> Outcome {
     let red = Frame::developed(
         &Grid::new(size(1)?, size(1)?, vec![[1.0, 0.0, 0.0]])?,
         Orientation::Normal,
+        Ok(()),
     )?;
     assert_eq!(
         Some(0.2126),
@@ -182,6 +183,13 @@ fn letterboxes_frames_for_the_network() -> Outcome {
     assert_eq!(Some(PAD), value(0, 639, 437), "eleven grey rows below");
     assert_eq!((0.0, 0.0), landscape.to_source(0.0, 10.0));
     assert_eq!((1600.0, 1067.5), landscape.to_source(640.0, 437.0));
+    assert_eq!(
+        ((0.0, 0.0), (1.0, 1.0)),
+        (
+            landscape.content_fraction(-1.0, 0.0),
+            landscape.content_fraction(641.0, 448.0)
+        )
+    );
 
     let portrait = Letterbox::of(&Grid::new(
         size(900)?,
@@ -224,9 +232,78 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
     assert_eq!(
         Assessment::Assessed {
             blur_on_edges: 0.0,
-            eye: Eye { x: 1600, y: 960 }
+            eye: Eye { x: 1600, y: 960 },
+            stored: Ok(StoredSubject {
+                bounds: [0.45, 0.43, 0.55, 0.53],
+                eye: (0.500_156_25, 0.480_25),
+            }),
         },
         assess(&grey_frame()?, &mut detector, &mut keypoints)?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop() -> Outcome {
+    let linear = Grid::new(size(1920)?, size(1280)?, vec![[0.4_f32; 3]; 1920 * 1280])?;
+    for (orientation, detection, expected_eye, expected_bounds) in [
+        (
+            Orientation::Normal,
+            [320.0, 417.0, 64.0, 40.0, 0.9],
+            Eye { x: 960, y: 1225 },
+            [0.45, 0.906_323_185_012, 0.55, 1.0],
+        ),
+        (
+            Orientation::RotatedRight,
+            [417.0, 320.0, 40.0, 64.0, 0.9],
+            Eye { x: 1256, y: 928 },
+            [0.45, 0.0, 0.55, 0.093_676_814_988],
+        ),
+    ] {
+        let frame = Frame::developed(&linear, orientation, Ok(()))?;
+        let mut detector = Canned(Prediction::new(&[1, 5, 1], detection.to_vec())?);
+        let Assessment::Assessed {
+            eye,
+            stored: Ok(subject),
+            ..
+        } = assess(
+            &frame,
+            &mut detector,
+            &mut keypoints_answering(0.8, 0.9, 0.5)?,
+        )?
+        else {
+            return Err("expected a stored subject".into());
+        };
+        assert_eq!(expected_eye, eye, "{orientation:?}");
+        assert!(
+            expected_bounds
+                .into_iter()
+                .zip(subject.bounds)
+                .all(|(expected, edge)| (edge - expected).abs() < 1e-12),
+            "{orientation:?}: expected {expected_bounds:?}, got {:?}",
+            subject.bounds
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unregistered_camera_keeps_the_score_without_a_stored_box() -> Outcome {
+    let folder = ScratchFolder::new()?;
+    let raw = folder.path().join("synthetic.dng");
+    fs::write(&raw, linear_dng(15000)?)?;
+    let frame = decode(&raw, Orientation::Normal)?;
+    let Assessment::Assessed { stored, .. } = assess(
+        &frame,
+        &mut detector_answering(0.9)?,
+        &mut keypoints_answering(0.8, 0.9, 0.5)?,
+    )?
+    else {
+        return Err("expected a measured eye".into());
+    };
+    assert_eq!(
+        Some(serde_json::json!("unregistered_crop")),
+        stored.err().map(serde_json::to_value).transpose()?
     );
     Ok(())
 }
@@ -369,7 +446,13 @@ fn scores_match_the_reference_outputs() -> Outcome {
         let (frame_size, assessment) = worker_reading(reference, &mut detector, &mut keypoints)?;
         let agrees = frame_size == reference.frame_size
             && match (assessment, reference.eye, reference.blur_on_edges_half) {
-                (Assessment::Assessed { blur_on_edges, eye }, Some([x, y]), Some(score)) => {
+                (
+                    Assessment::Assessed {
+                        blur_on_edges, eye, ..
+                    },
+                    Some([x, y]),
+                    Some(score),
+                ) => {
                     reference.eye_found
                         && (eye.x - x).pow(2) + (eye.y - y).pow(2) <= 1
                         && (blur_on_edges - score).abs() <= 0.001

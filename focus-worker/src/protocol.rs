@@ -71,7 +71,9 @@ pub(crate) enum Startup {
 impl From<Assessment> for Reply {
     fn from(assessment: Assessment) -> Self {
         match assessment {
-            Assessment::Assessed { blur_on_edges, eye } => Self::Assessed {
+            Assessment::Assessed {
+                blur_on_edges, eye, ..
+            } => Self::Assessed {
                 blur_on_edges,
                 eye: EyePosition { x: eye.x, y: eye.y },
             },
@@ -204,7 +206,8 @@ mod tests {
             reply(
                 Assessment::Assessed {
                     blur_on_edges: 0.25,
-                    eye: Eye { x: 3, y: 4 }
+                    eye: Eye { x: 3, y: 4 },
+                    stored: Err(crate::decode::RegistrationError::UnregisteredCrop),
                 }
                 .into()
             )?

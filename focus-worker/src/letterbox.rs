@@ -12,6 +12,8 @@ pub(crate) struct Letterbox {
     width: usize,
     height: usize,
     gain: f64,
+    inner_width: f64,
+    inner_height: f64,
     left: f64,
     top: f64,
 }
@@ -110,6 +112,8 @@ impl Letterbox {
             width,
             height,
             gain,
+            inner_width: f64::from(inner_w),
+            inner_height: f64::from(inner_h),
             left: f64::from(left),
             top: f64::from(top),
         })
@@ -123,7 +127,20 @@ impl Letterbox {
         [1, 3, self.height, self.width]
     }
 
+    fn content_offset(&self, x: f64, y: f64) -> (f64, f64) {
+        (x - self.left, y - self.top)
+    }
+
     pub(crate) fn to_source(&self, x: f64, y: f64) -> (f64, f64) {
-        ((x - self.left) / self.gain, (y - self.top) / self.gain)
+        let (x, y) = self.content_offset(x, y);
+        (x / self.gain, y / self.gain)
+    }
+
+    pub(crate) fn content_fraction(&self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = self.content_offset(x, y);
+        (
+            (x / self.inner_width).clamp(0.0, 1.0),
+            (y / self.inner_height).clamp(0.0, 1.0),
+        )
     }
 }

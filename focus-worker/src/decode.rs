@@ -7,8 +7,10 @@ use std::path::Path;
 use num_traits::ToPrimitive;
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
+use rawler::imgop::{Dim2, Point, Rect};
 use rawler::rawsource::RawSource;
 use rawler::{RawImageData, RawlerError};
+use serde::Serialize;
 
 use crate::grid::{Degenerate, Grid};
 use crate::orientation::Orientation;
@@ -69,16 +71,46 @@ impl From<Degenerate> for DecodeError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RegistrationError {
+    UnregisteredCrop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DefaultCrop<'a> {
+    make: &'a str,
+    model: &'a str,
+    area: Rect,
+}
+
+const REGISTERED_CROPS: &[DefaultCrop<'_>] = &[DefaultCrop {
+    make: "Canon",
+    model: "EOS R7",
+    area: Rect {
+        p: Point { x: 156, y: 84 },
+        d: Dim2 { w: 6960, h: 4640 },
+    },
+}];
+
+fn crop_registration(make: &str, model: &str, area: Option<Rect>) -> Result<(), RegistrationError> {
+    area.filter(|&area| REGISTERED_CROPS.contains(&DefaultCrop { make, model, area }))
+        .map(|_| ())
+        .ok_or(RegistrationError::UnregisteredCrop)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Frame {
     rgb: Grid<[u8; 3]>,
     luma: Grid<f32>,
+    pub(crate) projection: Result<Orientation, RegistrationError>,
 }
 
 impl Frame {
     pub(crate) fn developed(
         linear: &Grid<[f32; 3]>,
         orientation: Orientation,
+        registration: Result<(), RegistrationError>,
     ) -> Result<Self, Degenerate> {
         let curve = libraw_gamma_curve()?;
         let tone = |value: f32| {
@@ -108,6 +140,7 @@ impl Frame {
         Ok(Self {
             rgb: orientation.apply(rgb)?,
             luma: orientation.apply(luma)?,
+            projection: registration.map(|()| orientation),
         })
     }
 
@@ -149,7 +182,12 @@ pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, Dec
                     .ok_or(Degenerate::Empty)
             };
             let linear = Grid::new(size(image.width)?, size(image.height)?, image.data)?;
-            Ok(Frame::developed(&linear, orientation)?)
+            let registration = crop_registration(
+                &raw.clean_make,
+                &raw.clean_model,
+                raw.crop_area.or(raw.active_area),
+            );
+            Ok(Frame::developed(&linear, orientation, registration)?)
         }
         Intermediate::Monochrome(_) | Intermediate::FourColor(_) => {
             Err(DecodeError::NotThreeColour)
@@ -198,4 +236,38 @@ fn libraw_gamma_curve() -> Result<Vec<u16>, Degenerate> {
                 .ok_or(Degenerate::OutOfRange)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use rawler::imgop::{Dim2, Point, Rect};
+
+    use super::{RegistrationError::UnregisteredCrop, crop_registration};
+
+    #[test]
+    fn registers_only_the_r7_default_crop() {
+        let area = Rect::new(Point::new(156, 84), Dim2::new(6960, 4640));
+        assert_eq!(Ok(()), crop_registration("Canon", "EOS R7", Some(area)));
+        for (make, model, crop) in [
+            ("Canon", "EOS 200D", Some(area)),
+            ("Other", "EOS R7", Some(area)),
+            (
+                "Canon",
+                "EOS R7",
+                Some(Rect::new(Point::new(144, 72), area.d)),
+            ),
+            (
+                "Canon",
+                "EOS R7",
+                Some(Rect::new(area.p, Dim2::new(6982, 4654))),
+            ),
+            ("Canon", "EOS R7", None),
+        ] {
+            assert_eq!(
+                Err(UnregisteredCrop),
+                crop_registration(make, model, crop),
+                "{make} {model} {crop:?}"
+            );
+        }
+    }
 }
