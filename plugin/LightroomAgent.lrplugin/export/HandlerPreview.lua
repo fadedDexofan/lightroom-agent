@@ -6,6 +6,7 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
+local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Log = PluginLoader.load "shared/Log"
@@ -89,6 +90,44 @@ local function previewOf(photo, data)
             data = LrStringUtils.encodeBase64(data),
         },
     }
+end
+
+function PreviewHandler.privateRender(photo, edge, quality)
+    local request, negative
+    local ok, result = LrTasks.pcall(function()
+        request = photo:requestJpegThumbnail(edge, edge, function() end)
+        local info = request.requestSet:loadNegativeInfo(edge, edge)
+        negative = info and info.negative
+        if not negative or negative:isFinalQuality() ~= true then return end
+        local frame = ImageFrame.read(LrApplication.activeCatalog(), photo)
+        if not frame.orientation then return end
+        local parameters = negative:makeParametersFromSettings(frame.settings, true)
+        if not parameters then return end
+        local blob, width, height = negative:renderToJPEGBlob({
+            parameters = parameters,
+            orientation = frame.orientation,
+            width = edge,
+            height = edge,
+            colorSpace = "sRGB",
+            bitDepth = 8,
+            quality = quality,
+            includeMetadata = false,
+            includeColorProfile = true,
+            allowUpsampling = false,
+        })
+        if not blob or not (width > 0 and height > 0 and width <= edge and height <= edge) then return end
+        local jpeg = tostring(blob)
+        if #jpeg > Contract.MAX_IMAGE_BYTES then return end
+        local data = previewOf(photo, jpeg)
+        data.width, data.height = width, height
+        data.route, data.left_on_photo = "private", {}
+        return data
+    end)
+    local invalidated = not negative or LrTasks.pcall(function() negative:invalidateReference() end)
+    local cancelled = LrTasks.pcall(function()
+        if request and request.cancel then request:cancel() end
+    end)
+    if ok and invalidated and cancelled then return result end
 end
 
 local function preview(photo, args, deadline, context)

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { envelopeOf } from '../helpers/envelope.js';
+import { png } from '../helpers/reference-files.js';
 import { jpegOfPixels, paddedJpeg } from '../helpers/jpeg.js';
 import { runWasiCommand } from '../../src/catalog/wasi-command.js';
 import type * as WasiCommand from '../../src/catalog/wasi-command.js';
@@ -45,10 +46,11 @@ function renderedFile(contents: Buffer): string {
 }
 
 const LEFT_ON_PHOTO = ['one Export history step', 'the exported mark'];
-const LEFT = '; the render left one Export history step and the exported mark on the photo';
+const DEFAULT_FILL = 'Lightroom may fill in default settings on this photo shortly after the call.';
+const LEFT = `; the render left one Export history step and the exported mark on the photo; ${DEFAULT_FILL}`;
 const source = (path: string): PluginResponse => ({
   id: 'r',
-  result: { data: { photo_id: '914', path, source: 'export', left_on_photo: LEFT_ON_PHOTO } },
+  result: { data: { photo_id: '914', path, route: 'export', left_on_photo: LEFT_ON_PHOTO }, warnings: [DEFAULT_FILL] },
 });
 
 type Call = (action: string, params: unknown, timeoutMs?: number, options?: CallOptions) => Promise<PluginResponse>;
@@ -75,14 +77,81 @@ describe('render_photo', () => {
     ['cull', 864],
     [640.5, 640],
   ])(
-    'asks the plug-in for one export rendition of size %o at a long edge of %o, naming itself for the lock',
+    'asks the plug-in for one saved rendition of size %o at a long edge of %o, naming itself for the lock',
     async (size, edge) => {
       const path = renderedFile(await jpegOf(48, 32));
       const { handler, calls } = handlerFor(async () => source(path));
       await handler('render_photo', { photo_ids: ['/p/a.arw'], ...(size === undefined ? {} : { size }) });
-      expect(calls).toEqual([['render_source', { photo_id: '/p/a.arw', long_edge: edge, tool: 'render_photo' }]]);
+      expect(calls).toEqual([['render_saved', { photo_id: '/p/a.arw', long_edge: edge, tool: 'render_photo' }]]);
     },
   );
+
+  function privateReply(file: Buffer, width = 48, height = 32): PluginResponse {
+    return {
+      id: 'r',
+      result: {
+        data: {
+          photo_id: '914',
+          route: 'private',
+          width,
+          height,
+          left_on_photo: [],
+          image: { mime_type: 'image/jpeg', data: file.toString('base64') },
+        },
+      },
+    };
+  }
+
+  it('decodes the private JPEG and returns it unchanged without any export effects', async () => {
+    const file = await jpegOf(48, 32);
+    const { handler, calls } = handlerFor(async () => privateReply(file));
+    vi.mocked(runWasiCommand).mockClear();
+    const response = await handler('render_photo', { photo_ids: ['/p/a.arw'] });
+    expect(envelopeOf(response)).toEqual({
+      outcome: 'done',
+      data: {
+        photo_id: '914',
+        route: 'private',
+        width: 48,
+        height: 32,
+        bytes: file.length,
+        jpeg_quality: 80,
+        left_on_photo: [],
+      },
+    });
+    expect(response.content[1]).toEqual({ type: 'image', mimeType: 'image/jpeg', data: file.toString('base64') });
+    expect(calls).toHaveLength(1);
+    expect(runWasiCommand).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['an unreadable JPEG', (file: Buffer) => privateReply(file.subarray(0, -30))],
+    ['a size that disagrees with the decoded pixels', (file: Buffer) => privateReply(file, 47)],
+    ['a PNG in place of a JPEG', () => privateReply(png(48, 32, () => [80, 80, 80]))],
+    [
+      'a corrupt scan with an intact JPEG header and end marker',
+      (file: Buffer) => {
+        const broken = Buffer.from(file);
+        broken[broken.indexOf(Buffer.from([0xff, 0xda])) + 5] = 42;
+        return privateReply(broken);
+      },
+    ],
+  ] as const)('exports the resolved photo once after the private renderer returns %s', async (_what, invalid) => {
+    const file = await jpegOf(48, 32);
+    const path = renderedFile(file);
+    const { handler, calls } = handlerFor(async (action) => (action === 'render_saved' ? invalid(file) : source(path)));
+    const response = await handler('render_photo', { photo_ids: ['/p/a.arw'], size: 64 });
+    expect(calls).toEqual([
+      ['render_saved', { photo_id: '/p/a.arw', long_edge: 64, tool: 'render_photo' }],
+      ['render_source', { photo_id: '914', long_edge: 64, tool: 'render_photo' }],
+    ]);
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'done',
+      warnings: [DEFAULT_FILL],
+      data: { route: 'export', left_on_photo: LEFT_ON_PHOTO, width: 48, height: 32 },
+    });
+    expect(existsSync(dirname(path))).toBe(false);
+  });
 
   it("takes the rendition's size from its JPEG header without decoding it", async () => {
     const file = await jpegOf(48, 32);
@@ -117,12 +186,14 @@ describe('render_photo', () => {
     const envelope = envelopeOf(response);
     expect(envelope).toEqual({
       outcome: 'done',
+      warnings: [DEFAULT_FILL],
       data: {
         photo_id: '914',
         width: 48,
         height: 32,
         bytes: file.length,
         jpeg_quality: 80,
+        route: 'export',
         left_on_photo: LEFT_ON_PHOTO,
       },
     });

@@ -18,6 +18,7 @@ local Log = PluginLoader.load "shared/Log"
 local ExportNames = PluginLoader.load "export/ExportNames"
 local ExportOutput = PluginLoader.load "export/ExportOutput"
 local ExportPresets = PluginLoader.load "export/ExportPresets"
+local PreviewHandler = PluginLoader.load "export/HandlerPreview"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -71,6 +72,8 @@ local function refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings
 end
 
 local function jpegQuality(quality) return quality / 100 end
+
+local RENDITION_QUALITY = jpegQuality(Contract.RENDITION_JPEG_QUALITY)
 
 local function defaultSettings(args)
     local format = ExportOutput.session(args.format)
@@ -280,7 +283,7 @@ local function requireCurrentAISettings(context, photo)
     if state == "raised" then
         context:warn(
             string.format(
-                "Could not check whether the AI settings of photo %s are out of date, so its export was not stopped: %s",
+                "Could not check whether the AI settings of photo %s are out of date: %s",
                 tostring(photo.localIdentifier),
                 detail
             )
@@ -498,7 +501,7 @@ end
 
 local function renditionSettings(directory, edge)
     local settings = detailSettings(directory)
-    settings.LR_jpeg_quality = Contract.RENDITION_JPEG_QUALITY / 100
+    settings.LR_jpeg_quality = RENDITION_QUALITY
     settings.LR_size_doConstrain = true
     settings.LR_size_resizeType = "longEdge"
     settings.LR_size_units = "pixels"
@@ -552,10 +555,8 @@ function ExportHandler.discardRender(context, render)
     )
 end
 
-function ExportHandler.render(context, photo, run, rendition)
+local function renderFile(context, run, rendition, export)
     local beforeFolder = context.ledger:mark()
-    local ready, export = LrTasks.pcall(exporterFor, context, photo)
-    if not ready then return nil, export, beforeFolder, "refused" end
     local render = { directory = newDetailDirectory(), beforeFolder = beforeFolder }
     render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
     render.afterFolder = context.ledger:mark()
@@ -576,22 +577,60 @@ function ExportHandler.render(context, photo, run, rendition)
         context.ledger:mark() > beforeExport and "attempted" or "prepared"
 end
 
-function ExportHandler.renderSource(args, context)
-    return ExportHandler.withExportLock(args.tool, function(run)
-        local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), args.photo_id)
-        if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
-        local photoId = tostring(photo.localIdentifier)
-        local render, problem, mark = ExportHandler.render(context, photo, run, { long_edge = args.long_edge })
-        if not render then
-            local class, reason = Reply.stopped(problem, context.ledger:since(mark))
-            return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })
-        end
+function ExportHandler.render(context, photo, run, rendition)
+    local ready, export = LrTasks.pcall(exporterFor, context, photo)
+    if not ready then return nil, export, context.ledger:mark(), "refused" end
+    return renderFile(context, run, rendition, export)
+end
+
+local function sourceFor(args, context, serve)
+    local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), args.photo_id)
+    if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
+    local photoId = tostring(photo.localIdentifier)
+    local function stopped(problem, mark)
+        local class, reason = Reply.stopped(problem, context.ledger:since(mark))
+        return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })
+    end
+    local ready, export = LrTasks.pcall(exporterFor, context, photo)
+    if not ready then return stopped(export, context.ledger:mark()) end
+    local function exported(run)
+        local render, problem, mark = renderFile(context, run, { long_edge = args.long_edge }, export)
+        if not render then return stopped(problem, mark) end
         return {
             photo_id = photoId,
             path = render.path,
-            source = "export",
+            route = "export",
             left_on_photo = ExportHandler.LEFT_BY_EXPORT,
         }
+    end
+    return serve(photo, exported)
+end
+
+local function exportSource(args, context, render)
+    if args.tool == "render_photo" then
+        context:warn("Lightroom may fill in default settings on this photo shortly after the call.")
+    end
+    return ExportHandler.withExportLock(args.tool, render)
+end
+
+function ExportHandler.renderSaved(args, context)
+    return sourceFor(args, context, function(photo, exported)
+        local data = context:timed(
+            "render",
+            "photo " .. tostring(photo.localIdentifier),
+            PreviewHandler.privateRender,
+            photo,
+            args.long_edge,
+            RENDITION_QUALITY
+        )
+        if data then return data end
+        return exportSource(args, context, exported)
+    end)
+end
+
+function ExportHandler.renderSource(args, context)
+    return exportSource(args, context, function(run)
+        return sourceFor(args, context, function(_, exported) return exported(run) end)
     end)
 end
 

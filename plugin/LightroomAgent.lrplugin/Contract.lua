@@ -70,6 +70,7 @@ return {
         rename_keyword = { "catalog/HandlerKeywords", "renameKeyword" },
         render_duplicate_preview = { "export/HandlerPreview", "renderDuplicatePreview" },
         render_preview = { "export/HandlerPreview", "renderPreview" },
+        render_saved = { "export/HandlerExport", "renderSaved" },
         render_source = { "export/HandlerExport", "renderSource" },
         reset_develop_adjustments = { "develop/HandlerDevelop", "resetDevelopAdjustments" },
         rotate_photos = { "develop/HandlerRotate", "rotate" },
@@ -473,6 +474,7 @@ return {
     PROFILE_UNIT = "profile",
     PREVIEW_REPLY_RESERVE_SECONDS = 10,
     DETAIL_RENDER_FOLDER = "lightroom-agent-detail",
+    MAX_IMAGE_BYTES = 3670016,
     RENDITION_JPEG_QUALITY = 80,
     INTERNAL_RENDITION_EDGE = 864,
     DEFAULT_PAGE_LIMIT = 100,
@@ -494,5 +496,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.7.0",
-    BUILD = "feaa4d7337f4bfd3",
+    BUILD = "21b34cc9a9cfe40f",
 }

@@ -367,3 +367,181 @@ describe("HandlerPreview.renderPreview", function()
         )
     end)
 end)
+
+describe("rendering a photo with its saved settings", function()
+    local function render(case, module, locked)
+        local calls, released, settings = {}, {}, { Exposure2012 = 1.25 }
+        local raw = { __index = function(_, key) error("Bad key for raw parameters: " .. key, 0) end }
+        local params = setmetatable({}, raw)
+        local negative = setmetatable({
+            invalidateReference = function()
+                released[#released + 1] = "negative"
+                if case == "invalidate raises" then error("cannot invalidate") end
+            end,
+            isFinalQuality = function() return case ~= "non-final" end,
+            makeParametersFromSettings = function(_, saved, full)
+                calls.settings, calls.full = saved, full
+                if case ~= "no parameters" then return params end
+            end,
+            renderToJPEGBlob = function(_, options)
+                calls.options = options
+                if case == "render raises" then error("cannot render") end
+                local blob = setmetatable({}, {
+                    __tostring = function()
+                        if case == "over byte limit" then return string.rep("x", 3670017) end
+                        return "JPEG"
+                    end,
+                })
+                return blob, case == "oversize" and 865 or 864, 531
+            end,
+        }, raw)
+        local request = {
+            cancel = function() released[#released + 1] = "request" end,
+            requestSet = {
+                loadNegativeInfo = function(_, w, h)
+                    calls[#calls + 1] = { "load", w, h }
+                    if case ~= "miss" then return { negative = negative } end
+                end,
+            },
+        }
+        if case == "no cancel" then request.cancel = nil end
+        if case == "cannot invalidate" then negative.invalidateReference = nil end
+        local meta = { id = "7", path = "/p/a.arw", developSettings = settings, orientation = "BC" }
+        if case == "no orientation" then meta.orientation = nil end
+        if case == "AI check raises" then
+            meta.__aiSettings = { answer = function() error("the query failed", 0) end }
+        end
+        local photo = helper.fakePhoto(meta)
+        photo.requestJpegThumbnail = function(_, w, h)
+            calls[#calls + 1] = { "request", w, h }
+            if case == "request raises" then error("unavailable") end
+            return request
+        end
+        local catalog = helper.fakeCatalog({ photos = { photo } })
+        catalog.getTargetPhoto = function() return photo end
+        local files = { ["/tmp"] = "directory" }
+        local function exists(path) return files[path] end
+        local exports = helper.fakeExports({ exists = exists, write = function(path) files[path] = "file" end })
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return catalog end },
+            LrApplicationView = { getCurrentModuleName = function() return module end },
+            LrStringUtils = { encodeBase64 = function(s) return "b64(" .. s .. ")" end },
+            LrPathUtils = {
+                getStandardFilePath = function() return "/tmp" end,
+                child = function(dir, name) return dir .. "/" .. name end,
+                parent = function(path) return path:match("^(.+)/[^/]+$") end,
+            },
+            LrFileUtils = { exists = exists, createAllDirectories = function(path) files[path] = "directory" end },
+            LrExportSession = exports.LrExportSession,
+        })
+        package.loaded["export/HandlerPreview"] = nil
+        package.loaded["export/HandlerExport"] = nil
+        local handler = require "export/HandlerExport"
+        local context = helper.requestContext()
+        local function saved()
+            return handler.renderSaved({ photo_id = 7, long_edge = 864, tool = "render_photo" }, context)
+        end
+        local result
+        if locked then
+            handler.withExportLock("export_photos", function()
+                local class, reply = helper.outcomeOf(saved, context)
+                result = { class = class, reply = reply }
+            end)
+        else
+            result = saved()
+        end
+        return result, calls, released, exports.sessions, context, params
+    end
+
+    for _, mode in ipairs({ "library", "develop" }) do
+        it("uses the final negative in " .. mode .. " without an export, wait or ledger entry", function()
+            local data, calls, released, sessions, context, params = render("hit", mode)
+            assert.are.equal(0, #sessions)
+            assert.are.same({}, context.ledger:live())
+            assert.are.same({}, context.warnings)
+            assert.are.same({
+                photo_id = "7",
+                width = 864,
+                height = 531,
+                route = "private",
+                left_on_photo = {},
+                image = { mime_type = "image/jpeg", data = "b64(JPEG)" },
+            }, data)
+            assert.are.same({
+                { "request", 864, 864 },
+                { "load", 864, 864 },
+                settings = { Exposure2012 = 1.25 },
+                full = true,
+                options = {
+                    parameters = params,
+                    orientation = "BC",
+                    width = 864,
+                    height = 864,
+                    colorSpace = "sRGB",
+                    bitDepth = 8,
+                    quality = 0.8,
+                    includeMetadata = false,
+                    includeColorProfile = true,
+                    allowUpsampling = false,
+                },
+            }, calls)
+            assert.are.same({ "negative", "request" }, released)
+        end)
+    end
+
+    it("invalidates the copied negative even when the request has no cancel method", function()
+        local data, _, released = render("no cancel", "develop")
+        assert.are.equal("private", data.route)
+        assert.are.same({ "negative" }, released)
+    end)
+
+    it("warns about an unreadable AI state without claiming an export on a private hit", function()
+        local data, _, _, sessions, context = render("AI check raises", "develop")
+        assert.are.equal("private", data.route)
+        assert.are.equal(0, #sessions)
+        assert.are.same(
+            { "Could not check whether the AI settings of photo 7 are out of date: the query failed" },
+            context.warnings
+        )
+    end)
+
+    it("serves a private hit but refuses the fallback while export_photos holds the lock", function()
+        local hit, _, _, hitSessions = render("hit", "library", true)
+        assert.are.equal("answered", hit.class)
+        assert.are.equal("private", hit.reply.data.route)
+        assert.are.equal(0, #hitSessions)
+        local miss, calls, _, missSessions = render("miss", "library", true)
+        assert.are.equal("failed", miss.class)
+        assert.matches("export_photos is already running; wait for it to finish, then call again", miss.reply, 1, true)
+        assert.are.same({ { "request", 864, 864 }, { "load", 864, 864 } }, calls)
+        assert.are.equal(0, #missSessions)
+    end)
+
+    for _, case in ipairs({
+        { "request raises", {} },
+        { "miss", { "request" } },
+        { "non-final", { "negative", "request" } },
+        { "no parameters", { "negative", "request" } },
+        { "render raises", { "negative", "request" } },
+        { "invalidate raises", { "negative", "request" } },
+        { "cannot invalidate", { "request" } },
+        { "no orientation", { "negative", "request" } },
+        { "over byte limit", { "negative", "request" } },
+        { "oversize", { "negative", "request" } },
+    }) do
+        it("exports once and releases everything acquired in Develop when " .. case[1], function()
+            local data, calls, released, sessions, context = render(case[1], "develop")
+            assert.are.equal("export", data.route)
+            assert.are.same(case[2], released)
+            assert.are.equal(case[1] == "request raises" and 1 or 2, #calls)
+            assert.are.equal(1, #sessions)
+            assert.are.equal(864, sessions[1].exportSettings.LR_size_maxWidth)
+            assert.matches("/a.jpg$", data.path)
+            assert.are.same({ "one Export history step", "the exported mark" }, data.left_on_photo)
+            assert.are.same(
+                { "Lightroom may fill in default settings on this photo shortly after the call." },
+                context.warnings
+            )
+        end)
+    end
+end)

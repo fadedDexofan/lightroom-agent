@@ -186,7 +186,7 @@ describe('server image codec refusals', () => {
     const call = async (action: string): Promise<PluginResponse> =>
       action === 'get_crop'
         ? { id: 'c', result: { data: { size: { width: 1088, height: 816 } } } }
-        : { id: 'r', result: { data: { photo_id: '7', path: render, source: 'export', left_on_photo: [] } } };
+        : { id: 'r', result: { data: { photo_id: '7', path: render, route: 'export', left_on_photo: [] } } };
     const response = await createCallToolHandler({ admitted: () => 0, dispatcher: { call } })('get_photo_detail', {
       photo_ids: [7],
       regions: [{ x: 0, y: 0, width: 0.05, height: 0.05 }],

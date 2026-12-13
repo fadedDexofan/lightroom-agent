@@ -2039,7 +2039,8 @@ describe("HandlerExport.renderSource", function()
     local function renderWith(args, opts)
         local Handler, sessions, files, _, folders = detailSetup(opts)
         local context = helper.requestContext()
-        local class, reply = helper.outcomeOf(function() return Handler.renderSource(args, context) end, context)
+        local render = args == RENDER and Handler.renderSaved or Handler.renderSource
+        local class, reply = helper.outcomeOf(function() return render(args, context) end, context)
         assert.are.equal("answered", class)
         return { reply = reply, sessions = sessions, files = files, folders = folders, written = context.ledger:live() }
     end
@@ -2094,7 +2095,7 @@ describe("HandlerExport.renderSource", function()
         it("unreadable_ai_state_warns: " .. args.tool .. " renders and names the photo and the cause", function()
             local run = renderWith(args, { ai = { answer = function() error("the query failed", 0) end } })
             assert.are.equal("7", run.reply.data.photo_id)
-            assert.are.equal(1, #(run.reply.warnings or {}))
+            assert.are.equal(args == RENDER and 2 or 1, #(run.reply.warnings or {}))
             assert.truthy(run.reply.warnings[1]:find("photo 7", 1, true))
             assert.truthy(run.reply.warnings[1]:find("the query failed", 1, true))
         end)
@@ -2114,7 +2115,7 @@ describe("HandlerExport.renderSource", function()
             assert.are.same({
                 photo_id = "7",
                 path = folder .. "/a.jpg",
-                source = "export",
+                route = "export",
                 left_on_photo = { "one Export history step", "the exported mark" },
             }, r)
             local s = sessions[1].exportSettings
@@ -2310,7 +2311,12 @@ describe("HandlerExport.renderSource", function()
         function()
             local Handler, sessions = detailSetup()
 
-            local r = Handler.renderSource({ photo_id = "/p/a.arw", long_edge = 864, tool = "render_photo" })
+            local context = helper.requestContext()
+            local r = Handler.renderSource({ photo_id = "/p/a.arw", long_edge = 864, tool = "render_photo" }, context)
+            assert.are.same(
+                { "Lightroom may fill in default settings on this photo shortly after the call." },
+                context.warnings
+            )
 
             local s = sessions[1].exportSettings
             local folder = s.LR_export_destinationPathPrefix
@@ -2331,7 +2337,7 @@ describe("HandlerExport.renderSource", function()
             assert.are.same({
                 photo_id = "7",
                 path = folder .. "/a.jpg",
-                source = "export",
+                route = "export",
                 left_on_photo = { "one Export history step", "the exported mark" },
             }, r)
         end
