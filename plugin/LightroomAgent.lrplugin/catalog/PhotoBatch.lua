@@ -60,16 +60,10 @@ local function reserveFor(operation, started)
     return operation.reserveSeconds
 end
 
-local function groupReserve(operation, size) return operation.reserveSeconds + (size - 1) * 5 end
-
 local function groupStep(context, operation, entries, at, started, blocked, finish)
     local group, items = operation.group, {}
-    local stopCause
-    local function stopping()
-        local stop
-        stop, stopCause = context:stopping(groupReserve(operation, #items + 1))
-        return stop
-    end
+    local function reserveForSize(size) return operation.reserveSeconds + (size - 1) * 5 end
+    local function stopping() return context:stopping(reserveForSize(#items + 1)) end
     for index = at, math.min(#entries, at + group.limit - 1) do
         local entry = entries[index]
         if index > at and (entry.index ~= entries[at].index + #items or blocked(entry)) then break end
@@ -83,17 +77,16 @@ local function groupStep(context, operation, entries, at, started, blocked, fini
             return 1
         end
         if not item.settings then break end
-        if #items > 0 and not group.compatible(items[1].settings, item.settings) then break end
+        if #items > 0 and (item.alone or not group.compatible(items[1].settings, item.settings)) then break end
         items[#items + 1] = item
+        if item.alone then break end
     end
-    if #items == 0 then return 0, true, stopCause end
-    local ok, result, written = context.ledger:attempt(group.run, items, groupReserve(operation, #items))
-    if ok and not result then return 0 end
-    if not ok and #written == 0 then
-        local stop, cause = context:stopping(operation.reserveSeconds)
-        if stop then return 0, true, cause end
-    end
-    for offset, item in ipairs(items) do
+    if #items == 0 then return 0 end
+    local ok, result, written = context.ledger:attempt(group.run, items, reserveForSize(#items))
+    if not ok and #written == 0 and context:stopping(operation.reserveSeconds) then return 0 end
+    local finished = ok and result.finished or #items
+    for offset = 1, finished do
+        local item = items[offset]
         local entry = entries[at + offset - 1]
         group.retain(item)
         if ok and not item.problem then
@@ -102,7 +95,7 @@ local function groupStep(context, operation, entries, at, started, blocked, fini
             finish(entry, false, item.problem or result, item.written or {})
         end
     end
-    return #items
+    return finished
 end
 
 function PhotoBatch.run(context, catalog, operation)
@@ -158,8 +151,7 @@ function PhotoBatch.run(context, catalog, operation)
             else
                 if title then context:report(started, #entries, captions[entry.photo], title) end
                 if operation.group then
-                    count, stopped, batch.stop_cause =
-                        groupStep(context, operation, entries, at, started, blocked, finish)
+                    count = groupStep(context, operation, entries, at, started, blocked, finish)
                 else
                     stopped = not finish(entry, context.ledger:attempt(operation.each, entry.photo, entry))
                 end

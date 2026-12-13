@@ -263,14 +263,13 @@ local function confirmFile(plan, photoId, rendition, name)
     if relative then file.path = LrPathUtils.child(plan.destination, relative) end
 end
 
-local function planSession(plan, items, byId)
-    local photos = {}
-    for index, item in ipairs(items) do
-        photos[index] = item.photo
-    end
-    local settings = items[1].settings
-    local session = LrExportSession { photosToExport = photos, exportSettings = settings }
-    if settings.LR_collisionHandling ~= "skip" then return session, items end
+local function hasSequenceToken(settings)
+    local template = settings.LR_renamingTokensOn and settings.LR_tokens
+    return template and template:find("{{naming_sequence", 1, true) ~= nil
+end
+
+local function allocatedItems(plan, session, items, byId)
+    if items[1].settings.LR_collisionHandling ~= "skip" then return items, false end
     local seen, changed = {}, false
     for _, rendition in session:renditions() do
         local item = byId[tostring(rendition.photo.localIdentifier)]
@@ -293,20 +292,39 @@ local function planSession(plan, items, byId)
             item.skipped = true
         end
     end
-    if changed and #allocated > 0 then return planSession(plan, allocated, byId) end
-    return session, allocated
+    return allocated, changed
+end
+
+local function planSession(plan, items, byId, finished)
+    local photos = {}
+    for index, item in ipairs(items) do
+        photos[index] = item.photo
+    end
+    local settings = items[1].settings
+    local session = LrExportSession { photosToExport = photos, exportSettings = settings }
+    local allocated, changed = allocatedItems(plan, session, items, byId)
+    if not changed or #allocated == 0 then return session, allocated, finished end
+    if hasSequenceToken(settings) then
+        for i = 2, #allocated do
+            if allocated[i].index ~= allocated[i - 1].index + 1 then
+                return planSession(plan, { unpack(allocated, 1, i - 1) }, byId, allocated[i].index - 1)
+            end
+        end
+    end
+    return planSession(plan, allocated, byId, finished)
 end
 
 local function exportRenditions(context, run, plan, items, reserve)
     local byId = {}
-    for _, item in ipairs(items) do
+    for index, item in ipairs(items) do
         local id = tostring(item.photo.localIdentifier)
         byId[id] = item
+        item.index = index
         item.write = "Export photo " .. id .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")"
         item.renditions = {}
     end
-    local session, allocated = planSession(plan, items, byId)
-    if #allocated == 0 then return true end
+    local session, allocated, finished = planSession(plan, items, byId, #items)
+    if #allocated == 0 then return { finished = finished } end
     local collected, problem
     local sent = CatalogWrite.invokeGroup(context, allocated, reserve, function()
         run.startedAt, run.size = LrDate.currentTime(), #allocated
@@ -318,7 +336,7 @@ local function exportRenditions(context, run, plan, items, reserve)
             end
         end)
     end)
-    if not sent then return false end
+    if not sent then return { finished = 0 } end
     for _, item in ipairs(allocated) do
         local id = tostring(item.photo.localIdentifier)
         if #item.renditions == 0 then
@@ -332,7 +350,7 @@ local function exportRenditions(context, run, plan, items, reserve)
             if #failures > 0 then item.problem = table.concat(failures, "; ") end
         end
     end
-    return true
+    return { finished = finished }
 end
 
 local function renderSession(context, run, plan, items, reserve)
@@ -402,7 +420,6 @@ local function runExport(args, plan, context, run)
 
     local files, skipped, total, holds = {}, {}, 0, {}
     plan.files = files
-    local template = plan.exportSettings.LR_renamingTokensOn and plan.exportSettings.LR_tokens
     local destinationProblem, heldRows = nil, { failed = {}, remaining = {} }
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
@@ -443,10 +460,14 @@ local function runExport(args, plan, context, run)
             return body()
         end,
         group = {
-            limit = template and template:find("{{naming_sequence", 1, true) and 1 or 10,
+            limit = 10,
             prepare = function(item, index, items, stopping)
                 item.warning = requireCurrentAISettings(item.photo)
-                item.settings, item.name = namedSettingsFor(plan, item.photo, index, total, items, stopping)
+                local settings, name = namedSettingsFor(plan, item.photo, index, total, items, stopping)
+                if name and settings.LR_collisionHandling ~= "overwrite" and hasSequenceToken(settings) then
+                    item.alone = LrFileUtils.exists(name.path)
+                end
+                item.settings, item.name = settings, name
             end,
             retain = function(item)
                 if item.name then plan.names:retain(item.name) end
