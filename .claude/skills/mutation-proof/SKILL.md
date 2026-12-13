@@ -63,13 +63,19 @@ A guard is worth having only if it crosses the production boundary that owns the
 
 A sweep complements named mutations; it does not replace them. Run it for changed production semantics in a crate, after the change's checks pass and its commit exists.
 
-1. From the crate's folder, `git status --porcelain -- .` prints nothing.
-2. `cargo mutants --list --file <file> --re <re>` prints a non-empty inventory. An empty one proves nothing.
-3. `cargo mutants --in-place --no-shuffle --test-tool cargo --file <file> --re <re> --timeout <t>`, with no `--jobs`. Use `--in-diff <patch>` to limit the sweep to the change.
-   - `<t>` is about twice the clean `cargo test` time.
-   - Run `--in-place` because `measure-image` and `focus-worker` reach `../image-orientation` by a path dependency, which a copied crate cannot resolve.
-   - Run one job because a non-terminating mutant that allocates can exhaust memory at default parallelism.
-4. Afterwards, also after an interruption, `git status --porcelain -- .` prints nothing again. Revert a stranded mutant with `git diff > <patch>; git apply -R <patch>`. Delete `mutants.out*`.
+1. From the crate's folder, check that `git status --porcelain -- .` prints nothing.
+2. From the repository root on macOS, run the matching task. It takes the shared test lock itself. Do not wrap it in another `lockf`.
+
+   ```sh
+   mise run orientation:mutants -- --file src/lib.rs
+   mise run measure:mutants -- --file src/grid.rs
+   mise run focus:mutants -- --file src/metric.rs
+   ```
+
+   Paths are relative to the crate. Narrow the scope with `--re <regex>` or `--in-diff <patch>`. The task checks the pinned version, refuses an empty `--list` and runs the same scope with a test timeout of twice the clean baseline (at least one second). Read the results in the temporary directory it prints.
+
+   Keep `--in-place` because `measure-image` and `focus-worker` reach `../image-orientation` by a path dependency, which a copied crate cannot resolve. Keep one job because a non-terminating mutant that allocates can exhaust memory.
+3. Afterwards, also after an interruption, check that `git status --porcelain -- .` in the crate prints nothing again. If a mutant remains, inspect the diff and reverse only that mutant.
 
 Classify every outcome as caught, unviable, timeout or missed. Kill each meaningful survivor, or record a reviewed reason that it is equivalent or unreachable; no blanket exclusion and no `#[mutants::skip]` without a named reason.
 
