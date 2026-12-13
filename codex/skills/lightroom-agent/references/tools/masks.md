@@ -35,7 +35,7 @@ Read gradient, brush and range positions straight off a fresh preview; the serve
 
 Lightroom stores masks before the crop, so a mask stays on the same part of the photo when the crop changes; re-read a mask's geometry after a crop change before reshaping it. With Upright, a manual Transform or manual distortion active, a position can land up to about 0.05 of the frame away near the edges (observed on Lightroom Classic 16.0); the write answers with a warning: check the render and move the geometry by the offset you see.
 
-Keep luminance and depth bands at least 0.01 wide. Depth needs a photo with a depth map.
+Keep luminance and depth bands at least 0.01 wide. For a depth range, open a photo with a device depth map in Develop first. Lightroom can miss the map until it has loaded the photo there.
 
 For a colour range, pick a point well inside the target on a fresh preview. For example, pass `"type":"color","color":{"sample_point":{"x":0.5,"y":0.25}}` to `create_range_mask` to sample halfway across and a quarter of the way down. Check the target and nearby colours on a render. Reduce `color.amount` if the selection spreads too far.
 

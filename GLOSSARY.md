@@ -130,7 +130,7 @@ One of four statements about a call. `done`: everything asked for happened and w
 
 ### Background job
 
-A batch the bridge leader runs after returning a `job_id`. Each slice is one execution with its own time budget. Auto and Denoise continue with unstarted photos when time runs out. Export takes one slice. The job's result is the original tool's result envelope across all its slices.
+A batch that a long-lived MCP server accepts with `background: true`. The bridge leader returns a `job_id`. Use it with `get_job` to read progress and the finished tool result, or with `cancel_job` to request a stop. Each slice has its own time budget. Auto and Denoise continue with unstarted photos when time runs out. Export takes one slice. A missing job record says nothing about what changed.
 
 ### Write ledger
 
@@ -188,11 +188,15 @@ The first free name `export_photos` finds with `on_existing: "version"`. It trie
 
 ### Temporary development
 
-A set of Develop changes for a render only. `render_photo` takes one in `develop` for all the requested photos or a list of labelled variants for one photo. Each variant starts from the photo's saved settings. A label alone requests those settings unchanged.
+A set of Develop changes for a render only. `render_photo` accepts one `develop` for 1–20 photos or 2–8 labelled `variants` for one photo. Each render starts from saved settings and applies the requested profile, preset, explicit settings and Auto Tone in that order. A label alone requests the saved settings unchanged.
 
 ### Render route
 
-How `render_photo` made the image. The private route (`private`) renders the saved settings or a temporary development in memory from a final-quality negative Lightroom already holds. The export route (`export`) makes a temporary JPEG through Lightroom's export session. The temporary-copy route (`temporary_copy`) develops a named virtual copy, exports it and removes it. Only the export route leaves an Export history step and the exported mark on the requested photo. The reply lists these effects in `left_on_photo`.
+How `render_photo` made the image. The private render route (`private`) uses a final-quality negative Lightroom holds in memory. If it cannot render the saved settings, the export route (`export`) makes a temporary JPEG through Lightroom's export session. A temporary development that needs a write or cannot render privately uses a temporary copy (`temporary_copy`). Only `export` leaves an Export history step and the exported mark on the requested photo. The reply lists these effects in `left_on_photo`.
+
+### Temporary copy
+
+A virtual copy named `Lightroom Agent temporary render` that `render_photo` develops and exports. The tool attempts removal even after cancellation or failure. If removal is refused or unconfirmed, the reply identifies the copy by `copy_photo_id`. When removal is unconfirmed, Lightroom may still act on the selection, so the plug-in leaves it in place.
 
 ### Contact sheet
 
