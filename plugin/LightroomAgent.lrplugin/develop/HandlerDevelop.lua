@@ -315,6 +315,7 @@ function DevelopHandler.createDevelopPreset(args, context)
         end
     end
 
+    if args.values then WhiteBalance.derivedMode(args.values) end
     local presetSettings = DevelopCurves.forWrite(
         args.values and DevelopReadBack.withLabel(args.values, args.values) or settingsOfSource(args)
     )
@@ -1212,24 +1213,42 @@ function DevelopHandler.checkCompanions(settings, companions)
     end
 end
 
-local function writeSettings(context, catalog, photo, requested, companions)
+local function settingsPlan(requested)
+    local mode = WhiteBalance.derivedMode(requested)
     local settings = DevelopReadBack.withLabel(requested, requested)
     local written = DevelopCurves.forWrite(settings)
-    local before
+    if mode then written.WhiteBalance = nil end
+    return {
+        settings = settings,
+        written = written,
+        mode = mode,
+        reserve = batchReserve(mode and next(written) and 2 or 1),
+    }
+end
+
+local function writeSettings(context, catalog, photo, plan, companions, sourcePhotoId)
+    local settings, written = plan.settings, plan.written
+    local warningPhotoId = sourcePhotoId or tostring(photo.localIdentifier)
+    local before, compare
     local from = context.ledger:mark()
-    CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
-        local saved = DevelopReadBack.saved(photo)
+    local function check(saved)
         DevelopHandler.checkCompanions(saved, companions)
-        local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
-        if refusal then Reply.refuse(refusal) end
         before = DevelopReadBack.before(saved)
-        return written
-    end)
+    end
+    if plan.mode then compare = WhiteBalance.writeMode(context, catalog, photo, plan.mode, check, warningPhotoId) end
+    if next(written) then
+        CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
+            local saved = DevelopReadBack.saved(photo)
+            check(saved)
+            local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
+            if refusal then Reply.refuse(refusal) end
+            return written
+        end)
+    end
     Log.info(string.format("Set develop settings on photo %s", tostring(photo.localIdentifier)))
     local entry = DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
-    entry.warningOf = function(stored)
-        return LensProfile.scaleWarning(settings, stored, tostring(photo.localIdentifier))
-    end
+    entry.compare = compare
+    entry.warningOf = function(stored) return LensProfile.scaleWarning(settings, stored, warningPhotoId) end
     entry.removable = DevelopReadBack.removable(settings)
     return entry
 end
@@ -1237,7 +1256,8 @@ end
 function DevelopHandler.setDevelopSettings(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local checked = DevelopReadBack.check(context, catalog, { writeSettings(context, catalog, photo, args.settings) })
+    local written = writeSettings(context, catalog, photo, settingsPlan(args.settings))
+    local checked = DevelopReadBack.check(context, catalog, { written })
     local failed, unknown = DevelopReadBack.classify(checked)
     local report = DevelopReadBack.report(checked, { photo_id = checked[1].photo_id, settings = checked[1].stored })
     return Reply.parts({
@@ -1251,22 +1271,25 @@ end
 
 function DevelopHandler.setDevelopSettingsBatch(args, context)
     local catalog = LrApplication.activeCatalog()
-    local items, inputs = args.photos, {}
+    local items, inputs, plans = args.photos, {}, {}
     for index, item in ipairs(items) do
         inputs[index] = item.photo_id
+        if item.settings then plans[index] = settingsPlan(item.settings) end
     end
     return DevelopBatch.run(context, catalog, {
         inputs = inputs,
         progress = "Writing develop settings",
         duplicates = "refuse",
-        reserveSeconds = function(started) return batchReserve(1) + READ_BACK_PER_PHOTO_SECONDS * (started + 1) end,
+        reserveSeconds = function(started, entry)
+            return plans[entry.index].reserve + READ_BACK_PER_PHOTO_SECONDS * (started + 1)
+        end,
         held = function(entry)
             local item = items[entry.index]
             if item.remaining then return { remaining = true } end
             if item.refused then return { reason = item.refused } end
         end,
         each = function(photo, _, entry)
-            return { written = writeSettings(context, catalog, photo, items[entry.index].settings) }
+            return { written = writeSettings(context, catalog, photo, plans[entry.index]) }
         end,
         confirm = DevelopReadBack.confirm(context, catalog),
         dataOf = function(results)
@@ -1532,7 +1555,8 @@ local function confirmTemporary(context, catalog, written)
     end
 end
 
-function DevelopHandler.temporaryDevelopment(context, catalog, develop)
+function DevelopHandler.temporaryDevelopment(context, catalog, develop, sourcePhotoId)
+    local plan = develop.settings and settingsPlan(develop.settings)
     local preset
     if develop.preset then
         local selected, settings = DevelopHandler.resolvePreset(develop.preset)
@@ -1540,7 +1564,7 @@ function DevelopHandler.temporaryDevelopment(context, catalog, develop)
     end
     local reserve = (preset and preset.reserve or 0)
         + (develop.profile and CatalogWrite.WAIT_SECONDS + DevelopReadBack.WRITE_SETTLE_SECONDS or 0)
-        + (develop.settings and batchReserve(1) or 0)
+        + (plan and plan.reserve or 0)
         + (develop.auto_tone and AUTO_PHOTO_AND_RESTORE_SECONDS or 0)
     local function apply(photo, state, held)
         local function requireRoom()
@@ -1557,13 +1581,10 @@ function DevelopHandler.temporaryDevelopment(context, catalog, develop)
             requireRoom()
             confirmTemporary(context, catalog, preset.apply(photo).written)
         end
-        if develop.settings then
+        if plan then
             requireRoom()
-            confirmTemporary(
-                context,
-                catalog,
-                writeSettings(context, catalog, photo, develop.settings, develop.companions)
-            )
+            local written = writeSettings(context, catalog, photo, plan, develop.companions, sourcePhotoId)
+            confirmTemporary(context, catalog, written)
         end
         if develop.auto_tone then
             requireRoom()

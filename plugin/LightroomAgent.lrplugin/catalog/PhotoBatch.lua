@@ -55,8 +55,8 @@ local function inInputOrder(items, positionOf)
     end)
 end
 
-local function reserveFor(operation, started)
-    if type(operation.reserveSeconds) == "function" then return operation.reserveSeconds(started) end
+local function reserveFor(operation, started, entry)
+    if type(operation.reserveSeconds) == "function" then return operation.reserveSeconds(started, entry) end
     return operation.reserveSeconds
 end
 
@@ -132,7 +132,7 @@ function PhotoBatch.run(context, catalog, operation)
         local started, stopped, at = 0, false, 1
         local function stopping()
             if not stopped then
-                stopped, batch.stop_cause = context:stopping(reserveFor(operation, started))
+                stopped, batch.stop_cause = context:stopping(reserveFor(operation, started, entries[at]))
             end
             return stopped
         end

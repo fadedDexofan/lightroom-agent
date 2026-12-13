@@ -26,6 +26,7 @@ local PreviewHandler = PluginLoader.load "export/HandlerPreview"
 local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
+local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 
 local ExportHandler = {}
 
@@ -798,7 +799,8 @@ end
 function ExportHandler.renderCopy(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local apply, developmentSeconds = DevelopHandler.temporaryDevelopment(context, catalog, args.develop)
+    local apply, developmentSeconds =
+        DevelopHandler.temporaryDevelopment(context, catalog, args.develop, tostring(photo.localIdentifier))
     local reserve = developmentSeconds + COPY_EXPORT_RESERVE
     if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
@@ -827,6 +829,9 @@ function ExportHandler.renderSaved(args, context)
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end
     return sourceFor(args, context, function(photo, exported, fileName)
+        if args.develop and args.develop.settings and WhiteBalance.derivedMode(args.develop.settings) then
+            return { photo_id = tostring(photo.localIdentifier), needs_copy = true }
+        end
         local data = context:timed(
             "render",
             "photo " .. tostring(photo.localIdentifier),

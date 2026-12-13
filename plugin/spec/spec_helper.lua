@@ -1134,7 +1134,7 @@ function M.temporaryRender(develop, opts)
         fileName = "photo.cr3",
         smartPreviewInfo = opts.smartPreviewInfo,
         fileFormat = "RAW",
-        developSettings = { CameraProfile = "Adobe Standard", Exposure2012 = 0 },
+        developSettings = opts.saved or { CameraProfile = "Adobe Standard", Exposure2012 = 0 },
         __aiSettings = {},
     }
     local original = M.fakePhoto(source)
