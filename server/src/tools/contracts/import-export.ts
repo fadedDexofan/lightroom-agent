@@ -1,3 +1,4 @@
+import { exportBackground } from "./jobs.js";
 import { exportPhotos } from "../../export/export-photos.js";
 import { EXPORT_FORMATS, HDR_OUTPUTS_TEXT, exportSettingsSchema } from "../../export/export-settings.js";
 import { serverTool, type ToolContract } from "./contract.js";
@@ -63,6 +64,7 @@ export const IMPORT_EXPORT_TOOLS: readonly ToolContract[] = [
       type: "object",
       additionalProperties: false,
       properties: {
+        background: exportBackground,
         photo_ids: photoIdArray("Array of photo IDs or file paths to export"),
         destination: {
           type: "string",

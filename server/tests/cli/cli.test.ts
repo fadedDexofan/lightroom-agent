@@ -781,6 +781,25 @@ describe('CLI process', () => {
   );
 
   it(
+    'refuses background work in a one-shot CLI before enqueueing an export',
+    async () => {
+      const actions: string[] = [];
+      const env = await startPlugin((action) => {
+        actions.push(action);
+        return answering(action);
+      });
+      const result = await run(
+        ['call', 'export_photos', '{"photo_ids":[1],"destination":"/out","background":true}'],
+        env,
+      );
+      expect(result.code).toBe(1);
+      expect(result.stdout).toContain('background requires a long-lived MCP server');
+      expect(actions).not.toContain('write_exports');
+    },
+    CLI_TEST_MS,
+  );
+
+  it(
     'refuses an unpublished tool before starting the bridge',
     async () => {
       const env = await startPlugin(() => ({ success: true }));

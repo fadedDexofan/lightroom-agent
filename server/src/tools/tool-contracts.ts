@@ -6,6 +6,7 @@ import { PHOTO_INSPECTION_TOOLS } from "./contracts/photo-inspection.js";
 import { METADATA_TOOLS } from "./contracts/metadata.js";
 import { FOLDER_AND_COLLECTION_TOOLS } from "./contracts/folders-and-collections.js";
 import { ORGANIZATION_TOOLS } from "./contracts/organization.js";
+import { JOB_TOOLS } from "./contracts/jobs.js";
 import { IMPORT_EXPORT_TOOLS } from "./contracts/import-export.js";
 import { DEVELOP_PRESET_TOOLS } from "./contracts/develop-presets.js";
 import { DEVELOP_SETTINGS_TOOLS } from "./contracts/develop-settings.js";
@@ -46,6 +47,7 @@ export const TOOL_CONTRACTS: ToolContract[] = [
   ...FOLDER_AND_COLLECTION_TOOLS,
   ...ORGANIZATION_TOOLS,
   ...IMPORT_EXPORT_TOOLS,
+  ...JOB_TOOLS,
   ...VIEW_TOOLS,
   ...DEVELOP_PRESET_TOOLS,
   ...DEVELOP_SETTINGS_TOOLS,

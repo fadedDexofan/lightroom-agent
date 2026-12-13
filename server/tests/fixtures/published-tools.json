@@ -2177,6 +2177,10 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return a job_id immediately on a long-lived MCP server. Poll get_job for the result or use cancel_job to stop. Runs one batch only. Resend remaining into a new folder."
+          },
           "photo_ids": {
             "type": "array",
             "items": {
@@ -2419,6 +2423,61 @@
       ],
       "run": "export/HandlerExport.exportPhotoMetadata",
       "duration": "long"
+    },
+    {
+      "name": "get_job",
+      "title": "Get background job",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "description": "Read a background job by job_id. Returns state queued, running with optional progress {done, total, message}, or finished with the original tool's result envelope in result. Progress counts attempts, not confirmed writes. The leader keeps the last 50 finished jobs for 30 minutes. A missing, expired or lost job is not_found and says nothing about what changed. Check the photos before retrying.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Job id returned by a call with background true"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      },
+      "toolsets": [
+        "core"
+      ],
+      "run": "get_job"
+    },
+    {
+      "name": "cancel_job",
+      "title": "Cancel background job",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Request cancellation of a background job. Stops further batches and asks Lightroom to stop the current one. Work in progress can still finish. Poll get_job for the final result. A missing job is not_found.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Job id returned by a call with background true"
+          }
+        },
+        "required": [
+          "job_id"
+        ]
+      },
+      "toolsets": [
+        "core"
+      ],
+      "run": "cancel_job"
     },
     {
       "name": "show_module",
@@ -7783,6 +7842,10 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return a job_id immediately on a long-lived MCP server. Poll get_job for the result or use cancel_job to stop. Starts another batch with only remaining photos when time runs out, until finished or cancelled."
+          },
           "photo_ids": {
             "type": "array",
             "items": {
@@ -7919,6 +7982,10 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return a job_id immediately on a long-lived MCP server. Poll get_job for the result or use cancel_job to stop. Starts another batch with only remaining photos when time runs out, until finished or cancelled."
+          },
           "photo_ids": {
             "type": "array",
             "items": {

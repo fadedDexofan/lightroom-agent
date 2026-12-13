@@ -4,6 +4,7 @@ import type { ServerIdentity } from "./server-identity.js";
 import { LockHeldError, type InstanceLock } from "./instance-lock.js";
 import type { CallOptions } from "./dispatcher.js";
 import { refusedResponse, type ToolResponse } from "../tools/tool-result.js";
+import { Jobs } from "../tools/jobs.js";
 import { withinReplyLimit } from "../tools/reply-limit.js";
 
 export interface Leader {
@@ -15,7 +16,7 @@ export interface BridgeOptions {
   ipcPath: string;
   server: ServerIdentity;
   acquireLock: () => InstanceLock;
-  startLeader: () => Leader;
+  startLeader: (jobs: Jobs) => Leader;
   readToken: () => string | null;
   /** True when the lock holder stopped beating; followers then re-elect. */
   holderUnresponsive: () => boolean;
@@ -38,7 +39,7 @@ export function unreachableOwnerMessage(pid: number): string {
 
 type RoleState =
   | { kind: "none" }
-  | { kind: "leader"; leader: Leader; server: BrokerServer; lock: InstanceLock }
+  | { kind: "leader"; leader: Leader; server: BrokerServer; lock: InstanceLock; jobs: Jobs }
   | { kind: "follower"; client: BrokerClient; watch: NodeJS.Timeout };
 
 /**
@@ -93,13 +94,14 @@ export class Bridge {
    */
   async shutdown(graceMs: number): Promise<void> {
     if (this.state.kind === "leader") {
-      const pending = this.state.server.inFlightCalls();
-      if (pending > 0) {
-        console.error(`[bridge] finishing ${pending} call(s) from other bridges before exiting`);
-        if (!(await this.state.server.whenIdle(graceMs))) {
-          console.error("[bridge] calls from other bridges still running, exiting anyway");
-        }
-      }
+      const { server, jobs } = this.state;
+      server.beginDrain();
+      const pending = server.inFlightCalls();
+      if (pending > 0) console.error(`[bridge] finishing ${pending} call(s) from other bridges before exiting`);
+      const deadline = performance.now() + graceMs;
+      await jobs.shutdown(graceMs);
+      const idle = await server.whenIdle(Math.max(0, deadline - performance.now()));
+      if (!idle) console.error("[bridge] calls from other bridges still running, exiting anyway");
     }
     this.stop();
   }
@@ -166,9 +168,10 @@ export class Bridge {
       lock.release();
       return;
     }
+    const jobs = new Jobs();
     let leader: Leader;
     try {
-      const started = this.opts.startLeader();
+      const started = this.opts.startLeader(jobs);
       leader = { ...started, callTool: withinReplyLimit(started.callTool) };
     } catch (err) {
       server.close();
@@ -183,7 +186,7 @@ export class Bridge {
     }
     callTool = leader.callTool;
     this.electionError = null;
-    this.state = { kind: "leader", leader, server, lock };
+    this.state = { kind: "leader", leader, server, lock, jobs };
     console.error("[bridge] owning the plugin connection");
     lock.onLost(() => this.stepDown(lock));
     this.notify();

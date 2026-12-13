@@ -64,7 +64,12 @@ local function groupReserve(operation, size) return operation.reserveSeconds + (
 
 local function groupStep(context, operation, entries, at, started, blocked, finish)
     local group, items = operation.group, {}
-    local function stopping() return context:stopping(groupReserve(operation, #items + 1)) end
+    local stopCause
+    local function stopping()
+        local stop
+        stop, stopCause = context:stopping(groupReserve(operation, #items + 1))
+        return stop
+    end
     for index = at, math.min(#entries, at + group.limit - 1) do
         local entry = entries[index]
         if index > at and (entry.index ~= entries[at].index + #items or blocked(entry)) then break end
@@ -81,10 +86,13 @@ local function groupStep(context, operation, entries, at, started, blocked, fini
         if #items > 0 and not group.compatible(items[1].settings, item.settings) then break end
         items[#items + 1] = item
     end
-    if #items == 0 then return 0, true end
+    if #items == 0 then return 0, true, stopCause end
     local ok, result, written = context.ledger:attempt(group.run, items, groupReserve(operation, #items))
     if ok and not result then return 0 end
-    if not ok and #written == 0 and context:stopping(operation.reserveSeconds) then return 0, true end
+    if not ok and #written == 0 then
+        local stop, cause = context:stopping(operation.reserveSeconds)
+        if stop then return 0, true, cause end
+    end
     for offset, item in ipairs(items) do
         local entry = entries[at + offset - 1]
         group.retain(item)
@@ -129,6 +137,12 @@ function PhotoBatch.run(context, catalog, operation)
     local function loop()
         local captions = title and captionsOf(catalog, entries)
         local started, stopped, at = 0, false, 1
+        local function stopping()
+            if not stopped then
+                stopped, batch.stop_cause = context:stopping(reserveFor(operation, started))
+            end
+            return stopped
+        end
         while at <= #entries do
             local entry, count = entries[at], 1
             local photoId = tostring(entry.photo.localIdentifier)
@@ -137,17 +151,15 @@ function PhotoBatch.run(context, catalog, operation)
                 for _, reason in ipairs(listedTwice[entry.photo]) do
                     batch.failed[#batch.failed + 1] = { photo_id = photoId, reason = reason }
                 end
-            elseif held and held.remaining then
-                batch.remaining[#batch.remaining + 1] = entry.id
-            elseif held then
+            elseif held and not held.remaining then
                 batch.failed[#batch.failed + 1] = { photo_id = photoId, reason = held.reason }
-            elseif stopped or context:stopping(reserveFor(operation, started)) then
-                stopped = true
+            elseif held or stopping() then
                 batch.remaining[#batch.remaining + 1] = entry.id
             else
                 if title then context:report(started, #entries, captions[entry.photo], title) end
                 if operation.group then
-                    count, stopped = groupStep(context, operation, entries, at, started, blocked, finish)
+                    count, stopped, batch.stop_cause =
+                        groupStep(context, operation, entries, at, started, blocked, finish)
                 else
                     stopped = not finish(entry, context.ledger:attempt(operation.each, entry.photo, entry))
                 end
@@ -199,6 +211,7 @@ function PhotoBatch.reply(batch, dataOf, own)
         unknown = batch.unknown,
         not_found = batch.not_found,
         remaining = batch.remaining,
+        stop_cause = batch.stop_cause,
         warnings = warnings,
         problem = problem,
     })

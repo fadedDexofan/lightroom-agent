@@ -72,6 +72,45 @@ describe('writes on the open catalog', () => {
 });
 
 describe('createCallToolHandler', () => {
+  it.each([
+    {
+      name: 'apply_auto_adjustments',
+      args: { photo_ids: [1], tone: true },
+      action: 'apply_auto_adjustments',
+      result: { data: { results: [{ photo_id: '1', tone: 'applied', status: 'applied' }] } },
+      expected: { outcome: 'done', data: { results: [{ photo_id: '1', tone: 'applied', status: 'applied' }] } },
+    },
+    {
+      name: 'apply_denoise',
+      args: { photo_ids: [1, 2], amount: 50 },
+      action: 'apply_denoise',
+      result: {
+        data: { results: [{ photo_id: '1', status: 'unchanged' }] },
+        remaining: [2],
+        stop_cause: 'out_of_time' as const,
+      },
+      expected: {
+        outcome: 'partial',
+        data: { results: [{ photo_id: '1', status: 'unchanged' }] },
+        remaining: [2],
+        error: '1 still to process (resend remaining)',
+      },
+    },
+    {
+      name: 'export_photos',
+      args: { photo_ids: [1], destination: '/out' },
+      action: 'write_exports',
+      result: { data: { files: [{ photo_id: '1', path: '/out/1.jpg' }], destination: '/out' } },
+      expected: { outcome: 'done', data: { files: [{ photo_id: '1', path: '/out/1.jpg' }], destination: '/out' } },
+    },
+  ])('returns the foreground $name envelope in one call', async ({ name, args, action, result, expected }) => {
+    const call = vi.fn(async () => ({ id: 'x', result }));
+    const response = await makeHandler({ call })(name, args);
+    expect(envelopeOf(response)).toEqual(expected);
+    expect(response.isError).toBe(expected.outcome === 'done' ? undefined : true);
+    expect(call).toHaveBeenCalledExactlyOnceWith(action, args, expect.any(Number), undefined);
+  });
+
   it('answers invalid arguments as failed without sending anything to Lightroom', async () => {
     let calls = 0;
     const handler = makeHandler({

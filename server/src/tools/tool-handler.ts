@@ -1,4 +1,11 @@
-import { PluginNotSentError, PluginTimeoutError, type Dispatcher, type CallOptions } from "../bridge/dispatcher.js";
+import {
+  REQUEST_CANCELLED,
+  PluginNotSentError,
+  PluginTimeoutError,
+  type Dispatcher,
+  type CallOptions,
+} from "../bridge/dispatcher.js";
+import { Jobs } from "./jobs.js";
 import { timedCall } from "../bridge/timing-log.js";
 import { DevelopQueue, type DevelopTurn } from "../develop/develop-queue.js";
 import { developUseOf } from "./tool-contracts.js";
@@ -7,9 +14,12 @@ import { TIMEOUT_MS_BY_DURATION } from "./tool-durations.js";
 import {
   finishLost,
   finishReply,
+  inputFailure,
   refusedResponse,
   toolResponse,
   unknownToolResponse,
+  type PluginReply,
+  type Input,
   type ToolResponse,
 } from "./tool-result.js";
 import { CHECKED_CONTRACTS, validateToolArgs } from "./validate-args.js";
@@ -17,9 +27,13 @@ import { CHECKED_CONTRACTS, validateToolArgs } from "./validate-args.js";
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
   admitted: () => number | null;
+  jobs?: Jobs;
+  oneShot?: boolean;
   notReadyMessage?: () => string;
   settleReadiness?: () => Promise<void>;
 }
+
+export const BACKGROUND_UNAVAILABLE = "background requires a long-lived MCP server.";
 
 export const NOT_CONNECTED_MESSAGE =
   "Lightroom plugin not connected. Bring Lightroom to the front or click 'Start Server' in Plug-in Manager.";
@@ -36,6 +50,7 @@ const CONNECTION_CHANGED_MESSAGE =
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
   const queue = new DevelopQueue();
+  const jobs = deps.jobs ?? new Jobs();
   const handle = async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
     const checked = CHECKED_CONTRACTS.get(name);
     if (!checked) return unknownToolResponse(name);
@@ -44,50 +59,81 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     const invalid = validateToolArgs(checked, values);
     if (invalid) return refusedResponse(invalid);
 
+    const { run } = contract;
+    if ("job" in run) return toolResponse(jobs.handle(run.job, values.job_id as string));
+    const { background, ...params } = values;
+    if (background && deps.oneShot) return refusedResponse(BACKGROUND_UNAVAILABLE);
+
     await deps.settleReadiness?.();
     const notReady = () => deps.notReadyMessage?.() ?? NOT_CONNECTED_MESSAGE;
     const generation = deps.admitted();
     if (generation === null) return refusedResponse(notReady());
     const withdrawn = (): string | null => (deps.admitted() === generation ? null : CONNECTION_CHANGED_MESSAGE);
     const readOnly = isReadOnlyContract(contract);
-    let held: DevelopTurn | null = null;
-    const send: Dispatcher["call"] = async (action, params, timeoutMs, callOptions) => {
-      const reason = withdrawn();
-      if (reason !== null) throw new PluginNotSentError(reason);
-      const dispatch = (budget: number) => deps.dispatcher.call(action, params, budget, callOptions);
-      const dispatchWithin = (turn: DevelopTurn, budget: number) =>
-        dispatch(budget).catch((error: unknown) => {
-          if (error instanceof PluginTimeoutError) turn.outlive(error.settled);
-          throw error;
-        });
-      if (held) return dispatchWithin(held, timeoutMs);
-      if (!developUseOf(action)) return dispatch(timeoutMs);
-      const turn = await queue.run(name, timeoutMs, callOptions?.signal, (own) => {
-        const late = withdrawn();
-        if (late !== null) throw new PluginNotSentError(late);
-        return dispatchWithin(own, own.remainingMs);
-      });
-      if (!turn.ran) throw new PluginNotSentError(turn.reason);
-      return turn.value;
-    };
-
-    const { run } = contract;
     const budgetMs = TIMEOUT_MS_BY_DURATION[contract.duration ?? "quick"];
-    try {
-      if (!("server" in run)) return toolResponse(finishReply(readOnly, await send(name, values, budgetMs, options)));
-      if (!contract.develop)
-        return toolResponse(finishReply(readOnly, await run.server(values, { call: send }, budgetMs, options)));
-      const turn = await queue.run(name, budgetMs, options?.signal, async (own) => {
+    let held: DevelopTurn | null = null;
+    const execute = (input: ToolArgs, options?: CallOptions, dispatched?: () => void): Promise<PluginReply> => {
+      const send: Dispatcher["call"] = async (action, params, timeoutMs, callOptions) => {
         const reason = withdrawn();
-        if (reason !== null) return refusedResponse(reason);
-        held = own;
-        return toolResponse(finishReply(readOnly, await run.server(values, { call: send }, own.remainingMs, options)));
-      });
-      return turn.ran ? turn.value : refusedResponse(turn.reason);
-    } catch (error) {
+        if (reason !== null) throw new PluginNotSentError(reason);
+        const dispatch = (budget: number) => {
+          dispatched?.();
+          return deps.dispatcher.call(action, params, budget, callOptions);
+        };
+        const dispatchWithin = (turn: DevelopTurn, budget: number) =>
+          dispatch(budget).catch((error: unknown) => {
+            if (error instanceof PluginTimeoutError) turn.outlive(error.settled);
+            throw error;
+          });
+        if (held) return dispatchWithin(held, timeoutMs);
+        if (!developUseOf(action)) return dispatch(timeoutMs);
+        const turn = await queue.run(name, timeoutMs, callOptions?.signal, (own) => {
+          const late = withdrawn();
+          if (late !== null) throw new PluginNotSentError(late);
+          return dispatchWithin(own, own.remainingMs);
+        });
+        if (!turn.ran) throw new PluginNotSentError(turn.reason);
+        return turn.value;
+      };
+
+      return "server" in run
+        ? run.server(input, { call: send }, held?.remainingMs ?? budgetMs, options)
+        : send(name, input, budgetMs, options);
+    };
+    const lost = (error: unknown) =>
+      finishLost(readOnly, failureText(name, readOnly, error), !(error instanceof PluginNotSentError));
+    if (background) {
+      if (options?.signal?.aborted) return refusedResponse(REQUEST_CANCELLED);
       return toolResponse(
-        finishLost(readOnly, failureText(name, readOnly, error), !(error instanceof PluginNotSentError)),
+        jobs.start(name, params.photo_ids as Input[], async (photo_ids, options, dispatched) => {
+          try {
+            return await execute({ ...params, photo_ids }, options, dispatched);
+          } catch (error) {
+            const failure = lost(error);
+            const problem = failure.error;
+            return {
+              result:
+                failure.outcome === "unknown"
+                  ? { unknown: photo_ids.map((id) => inputFailure(id, problem)), problem }
+                  : { remaining: photo_ids, problem },
+            };
+          }
+        }),
       );
+    }
+    try {
+      if ("server" in run && contract.develop) {
+        const turn = await queue.run(name, budgetMs, options?.signal, async (own) => {
+          const reason = withdrawn();
+          if (reason !== null) return refusedResponse(reason);
+          held = own;
+          return toolResponse(finishReply(readOnly, await execute(params, options)));
+        });
+        return turn.ran ? turn.value : refusedResponse(turn.reason);
+      }
+      return toolResponse(finishReply(readOnly, await execute(params, options)));
+    } catch (error) {
+      return toolResponse(lost(error));
     }
   };
   return (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> =>

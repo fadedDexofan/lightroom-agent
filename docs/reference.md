@@ -16,6 +16,15 @@ What the tools do, configuration, toolsets, the command line and mask certificat
 - **Show.** Open a Lightroom module or Library's People view on the person's screen (`show_module`; the module is read back, the People view only requested, and it can clear the selection), and play a slideshow of two or more chosen photos (`start_slideshow`), then stop it and bring back the module, source and selection from before (`stop_slideshow`). Lightroom reports no playing state, so call `stop_slideshow` before any other call.
 - **Export.** To a folder or through an export preset, with output sharpening, colour space, metadata and file naming set for the call; the reply lists the files written in `files` with each `photo_id` and `path`. `export_photos` defaults to `on_existing: "rename"`. With `"version"`, after resolving duplicate names within the call by copy name or photo id, it tries the first free name in order (`A.jpg`, `A-v2.jpg`, `A-v3.jpg`, …). Both `"skip"` and `"version"` read the planned path even for one photo and fail that photo if Lightroom gives no single path. If Lightroom allocates no rendition and a file exists at that path, `"skip"` lists the photo in `skipped` and `"version"` fails it with the path. Without a file, both fail the photo. Only allocated photos count as dispatched. If Lightroom allocates a different path under `"version"`, the tool refuses that attempt for the photo and rebuilds the session for the others. If time runs short before dispatch, the tool can discard the entire plan and try a smaller group. The photo can then export successfully under a newly checked name. A different path first reported after dispatch or a lost result is `unknown`. HDR output writes JPEG, AVIF or JPEG XL, with an SDR base and a gain map or, for AVIF and JPEG XL, as native PQ, in the combinations Lightroom was seen to export; a photo without an HDR edit is refused from an HDR export before its export starts.
 
+## Background jobs
+
+On a long-lived MCP server, pass `background: true` to `apply_auto_adjustments`, `apply_denoise` or `export_photos`. A successful start returns `data.job_id`. Keep this private ID to check the job from any client of the same leader. The one-shot CLI refuses background starts. Omit the option or set it to `false` to wait for the usual result.
+
+- Call `get_job` with `job_id`. Its `data.state` is `queued`, `running` or `finished`. While running, `data.progress` can show `done`, `total` and `message`. The count tracks attempts. When finished, read `data.result.outcome` and the rest of the original tool's result envelope. A successful poll only confirms retrieval.
+- Auto and Denoise each take a new Develop turn and a fresh 300-second budget for the photos left in `remaining` when time ran out. They never retry `failed` or `unknown` items. Export runs once to preserve file naming and sequence numbers. Resend its `remaining` into a new folder.
+- `cancel_job` with `job_id` requests a stop. Lightroom's own Cancel also stops the job. Work in flight may still land. Poll to completion before retrying. A lost reply after dispatch leaves that batch's inputs `unknown`. An expired queue wait or cancellation before dispatch leaves them in `remaining`.
+- Keep the MCP session that owns the bridge open until you have read the result. A different client can disconnect while the leader keeps working. Closing the only stdio client shuts down its server. The leader then requests cancellation of active jobs and waits within its shutdown grace period. Work already sent may still land. A running leader keeps up to 50 finished jobs for 30 minutes after completion. A new leader has none of those records. A missing or expired ID is `not_found` and says nothing about what changed. Read the affected photos or files before retrying.
+
 ## Configuration
 
 The server reads these environment variables when it starts:
@@ -39,7 +48,7 @@ To change the ports, set both variables and enter the same values in the plug-in
 
 | Toolset | Contents |
 | --- | --- |
-| `core` | The open catalog's path and name, catalog search, metadata (with GPS, location and private AI scores), keywords, collections, ratings, flags and labels, previews, renders and detail crops, the Subject box, focus triage, import, export, undo and removal from the catalog, modules, the People view and slideshows. Always on. |
+| `core` | The open catalog's path and name, catalog search, metadata (with GPS, location and private AI scores), keywords, collections, ratings, flags and labels, previews, renders and detail crops, the Subject box, focus triage, import, export, job status and cancellation, undo and removal from the catalog, modules, the People view and slideshows. Always on. |
 | `develop` | Develop settings, global Point Color, crop, rotation, Guided Upright, presets, style match, snapshots, virtual copies, treatment, profile, process version, Lens Blur, Denoise, Raw Details and Super Resolution, Auto, reset, Update AI Settings, creating Remove and Heal spots, deleting spots and editing a Heal spot's opacity, removing distracting people, Reflection Removal, and `get_mask_write_admission`, which reports admission for spot creation and guarded mask writes (conditions in [Mask construction and certification](#mask-construction-and-certification)). |
 | `masks` | Every mask tool: listing, batch status, geometry, AI masks, sliders, curves, Point Color, deletion. |
 | `all` | All of the above. |
@@ -48,7 +57,7 @@ To change the ports, set both variables and enter the same values in the plug-in
 
 `LIGHTROOM_AGENT_READ_ONLY=true` hides every tool that writes and refuses calls to them before they reach Lightroom. A read still commits a slider change pending in Develop, as every call does except `get_photo_preview`, `get_photo_previews`, `get_photo_preview_files`, `get_photo_stats`, `find_duplicate_groups`, `assess_focus`, `get_mask_status` and `get_catalog_info`; `measure_image` does not reach Lightroom.
 
-- Exports count as writes.
+- Exports and `cancel_job` count as writes. `get_job` stays available.
 - Tools that write files count as writes, `get_photo_preview_files`, `get_develop_settings_file` and `resolve_file_names` included, though they leave the catalog unchanged.
 - `get_photo_detail` and `get_subject_box` export the photo. `render_photo` can also fall back to an export. All three count as writes.
 - `show_module`, `start_slideshow` and `stop_slideshow` stay available: they change Lightroom's module, source and selection, not the catalog.

@@ -30,10 +30,14 @@ function RequestContext:isCanceled() return self.cancelled or (self.scope ~= nil
 
 function RequestContext:timeLeft() return self.deadline - LrDate.currentTime() end
 
-function RequestContext:stopping(reserveSeconds) return self:isCanceled() or self:timeLeft() < reserveSeconds end
+function RequestContext:stopping(reserveSeconds)
+    if self:isCanceled() then return true, "cancelled" end
+    if self:timeLeft() < reserveSeconds then return true, "out_of_time" end
+    return false
+end
 
 function RequestContext:requireRunning(before)
-    if self:isCanceled() then Reply.refuse("the call was cancelled before " .. before) end
+    if self:isCanceled() then Reply.refuse("the call was cancelled before " .. before, "cancelled") end
     if self:timeLeft() <= 0 then Reply.refuse("the call's time ran out before " .. before) end
 end
 

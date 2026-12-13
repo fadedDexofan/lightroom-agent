@@ -56,7 +56,14 @@ describe('published tool contracts', () => {
         ...TOOL_DEFINITIONS[index],
         toolsets: toolsetsOf(contract),
         preflight: contract.preflight,
-        run: 'plugin' in contract.run ? contract.run.plugin : 'server' in contract.run ? 'server' : 'local',
+        run:
+          'plugin' in contract.run
+            ? contract.run.plugin
+            : 'server' in contract.run
+              ? 'server'
+              : 'job' in contract.run
+                ? contract.run.job + '_job'
+                : 'local',
         duration: contract.duration,
         develop: contract.develop,
         rules: contract.rules?.map((rule) => rule.text),

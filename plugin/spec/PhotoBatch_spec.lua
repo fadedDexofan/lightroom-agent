@@ -114,6 +114,7 @@ describe("PhotoBatch.run", function()
         local reply =
             require("export/HandlerExport").exportPhotos({ photo_ids = inputs, destination = "/out" }, context)
         assert.are.same({ "21", "22" }, reply.remaining)
+        assert.are.equal("cancelled", reply.stop_cause)
         assert.is_nil(stopped)
         assert.are.equal(20, #dispatched)
         assert.are.equal("Export photo 20 (one Export history step and the exported mark)", dispatched[20])
@@ -137,6 +138,28 @@ describe("PhotoBatch.run", function()
             done
         )
     end)
+
+    for _, cause in ipairs({ "cancelled", "out_of_time" }) do
+        it("names " .. cause .. " when the next photo cannot start", function()
+            local PhotoBatch, catalog = setup()
+            local context = helper.requestContext()
+            local batch = PhotoBatch.run(context, catalog, {
+                inputs = { "1", "/2.jpg", 3 },
+                reserveSeconds = 5,
+                each = function()
+                    if cause == "cancelled" then
+                        context.scope = { isCanceled = function() return true end }
+                    else
+                        context.deadline = context.receivedAt
+                    end
+                    return {}
+                end,
+            })
+            local reply = PhotoBatch.reply(batch, function(results) return { results = results } end)
+            assert.are.same({ "/2.jpg", 3 }, reply.remaining)
+            assert.are.equal(cause, reply.stop_cause)
+        end)
+    end
 
     it("stops_at_reserve: lists the photo that does not fit and every later one as remaining, as given", function()
         local PhotoBatch, catalog = setup()

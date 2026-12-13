@@ -1,6 +1,6 @@
 import { PluginNotSentError, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
 import { roundToPrecision, ruleOnPhotoText, rulesBrokenBy, rulesTouchedBy, type Rounded } from "./develop-keys.js";
-import { withWarnings, type Input, type OnePhoto, type PluginReply } from "../tools/tool-result.js";
+import { inputFailure, withWarnings, type Input, type OnePhoto, type PluginReply } from "../tools/tool-result.js";
 
 export interface DevelopWriteArgs {
   photo_ids: OnePhoto;
@@ -43,11 +43,11 @@ export async function storedRows(
   dispatcher: Pick<Dispatcher, "call">,
   budgetMs: number,
   options?: CallOptions,
-): Promise<{ rows: StoredRow[] } | { reply: PluginReply }> {
+): Promise<{ rows: StoredRow[] } | { reply: PluginReply & { error: string } }> {
   const reply = await beforeWrite(
     dispatcher.call("read_settings_by_input", { photo_ids: inputs, keys }, budgetMs, options),
   );
-  if (reply.error !== undefined) return { reply };
+  if (reply.error !== undefined) return { reply: { ...reply, error: reply.error } };
   return { rows: (reply.result as { data: { rows: StoredRow[] } }).data.rows };
 }
 
@@ -152,9 +152,7 @@ export async function setDevelopSettings(
 
 function lostItem(item: Judged, reason: string) {
   if ("known" in item && item.known !== undefined) return { photo_id: item.known, reason };
-  return typeof item.photo_id === "number" || /^\d+$/.test(item.photo_id)
-    ? { photo_id: String(item.photo_id), reason }
-    : { path: item.photo_id, reason };
+  return inputFailure(item.photo_id, reason);
 }
 
 function lostSplit(photos: Judged[], reason: string): PluginReply {
