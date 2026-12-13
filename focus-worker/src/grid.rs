@@ -124,7 +124,7 @@ impl<T: Copy> Grid<T> {
     }
 
     pub(crate) fn at(&self, x: u32, y: u32) -> Option<T> {
-        if x < self.width() && y < self.height() {
+        if x < self.width() {
             self.cells
                 .get(y as usize * self.width() as usize + x as usize)
                 .copied()
