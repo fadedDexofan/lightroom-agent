@@ -75,6 +75,89 @@ describe("HandlerTreatment", function()
         assert.are.same({ "collection" }, state.sources)
     end
 
+    it("set_profile writes Adobe Monochrome and confirms Lightroom's black and white treatment in one step", function()
+        local photo = helper.fakePhoto({
+            id = "1",
+            fileFormat = "RAW",
+            cameraModel = "Canon EOS R7",
+            developSettings = {
+                Look = { Name = "Adobe Color", UUID = "B952C231111CD8E0ECCF14B86BAA7077" },
+                CameraProfile = "Adobe Standard",
+                ConvertToGrayscale = false,
+                Vibrance = 0,
+                Saturation = 0,
+                HueAdjustmentRed = 0,
+                SaturationAdjustmentGreen = 0,
+                LuminanceAdjustmentBlue = 0,
+            },
+            applyClears = {
+                "Vibrance",
+                "Saturation",
+                "HueAdjustmentRed",
+                "SaturationAdjustmentGreen",
+                "LuminanceAdjustmentBlue",
+            },
+            applyAlso = { GrayMixerRed = 0, GrayMixerBlue = 0 },
+        })
+        local rawCatalog = helper.fakeCatalog({ photos = { photo } })
+        helper.installImport({
+            LrApplication = { activeCatalog = function() return rawCatalog end },
+            LrTasks = { pcall = pcall, sleep = function() end },
+        })
+        package.loaded["develop/HandlerDevelop"] = nil
+        local mono = {
+            CameraProfile = "Adobe Standard",
+            ConvertToGrayscale = true,
+            Look = {
+                Name = "Adobe Monochrome",
+                UUID = "0CFE8F8AB5F63B2A73CE0B0077D20817",
+                Amount = 1,
+                SupportsAmount = false,
+                SupportsMonochrome = false,
+                SupportsOutputReferred = false,
+                Copyright = "© 2018 Adobe Systems, Inc.",
+                Group = { ["x-default"] = "Profiles" },
+                Parameters = {
+                    Version = "10.3",
+                    ProcessVersion = "10.0",
+                    Clarity2012 = 8,
+                    ConvertToGrayscale = true,
+                    CameraProfile = "Adobe Standard",
+                    LookTable = "73ED6C18DDE909DD7EA2D771F5AC282D",
+                    ToneCurvePV2012 = { 0, 0, 64, 56, 128, 128, 192, 197, 255, 255 },
+                    ToneCurvePV2012Red = { 0, 0, 255, 255 },
+                    ToneCurvePV2012Green = { 0, 0, 255, 255 },
+                    ToneCurvePV2012Blue = { 0, 0, 255, 255 },
+                },
+            },
+            Table_73ED6C18DDE909DD7EA2D771F5AC282D = "fixture-look-table",
+        }
+        local candidate = {
+            kind = "look",
+            group = "Adobe Raw",
+            name = "Adobe Monochrome",
+            uuid = "0CFE8F8AB5F63B2A73CE0B0077D20817",
+            base = "Adobe Standard",
+            raw = true,
+            monochrome = true,
+            settings = require("shared/JsonValue").of(mono),
+        }
+        local reply = require("develop/HandlerDevelop").setProfile({
+            photo_ids = { "1" },
+            candidates = { candidate },
+            bases = { { kind = "dcp", camera = "Canon EOS R7", name = "Adobe Standard" } },
+        }, helper.requestContext())
+
+        assert.are.same({
+            photo_id = "1",
+            profile = "Adobe Monochrome",
+            amount = 100,
+            treatment = "black_and_white",
+        }, helper.onePhoto(reply))
+        assert.are.same({ "apply" }, photo:getRawMetadata("__writes"))
+        assert.are.same(mono, photo:getRawMetadata("__appliedSettings"))
+    end)
+
     it("converts each photo alone through Lightroom and reports the flag and the profile before and after", function()
         setup()
         local result = Handler.set({ photo_ids = { "1", "/2.arw" }, treatment = "black_and_white" })

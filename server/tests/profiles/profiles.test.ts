@@ -45,10 +45,11 @@ describe('list_profiles', () => {
           camera: 'Canon EOS R7',
           camera_matched: true,
           choices: [
-            { index: 12, settable: true },
-            { index: 1, settable: true },
-            { index: 11, settable: false, reason: 'a black and white profile is not settable yet' },
-            { index: 9, settable: true },
+            { index: 13, settable: true, treatment: 'color' },
+            { index: 1, settable: true, treatment: 'color' },
+            { index: 12, settable: true, treatment: 'black_and_white' },
+            { index: 10, settable: true, treatment: 'color' },
+            { index: 8, settable: false, treatment: 'color', reason: 'requires per-photo AI data' },
           ],
         },
       },
@@ -66,14 +67,18 @@ describe('list_profiles', () => {
         camera: 'Canon EOS R7',
         groups: [
           {
+            group: 'Adaptive',
+            profiles: [{ name: 'Adaptive: Portrait', settable: false, why_not: 'requires per-photo AI data' }],
+          },
+          {
             group: 'Adobe Raw',
             profiles: [{ name: 'Adobe Color', uuid: 'B952C231111CD8E0ECCF14B86BAA7077', settable: true }],
           },
           {
             group: 'Camera Matching',
             profiles: [
-              { name: 'Camera Monochrome', settable: false, why_not: 'a black and white profile is not settable yet' },
-              { name: 'Camera Standard', settable: true },
+              { name: 'Camera Monochrome', settable: true, treatment: 'black_and_white' },
+              { name: 'Camera Standard', settable: true, treatment: 'color' },
             ],
           },
           { group: 'Legacy', profiles: [{ name: 'Adobe Standard', settable: true }] },
@@ -289,10 +294,50 @@ describe('render_photo', () => {
 describe('set_profile', () => {
   const adobeStandard = LISTED.filter((profile) => profile.kind === 'dcp' && profile.name === 'Adobe Standard');
 
+  it.each([
+    [
+      'B&W 01',
+      {
+        Look: {
+          Name: 'B&W 01',
+          Parameters: { ConvertToGrayscale: true, RGBTable: '0A0B0C0D0E0F10111213141516171819' },
+        },
+        Table_0A0B0C0D0E0F10111213141516171819: 'fixture-bw-table',
+      },
+    ],
+    ['Camera Monochrome', { CameraProfile: 'Camera Monochrome', Look: {} }],
+  ] as const)(
+    'sends the treatment alongside %s for both a write and a temporary development',
+    async (profile, settings) => {
+      const { handler, call } = handlerWith(() => ({ id: '1', error: 'stop after resolution', effect: 'none' }));
+      await handler('set_profile', { photo_ids: [7], profile });
+      await handler('render_photo', { photo_ids: [7], develop: { profile } });
+      const choice = { candidates: [{ name: profile, settings: { ...settings, ConvertToGrayscale: true } }] };
+      expect(call.mock.calls.map(([action, params]) => [action, params])).toMatchObject([
+        ['write_profile', choice],
+        ['prepare_renders', { developments: [{ profile: choice }] }],
+      ]);
+    },
+  );
+
+  it('identifies an Adaptive profile for the gate and reports its refusal per photo', async () => {
+    const { handler, call } = handlerWith(() => ({
+      id: '1',
+      result: { failed: [{ photo_id: '7', reason: 'An Adaptive profile requires per-photo AI data' }] },
+    }));
+    const reply = await handler('set_profile', { photo_ids: [7], profile: 'Adaptive: Portrait' });
+    expect(call.mock.calls[0][1]).toMatchObject({ candidates: [{ name: 'Adaptive: Portrait', adaptive: true }] });
+    expect(envelopeOf(reply)).toMatchObject({
+      outcome: 'failed',
+      failed: [{ photo_id: '7', reason: 'An Adaptive profile requires per-photo AI data' }],
+    });
+  });
+
   it('sends_the_profile_read_from_its_file: the expanded Look with its tables, or a camera profile with an empty Look', async () => {
     const { handler, call } = handlerWith(() => ({ id: '1', result: { data: { photo_id: '7' } } }));
 
     await handler('set_profile', { photo_ids: [7], profile: 'Adobe Color' });
+    await handler('set_profile', { photo_ids: [7], profile: 'Adobe Monochrome' });
     await handler('set_profile', { photo_ids: [7], uuid: 'DEA6FAEE53043AC17C1EB384D11F32F7' });
     await handler('set_profile', { photo_ids: [7], profile: 'Camera Standard', group: 'Camera Matching' });
     await handler('set_profile', { photo_ids: [7], profile: 'Warm Base' });
@@ -341,6 +386,45 @@ describe('set_profile', () => {
             {
               ...LISTED[1],
               settings: {
+                CameraProfile: 'Adobe Standard',
+                ConvertToGrayscale: true,
+                Look: {
+                  Name: 'Adobe Monochrome',
+                  UUID: '0CFE8F8AB5F63B2A73CE0B0077D20817',
+                  Amount: 1,
+                  SupportsAmount: false,
+                  SupportsMonochrome: false,
+                  SupportsOutputReferred: false,
+                  Copyright: '© 2018 Adobe Systems, Inc.',
+                  Group: { 'x-default': 'Profiles' },
+                  Parameters: {
+                    Version: '10.3',
+                    ProcessVersion: '10.0',
+                    Clarity2012: 8,
+                    ConvertToGrayscale: true,
+                    CameraProfile: 'Adobe Standard',
+                    LookTable: '73ED6C18DDE909DD7EA2D771F5AC282D',
+                    ToneCurvePV2012: [0, 0, 64, 56, 128, 128, 192, 197, 255, 255],
+                    ToneCurvePV2012Red: [0, 0, 255, 255],
+                    ToneCurvePV2012Green: [0, 0, 255, 255],
+                    ToneCurvePV2012Blue: [0, 0, 255, 255],
+                  },
+                },
+                Table_73ED6C18DDE909DD7EA2D771F5AC282D: 'fixture-monochrome-table',
+              },
+            },
+          ],
+          bases: adobeStandard,
+        },
+      ],
+      [
+        'write_profile',
+        {
+          photo_ids: [7],
+          candidates: [
+            {
+              ...LISTED[2],
+              settings: {
                 Look: {
                   Name: 'Artistic 01',
                   UUID: 'DEA6FAEE53043AC17C1EB384D11F32F7',
@@ -371,7 +455,7 @@ describe('set_profile', () => {
         'write_profile',
         {
           photo_ids: [7],
-          candidates: [{ ...LISTED[11], settings: { CameraProfile: 'Camera Standard', Look: {} } }],
+          candidates: [{ ...LISTED[12], settings: { CameraProfile: 'Camera Standard', Look: {} } }],
           bases: [],
         },
       ],
@@ -381,7 +465,7 @@ describe('set_profile', () => {
           photo_ids: [7],
           candidates: [
             {
-              ...LISTED[7],
+              ...LISTED[8],
               settings: {
                 CameraProfile: 'Adobe Standard',
                 Look: {

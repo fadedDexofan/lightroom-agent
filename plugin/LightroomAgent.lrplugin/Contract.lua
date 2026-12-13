@@ -299,6 +299,10 @@ return {
             writtenWith = { key = "WhiteBalance", value = "Custom" },
         },
     },
+    TREATMENT_KEYS = {
+        color = { "Vibrance", "Saturation", "SaturationAdjustmentRed", "SaturationAdjustmentOrange", "SaturationAdjustmentYellow", "SaturationAdjustmentGreen", "SaturationAdjustmentAqua", "SaturationAdjustmentBlue", "SaturationAdjustmentPurple", "SaturationAdjustmentMagenta", "HueAdjustmentRed", "HueAdjustmentOrange", "HueAdjustmentYellow", "HueAdjustmentGreen", "HueAdjustmentAqua", "HueAdjustmentBlue", "HueAdjustmentPurple", "HueAdjustmentMagenta", "LuminanceAdjustmentRed", "LuminanceAdjustmentOrange", "LuminanceAdjustmentYellow", "LuminanceAdjustmentGreen", "LuminanceAdjustmentAqua", "LuminanceAdjustmentBlue", "LuminanceAdjustmentPurple", "LuminanceAdjustmentMagenta" },
+        black_and_white = { "GrayMixerRed", "GrayMixerOrange", "GrayMixerYellow", "GrayMixerGreen", "GrayMixerAqua", "GrayMixerBlue", "GrayMixerPurple", "GrayMixerMagenta" },
+    },
     WHITE_BALANCE_KEYS = { "WhiteBalance", "Temperature", "Tint" },
     LOCAL_KEYS = {
         { name = "local_Exposure", stored = "LocalExposure2012", scale = 4 },
@@ -510,5 +514,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.7.0",
-    BUILD = "9c182442b01c1390",
+    BUILD = "0a8902a12b0d72fd",
 }

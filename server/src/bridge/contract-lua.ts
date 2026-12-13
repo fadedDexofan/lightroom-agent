@@ -1,5 +1,11 @@
 import { treeDigest } from "./build-identity.js";
-import { DEVELOP_KEYS, LOCAL_KEYS, WHITE_BALANCE_KEYS, transfersStyle } from "../develop/develop-keys.js";
+import {
+  DEVELOP_KEYS,
+  LOCAL_KEYS,
+  TREATMENT_KEYS,
+  WHITE_BALANCE_KEYS,
+  transfersStyle,
+} from "../develop/develop-keys.js";
 import { EXPORT_FORMATS, EXPORT_SETTINGS, HDR_OUTPUTS, HDR_OUTPUTS_TEXT } from "../export/export-settings.js";
 import { MAX_IMAGE_BYTES } from "../export/preview-sizes.js";
 import { DETAIL_RENDER_FOLDER } from "../export/photo-detail.js";
@@ -97,6 +103,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       ...(key.derives ? { derives: [...key.derives] } : {}),
       ...(key.removes ? { removes: { value: key.removes.value, keys: [...key.removes.keys] } } : {}),
     })),
+    TREATMENT_KEYS,
     WHITE_BALANCE_KEYS,
     LOCAL_KEYS: LOCAL_KEYS.map(({ range: _range, ...key }): LuaValue => key),
     EXPORT_SETTINGS: EXPORT_SETTINGS.map(({ name, type, values }): LuaValue => ({

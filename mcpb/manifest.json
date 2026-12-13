@@ -320,7 +320,7 @@
     },
     {
       "name": "list_profiles",
-      "description": "List the profiles one photo can take, read from Lightroom Classic's bundled profiles and the user's Camera Raw Settings and CameraProfiles folders, grouped, each with name, uuid (Looks only), settable and why_not."
+      "description": "List the profiles one photo can take, read from Lightroom Classic's bundled profiles and the user's Camera Raw Settings and CameraProfiles folders, grouped, each with name, uuid (Looks only), treatment (color or black_and_white), settable and why_not when refused."
     },
     {
       "name": "set_profile",

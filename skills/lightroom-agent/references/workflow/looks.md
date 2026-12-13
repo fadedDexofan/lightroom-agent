@@ -46,7 +46,7 @@ Where it serves: sunrise and sunset, backlit or rim-lit scenes, glints on water,
 
 It serves when gesture, form, texture and light carry the picture and colour adds nothing or distracts: clashing colours in the surroundings, a grey day, mixed light no white balance settles, rim light and silhouettes, fur and feather pattern, architectural rhythm. It does not serve when colour is the subject, or when subject and background differ only in hue at the same lightness.
 
-1. Convert a copy with `set_treatment` `black_and_white` ([tools](../tools/develop.md#black-and-white)) and judge the converted base before adding contrast.
+1. On a RAW copy, choose a settable black and white profile with `set_profile`, or let Lightroom choose with `set_treatment` `black_and_white` ([tools](../tools/develop.md#black-and-white)). Judge the converted base before adding contrast.
 2. The mix is the main control: name the colour families of the subject and its surroundings on the colour version, then move each family's `GrayMixer*` key to separate them (darken green and yellow to sink foliage behind a pale animal, darken blue for a deeper sky, lighten orange for skin or fur). The step that shows depends on the family's saturation: in the same one-frame trial as the Glow observation, ±25 was invisible on low-saturation water and ±60 was needed there. Judge each move on the render. Strong opposite moves on neighbouring hues tear smooth gradients and raise noise: check skies in a detail crop.
 3. Then tone: contrast, curve, local light; grain only as a chosen quality.
 4. Fringes: Defringe does not act here ([tools](../tools/develop.md#write-develop-settings)); a colour fringe becomes a light or dark edge whose brightness depends on the mix.

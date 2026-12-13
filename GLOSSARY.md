@@ -24,7 +24,7 @@ The white-balance family (`WhiteBalance`, the absolute pair `Temperature` and `T
 
 ### Look profile and camera profile
 
-The two kinds of profile Lightroom's Profile Browser offers. A Look profile is an XMP file with `PresetType="Look"`: its settings become the photo's profile Look, and it may name a base camera profile. A camera profile is a DCP file made for one camera model (its `UniqueCameraModel`), set as `CameraProfile` with no Look. `list_profiles` reads both from Lightroom's bundled folders and Camera Raw's user folders and lists those the photo can take; `set_profile` sets one only when it is settable, a class the probes showed renders the same as Lightroom's own pick.
+The two kinds of profile Lightroom's Profile Browser offers. A Look profile is an XMP file with `PresetType="Look"`: its settings become the photo's profile Look, and it may name a base camera profile. A camera profile is a DCP file made for one camera model (its `UniqueCameraModel`), set as `CameraProfile` with no Look. `list_profiles` reads both from Lightroom's bundled folders and Camera Raw's user folders and lists those the photo can take. Each entry names its treatment and whether `set_profile` can apply it to that photo. A black and white profile also sets the photo's treatment to `black_and_white` in the same write.
 
 - Avoid: profile preset, DCP look
 

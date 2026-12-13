@@ -2392,6 +2392,18 @@ describe("HandlerDevelop.setProfile", function()
         return listed
     end)()
     local WRITES = {
+        ["Camera Monochrome"] = { CameraProfile = "Camera Monochrome", Look = {}, ConvertToGrayscale = true },
+        ["B&W 01"] = {
+            ConvertToGrayscale = true,
+            Look = {
+                Name = "B&W 01",
+                UUID = "D4C8F3E1A9B24B6C8E7F0A1B2C3D4E01",
+                Amount = 1,
+                SupportsAmount = true,
+                Parameters = { ConvertToGrayscale = true, RGBTable = "0A0B0C0D0E0F10111213141516171819" },
+            },
+            Table_0A0B0C0D0E0F10111213141516171819 = "fixture-bw-table",
+        },
         ["Adobe Color"] = {
             CameraProfile = "Adobe Standard",
             Look = {
@@ -2519,8 +2531,8 @@ describe("HandlerDevelop.setProfile", function()
 
         assert.are.same({
             results = {
-                { photo_id = "1", profile = "Artistic 01", amount = 100 },
-                { photo_id = "3", profile = "Artistic 01", amount = 100 },
+                { photo_id = "1", treatment = "color", profile = "Artistic 01", amount = 100 },
+                { photo_id = "3", treatment = "color", profile = "Artistic 01", amount = 100 },
             },
         }, reply.data)
         assert.are.equal(1, #reply.failed)
@@ -2539,6 +2551,7 @@ describe("HandlerDevelop.setProfile", function()
                 local choices = {}
                 for _, choice in ipairs(reply.choices) do
                     local profile = LISTED[choice.index]
+                    if profile.monochrome then assert.are.equal("black_and_white", choice.treatment) end
                     local name = profile.name .. (profile.camera and " (" .. profile.camera .. ")" or "")
                     assert.are.equal(choice.settable, choice.reason == nil)
                     choices[name] = choice.reason or true
@@ -2562,25 +2575,25 @@ describe("HandlerDevelop.setProfile", function()
                 end
                 assert.are.same({}, names)
             end
-            local BW, ADAPTIVE =
-                "a black and white profile is not settable yet", "an Adaptive profile is not settable yet"
+            local ADAPTIVE = "requires per-photo AI data"
             local APPLE = "its base camera profile Apple Embedded Color Profile is not installed for this camera"
             local RENDERED = "a profile on a rendered photo (JPEG, TIFF) is not settable yet"
 
             local r7, r7Reply = listed(colorRaw())
             expect({
                 ["Adobe Color"] = true,
+                ["Adobe Monochrome"] = true,
                 ["Artistic 01"] = true,
-                ["B&W 01"] = BW,
+                ["B&W 01"] = true,
                 ["Apple Embedded Look"] = APPLE,
                 ["Adaptive: Portrait"] = ADAPTIVE,
                 ["Warm Base"] = true,
                 ["Adobe Standard (Canon EOS R7)"] = true,
-                ["Camera Monochrome (Canon EOS R7)"] = BW,
+                ["Camera Monochrome (Canon EOS R7)"] = true,
                 ["Camera Standard (Canon EOS R7)"] = true,
                 ["My Portrait (Canon EOS R7)"] = true,
                 ["ND Filter (Canon EOS R7)"] = true,
-                ["Studio (B&W) (Canon EOS R7)"] = BW,
+                ["Studio (B&W) (Canon EOS R7)"] = true,
             }, r7)
             assert.are.same(
                 { photo_id = "1", camera = "Canon EOS R7", camera_matched = true },
@@ -2591,14 +2604,15 @@ describe("HandlerDevelop.setProfile", function()
                 listed(photoOf({ CameraProfile = "Camera PROVIA/Standard" }, { make = "FUJIFILM", model = "X-T4" }))
             expect({
                 ["Adobe Color"] = true,
+                ["Adobe Monochrome"] = true,
                 ["Artistic 01"] = "settable only on a photo on Adobe Standard; this photo is on Camera PROVIA/Standard",
-                ["B&W 01"] = BW,
+                ["B&W 01"] = "settable only on a photo on Adobe Standard",
                 ["Camera Sepia"] = "its table 918A032B5CD5DD34BC6CEF2DADD6372B is not in its file",
                 ["Apple Embedded Look"] = APPLE,
                 ["Adaptive: Portrait"] = ADAPTIVE,
                 ["Warm Base"] = true,
                 ["Adobe Standard (Fujifilm X-T4)"] = true,
-                ["Camera Monotone (Fujifilm X-T4)"] = BW,
+                ["Camera Monotone (Fujifilm X-T4)"] = true,
                 ["Camera PROVIA/Standard (Fujifilm X-T4)"] = true,
             }, fuji)
 
@@ -2614,12 +2628,13 @@ describe("HandlerDevelop.setProfile", function()
             local SONY_BASE = "its base camera profile Adobe Standard is not installed for this camera"
             expect({
                 ["Adobe Color"] = SONY_BASE,
+                ["Adobe Monochrome"] = SONY_BASE,
                 ["Artistic 01"] = true,
-                ["B&W 01"] = BW,
+                ["B&W 01"] = true,
                 ["Apple Embedded Look"] = APPLE,
                 ["Adaptive: Portrait"] = ADAPTIVE,
                 ["Warm Base"] = SONY_BASE,
-                ["Camera BW (Sony ILCE-7M4)"] = BW,
+                ["Camera BW (Sony ILCE-7M4)"] = true,
             }, sony)
             assert.are.equal("SONY ILCE-7M4", sonyReply.camera)
 
@@ -2665,26 +2680,37 @@ describe("HandlerDevelop.setProfile", function()
             local ARTISTIC = deepCopy(WRITES["Artistic 01"].Look)
             for _, case in ipairs({
                 {
+                    start = { CameraProfile = "Adobe Standard", ConvertToGrayscale = true },
+                    name = "B&W 01",
+                    reply = { photo_id = "1", treatment = "black_and_white", profile = "B&W 01", amount = 100 },
+                    amount = 70,
+                },
+                {
+                    start = { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) },
+                    name = "Camera Monochrome",
+                    reply = { photo_id = "1", treatment = "black_and_white", profile = "Camera Monochrome" },
+                },
+                {
                     start = { CameraProfile = "Adobe Standard", Look = deepCopy(ARTISTIC) },
                     name = "Adobe Color",
-                    reply = { photo_id = "1", profile = "Adobe Color", amount = 100 },
+                    reply = { photo_id = "1", treatment = "color", profile = "Adobe Color", amount = 100 },
                 },
                 {
                     start = { CameraProfile = "Camera Standard", ConvertToGrayscale = false },
                     name = "Adobe Color",
-                    reply = { photo_id = "1", profile = "Adobe Color", amount = 100 },
+                    reply = { photo_id = "1", treatment = "color", profile = "Adobe Color", amount = 100 },
                 },
                 {
                     start = { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) },
                     name = "Artistic 01",
-                    reply = { photo_id = "1", profile = "Artistic 01", amount = 100 },
+                    reply = { photo_id = "1", treatment = "color", profile = "Artistic 01", amount = 100 },
                     amount = 70,
                 },
                 {
                     start = { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) },
                     name = "Camera Standard",
                     camera = "Canon EOS R7",
-                    reply = { photo_id = "1", profile = "Camera Standard" },
+                    reply = { photo_id = "1", treatment = "color", profile = "Camera Standard" },
                 },
             }) do
                 local photo = rawPhoto(case.start)
@@ -2702,7 +2728,7 @@ describe("HandlerDevelop.setProfile", function()
                 assert.are.same(written.settings.Look, stored.Look)
                 if case.amount then
                     assert.are.same(
-                        { photo_id = "1", profile = case.name, amount = case.amount },
+                        { photo_id = "1", treatment = case.reply.treatment, profile = case.name, amount = case.amount },
                         helper.onePhoto(
                             Handler.setProfile({ photo_ids = { "1" }, amount = case.amount }, helper.requestContext())
                         )
@@ -2725,19 +2751,13 @@ describe("HandlerDevelop.setProfile", function()
             local twin = candidate("Camera Standard", "Canon EOS R7")
             twin.group = "My Profiles"
             for _, case in ipairs({
-                { colorRaw(), { candidate("B&W 01") }, "B&W 01 in B&W .*black and white profile is not settable" },
-                { colorRaw(), { candidate("Camera Monochrome") }, "black and white profile is not settable" },
-                {
-                    photoOf({ CameraProfile = "Adobe Standard" }, { make = "SONY", model = "ILCE-7M4" }),
-                    { candidate("Camera BW", "Sony ILCE-7M4") },
-                    "Camera BW in Camera Matching %(Sony ILCE%-7M4%): a black and white profile is not settable",
-                },
                 {
                     photoOf({ CameraProfile = "Adobe Standard" }, { format = "DNG" }),
                     { candidate("Camera Standard", "Canon EOS R7") },
                     "whether this DNG holds raw data is not established",
                 },
-                { colorRaw(), { candidate("Adaptive: Portrait") }, "Adaptive profile is not settable" },
+                { colorRaw(), { candidate("Adaptive: Portrait") }, "Adaptive profile requires per%-photo AI data" },
+                { colorRaw({ CameraProfile = "Camera Standard" }), { candidate("B&W 01") }, "Adobe Standard" },
                 { colorRaw(), { candidate("Apple Embedded Look") }, "Apple Embedded Color Profile is not installed" },
                 {
                     colorRaw(),
@@ -2750,7 +2770,7 @@ describe("HandlerDevelop.setProfile", function()
                 {
                     rawPhoto({ Look = { Name = "Adaptive Color", isAdobeAdaptive = true, Amount = 1 } }),
                     { candidate("Adobe Color") },
-                    "Adaptive profile Adaptive Color",
+                    "Adaptive profile Adaptive Color.*per%-photo AI data",
                 },
                 {
                     photoOf({ Look = deepCopy(COLOR) }, { format = "JPG" }),
@@ -2782,7 +2802,7 @@ describe("HandlerDevelop.setProfile", function()
         local _, Handler = setup({ photos = { photo } })
 
         assert.are.same(
-            { photo_id = "1", profile = "Artistic 01", amount = 100 },
+            { photo_id = "1", treatment = "color", profile = "Artistic 01", amount = 100 },
             setProfile(Handler, { candidate("Artistic 01") })
         )
     end)
@@ -2795,7 +2815,7 @@ describe("HandlerDevelop.setProfile", function()
         local _, Handler = setup({ photos = { photo } })
 
         assert.are.same(
-            { photo_id = "1", profile = "Artistic 01", amount = 100 },
+            { photo_id = "1", treatment = "color", profile = "Artistic 01", amount = 100 },
             setProfile(Handler, { candidate("Artistic 01") })
         )
     end)
@@ -2809,7 +2829,7 @@ describe("HandlerDevelop.setProfile", function()
 
             local reply = setColor(Handler)
 
-            assert.are.same({ photo_id = "1", profile = "Adobe Color", amount = 100 }, reply)
+            assert.are.same({ photo_id = "1", treatment = "color", profile = "Adobe Color", amount = 100 }, reply)
             assert.are.equal(5750, photo:getDevelopSettings().Temperature)
             assert.are.equal(12, photo:getDevelopSettings().Tint)
         end
@@ -2906,6 +2926,24 @@ describe("HandlerDevelop.setProfile", function()
         assert.is_nil(photo:getRawMetadata("__appliedSettings"))
     end)
 
+    it("reports a missing B&W treatment and unrelated edits as unknown", function()
+        for _, case in ipairs({
+            { { ConvertToGrayscale = false }, "treatment" },
+            { { Exposure2012 = 1 }, "Exposure2012" },
+            { { Saturation = 12 }, "Saturation" },
+            { { GrayMixerRed = 20 }, "GrayMixerRed", true },
+        }) do
+            local photo = photoOf({
+                CameraProfile = "Adobe Standard",
+                ConvertToGrayscale = case[3] or false,
+                Saturation = 0,
+                GrayMixerRed = case[3] and 0 or nil,
+            }, { also = case[1] })
+            local _, Handler = setup({ photos = { photo } })
+            assert.matches(case[2], helper.unknownOf(function() setProfile(Handler, { candidate("B&W 01") }) end))
+        end
+    end)
+
     it("answers unknown, naming what is wrong, when the stored result is not the written profile", function()
         for _, case in ipairs({
             { { Exposure2012 = 1 }, "Exposure2012" },
@@ -2945,7 +2983,7 @@ describe("HandlerDevelop.setProfile", function()
         local stored = photo:getDevelopSettings().Look
         assert.are.equal(0.7, stored.Amount)
         assert.are.same(CREATIVE.Parameters, stored.Parameters)
-        assert.are.same({ photo_id = "1", profile = "Artistic 03", amount = 70 }, reply)
+        assert.are.same({ photo_id = "1", treatment = "color", profile = "Artistic 03", amount = 70 }, reply)
     end)
 
     it("set_profile_amount_changes_the_look_its_gate_reads: keeps a Look chosen just before the gate", function()
@@ -2961,7 +2999,7 @@ describe("HandlerDevelop.setProfile", function()
 
         chosen.Amount = 0.7
         assert.are.same(chosen, photo:getDevelopSettings().Look)
-        assert.are.same({ photo_id = "1", profile = "Artistic 05", amount = 70 }, reply)
+        assert.are.same({ photo_id = "1", treatment = "color", profile = "Artistic 05", amount = 70 }, reply)
     end)
 
     it("confirms an amount whose write bumped Lightroom's writer stamp Version", function()
@@ -2974,7 +3012,7 @@ describe("HandlerDevelop.setProfile", function()
         })
         local _, Handler = setup({ photos = { photo } })
 
-        assert.are.same({ photo_id = "1", profile = "Artistic 03", amount = 70 }, amount(Handler))
+        assert.are.same({ photo_id = "1", treatment = "color", profile = "Artistic 03", amount = 70 }, amount(Handler))
     end)
 
     it("answers unknown when anything but the Look's amount changed with the write", function()
@@ -3027,7 +3065,10 @@ describe("HandlerDevelop.setProfile", function()
             local photo = rawPhoto(settings)
             local _, Handler = setup({ photos = { photo } })
 
-            helper.failedOf(function() amount(Handler) end)
+            local reason = helper.failedOf(function() amount(Handler) end)
+            if settings.Look and settings.Look.isAdobeAdaptive then
+                assert.matches("per-photo AI data", reason, 1, true)
+            end
 
             assert.is_nil(photo:getRawMetadata("__appliedSettings"))
         end
