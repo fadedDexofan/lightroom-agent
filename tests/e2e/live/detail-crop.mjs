@@ -31,6 +31,8 @@ const detailDirectory = path.join(
 const captureDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-detail-capture-"));
 const renderFolders = new Set();
 const planted = [];
+let createdBase;
+const entriesBefore = new Set(fs.existsSync(detailDirectory) ? fs.readdirSync(detailDirectory) : []);
 
 const report = createReport("detail crop (detail-crop 02)");
 const { session, marker, catalogPath } = await openLiveSession();
@@ -50,7 +52,7 @@ const renderFiles = () =>
     ? fs
         .readdirSync(detailDirectory, { recursive: true })
         .map(String)
-        .filter((name) => name.toLowerCase().endsWith(".jpg"))
+        .filter((name) => !entriesBefore.has(name.split(path.sep)[0]) && name.toLowerCase().endsWith(".jpg"))
     : [];
 
 function directoryBytes() {
@@ -88,18 +90,26 @@ function plantDetailEntries() {
   const entries = {
     abandoned: `${now - 2 * STALE_RENDER_MS}-0`,
     fresh: `${now}-0`,
-    unrelated: "lragent-live-unrelated",
+    unrelated: `lragent-live-unrelated-${now}`,
   };
+  createdBase = fs.mkdirSync(detailDirectory, { recursive: true });
   for (const name of Object.values(entries)) {
-    fs.mkdirSync(path.join(detailDirectory, name), { recursive: true });
-    fs.writeFileSync(path.join(detailDirectory, name, "planted.txt"), "planted");
-    planted.push(name);
+    const folder = path.join(detailDirectory, name);
+    fs.mkdirSync(folder);
+    const file = path.join(folder, "planted.txt");
+    fs.writeFileSync(file, "planted", { flag: "wx" });
+    planted.push(file);
   }
   return entries;
 }
 
-const removePlanted = () =>
-  planted.splice(0).forEach((name) => fs.rmSync(path.join(detailDirectory, name), { recursive: true, force: true }));
+function removePlanted() {
+  for (const file of planted.splice(0)) {
+    fs.rmSync(file, { force: true });
+    const folder = path.dirname(file);
+    if (fs.existsSync(folder) && !fs.readdirSync(folder).length) fs.rmdirSync(folder);
+  }
+}
 
 const sameSize = (render, width, height) =>
   Math.abs(render.width - width) <= 1 && Math.abs(render.height - height) <= 1;
@@ -139,11 +149,14 @@ try {
   const entries = plantDetailEntries();
   const board = await detail(ids.board, [CENTRE]);
   const kept = Object.fromEntries(
-    Object.entries(entries).map(([role, name]) => [role, fs.existsSync(path.join(detailDirectory, name))]),
+    Object.entries(entries).map(([role, name]) => [
+      role,
+      fs.existsSync(path.join(detailDirectory, name, "planted.txt")),
+    ]),
   );
   report.check(
-    "the next render removes an abandoned render folder and keeps a fresh one and an unrelated entry",
-    !kept.abandoned && kept.fresh && kept.unrelated,
+    "the next render keeps all pre-existing folders and their files regardless of age",
+    kept.abandoned && kept.fresh && kept.unrelated,
     { directory: detailDirectory, entries, kept, render_folders_seen: [...renderFolders] },
   );
   removePlanted();
@@ -266,7 +279,9 @@ try {
     JSON.stringify(after.settings) === JSON.stringify(before.settings),
     { after: after.settings },
   );
-  const left = fs.existsSync(detailDirectory) ? fs.readdirSync(detailDirectory, { recursive: true }).map(String) : [];
+  const left = fs.existsSync(detailDirectory)
+    ? fs.readdirSync(detailDirectory).filter((name) => !entriesBefore.has(name))
+    : [];
   report.check("no render folder or file is left behind", left.length === 0, { directory: detailDirectory, left });
   report.finish({
     ids,
@@ -283,6 +298,7 @@ try {
 } finally {
   if (copies.length > 0) await session.tool("remove_photos_from_catalog", { photo_ids: copies, confirm: true });
   removePlanted();
+  if (createdBase && fs.existsSync(createdBase) && !fs.readdirSync(createdBase).length) fs.rmdirSync(createdBase);
   fs.rmSync(captureDirectory, { recursive: true, force: true });
   await session.stop();
 }

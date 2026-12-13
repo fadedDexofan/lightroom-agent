@@ -119,9 +119,9 @@ function PhotoBatch.run(context, catalog, operation)
             batch.results[#batch.results + 1] = value
             return true
         end
-        local class, reason = Reply.stopped(value, written)
+        local class, item = Reply.stoppedItem({ photo_id = photoId }, value, written)
         local list = class == "failed" and batch.failed or batch.unknown
-        list[#list + 1] = { photo_id = photoId, reason = reason }
+        list[#list + 1] = item
         return true
     end
 

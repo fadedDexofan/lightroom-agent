@@ -2595,30 +2595,61 @@ describe('a call bound to the connection admitted on its arrival', () => {
     expect(c.logs).toContain(`Response for unknown id: ${cutFrame.id}`);
   });
 
-  it('answers a timed-out call unknown and holds its turn until its late reply settles it', async () => {
-    vi.useFakeTimers();
-    try {
-      const c = connection();
-      await c.connect();
-      const late = c.handler(...develop(1));
-      await flush();
-      const lateFrame = c.frames.at(-1)!;
-      vi.advanceTimersByTime(30_000);
-      expect(envelopeOf(await late).outcome).toBe('unknown');
+  it.each([
+    {
+      kind: 'normal',
+      action: 'write_develop_settings',
+      call: develop(1),
+      budget: 30_000,
+      reply: { result: { data: {} } },
+    },
+    {
+      kind: 'malformed folder',
+      action: 'get_subject_box',
+      call: ['get_subject_box', { photo_ids: [1] }] as const,
+      budget: 30_000,
+      reply: { created_folders: [42], result: { data: { photo_id: '1' } } },
+    },
+    {
+      kind: 'malformed file',
+      action: 'render_saved',
+      call: ['render_photo', { photo_ids: [1] }] as const,
+      budget: 300_000,
+      reply: { created_folders: [], result: { data: { path: 42 } } },
+    },
+  ])(
+    'answers a timed-out call unknown and holds its turn until the $kind late reply settles',
+    async ({ kind, action, call, budget, reply }) => {
+      vi.useFakeTimers();
+      try {
+        const c = connection();
+        await c.connect();
+        const late = c.handler(call[0], call[1]);
+        await flush();
+        const lateFrame = c.frames.at(-1)!;
+        expect(lateFrame.action).toBe(action);
+        vi.advanceTimersByTime(budget);
+        expect(envelopeOf(await late).outcome).toBe('unknown');
 
-      const next = c.handler(...develop(2));
-      await flush();
-      expect(c.frames.filter((frame) => frame.action === 'write_develop_settings')).toHaveLength(1);
-      c.answer(lateFrame, { data: {} });
-      await flush();
+        const count = c.frames.length;
+        const next = c.handler(...develop(2));
+        await flush();
+        expect(c.frames).toHaveLength(count);
+        c.dispatcher.handleResponseLine(JSON.stringify({ id: lateFrame.id, ...reply }));
+        await flush();
 
-      expect(c.frames.filter((frame) => frame.action === 'write_develop_settings')).toHaveLength(2);
-      c.answer(c.frames.at(-1)!, { data: {} });
-      expect((await next).isError).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        expect(c.frames).toHaveLength(count + 1);
+        expect(c.frames.at(-1)?.action).toBe('write_develop_settings');
+        c.answer(c.frames.at(-1)!, { data: {} });
+        expect((await next).isError).toBeUndefined();
+        expect(c.logs.some((line) => line.includes('Late reply cleanup failed') && line.includes('TypeError'))).toBe(
+          kind !== 'normal',
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('keeps the previews a batch finished and lists the rest as remaining when the connection changes mid-batch', async () => {
     const c = connection();

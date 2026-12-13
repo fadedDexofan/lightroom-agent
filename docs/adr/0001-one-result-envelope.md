@@ -17,6 +17,7 @@ When a call stops, `failed` or `unknown` is decided by one rule over a per-call 
 
 - A write is recorded where it can no longer be taken back. A catalog write gate whose writes Lightroom rolls back on an error is recorded when the gate returns.
 - A write Lightroom does not roll back is recorded before it is made: a Develop controller call, an import, a preset, a file, an export. One table lists which SDK calls a failing gate rolls back, each with the observation behind it. A call that was never observed counts as not rolled back.
+- The shared base for temporary renders stays in place across calls. Once confirmed as a directory, it falls outside the per-call ledger. Only the child created for a render belongs to that call.
 - A write is voided only by a read that shows its effect undone: a read of the store the write changed, made after the write can no longer land, covering everything it may have changed. A read through Develop never voids a write to the saved settings.
 - No live entry: `failed`, nothing changed. Any live entry: `unknown`, and the error names what was written. Each item of a multi-photo call is classed by its own writes. A reply with neither data nor unknown items is `unknown` when the call left a write.
 - A write that was sent and whose reply was lost is `unknown`. A read, or a call that was never sent, is `failed`.

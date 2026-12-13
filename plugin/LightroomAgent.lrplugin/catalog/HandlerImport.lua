@@ -424,9 +424,9 @@ function ImportHandler.importPhotos(args, context)
         end)
         if not attempted then
             if sourceKind ~= "directory" then error(filePath .. ": " .. Reply.messageOf(importError), 0) end
-            local class, reason = Reply.stopped(importError, written)
+            local class, item = Reply.stoppedItem({ path = filePath }, importError, written)
             local list = class == "failed" and failed or unknown
-            list[#list + 1] = { path = filePath, reason = reason }
+            list[#list + 1] = item
         end
         processed = processed + 1
     end

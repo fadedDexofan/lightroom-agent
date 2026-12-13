@@ -21,7 +21,7 @@ describe("Log", function()
                 exists = function(path)
                     local file = io.open(path)
                     if file then file:close() end
-                    return file ~= nil
+                    return file and "file" or false
                 end,
                 delete = function(path) os.remove(path) end,
                 move = function(from, to)
@@ -65,6 +65,21 @@ describe("Log", function()
             os.date("%Y-%m-%d %H:%M:%S", posix) .. ".750 [warn] 42",
             os.date("%Y-%m-%d %H:%M:%S", posix + 2) .. ".000 [error] failed",
         }, lines)
+    end)
+
+    it("does not send a directory at the rotated log path to recursive deletion", function()
+        local Log = load()
+        local path = Log.filePath()
+        local disk, deleted = import "LrFileUtils", {}
+        disk.exists = function(name) return name == path .. ".1" and "directory" or false end
+        disk.delete = function(name) deleted[#deleted + 1] = name end
+        local file = assert(io.open(path, "w"))
+        file:write(string.rep("x", 5 * 1024 * 1024))
+        file:close()
+
+        Log.info("over the cap")
+        assert.are.same({}, deleted)
+        assert.are.same({}, moves)
     end)
 
     it("moves a log past 5 MiB aside to .1, replacing an earlier one, and starts afresh", function()

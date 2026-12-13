@@ -139,6 +139,7 @@ function FakeExportPresets.fakeFs(files)
     }
     local LrPathUtils = {
         getStandardFilePath = function(name)
+            if name == "desktop" then return "/Users/someone/Desktop" end
             assert(name == "appData")
             return "/appdata"
         end,
@@ -155,13 +156,16 @@ end
 function FakeExportPresets.setup(opts)
     opts = opts or {}
     local files = opts.files or FakeExportPresets.defaultFiles()
+    for _, photo in ipairs(opts.photos or {}) do
+        files[photo:getRawMetadata("path")] = "original"
+    end
     local LrFileUtils, LrPathUtils = FakeExportPresets.fakeFs(files)
     local catalog = helper.fakeCatalog({ photos = opts.photos or {}, folders = opts.folders })
     catalog.getPath = function() return "/cat/Main.lrcat" end
     local exports = helper.fakeExports({
         exists = LrFileUtils.exists,
         write = function(path, photo) files[path] = tostring(photo.localIdentifier) end,
-    })
+    }, opts)
     helper.installImport({
         LrApplication = { activeCatalog = function() return catalog end },
         LrFileUtils = LrFileUtils,

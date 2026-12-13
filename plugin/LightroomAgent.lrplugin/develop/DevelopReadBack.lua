@@ -183,6 +183,8 @@ function DevelopReadBack.attempt(context, photo, settings, before, work)
     return entry, value
 end
 
+local function isConfirmed(result) return result.error == nil and #result.absent == 0 end
+
 function DevelopReadBack.check(context, catalog, written)
     if #written == 0 then return {} end
     context:timed("settle", nil, LrTasks.sleep, NORMALISE_SECONDS)
@@ -208,20 +210,8 @@ function DevelopReadBack.check(context, catalog, written)
             if not read then
                 result.error = entry.error
                     or (reached and "the read-back failed: " .. Reply.messageOf(stored) or "written; " .. stored)
-                result.written = context.ledger:since(entry.from, entry.to)
-            elseif entry.error ~= nil then
-                result.error = entry.error
-                result.written = context.ledger:since(entry.from, entry.to)
-                if
-                    #result.written == 0
-                    and entry.before ~= nil
-                    and not unchanged(entry.settings, entry.before, stored)
-                then
-                    result.written = { "settings Lightroom now shows changed" }
-                end
-            elseif mismatch ~= nil then
-                result.error = mismatch
-                result.written = context.ledger:since(entry.from, entry.to)
+            elseif entry.error ~= nil or mismatch ~= nil then
+                result.error = entry.error or mismatch
             else
                 result.warning = entry.warningOf and entry.warningOf(stored)
                 for _, key in ipairs(sortedKeys(entry.settings)) do
@@ -249,13 +239,23 @@ function DevelopReadBack.check(context, catalog, written)
                 end
                 result.removedOn = entry.removable and entry.removable.cause
             end
+            if not isConfirmed(result) then
+                result.written = context.ledger:since(entry.from, entry.to)
+                if
+                    read
+                    and entry.error ~= nil
+                    and #result.written == 0
+                    and entry.before ~= nil
+                    and not unchanged(entry.settings, entry.before, stored)
+                then
+                    result.written = { "settings Lightroom now shows changed" }
+                end
+            end
             checked[#checked + 1] = result
         end
     end)
     return checked
 end
-
-local function isConfirmed(result) return result.error == nil and #result.absent == 0 end
 
 function DevelopReadBack.classify(checked)
     local failed, unknown = {}, {}
@@ -265,16 +265,12 @@ function DevelopReadBack.classify(checked)
             local class, reason =
                 "unknown", "Lightroom shows no " .. table.concat(result.absent, ", ") .. " after the write" .. replaced
             if result.error ~= nil then
-                class, reason = Reply.stopped(result.error, result.written)
-                if class == "unknown" then
-                    class, reason = Reply.stopped(
-                        result.error .. replaced .. (result.kept and "; " .. result.kept or ""),
-                        result.written
-                    )
-                end
+                local issue = result.error
+                if #result.written > 0 then issue = issue .. replaced .. (result.kept and "; " .. result.kept or "") end
+                class, reason = Reply.stopped(issue, result.written)
             end
             local list = class == "failed" and failed or unknown
-            list[#list + 1] = { photo_id = result.photo_id, reason = reason }
+            list[#list + 1] = Reply.item({ photo_id = result.photo_id }, reason, result.written)
         end
     end
     return failed, unknown

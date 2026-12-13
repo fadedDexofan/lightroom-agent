@@ -74,6 +74,11 @@ end
 
 function RequestContext:warn(text) self.warnings[#self.warnings + 1] = text end
 
+function RequestContext:warnWithData(text)
+    self.dataWarnings = self.dataWarnings or {}
+    self.dataWarnings[#self.dataWarnings + 1] = text
+end
+
 function RequestContext:finish()
     if self.scope then self.scope:done() end
 end

@@ -204,6 +204,7 @@ local function setup(opts)
         },
         LrFileUtils = {
             exists = function(path)
+                if path == "/1.png" then return "file" end
                 if path == "/tmp" or world.folders[path] then return "directory" end
                 return world.files[path] and "file" or false
             end,
@@ -223,8 +224,8 @@ local function setup(opts)
                 world.files[path], world.folders[path] = nil, nil
             end,
             createAllDirectories = function(path)
-                world.folders["/tmp/lightroom-agent-detail"] = true
                 world.folders[path] = true
+                return true, true
             end,
             readFile = function(path) return world.files[path] end,
         },
@@ -745,18 +746,33 @@ describe("HandlerGuidedUpright.apply", function()
         end
     )
 
-    it("guided_upright_names_a_kept_folder: warns when a rendition's folder cannot be removed", function()
-        local world = setup({ deleteFails = true })
-
-        local class, reply = world.call()
-
-        assert.are.equal("answered", class)
-        assert.are.equal(2, #(reply.warnings or {}))
-        for _, warning in ipairs(reply.warnings) do
-            contains(warning, "/tmp/lightroom-agent-detail")
-            assert.is_true(world.folders[warning:match("(/tmp/%S+)")])
-        end
-    end)
+    for _, case in ipairs({
+        { name = "successful", class = "answered" },
+        { name = "failed", class = "unknown", sameImage = true },
+        { name = "file removal refused", class = "answered", deleteFails = true },
+    }) do
+        it("hands both render directories to the server on a " .. case.name .. " Guided Upright call", function()
+            local world = setup({ deleteFails = case.deleteFails, sameImage = case.sameImage })
+            local class, reply, folders = world.call()
+            assert.are.equal(case.class, class)
+            if case.sameImage then
+                contains(reply, "the rendered image did not change")
+                contains(reply, "written before this stopped: Export photo 1")
+                lacks(reply, "/tmp/lightroom-agent-detail")
+            else
+                assert.is_nil(reply.warnings)
+            end
+            assert.is_true(world.folders["/tmp/lightroom-agent-detail"])
+            assert.are.same({
+                "/tmp/lightroom-agent-detail/600-1",
+                "/tmp/lightroom-agent-detail/4100-2",
+            }, folders)
+            for _, folder in ipairs(folders) do
+                assert.is_true(world.folders[folder])
+            end
+            if not case.deleteFails then assert.are.same({}, world.files) end
+        end)
+    end
 
     it("guided_upright_takes_the_export_lock_first: names the export when both are held", function()
         local world = setup()

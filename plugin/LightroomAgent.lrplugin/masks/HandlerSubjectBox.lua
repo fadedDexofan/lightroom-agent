@@ -327,11 +327,11 @@ function HandlerSubjectBox.read(args, context)
     return HandlerExport.withExportLock("get_subject_box", function(run)
         local render, problem, mark = HandlerExport.render(context, photo, run, { format = "ORIGINAL" })
         if not render then
-            local class, reason = Reply.stopped(problem, context.ledger:since(mark))
-            return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })
+            local class, item = Reply.stoppedItem({ photo_id = photoId }, problem, context.ledger:since(mark))
+            return Reply.parts({ [class] = { item } })
         end
         local ok, result = LrTasks.pcall(boxFromSidecar, context, photoId, plan, frame, render.path)
-        HandlerExport.discardRender(context, render)
+        HandlerExport.discardRender(render)
         if not ok then error(result, 0) end
         return result
     end)

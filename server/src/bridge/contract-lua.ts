@@ -8,7 +8,7 @@ import {
 } from "../develop/develop-keys.js";
 import { EXPORT_FORMATS, EXPORT_SETTINGS, HDR_OUTPUTS, HDR_OUTPUTS_TEXT } from "../export/export-settings.js";
 import { MAX_IMAGE_BYTES } from "../export/preview-sizes.js";
-import { DETAIL_RENDER_FOLDER } from "../export/photo-detail.js";
+import { DETAIL_RENDER_FOLDER } from "../tools/tool-result.js";
 import {
   DEFAULT_FILL_WARNING,
   EXPORT_PHOTO_RESERVE_SECONDS,

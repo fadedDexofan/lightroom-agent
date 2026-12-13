@@ -15,7 +15,7 @@ describe('generated Lua contract module', () => {
 
 describe('constants shared with the plug-in', () => {
   it('names the detail render folder the server cleans up', async () => {
-    const { DETAIL_RENDER_FOLDER } = await import('../../src/export/photo-detail.js');
+    const { DETAIL_RENDER_FOLDER } = await import('../../src/tools/tool-result.js');
     expect(renderContractLua(expectedIdentity(PLUGIN_DIR))).toContain(
       `DETAIL_RENDER_FOLDER = "${DETAIL_RENDER_FOLDER}"`,
     );

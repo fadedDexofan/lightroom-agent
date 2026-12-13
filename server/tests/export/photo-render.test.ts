@@ -14,7 +14,7 @@ vi.mock('../../src/catalog/wasi-command.js', async (importOriginal) => {
 });
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { withinReplyLimit } from '../../src/tools/reply-limit.js';
-import { DETAIL_RENDER_FOLDER } from '../../src/export/photo-detail.js';
+import { DETAIL_RENDER_FOLDER } from '../../src/tools/tool-result.js';
 import { TOOL_CONTRACTS, isReadOnlyTool } from '../../src/tools/tool-contracts.js';
 import {
   PluginNotSentError,
@@ -36,12 +36,16 @@ function jpegOf(width: number, height: number): Promise<Buffer> {
 const tempRoots: string[] = [];
 afterAll(() => tempRoots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-function renderedFile(contents: Buffer): string {
+function renderFolder(): string {
   const root = mkdtempSync(join(tmpdir(), 'lragent-render-test-'));
   tempRoots.push(root);
   const folder = join(root, DETAIL_RENDER_FOLDER, 'call-1');
   mkdirSync(folder, { recursive: true });
-  const file = join(folder, 'a.jpg');
+  return folder;
+}
+
+function renderedFile(contents: Buffer): string {
+  const file = join(renderFolder(), 'a.jpg');
   writeFileSync(file, contents);
   return file;
 }
@@ -49,11 +53,17 @@ function renderedFile(contents: Buffer): string {
 const LEFT_ON_PHOTO = ['one Export history step', 'the exported mark'];
 const DEFAULT_FILL = 'Lightroom may fill in default settings on this photo shortly after the call.';
 const LEFT = `; the render left one Export history step and the exported mark on the photo; ${DEFAULT_FILL}`;
-const source = (path: string): PluginResponse => ({
+const source = (
+  path: string,
+  route: 'export' | 'temporary_copy' = 'export',
+  parts: PluginResponse['result'] = {},
+): PluginResponse => ({
   id: 'r',
+  created_folders: [dirname(path)],
   result: {
-    data: { photo_id: '914', file_name: 'a.arw', path, route: 'export', left_on_photo: LEFT_ON_PHOTO },
-    warnings: [DEFAULT_FILL],
+    data: { photo_id: '914', file_name: 'a.arw', path, route, left_on_photo: route === 'export' ? LEFT_ON_PHOTO : [] },
+    ...(route === 'export' && { warnings: [DEFAULT_FILL] }),
+    ...parts,
   },
 });
 
@@ -231,14 +241,7 @@ describe('render_photo', () => {
     const { handler, calls } = handlerFor(async (action) => {
       if (action === 'render_saved')
         return { id: 'p', result: { data: { photo_id: '914', needs_copy: true }, warnings: [DEFAULT_FILL] } };
-      return {
-        id: 'c',
-        result: {
-          data: { photo_id: '914', file_name: 'a.arw', path, route: 'temporary_copy', left_on_photo: [] },
-          [key]: [issue],
-          warnings: ['Check the catalog'],
-        },
-      };
+      return source(path, 'temporary_copy', { [key]: [issue], warnings: ['Check the catalog'] });
     });
     const response = await handler('render_photo', {
       photo_ids: ['/p/a.arw'],
@@ -405,10 +408,7 @@ describe('render_photo', () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async (action, params) =>
       action === 'render_copy'
-        ? {
-            id: 'c',
-            result: { data: { photo_id: '914', route: 'temporary_copy', left_on_photo: [], path: renderedFile(file) } },
-          }
+        ? source(renderedFile(file), 'temporary_copy')
         : privateReply(file, (params as { label: string }).label === 'cool' ? 47 : 48),
     );
     const reply = await handler('render_photo', {
@@ -454,10 +454,7 @@ describe('render_photo', () => {
   ] as const)('keeps the image and copy id when cleanup is %s', async (key, outcome, detail) => {
     const path = renderedFile(await jpegOf(48, 32));
     const problem = { photo_id: '914', copy_photo_id: '915', reason: 'Copy 915 ' + detail };
-    const { handler, calls } = handlerFor(async () => ({
-      id: 'c',
-      result: { data: { photo_id: '914', route: 'temporary_copy', left_on_photo: [], path }, [key]: [problem] },
-    }));
+    const { handler, calls } = handlerFor(async () => source(path, 'temporary_copy', { [key]: [problem] }));
     const response = await handler('render_photo', { photo_ids: [914], develop: { auto_tone: true } });
     expect(envelopeOf(response)).toMatchObject({
       outcome,
@@ -470,25 +467,27 @@ describe('render_photo', () => {
   });
 
   it.each([
-    ['failed', 'partial', 'left in catalog'],
-    ['unknown', 'unknown', 'removal unconfirmed'],
-    ['removed', 'failed', ''],
-  ] as const)('counts a broken file once when cleanup is %s', async (cleanup, outcome, detail) => {
+    ['failed', false, 'partial', 'left in catalog'],
+    ['unknown', false, 'unknown', 'removal unconfirmed'],
+    ['removed', false, 'failed', ''],
+    ['removed', true, 'unknown', ''],
+  ] as const)('counts a broken file once (copy %s, sibling %s)', async (cleanup, retained, outcome, detail) => {
     const issue = { photo_id: '914', copy_photo_id: '915', reason: 'Copy 915 ' + detail };
-    const { handler } = handlerFor(async () => ({
-      id: 'c',
-      result: {
-        data: {
-          photo_id: '914',
-          route: 'temporary_copy',
-          left_on_photo: [],
-          path: renderedFile(Buffer.from('broken')),
-        },
-        ...(cleanup === 'removed' ? {} : { [cleanup]: [issue] }),
-      },
-    }));
+    const path = renderedFile(Buffer.from('broken'));
+    const sibling = join(dirname(path), '.DS_Store');
+    if (retained) writeFileSync(sibling, 'keep');
+    const { handler } = handlerFor(async () =>
+      source(path, 'temporary_copy', cleanup === 'removed' ? {} : { [cleanup]: [issue] }),
+    );
     const result = envelopeOf(await handler('render_photo', { photo_ids: [914], develop: { auto_tone: true } }));
     expect(result.outcome).toBe(outcome);
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(dirname(path))).toBe(retained);
+    if (retained) {
+      expect(existsSync(sibling)).toBe(true);
+      expect(result.error).toBe('1 failed; written before this stopped: ' + dirname(path));
+      expect(result.warnings).toBeUndefined();
+    }
     const key = cleanup === 'unknown' ? 'unknown' : 'failed';
     expect(result[key === 'unknown' ? 'failed' : 'unknown']).toBeUndefined();
     expect(result[key]).toEqual([
@@ -499,6 +498,27 @@ describe('render_photo', () => {
           'The decoder was given neither a JPEG nor a PNG.',
       },
     ]);
+  });
+
+  it('renders the next photo after the plug-in removed a failed copy rendition', async () => {
+    const folder = renderFolder();
+    const path = renderedFile(await jpegOf(48, 32));
+    const error = 'Temporary copy 99 was removed. Render failed: render failed';
+    const { handler, calls } = handlerFor(async (_action, params) =>
+      (params as { photo_id: number }).photo_id === 913
+        ? { id: 'c', error, effect: 'none', created_folders: [folder] }
+        : source(path, 'temporary_copy'),
+    );
+    const reply = await handler('render_photo', { photo_ids: [913, 914], develop: { auto_tone: true } });
+    expect(calls).toEqual([913, 914].map((photo_id) => ['render_copy', expect.objectContaining({ photo_id })]));
+    expect(envelopeOf(reply)).toMatchObject({
+      outcome: 'partial',
+      failed: [{ photo_id: '913', reason: error }],
+      data: { results: [{ photo_id: '914', route: 'temporary_copy', image_index: 1 }] },
+    });
+    expect(reply.content).toHaveLength(2);
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(dirname(path))).toBe(false);
   });
 
   it('uses the resolved preset on a copy without trying a private render and stops before an unreserved unit', async () => {
@@ -788,6 +808,19 @@ describe('render_photo', () => {
     });
   });
 
+  it('keeps the resolved photo id when the exported JPEG cannot be read', async () => {
+    const path = renderedFile(Buffer.alloc(0));
+    rmSync(path);
+    const { handler } = handlerFor(async () => source(path));
+    const result = envelopeOf(await handler('render_photo', { photo_ids: ['/a.cr3', '/b.cr3'] }));
+    expect(result).toMatchObject({
+      outcome: 'unknown',
+      unknown: [{ photo_id: '914', reason: expect.stringContaining('ENOENT') as unknown }],
+      remaining: ['/b.cr3'],
+    });
+    expect(existsSync(dirname(path))).toBe(false);
+  });
+
   it('keeps the resolved id for an unsent export fallback after a started private render', async () => {
     const file = await jpegOf(48, 32);
     const { handler } = handlerFor(async (action) => {
@@ -822,12 +855,7 @@ describe('render_photo', () => {
         ? { id: 'p', result: { data: { rows: [{ photo_id: '914' }] } } }
         : action === 'render_saved'
           ? { id: 'r', result: { data: { photo_id: '914', needs_copy: true }, warnings: [DEFAULT_FILL] } }
-          : {
-              id: 'c',
-              result: {
-                data: { photo_id: '914', path: renderedFile(file), route: 'temporary_copy', left_on_photo: [] },
-              },
-            },
+          : source(renderedFile(file), 'temporary_copy'),
     );
     const result = envelopeOf(
       await handler('render_photo', { photo_ids: [914], develop: { preset: { preset_name: 'Empty' } } }),

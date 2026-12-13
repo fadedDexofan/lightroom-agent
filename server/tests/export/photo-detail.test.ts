@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { envelopeOf } from '../helpers/envelope.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
-import { DETAIL_RENDER_FOLDER } from '../../src/export/photo-detail.js';
+import { DETAIL_RENDER_FOLDER } from '../../src/tools/tool-result.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
 import { pixelBox } from '../../src/export/rendered-image.js';
 import { jpegEncodingOf, jpegOfPixels, pixelsOf } from '../helpers/jpeg.js';
@@ -56,7 +56,18 @@ function renderedFile(contents: Buffer): string {
   return file;
 }
 
-const EXPORT_SOURCE = { route: 'export', left_on_photo: ['one Export history step', 'the exported mark'] };
+const exportReply = (
+  path: string,
+  created_folders: string[] | null = [dirname(path)],
+  warnings?: string[],
+): PluginResponse => ({
+  id: 'r',
+  ...(created_folders && { created_folders }),
+  result: {
+    data: { photo_id: '7', path, route: 'export', left_on_photo: ['one Export history step', 'the exported mark'] },
+    warnings,
+  },
+});
 function cropOf(width: number, height: number): PluginResponse {
   return {
     id: 'c',
@@ -110,10 +121,7 @@ describe.each<[string, Record<string, unknown>]>([
     const base = dirname(dirname(path));
     if (folderStays) chmodSync(base, 0o555);
     try {
-      const { handler } = handlerFor({
-        id: 'r',
-        result: { data: { photo_id: '7', path, ...EXPORT_SOURCE }, warnings },
-      });
+      const { handler } = handlerFor(exportReply(path, [dirname(path)], warnings));
       return { envelope: envelopeOf(await handler(tool, args)), folder: dirname(path) };
     } finally {
       if (folderStays) chmodSync(base, 0o755);
@@ -176,10 +184,136 @@ describe.each<[string, Record<string, unknown>]>([
   });
 });
 
+describe('temporary render folders', () => {
+  const guide = { start: { x: 0.26, y: 0.12 }, end: { x: 0.22, y: 0.88 } };
+  const guided = { photo_ids: [7], guides: [guide, guide] };
+
+  it('cleans a plug-in reply by its ownership record regardless of the action', async () => {
+    const base = join(tempRoot(), DETAIL_RENDER_FOLDER);
+    const child = join(base, '3-4');
+    mkdirSync(child, { recursive: true });
+    const data = { catalog_name: 'example' };
+    const { handler } = handlerFor({ id: 'r', created_folders: [child], result: { data } });
+    expect(envelopeOf(await handler('get_catalog_info', {}))).toEqual({ outcome: 'done', data });
+    expect(existsSync(child)).toBe(false);
+    expect(existsSync(base)).toBe(true);
+  });
+
+  it('settles an intermediate plug-in reply before the next request starts', async () => {
+    const folder = join(tempRoot(), DETAIL_RENDER_FOLDER, '5-6');
+    mkdirSync(folder, { recursive: true });
+    const path = renderedFile(render(64, 48));
+    let atNextRequest: boolean | undefined;
+    const handler = createCallToolHandler({
+      admitted: () => 0,
+      dispatcher: {
+        call: async (action) => {
+          if (action === 'get_crop') return { ...cropOf(64, 48), created_folders: [folder] };
+          atNextRequest = existsSync(folder);
+          return exportReply(path);
+        },
+      },
+    });
+    const result = await handler('get_photo_detail', {
+      photo_ids: [7],
+      regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+    });
+    expect(envelopeOf(result).outcome).toBe('done');
+    expect(atNextRequest).toBe(false);
+    expect(existsSync(dirname(path))).toBe(false);
+  });
+
+  it('removes both Guided Upright children and keeps the shared base and public data intact', async () => {
+    const base = join(tempRoot(), DETAIL_RENDER_FOLDER);
+    const first = join(base, '1-1');
+    const second = join(base, '2-2');
+    mkdirSync(first, { recursive: true });
+    mkdirSync(second);
+    const data = { photo_id: '7', exports: 2 };
+    const { handler } = handlerFor({ id: 'r', created_folders: [first, second], result: { data } });
+    const response = await handler('apply_guided_upright', guided);
+    expect(envelopeOf(response)).toEqual({ outcome: 'done', data });
+    expect(existsSync(first)).toBe(false);
+    expect(existsSync(second)).toBe(false);
+    expect(existsSync(base)).toBe(true);
+  });
+
+  it.each(['hidden file', 'subdirectory'])('preserves a %s in a subject box folder', async (entry) => {
+    const folder = join(tempRoot(), DETAIL_RENDER_FOLDER, '1-1');
+    mkdirSync(folder, { recursive: true });
+    const foreign = join(folder, entry === 'hidden file' ? '.DS_Store' : 'other');
+    if (entry === 'hidden file') writeFileSync(foreign, 'keep');
+    else mkdirSync(foreign);
+    const data = { photo_id: '7', absent: 'no_sidecar' };
+    const { handler } = handlerFor({ id: 'r', created_folders: [folder], result: { data, warnings: ['first'] } });
+    const reply = envelopeOf(await handler('get_subject_box', { photo_ids: [7] }));
+    expect(existsSync(foreign)).toBe(true);
+    expect(reply).toEqual({ outcome: 'done', data, warnings: ['first', expect.stringContaining(folder)] });
+  });
+
+  it('reports only the retained child when Guided Upright fails after rendering', async () => {
+    const base = join(tempRoot(), DETAIL_RENDER_FOLDER);
+    const child = join(base, '1-1');
+    mkdirSync(child, { recursive: true });
+    const retained = join(base, '2-2');
+    mkdirSync(retained);
+    const foreign = join(retained, '.keep');
+    writeFileSync(foreign, 'keep');
+    const { handler } = handlerFor({
+      id: 'r',
+      created_folders: [child, retained],
+      error: 'render failed',
+      effect: 'unknown',
+    });
+    const reply = envelopeOf(await handler('apply_guided_upright', guided));
+    expect(existsSync(child)).toBe(false);
+    expect(existsSync(foreign)).toBe(true);
+    expect(reply).toEqual({ outcome: 'unknown', error: 'render failed; written before this stopped: ' + retained });
+  });
+
+  it.each([false, true])(
+    'keeps a refused detail photo failed and accounts for a retained directory (%s)',
+    async (blocked) => {
+      const base = join(tempRoot(), DETAIL_RENDER_FOLDER);
+      const child = join(base, '1-1');
+      mkdirSync(child, { recursive: true });
+      if (blocked) writeFileSync(join(child, '.keep'), 'keep');
+      const failed = [{ photo_id: '7', reason: 'session refused' }];
+      const { handler } = handlerFor({ id: 'r', created_folders: [child], result: { failed } });
+      const response = await handler('get_photo_detail', {
+        photo_ids: [7],
+        regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+      });
+      expect(existsSync(child)).toBe(blocked);
+      expect(existsSync(base)).toBe(true);
+      expect(envelopeOf(response)).toEqual({
+        outcome: blocked ? 'unknown' : 'failed',
+        failed,
+        error: blocked ? '1 failed; written before this stopped: ' + child : '1 failed',
+      });
+    },
+  );
+
+  it('retains the directory in a batch when the first render leaves an unconfirmed file', async () => {
+    const path = renderedFile(Buffer.from('unconfirmed'));
+    const folder = dirname(path);
+    const unknown = [{ photo_id: '7', reason: 'render lost' }];
+    const { handler } = handlerFor({ id: 'r', created_folders: [folder], result: { unknown } });
+    const reply = envelopeOf(await handler('render_photo', { photo_ids: [7, 8] }));
+    expect(existsSync(path)).toBe(true);
+    expect(reply).toMatchObject({
+      outcome: 'unknown',
+      unknown,
+      remaining: [8],
+    });
+    expect(reply.error).toContain(folder);
+  });
+});
+
 describe('get_photo_detail', () => {
   it('cuts each region at one rendered pixel per returned pixel, states the render, and removes the file', async () => {
     const path = renderedFile(render(64, 48));
-    const { handler, calls } = handlerFor({ id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } });
+    const { handler, calls } = handlerFor(exportReply(path));
 
     const response = await handler('get_photo_detail', {
       photo_ids: [7],
@@ -233,16 +367,60 @@ describe('get_photo_detail', () => {
     const path = join(own, 'a.jpg');
     writeFileSync(path, render(64, 48));
     writeFileSync(join(other, 'b.jpg'), 'x');
-    const { handler } = handlerFor({ id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } });
+    const { handler } = handlerFor(exportReply(path));
     await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] });
     expect(existsSync(own)).toBe(false);
     expect(existsSync(join(other, 'b.jpg'))).toBe(true);
   });
 
+  async function cleanupReply(path: string, created: string[] | null) {
+    const { handler } = handlerFor(exportReply(path, created));
+    const response = await handler('get_photo_detail', {
+      photo_ids: [7],
+      regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+    });
+    const envelope = envelopeOf(response);
+    expect(envelope.outcome).toBe('done');
+    return envelope.warnings;
+  }
+
+  it.each(['no ownership', 'another folder'])('preserves a render directory with %s reported', async (scenario) => {
+    const path = renderedFile(render(64, 48));
+    const user = join(dirname(path), 'user.jpg');
+    writeFileSync(user, 'keep');
+    const warnings = await cleanupReply(
+      path,
+      scenario === 'no ownership' ? null : [join(dirname(dirname(path)), 'other')],
+    );
+    expect(warnings).toEqual([expect.stringContaining(path)]);
+    expect(existsSync(user)).toBe(true);
+    expect(existsSync(path)).toBe(true);
+  });
+
+  it('keeps a foreign file and warns only for the retained child', async () => {
+    const path = renderedFile(render(64, 48));
+    const folder = dirname(path);
+    const user = join(folder, 'user.jpg');
+    writeFileSync(user, 'keep');
+    const warnings = await cleanupReply(path, [folder]);
+    expect(existsSync(user)).toBe(true);
+    expect(existsSync(path)).toBe(false);
+    expect(warnings).toEqual([expect.stringContaining(folder)]);
+  });
+
+  it('never removes the shared base even if it appears in the ownership list', async () => {
+    const path = renderedFile(render(64, 48));
+    const folder = dirname(path);
+    const base = dirname(folder);
+    await cleanupReply(path, [base, folder]);
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(base)).toBe(true);
+  });
+
   it('removes nothing when the plug-in names a path outside a render folder', async () => {
     const path = join(tempRoot(), 'a.jpg');
     writeFileSync(path, render(64, 48));
-    const { handler } = handlerFor({ id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } });
+    const { handler } = handlerFor(exportReply(path));
     await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] });
     expect(existsSync(path)).toBe(true);
   });
@@ -269,10 +447,7 @@ describe('get_photo_detail', () => {
 
   it('fit clamp leaves a region whose box is exactly max_edge as it is and shrinks only the axis over it', async () => {
     const path = renderedFile(render(256, 256));
-    const { handler } = handlerFor(
-      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
-      cropOf(256, 256),
-    );
+    const { handler } = handlerFor(exportReply(path), cropOf(256, 256));
 
     const envelope = envelopeOf(
       await handler('get_photo_detail', {
@@ -295,10 +470,7 @@ describe('get_photo_detail', () => {
 
   it('fit clamp shrinks a region over max_edge to the largest allowed size around its centre', async () => {
     const path = renderedFile(render(300, 200));
-    const { handler, calls } = handlerFor(
-      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
-      cropOf(300, 200),
-    );
+    const { handler, calls } = handlerFor(exportReply(path), cropOf(300, 200));
 
     const envelope = envelopeOf(
       await handler('get_photo_detail', {
@@ -384,7 +556,7 @@ describe('get_photo_detail', () => {
       const timeouts: [string, number | undefined][] = [];
       const call = async (action: string, _params: unknown, timeoutMs?: number): Promise<PluginResponse> => {
         timeouts.push([action, timeoutMs]);
-        if (action !== 'get_crop') return { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } };
+        if (action !== 'get_crop') return exportReply(path);
         vi.advanceTimersByTime(5_000);
         return cropOf(64, 48);
       };
@@ -403,10 +575,7 @@ describe('get_photo_detail', () => {
 
   it('answers a render larger than the cropped frame predicted with the region over max_edge as unknown and removes the file', async () => {
     const path = renderedFile(render(300, 200));
-    const { handler } = handlerFor(
-      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
-      cropOf(120, 80),
-    );
+    const { handler } = handlerFor(exportReply(path), cropOf(120, 80));
 
     const response = await handler('get_photo_detail', {
       photo_ids: [7],
@@ -476,10 +645,7 @@ describe('get_photo_detail byte limit', () => {
 
   async function detail(file: Buffer, frame: number, regions: Record<string, number>[]) {
     const path = renderedFile(file);
-    const { handler } = handlerFor(
-      { id: 'r', result: { data: { photo_id: '7', path, ...EXPORT_SOURCE } } },
-      cropOf(frame, frame),
-    );
+    const { handler } = handlerFor(exportReply(path), cropOf(frame, frame));
     const response = await handler('get_photo_detail', { photo_ids: [7], max_edge: frame, regions });
     const images = response.content.slice(1).map((block) => Buffer.from((block as { data: string }).data, 'base64'));
     return { envelope: envelopeOf(response), images };

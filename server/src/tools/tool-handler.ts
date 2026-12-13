@@ -3,6 +3,7 @@ import {
   PluginNotSentError,
   PluginTimeoutError,
   requireCallBudget,
+  pluginCaller,
   type Dispatcher,
   type CallOptions,
 } from "../bridge/dispatcher.js";
@@ -50,6 +51,7 @@ const CONNECTION_CHANGED_MESSAGE =
   "of it was sent. Read the state before calling again.";
 
 export function createCallToolHandler(deps: ToolHandlerDeps) {
+  const call = pluginCaller(deps.dispatcher);
   const queue = new DevelopQueue();
   const jobs = deps.jobs ?? new Jobs();
   const handle = async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
@@ -80,7 +82,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
         const dispatch = (budget: number) => {
           requireCallBudget(budget, callOptions);
           dispatched?.();
-          return deps.dispatcher.call(action, params, budget, callOptions);
+          return call(action, params, budget, callOptions);
         };
         const dispatchWithin = (turn: DevelopTurn, budget: number) =>
           dispatch(budget).catch((error: unknown) => {

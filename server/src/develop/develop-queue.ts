@@ -4,7 +4,7 @@ export type QueueTurn<T> = { ran: true; value: T } | { ran: false; reason: strin
 
 export interface DevelopTurn {
   remainingMs: number;
-  outlive: (finishing: Promise<void>) => void;
+  outlive: (finishing: Promise<unknown>) => void;
 }
 
 export class DevelopQueue {
@@ -54,7 +54,7 @@ export class DevelopQueue {
       };
     }
     this.running = name;
-    const finishing: Promise<void>[] = [];
+    const finishing: Promise<unknown>[] = [];
     try {
       return {
         ran: true,

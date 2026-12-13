@@ -198,6 +198,7 @@ local function prepareExport(args)
 
     return {
         requestedDestination = destination,
+        pendingFolders = {},
         preset = preset,
         exportSettings = exportSettings,
         version = version,
@@ -228,7 +229,7 @@ local function prepareDestination(context, catalog, plan, entries)
     if exportFolder then
         local existing = LrFileUtils.exists(exportFolder)
         if existing == false then
-            CatalogWrite.createFolder(context, exportFolder)
+            plan.createdFolders = CatalogWrite.createFolder(context, exportFolder)
             if LrFileUtils.exists(exportFolder) ~= "directory" then
                 error("could not create destination folder: " .. exportFolder)
             end
@@ -247,12 +248,24 @@ local function prepareDestination(context, catalog, plan, entries)
     plan.destination = destination
 end
 
+local function trackPresetFolder(context, plan, photo)
+    local settings = plan.exportSettings
+    if settings.LR_export_destinationType == "specificFolder" then return end
+    local folder = exportFolderOf(photo, settings)
+    CatalogWrite.trackFolders(context, plan.pendingFolders, folder)
+end
+
 ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
 
 local function versionMismatch(plan, name, path)
     if plan.version and PathForms.fileKey(path) ~= name.key then
         return "Lightroom returned " .. path .. " instead of " .. name.path
     end
+end
+
+local function destinationPath(directory, path)
+    local relative = directory and PathForms.relative(directory, path)
+    return relative and LrPathUtils.child(directory, relative) or path
 end
 
 local function confirmFile(plan, photoId, rendition, name)
@@ -263,8 +276,7 @@ local function confirmFile(plan, photoId, rendition, name)
     if mismatch then error(mismatch, 0) end
     local file = { photo_id = photoId, path = pathOrMessage }
     plan.files[#plan.files + 1] = file
-    local relative = plan.destination and PathForms.relative(plan.destination, pathOrMessage)
-    if relative then file.path = LrPathUtils.child(plan.destination, relative) end
+    file.path = destinationPath(plan.destination, pathOrMessage)
 end
 
 local function hasSequenceToken(settings)
@@ -272,22 +284,32 @@ local function hasSequenceToken(settings)
     return template and template:find("{{naming_sequence", 1, true) ~= nil
 end
 
+local function sourceMissing(item)
+    if LrFileUtils.exists(item.photo:getRawMetadata("path")) ~= false then return false end
+    if item.settings.LR_format == "ORIGINAL" then return true end
+    local preview = item.photo:getRawMetadata("smartPreviewInfo")
+    return not (preview and preview.smartPreviewPath)
+end
+
 local function allocatedItems(plan, session, items, byId)
-    if items[1].settings.LR_collisionHandling ~= "skip" then return items, false end
-    local seen, changed = {}, false
-    for _, rendition in session:renditions() do
-        local item = byId[tostring(rendition.photo.localIdentifier)]
-        seen[item] = true
-        local mismatch = versionMismatch(plan, item.name, rendition.destinationPath)
-        if mismatch then
-            item.problem = mismatch
-            changed = true
+    local seen
+    if items[1].settings.LR_collisionHandling == "skip" then
+        seen = {}
+        for _, rendition in session:renditions() do
+            local item = byId[tostring(rendition.photo.localIdentifier)]
+            seen[item] = true
+            item.problem = item.problem or versionMismatch(plan, item.name, rendition.destinationPath)
         end
     end
-    local allocated = {}
+    local allocated, changed = {}, false
     for _, item in ipairs(items) do
-        if seen[item] then
-            if not item.problem then allocated[#allocated + 1] = item end
+        if not seen or seen[item] then
+            if not item.problem and sourceMissing(item) then item.problem = "The file could not be found." end
+            if item.problem then
+                changed = true
+            else
+                allocated[#allocated + 1] = item
+            end
         elseif LrFileUtils.exists(item.name.path) ~= "file" then
             item.problem = "Lightroom allocated no rendition"
         elseif plan.version then
@@ -468,6 +490,7 @@ local function runExport(args, plan, context, run)
             limit = 10,
             prepare = function(item, index, items, stopping)
                 item.warning = requireCurrentAISettings(item.photo)
+                trackPresetFolder(context, plan, item.photo)
                 local settings, name = namedSettingsFor(plan, item.photo, index, total, items, stopping)
                 if name and settings.LR_collisionHandling ~= "overwrite" and hasSequenceToken(settings) then
                     item.alone = LrFileUtils.exists(name.path)
@@ -483,6 +506,12 @@ local function runExport(args, plan, context, run)
             run = function(items, reserve) return renderSession(context, run, plan, items, reserve) end,
         },
     })
+
+    local folders = plan.createdFolders or CatalogWrite.confirmFolders(context, plan.pendingFolders)
+    local hasData = #files > 0 or #skipped > 0
+    for _, folder in ipairs(folders) do
+        context:warnWithData("New export folder: " .. folder)
+    end
 
     Log.info(
         string.format(
@@ -505,7 +534,7 @@ local function runExport(args, plan, context, run)
     end
     local preset = plan.preset
     return Reply.parts({
-        data = (#files > 0 or #skipped > 0) and {
+        data = hasData and {
             files = files,
             skipped = #skipped > 0 and skipped or nil,
             destination = plan.destination,
@@ -558,26 +587,18 @@ end
 
 local detailRenders = 0
 
-local function removeDirectory(directory)
-    for file in LrFileUtils.files(directory) do
-        LrFileUtils.delete(file)
-    end
-    LrFileUtils.delete(directory)
-end
-
-local function newDetailDirectory()
+local function newDetailDirectory(context)
     detailRenders = detailRenders + 1
     local base = LrPathUtils.child(LrPathUtils.getStandardFilePath("temp"), Contract.DETAIL_RENDER_FOLDER)
+    local _, parent = CatalogWrite.createFolder(context, base)
+    if LrFileUtils.exists(base) ~= "directory" then error("could not create render folder: " .. base, 0) end
+    if parent then context.ledger:undone(parent.before, parent.after) end
     local startedMs = math.floor(LrDate.currentTime() * 1000)
-    if LrFileUtils.exists(base) == "directory" then
-        for entry in LrFileUtils.directoryEntries(base) do
-            local entryStartedMs = tonumber(LrPathUtils.leafName(entry):match("^(%d+)%-%d+$"))
-            if entryStartedMs and startedMs - entryStartedMs >= STALE_PHOTO_SECONDS * 1000 then
-                removeDirectory(entry)
-            end
-        end
-    end
-    return LrPathUtils.child(base, string.format("%d-%d", startedMs, detailRenders))
+    local directory = LrPathUtils.child(base, string.format("%d-%d", startedMs, detailRenders))
+    local _, child = CatalogWrite.createFolder(context, directory)
+    if not child then error("could not create a fresh render folder: " .. directory, 0) end
+    context.ledger:deferFolderRemoval(child)
+    return directory
 end
 
 local function detailSettings(directory)
@@ -633,25 +654,27 @@ local function exportSettingsFor(directory, rendition)
     return detailSettings(directory)
 end
 
-local function discard(context, render)
-    if LrFileUtils.exists(render.directory) == "directory" then removeDirectory(render.directory) end
-    if render.created ~= render.directory and LrFileUtils.exists(render.created) == "directory" then
-        LrFileUtils.delete(render.created)
+local function removeRendition(render, planned)
+    if planned then
+        local path = planned.destinationPath
+        if not path then return end
+        render.path = destinationPath(render.directory, path)
     end
-    local removed = not LrFileUtils.exists(render.created)
-    if removed then context.ledger:undone(render.beforeFolder, render.afterFolder) end
-    return removed
+    local paths = { [render.path] = true }
+    if render.original then
+        paths[LrPathUtils.replaceExtension(render.path, "acr")] = true
+        paths[LrPathUtils.replaceExtension(render.path, "xmp")] = true
+    end
+    local files = {}
+    for path in LrFileUtils.files(render.directory) do
+        if paths[path] then files[#files + 1] = path end
+    end
+    for _, path in ipairs(files) do
+        LrFileUtils.delete(path)
+    end
 end
 
-function ExportHandler.discardRender(context, render)
-    local discarded, removed = LrTasks.pcall(discard, context, render)
-    if discarded and removed then return end
-    context:warn(
-        "Could not remove the render folder "
-            .. render.created
-            .. (discarded and "" or " (" .. Reply.messageOf(removed) .. ")")
-    )
-end
+function ExportHandler.discardRender(render) LrTasks.pcall(removeRendition, render) end
 
 local function checkRenderAI(context, photo, temporary)
     local ready, issue = LrTasks.pcall(requireCurrentAISettings, photo, temporary)
@@ -661,25 +684,25 @@ end
 
 local function renderFile(context, photo, run, rendition)
     local beforeFolder = context.ledger:mark()
-    local render = { directory = newDetailDirectory(), beforeFolder = beforeFolder }
-    render.created = CatalogWrite.createFolder(context, render.directory) or render.directory
-    render.afterFolder = context.ledger:mark()
-    local exportSettings = exportSettingsFor(render.directory, rendition)
-    local plan = { files = {} }
+    local ready, directory = LrTasks.pcall(newDetailDirectory, context)
+    if not ready then return nil, directory, beforeFolder, "prepared" end
+    local plan = { files = {}, destination = directory }
     local beforeExport = context.ledger:mark()
-    local item = { photo = photo, settings = exportSettings }
+    local item = { photo = photo, settings = exportSettingsFor(directory, rendition) }
     local rendered, outcome = LrTasks.pcall(renderSession, context, run, plan, { item }, rendition.reserve)
+    local render = { directory = directory, original = rendition.format == "ORIGINAL", afterFolder = beforeExport }
     if rendered and #plan.files == 1 and not item.problem then
         render.path = plan.files[1].path
         return render
     end
-    ExportHandler.discardRender(context, render)
+    local attempted = context.ledger:mark() > beforeExport
+    if attempted and #item.renditions == 1 then LrTasks.pcall(removeRendition, render, item.renditions[1]) end
     if rendered and outcome.finished == 0 then item.problem = "Too little time to export and finish cleanup" end
     return nil,
         not rendered and outcome or item.problem or "Lightroom rendered no file",
-        render.beforeFolder,
-        context.ledger:mark() > beforeExport and "attempted" or "prepared",
-        render.afterFolder
+        beforeFolder,
+        attempted and "attempted" or "prepared",
+        beforeExport
 end
 
 function ExportHandler.render(context, photo, run, rendition)
@@ -697,8 +720,8 @@ local function sourceFor(args, context, serve)
     if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
     local photoId = tostring(photo.localIdentifier)
     local function stopped(problem, mark)
-        local class, reason = Reply.stopped(problem, context.ledger:since(mark))
-        return Reply.parts({ [class] = { { photo_id = photoId, reason = reason } } })
+        local class, item = Reply.stoppedItem({ photo_id = photoId }, problem, context.ledger:since(mark))
+        return Reply.parts({ [class] = { item } })
     end
     local ready, issue = checkRenderAI(context, photo)
     if not ready then return stopped(issue, context.ledger:mark()) end

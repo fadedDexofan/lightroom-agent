@@ -124,6 +124,7 @@ local function setup(opts)
         LrTasks = { pcall = pcall, sleep = function() end },
         LrFileUtils = {
             exists = function(path)
+                if path == "/p/f70-bird-a.cr3" then return "file" end
                 if opts.onExists then opts.onExists(path, files) end
                 if path == "/tmp" or folders[path] then return "directory" end
                 for name in pairs(files) do
@@ -154,7 +155,10 @@ local function setup(opts)
                 end
                 folders[path] = nil
             end,
-            createAllDirectories = function(path) folders[path] = true end,
+            createAllDirectories = function(path)
+                folders[path] = true
+                return true, true
+            end,
             readFile = function(path) return files[path] end,
         },
         LrPathUtils = {
@@ -203,11 +207,11 @@ end
 local function readWith(opts)
     local Handler, state = setup(opts)
     local context = helper.requestContext()
-    local class, reply = helper.outcomeOf(
+    local class, reply, created = helper.outcomeOf(
         function() return Handler.read({ photo_ids = { "156874" } }, context) end,
         context
     )
-    state.class, state.reply, state.context = class, reply, context
+    state.class, state.reply, state.context, state.created = class, reply, context, created
     return state
 end
 
@@ -215,9 +219,8 @@ local function assertRenderGone(state)
     for path in pairs(state.files) do
         assert.is_nil(path:find(BASE .. "/", 1, true), "left behind: " .. path)
     end
-    for path in pairs(state.folders) do
-        assert.is_true(path == BASE, "folder left behind: " .. path)
-    end
+    assert.are.same({ BASE .. "/0-1" }, state.created)
+    assert.are.same({ [BASE] = true, [BASE .. "/0-1"] = true }, state.folders)
 end
 
 local function assertNear(expected, actual)

@@ -1,3 +1,8 @@
+import { rm, rmdir } from "node:fs/promises";
+import { basename, dirname, isAbsolute, normalize } from "node:path";
+
+export const DETAIL_RENDER_FOLDER = "lightroom-agent-detail";
+
 export type Input = string | number;
 
 export type OnePhoto = readonly [Input];
@@ -24,6 +29,7 @@ export interface ReplyParts {
 }
 
 export interface PluginReply {
+  created_folders?: string[];
   cancelled_before_start?: true;
   result?: ReplyParts;
   error?: string;
@@ -34,6 +40,56 @@ export function withWarnings(reply: PluginReply, warnings: string[]): PluginRepl
   if (!warnings.length || reply.error !== undefined) return reply;
   const parts = reply.result ?? {};
   return { ...reply, result: { ...parts, warnings: [...(parts.warnings ?? []), ...warnings] } };
+}
+
+export type ReplyConsumer = (reply: PluginReply) => Promise<{ answer: PluginReply; file?: string }>;
+
+function cleanupWarnings(answer: PluginReply, warnings: string[]): PluginReply {
+  return answer.error === undefined
+    ? withWarnings(answer, warnings)
+    : { ...answer, error: [answer.error, ...warnings].join("; ") };
+}
+
+async function removeOwnedFolder(folder: string, file?: string): Promise<string | undefined> {
+  if (!isAbsolute(folder) || normalize(folder) !== folder || basename(dirname(folder)) !== DETAIL_RENDER_FOLDER) {
+    return "unexpected render directory path";
+  }
+  try {
+    if (file && dirname(file) === folder) await rm(file, { force: true });
+    await rmdir(folder);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT") return code ?? String(error);
+  }
+}
+
+export async function settlePluginReply(reply: PluginReply, consume?: ReplyConsumer): Promise<PluginReply> {
+  if (!reply.created_folders && !consume) return reply;
+  const { created_folders: folders, ...raw } = reply;
+  const { answer, file } = consume ? await consume(raw) : { answer: raw };
+  if (file) {
+    const folder = dirname(file);
+    if (basename(dirname(folder)) !== DETAIL_RENDER_FOLDER || folders?.at(-1) !== folder) {
+      return cleanupWarnings(answer, [
+        `Left the render file ${file}: the plug-in did not confirm its render directory`,
+      ]);
+    }
+  }
+  if (!folders) return answer;
+  const left: string[] = [],
+    warnings: string[] = [];
+  for (const folder of [...folders].reverse()) {
+    const reason = await removeOwnedFolder(folder, file);
+    if (reason === undefined) continue;
+    left.push(folder);
+    warnings.push(`Could not remove the render folder ${folder}: ${reason}`);
+  }
+  if (!left.length) return answer;
+  if (answer.result?.data !== undefined || (file && answer.error !== undefined))
+    return cleanupWarnings(answer, warnings);
+  const written = [...(answer.result?.written ?? []), ...left];
+  if (answer.error !== undefined) return { result: { problem: answer.error, written } };
+  return { result: { ...answer.result, written } };
 }
 
 type Lists = Pick<ReplyParts, "failed" | "unknown" | "not_found" | "remaining">;
