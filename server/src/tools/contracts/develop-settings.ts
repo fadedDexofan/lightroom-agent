@@ -35,7 +35,7 @@ import {
 } from "./shared.js";
 
 const WHITE_BALANCE_WRITE =
-  'On a JPEG only, give IncrementalTemperature and IncrementalTint together as slider positions. Do not mix them with Temperature or Tint. If the JPEG already stores Temperature or Tint, the increments are refused, so reset its white balance first and check that both absolute keys are gone. Giving white balance values sets WhiteBalance to "Custom" in the same write, even for increments 0/0. The tool adds the label if omitted and reads it back like a key you named.';
+  'Give IncrementalTemperature and IncrementalTint together as slider positions only on JPEG, TIFF, PNG and HEIC photos. Do not mix them with Temperature or Tint. If the photo already stores Temperature or Tint, the increments are refused, so reset its white balance first and check that both absolute keys are gone. Giving white balance values sets WhiteBalance to "Custom" in the same write, even for increments 0/0. The tool adds the label if omitted and reads it back like a key you named.';
 
 const HDR_EDITING =
   "HDR editing is per photo: HDREditMode 1 turns it on, and HDRMaxValue and the SDR sliders (SDRBrightness, SDRContrast, SDRClarity, SDRHighlights, SDRShadows, SDRWhites, SDRBlend) act only on an HDR-edited photo, the SDR sliders on its SDR rendition. These nine keys are sent as given, without rounding, because their storage increments are not established: a value Lightroom stores differently comes back in adjusted. Turning HDR editing off can remove the extended tone curves: a write of HDREditMode 0 also reads them back and lists those Lightroom removed in removed ({photo_id, keys}) with a warning, without changing the outcome.";

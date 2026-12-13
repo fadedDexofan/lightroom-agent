@@ -149,7 +149,7 @@ export const searchFilterProperties = {
   edited: { type: "boolean", description: "Whether the photo has develop adjustments" },
   file_type: {
     type: "string",
-    enum: ["DNG", "RAW", "JPG", "TIFF", "PNG", "PSD", "VIDEO", "PSB", "AVIF", "JXL"],
+    enum: ["DNG", "RAW", "JPG", "TIFF", "PNG", "PSD", "VIDEO", "PSB", "AVIF", "JXL", "HEIC"],
     description: "Lightroom file format; camera raw formats use RAW",
   },
   folder: {

@@ -7,6 +7,8 @@ local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
 local WhiteBalance = {}
 
+local INCREMENT_KINDS = { JPG = true, TIFF = true, PNG = true, HEIC = true }
+
 local PASTED_LABEL = "Custom"
 
 local PASTED_VALUES = {
@@ -99,11 +101,13 @@ function WhiteBalance.refusal(kind, stored, written)
     local temperature, tint = written.IncrementalTemperature, written.IncrementalTint
     if temperature ~= nil or tint ~= nil then
         if #given > 0 then return "do not mix IncrementalTemperature or IncrementalTint with Temperature or Tint" end
-        if kind ~= "JPG" then return "IncrementalTemperature and IncrementalTint are for JPEG photos only" end
+        if not INCREMENT_KINDS[kind] then
+            return "IncrementalTemperature and IncrementalTint are for JPEG, TIFF, PNG and HEIC photos only"
+        end
         if temperature == nil or tint == nil then return "give IncrementalTemperature and IncrementalTint together" end
         local _, absolute = missingAndGiven(stored)
         if #absolute > 0 then
-            return "this JPEG stores absolute Temperature or Tint, so the increments may have no effect."
+            return "this photo stores absolute Temperature or Tint, so the increments may have no effect."
                 .. " Please reset its white balance first and read the settings again"
         end
         return nil
