@@ -134,7 +134,7 @@ Claude Code と Codex のプラグインはこのスキルを読み込みます�
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
-| スポット | Remove（Generative Remove を含む）と Heal のスポットの追加、Heal の不透明度の変更、ID を指定したスポットの削除 | 一覧、Heal の不透明度の変更、削除。追加はできない | なし | なし |
+| スポット | スポットの一覧表示（ブラシの軌跡と半径をプレビューの座標系で表示）、Remove（Generative Remove を含む）と Heal のスポットの追加、Heal の不透明度の変更、ID を指定したスポットの削除 | 一覧、Heal の不透明度の変更、削除。追加はできない | なし | なし |
 | Distracting People、Reflection Removal | 両方 | どちらもなし | どちらもなし | どちらもなし |
 | ノイズ除去、Raw ディテール、スーパー解像度 | 3 つすべて | ノイズ除去 | ノイズ除去 | なし |
 | マスクの作成 | AI、グラデーション、ブラシ、範囲マスク。その Lightroom ビルドと写真の処理バージョンの組み合わせで、このマシン上の実機テストに合格すると作成可能 | AI、グラデーション、ブラシ、範囲マスク。Lightroom 15.6 と 16.0 のみ | AI、グラデーション、ブラシ、範囲マスク。2 つの要素からなるマスクは Lightroom で確認済みの組み合わせのみ | Subject、Sky、Background は Lightroom 自身の呼び出しで作成。ほかのマスクは XMP 経由で、許可したマスター写真に対してのみ |

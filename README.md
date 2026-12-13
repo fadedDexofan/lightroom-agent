@@ -118,7 +118,7 @@ Of the servers compared below, only lightroom-agent adds Remove, Heal or Generat
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
-| Spots | Add Remove (also Generative Remove) and Heal spots, change a Heal's opacity and delete a spot by its id | List, change a Heal's opacity, delete; no adding | None | None |
+| Spots | List spots with stroke paths and brush radii in the preview, add Remove (also Generative Remove) and Heal spots, change a Heal's opacity and delete a spot by its id | List, change a Heal's opacity, delete; no adding | None | None |
 | Distracting People, Reflection Removal | Both | Neither | Neither | Neither |
 | Denoise, Raw Details, Super Resolution | All three | Denoise | Denoise | None |
 | Mask construction | AI, gradient, brush and range masks, allowed once the live test suite has passed on this machine for the Lightroom build and the photo's process version | AI, gradient, brush and range masks on Lightroom 15.6 and 16.0 only | AI, gradient, brush and range masks; two-part masks only in combinations checked in Lightroom | Subject, Sky and Background through Lightroom's own call; other masks through XMP, on masters you authorise |

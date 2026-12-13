@@ -14,7 +14,8 @@ local PAINT_WHAT = BrushStrokes.PAINT_WHAT
 local DEFAULTS = Contract.MASK_ARGUMENT_DEFAULTS.brush
 local MAX_DABS_PER_STROKE = 2000
 local DAB_SPACING_IN_RADII = 0.5
-local FLOW_TOKEN_DECIMALS = 10000
+local TOKEN_PLACES = 4
+local TOKEN_SCALE = 10 ^ TOKEN_PLACES
 local STORED_PLACES = Contract.STORED_MASK_DECIMAL_PLACES
 local STORED_SCALE = 10 ^ STORED_PLACES
 local ERASE_VALUE = 0
@@ -22,9 +23,9 @@ local DISTANCE_EPSILON = 1e-9
 
 local function fail(message) Reply.refuse(message) end
 
-local function roundFlow(value) return math.floor(value * FLOW_TOKEN_DECIMALS + 0.5) / FLOW_TOKEN_DECIMALS end
+local function rounded(value, scale) return math.floor(value * scale + 0.5) / scale end
 
-local function roundStored(value) return math.floor(value * STORED_SCALE + 0.5) / STORED_SCALE end
+local function tokenValue(value) return type(value) == "number" and rounded(value, TOKEN_SCALE) or value end
 
 local function dabCountOf(points, radius)
     local spacing = radius * DAB_SPACING_IN_RADII
@@ -59,9 +60,9 @@ local function parseStroke(stroke)
     return {
         points = stroke.points,
         radius = (stroke.radius or DEFAULTS.radius) * BrushFeather.radiusScale(feather),
-        flow = roundFlow(stroke.flow or DEFAULTS.flow),
-        centerWeight = roundStored(BrushFeather.centerWeight(feather)),
-        density = roundStored(stroke.density or DEFAULTS.density),
+        flow = tokenValue(stroke.flow or DEFAULTS.flow),
+        centerWeight = rounded(BrushFeather.centerWeight(feather), STORED_SCALE),
+        density = rounded(stroke.density or DEFAULTS.density, STORED_SCALE),
         erase = erase,
     }
 end
@@ -83,7 +84,7 @@ function BrushStrokes.toStoredFrame(strokes, frame)
             points[pointIndex] = { x = x, y = y }
         end
         local field = "strokes[" .. index .. "]"
-        local radius = roundStored(frame.longEdgeToStored(stroke.radius))
+        local radius = rounded(frame.longEdgeToStored(stroke.radius), STORED_SCALE)
         if radius <= 0 then fail(field .. ".radius is too small to paint") end
         requireDabBudget(field, dabCountOf(points, radius), radius)
         local copy = {}
@@ -98,6 +99,44 @@ function BrushStrokes.toStoredFrame(strokes, frame)
 end
 
 local function clampUnit(value) return math.min(1, math.max(0, value)) end
+
+local function finiteValue(token)
+    local value = DecimalText.parse(token)
+    if value and math.abs(value) < math.huge then return value end
+end
+
+function BrushStrokes.positionsOf(paint)
+    local radius = paint.Radius
+    local flow, centerWeight = tokenValue(paint.Flow), tokenValue(paint.CenterWeight or 0)
+    local mode, points = false, {}
+    for _, command in ipairs(paint.Dabs) do
+        local tag, first, second = tostring(command):match("^(%S+)%s*(%S*)%s*(%S*)")
+        local value = finiteValue(first)
+        if tag == "d" or tag == "M" then
+            local y = finiteValue(second)
+            if value and y then
+                if tag == "M" then mode = true end
+                points[#points + 1] = {
+                    x = value,
+                    y = y,
+                    radius = radius,
+                    flow = flow,
+                    centerWeight = centerWeight,
+                    mode = mode,
+                }
+            end
+        elseif tag == "r" and value and value > 0 then
+            radius = value
+        elseif tag == "f" and value then
+            flow = value
+        elseif tag == "h" and value then
+            centerWeight = value
+        elseif tag == "m" or tag == "s" then
+            mode = tag == "s"
+        end
+    end
+    return points
+end
 
 local function dabText(x, y)
     return "d "
@@ -119,9 +158,9 @@ local function dabsAlong(stroke)
         end
     end
     local tokens = {}
-    if stroke.flow < 1 then tokens[#tokens + 1] = "f " .. DecimalText.fixed(stroke.flow, 4) end
+    if stroke.flow < 1 then tokens[#tokens + 1] = "f " .. DecimalText.fixed(stroke.flow, TOKEN_PLACES) end
     if stroke.centerWeight > 0 and stroke.centerWeight < 1 then
-        tokens[#tokens + 1] = "h " .. DecimalText.fixed(stroke.centerWeight, 4)
+        tokens[#tokens + 1] = "h " .. DecimalText.fixed(stroke.centerWeight, TOKEN_PLACES)
     end
     for index = #tokens, 1, -1 do
         table.insert(dabs, 1, tokens[index])

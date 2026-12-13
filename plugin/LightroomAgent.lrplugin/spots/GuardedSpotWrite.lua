@@ -86,17 +86,10 @@ local SPOTS = {
     end,
 }
 
-local function ellipseOf(entry)
-    local masks = type(entry) == "table" and entry.Masks
-    return type(masks) == "table" and type(masks[1]) == "table" and masks[1] or nil
-end
-
 local function derivedMatches(entry, derived)
-    local ellipse = ellipseOf(entry)
-    return ellipse ~= nil
-        and type(ellipse.X) == "number"
+    local ellipse = SpotFormats.firstMaskOf(entry)
+    return type(ellipse.X) == "number"
         and type(ellipse.Y) == "number"
-        and type(ellipse.SizeX) == "number"
         and type(derived) == "table"
         and derived.spotType == entry.SpotType
         and type(derived.centerX) == "number"
@@ -107,20 +100,17 @@ local function derivedMatches(entry, derived)
         and closeEnough(ellipse.SizeX, derived.radius)
 end
 
-local function ownsDerivedRow(entry)
-    local ellipse = ellipseOf(entry)
-    return ellipse ~= nil
-        and ellipse.What == "Mask/Ellipse"
-        and type(ellipse.SizeX) == "number"
-        and ellipse.SizeX == ellipse.SizeY
-end
+local function ownsDerivedRow(shape) return shape == "circle" end
 
-local function derivedRowOwners(areas)
-    local owners = {}
-    for _, entry in ipairs(areas or {}) do
-        if ownsDerivedRow(entry) then owners[#owners + 1] = entry end
+local function derivedRowOwners(areas, targetIndex)
+    local owners, targetRow = {}, nil
+    for index, entry in ipairs(areas or {}) do
+        if ownsDerivedRow(SpotFormats.shapeOf(entry)) then
+            owners[#owners + 1] = entry
+            if index == targetIndex then targetRow = #owners end
+        end
     end
-    return owners
+    return owners, targetRow
 end
 
 local function compareWritten(expected, actual, path, problems)
@@ -206,16 +196,11 @@ end
 
 local function processedSpotOf(previous, actual)
     local new = newSpotOf(previous, actual)
-    local derived = actual.RetouchInfo or {}
-    local ellipse = ellipseOf(new)
-    if
-        ellipse
-        and ellipse.MaskID ~= nil
-        and #derived == #(previous.RetouchInfo or {}) + 1
-        and derivedMatches(new, derived[#derived])
-    then
-        return new
-    end
+    local shape = SpotFormats.shapeOf(new)
+    if not shape or maskIdOf(new) == nil then return nil end
+    local derived, before = actual.RetouchInfo or {}, #(previous.RetouchInfo or {})
+    if not ownsDerivedRow(shape) then return #derived == before and new or nil end
+    if #derived == before + 1 and derivedMatches(new, derived[#derived]) then return new end
     return nil
 end
 
@@ -254,7 +239,7 @@ local function computed(entry) return type(entry.pm_patch) == "string" and entry
 
 local function ellipse(stored)
     return {
-        What = "Mask/Ellipse",
+        What = SpotFormats.ELLIPSE,
         MaskActive = true,
         MaskBlendMode = 0,
         MaskInverted = false,
@@ -505,7 +490,7 @@ local function settledProblems(request, state, spots)
     local problems, landed = judged(state, spots)
     if landed then
         local final = newSpotOf(state.previous, spots)
-        if state.maskId and tostring(ellipseOf(final).MaskID) ~= state.maskId then
+        if state.maskId and tostring(maskIdOf(final)) ~= state.maskId then
             problems[#problems + 1] = "the new spot's id changed after the write"
         end
         if request.type == "remove" and not computed(final) then
@@ -840,14 +825,6 @@ local function requireSavedOnce(areas, spotId)
     return indices[1]
 end
 
-local function derivedRowOf(areas, index)
-    local position = 0
-    for at = 1, index do
-        if ownsDerivedRow(areas[at]) then position = position + 1 end
-    end
-    return ownsDerivedRow(areas[index]) and position or nil
-end
-
 local function editedPair(previous, index, change)
     local areas = deepClone(previous.RetouchAreas)
     local target = areas[index]
@@ -861,10 +838,8 @@ local function editedPair(previous, index, change)
     end
     table.remove(areas, index)
     local info = previous.RetouchInfo or {}
-    local row = derivedRowOf(previous.RetouchAreas, index)
-    local ownRow = row ~= nil
-        and #info == #derivedRowOwners(previous.RetouchAreas)
-        and derivedMatches(target, info[row])
+    local owners, row = derivedRowOwners(previous.RetouchAreas, index)
+    local ownRow = row ~= nil and #info == #owners and derivedMatches(target, info[row])
     if next(info) ~= nil and not ownRow and (row ~= nil or #areas == 0) then
         Reply.refuse(
             "The photo's derived spot rows (RetouchInfo) do not match its spots, so the row of spot_id "

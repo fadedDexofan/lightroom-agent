@@ -134,7 +134,7 @@ lightroom-agent — это сервер MCP и плагин Lightroom Classic. C
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
-| Пятна | Добавляет пятна Remove (в том числе Generative Remove) и Heal, меняет непрозрачность Heal и удаляет пятно по его идентификатору | Показывает список, меняет непрозрачность Heal, удаляет; не добавляет | Нет | Нет |
+| Пятна | Показывает список пятен, для мазков указывает траекторию и радиус кисти в координатах превью, добавляет пятна Remove (в том числе Generative Remove) и Heal, меняет непрозрачность Heal и удаляет пятно по его идентификатору | Показывает список, меняет непрозрачность Heal, удаляет; не добавляет | Нет | Нет |
 | Distracting People, Reflection Removal | Оба | Ни одного | Ни одного | Ни одного |
 | Denoise, Raw Details, Super Resolution | Все три | Denoise | Denoise | Ничего |
 | Построение масок | AI-маски, градиенты, кисти и маски диапазона — когда тесты на живом Lightroom прошли на этой машине для этой сборки Lightroom и версии процесса фотографии | AI-маски, градиенты, кисти и маски диапазона, только в Lightroom 15.6 и 16.0 | AI-маски, градиенты, кисти и маски диапазона; маски из двух частей — только в сочетаниях, проверенных в Lightroom | Subject, Sky и Background — собственным вызовом Lightroom; остальные маски — через XMP, на оригиналах, которые вы разрешили |

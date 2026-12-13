@@ -132,7 +132,7 @@ Claude Code 與 Codex 外掛會載入它。對於已啟用 MCP 技能的互動�
 
 | | lightroom-agent | [lightroom-mcp](https://github.com/Automaat/lightroom-mcp) | [LrC-AVG](https://github.com/jimjohnbeebe-jpg/LrC_Autonomous_Gateway) | [ToneRelay](https://github.com/ReefRuan/tonerelay-lightroom-mcp) |
 | --- | --- | --- | --- | --- |
-| 污點 | 新增 Remove（包括 Generative Remove）與 Heal 污點、變更 Heal 的不透明度、依 ID 刪除污點 | 列出、變更 Heal 的不透明度、刪除；無法新增 | 無 | 無 |
+| 污點 | 列出污點，以預覽圖的座標顯示筆觸路徑與筆刷半徑，新增 Remove（包括 Generative Remove）與 Heal 污點、變更 Heal 的不透明度、依 ID 刪除污點 | 列出、變更 Heal 的不透明度、刪除；無法新增 | 無 | 無 |
 | Distracting People、Reflection Removal | 兩者皆有 | 兩者皆無 | 兩者皆無 | 兩者皆無 |
 | Denoise、Raw Details、Super Resolution | 三者皆有 | Denoise | Denoise | 皆無 |
 | 建立遮色片 | AI、漸層、筆刷與範圍遮色片；要等實機測試套件在這台電腦上針對該 Lightroom 組建與相片的處理版本通過後才允許 | AI、漸層、筆刷與範圍遮色片，僅限 Lightroom 15.6 與 16.0 | AI、漸層、筆刷與範圍遮色片；由兩部分組成的遮色片，只限已在 Lightroom 中驗證過的組合 | Subject、Sky 與 Background 透過 Lightroom 本身的呼叫建立；其他遮色片透過 XMP 建立，僅限你授權的原始相片 |
