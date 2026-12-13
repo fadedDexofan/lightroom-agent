@@ -1208,6 +1208,148 @@ local function changeNew(field, value)
     end
 end
 
+describe("list_spots", function()
+    local function paint(dabs)
+        return {
+            SpotType = "heal_patchmatch",
+            Method = "poisson",
+            SourceState = "sourceAutoComputed",
+            Opacity = 1,
+            pm_patch = "F3329AAF2697DE7646A78D8304388C4D",
+            pm_source_type = "full",
+            pm_version = 327680,
+            Masks = {
+                {
+                    MaskID = "0AAD74FD-3211-4361-8782-B124A8331EAF",
+                    What = "Mask/Paint",
+                    Radius = 0.012,
+                    Flow = 1,
+                    CenterWeight = 1,
+                    Dabs = dabs,
+                },
+            },
+        }
+    end
+
+    it("lists two circles and a processed Remove stroke in order in the turned crop", function()
+        local stroke = paint({
+            "d 0.403483 0.640408",
+            "d 0.405023 0.642143",
+            "d 0.406563 0.643878",
+            "d 0.408103 0.645612",
+            "d 0.409644 0.647347",
+            "d 0.411184 0.649082",
+            "d 0.412724 0.650816",
+            "d 0.414264 0.652551",
+            "d 0.415805 0.654286",
+            "d 0.417345 0.656020",
+            "d 0.418757 0.657755",
+            "d 0.420169 0.659490",
+            "d 0.421580 0.661224",
+            "d 0.422992 0.662959",
+            "d 0.424404 0.664694",
+            "d 0.425816 0.666429",
+            "d 0.427228 0.668163",
+            "d 0.428640 0.669898",
+            "d 0.430052 0.671633",
+            "d 0.431537 0.673615",
+            "d 0.433022 0.675598",
+            "d 0.434507 0.677580",
+            "d 0.435993 0.679563",
+            "d 0.437478 0.681545",
+            "d 0.438963 0.683528",
+            "d 0.440448 0.685510",
+            "d 0.441603 0.687534",
+            "d 0.442759 0.689558",
+            "d 0.443914 0.691582",
+            "d 0.445069 0.693605",
+            "d 0.446224 0.695629",
+            "d 0.447379 0.697653",
+            "d 0.448246 0.699821",
+            "d 0.449112 0.701990",
+            "d 0.449978 0.704158",
+            "d 0.450845 0.706327",
+        })
+        local handler =
+            spotSetup({ spots = { CLICKED_SPOTS[1], CLICKED_SPOTS[2], stroke }, retouchInfo = CLICKED_INFO })
+
+        local result = handler.list({ photo_ids = { "1" } }, helper.requestContext())
+
+        assert.are.equal(3, result.count)
+        for index, circle in ipairs(CLICKED_SPOTS) do
+            assert.are.same({ spot_id = circle.Masks[1].MaskID, params = circle }, result.spots[index])
+        end
+        local listed = result.spots[3]
+        assert.are.equal("0AAD74FD-3211-4361-8782-B124A8331EAF", listed.spot_id)
+        assert.are.same(stroke, listed.params)
+        assert.are.equal("table", type(listed.points), "missing preview points for the painted Remove")
+        assert.are.equal(36, #listed.points)
+        near(0.018, listed.size)
+        local expected = {
+            { 0.640408, 0.393034 },
+            { 0.642143, 0.389954 },
+            { 0.643878, 0.386874 },
+            { 0.645612, 0.383794 },
+            { 0.647347, 0.380712 },
+            { 0.649082, 0.377632 },
+            { 0.650816, 0.374552 },
+            { 0.652551, 0.371472 },
+            { 0.654286, 0.368390 },
+            { 0.656020, 0.365310 },
+            { 0.657755, 0.362486 },
+            { 0.659490, 0.359662 },
+            { 0.661224, 0.356840 },
+            { 0.662959, 0.354016 },
+            { 0.664694, 0.351192 },
+            { 0.666429, 0.348368 },
+            { 0.668163, 0.345544 },
+            { 0.669898, 0.342720 },
+            { 0.671633, 0.339896 },
+            { 0.673615, 0.336926 },
+            { 0.675598, 0.333956 },
+            { 0.677580, 0.330986 },
+            { 0.679563, 0.328014 },
+            { 0.681545, 0.325044 },
+            { 0.683528, 0.322074 },
+            { 0.685510, 0.319104 },
+            { 0.687534, 0.316794 },
+            { 0.689558, 0.314482 },
+            { 0.691582, 0.312172 },
+            { 0.693605, 0.309862 },
+            { 0.695629, 0.307552 },
+            { 0.697653, 0.305242 },
+            { 0.699821, 0.303508 },
+            { 0.701990, 0.301776 },
+            { 0.704158, 0.300044 },
+            { 0.706327, 0.298310 },
+        }
+        for index, point in ipairs(expected) do
+            near(point[1], listed.points[index].x)
+            near(point[2], listed.points[index].y)
+        end
+    end)
+
+    it("lists M and d positions without counting brush state as points", function()
+        local stroke = paint({ "f 0.7", "M 0.350000 0.250000", "m", "h 0.5", "d 0.400000 0.750000" })
+        local handler = spotSetup({ spots = { stroke } })
+
+        local listed = handler.list({ photo_ids = { "1" } }, helper.requestContext()).spots[1]
+
+        assert.are.same({ { x = 0.25, y = 0.5 }, { x = 0.75, y = 0.4 } }, listed.points)
+    end)
+
+    it("keeps the stroke id and params and warns when the preview frame is unavailable", function()
+        local stroke = paint({ "d 0.35 0.25", "d 0.4 0.75" })
+        local handler = spotSetup({ spots = { stroke }, raw = { dimensions = {} } })
+        local context = helper.requestContext()
+
+        local listed = handler.list({ photo_ids = { "1" } }, context).spots[1]
+
+        assert.are.same({ spot_id = "0AAD74FD-3211-4361-8782-B124A8331EAF", params = stroke }, listed)
+        assert.matches("no pixel size", table.concat(context.warnings))
+    end)
+end)
+
 describe("create_spot", function()
     it(
         "creates_a_remove_spot_in_the_stored_frame: one new entry in the stored frame, returned with its index",

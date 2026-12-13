@@ -41,7 +41,7 @@ export const SPOT_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "drives",
     run: { plugin: "spots/HandlerSpots.list" },
-    description: `List the photo's Remove, Heal and other spots, in Lightroom's order, object-aware Remove areas included: count, and for each spot its spot_id (the MaskID Lightroom gave it, which update_spot and delete_spot take; null for a spot Lightroom has not processed yet, which opening the photo in Develop processes) and complete SDK params including nested fields, read from Develop's own spot list (getAllSpots) without opening Remove. ${OPENS_PHOTO_IN_DEVELOP}`,
+    description: `List the photo's Remove, Heal and other spots, in Lightroom's order, object-aware Remove areas included: count, and for each spot its spot_id (the MaskID Lightroom gave it, which update_spot and delete_spot take; null for a spot Lightroom has not processed yet, which opening the photo in Develop processes) and complete SDK params including nested fields, read from Develop's own spot list (getAllSpots) without opening Remove. For a stroke (first mask Mask/Paint), the spot also has points (ordered dab centres as {x, y} fractions of the preview's width and height) and size (initial brush radius as a fraction of its longer edge). If the preview frame is unavailable, the call warns and keeps spot_id and params alone. ${OPENS_PHOTO_IN_DEVELOP}`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

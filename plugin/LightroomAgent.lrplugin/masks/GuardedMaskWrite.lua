@@ -368,60 +368,16 @@ local function sameNumberList(expected, actual)
     return true
 end
 
-local STATE_TOKENS = { f = true, h = true }
-local POSITION_TOKEN = "d"
-
-local function dabParts(dab)
-    local tag, rest = tostring(dab):match("^(%a+)%s*(.*)$")
-    return tag, numbersIn(rest or "")
-end
-
-local function splitStateTokens(dabs)
-    local positions, tokens = {}, { f = {}, h = {} }
-    for _, dab in ipairs(dabs) do
-        local tag, numbers = dabParts(dab)
-        if STATE_TOKENS[tag] then
-            tokens[tag][#tokens[tag] + 1] = numbers[1]
-        else
-            positions[#positions + 1] = dab
-        end
-    end
-    return positions, tokens
-end
-
-local function sameStateTokens(expected, actual)
-    if #expected == 0 or #actual == 0 then return true end
-    if #expected ~= #actual then return false end
-    for index, value in ipairs(expected) do
-        if value == nil or actual[index] == nil or not closeEnough(value, actual[index]) then return false end
-    end
-    return true
-end
-
 local function compareDabs(expected, actual, where, problems)
-    local expectedPositions, expectedTokens = splitStateTokens(expected)
-    local actualPositions, actualTokens = splitStateTokens(actual)
-    if #expectedPositions ~= #actualPositions then
-        addProblem(problems, where .. ": dab count changed from " .. #expectedPositions .. " to " .. #actualPositions)
+    local written, read = BrushStrokes.positionsOf(expected), BrushStrokes.positionsOf(actual)
+    if #written ~= #read then
+        addProblem(problems, where .. ": dab count changed from " .. #written .. " to " .. #read)
         return
     end
-    for tag in pairs(STATE_TOKENS) do
-        if not sameStateTokens(expectedTokens[tag], actualTokens[tag]) then
-            addProblem(problems, where .. ": " .. tag .. " token changed")
+    for index, dab in ipairs(written) do
+        if #JsonValue.differences(dab, read[index], GuardedSettingsWrite.sameLeaf) > 0 then
+            addProblem(problems, where .. ": dab " .. index .. " changed")
         end
-    end
-    for index, dab in ipairs(expectedPositions) do
-        local expectedTag, expectedNumbers = dabParts(dab)
-        local actualTag, actualNumbers = dabParts(actualPositions[index])
-        local compared = expectedTag == POSITION_TOKEN and 2 or 1
-        local same = expectedTag == actualTag and #actualNumbers >= compared
-        for position = 1, compared do
-            same = same
-                and expectedNumbers[position] ~= nil
-                and actualNumbers[position] ~= nil
-                and closeEnough(expectedNumbers[position], actualNumbers[position])
-        end
-        if not same then addProblem(problems, where .. ": dab " .. index .. " changed") end
     end
 end
 
@@ -445,16 +401,14 @@ local function compareValue(name, expected, actual, parent, problems, valueIsWri
             addProblem(problems, where .. ": lost after the write")
             return
         end
-        if name == "Dabs" then
-            compareDabs(expected, actual, where, problems)
-            return
-        end
         if #expected ~= #actual then
             addProblem(problems, where .. ": count changed from " .. #expected .. " to " .. #actual)
             return
         end
         for key, value in pairs(expected) do
-            if not (expected.What == AIMaskData.KIND and AIMaskData.isComputed(key)) then
+            if key == "Dabs" and type(value) == "table" and type(actual[key]) == "table" then
+                compareDabs(expected, actual, pathOf(where, key), problems)
+            elseif not (expected.What == AIMaskData.KIND and AIMaskData.isComputed(key)) then
                 compareValue(
                     key,
                     value,

@@ -81,6 +81,7 @@ To re-crop, read and keep `get_crop`. A tighter frame inside the current crop is
 
 ## Spots
 
+- `list_spots` gives each spot's `spot_id` and full Lightroom `params`. For a painted stroke, trace `points` in order on the current preview. Each `{x, y}` is a dab centre in fractions of width and height. Multiply `size` by the longer edge in pixels for the initial brush radius. If the frame cannot be read, the call warns and omits both fields.
 - Check `get_mask_write_admission` before `create_spot` ([masks](masks.md#constructing-writes-need-admission)); after `unknown`, read `list_spots` before the next spot write. Use `generative: true` only where [the destination](../../SKILL.md#the-destination-decides-which-edits-are-allowed) allows generative edits; after an `unknown` conversion, render the photo as well, since the conversion may still land.
 - While the photographer is cropping (Develop shows the crop tool), every call that would open a photo or the masking or Remove tool in Develop is refused with nothing written; only `rotate_photos` closes the crop tool itself. Ask the photographer to finish or cancel the crop, then call again.
 

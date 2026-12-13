@@ -1,7 +1,27 @@
 local PluginLoader = require "PluginLoader"
+local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
 local Reply = PluginLoader.load "shared/Reply"
 
 local SpotFormats = {}
+
+SpotFormats.ELLIPSE = "Mask/Ellipse"
+
+function SpotFormats.firstMaskOf(entry)
+    local masks = type(entry) == "table" and entry.Masks
+    return type(masks) == "table" and type(masks[1]) == "table" and masks[1] or nil
+end
+
+function SpotFormats.shapeOf(entry)
+    local mask = SpotFormats.firstMaskOf(entry)
+    if not mask then return nil end
+    if mask.What == SpotFormats.ELLIPSE and type(mask.SizeX) == "number" and mask.SizeX == mask.SizeY then
+        return "circle", mask
+    end
+    if mask.What == BrushStrokes.PAINT_WHAT and type(mask.Radius) == "number" and type(mask.Dabs) == "table" then
+        return "stroke", mask
+    end
+    return nil
+end
 
 local OPERATIONS = { "heal", "remove", "generative_remove" }
 local NAMES = { heal = "heal", remove = "remove", generative_remove = "generative remove" }

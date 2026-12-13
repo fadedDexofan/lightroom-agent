@@ -7,6 +7,7 @@ local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local MaskSelection = PluginLoader.load "masks/MaskSelection"
 local Reply = PluginLoader.load "shared/Reply"
+local SpotFormats = PluginLoader.load "spots/SpotFormats"
 
 local RemoveTool = {}
 
@@ -57,9 +58,8 @@ function RemoveTool.readSpots()
 end
 
 function RemoveTool.maskIdOf(spot)
-    local masks = type(spot) == "table" and spot.Masks
-    local first = type(masks) == "table" and masks[1]
-    return type(first) == "table" and first.MaskID or nil
+    local first = SpotFormats.firstMaskOf(spot)
+    return first and first.MaskID or nil
 end
 
 function RemoveTool.requireListedOnce(list, maskId)

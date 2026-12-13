@@ -3,15 +3,18 @@ local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local GuardedSpotWrite = PluginLoader.load "spots/GuardedSpotWrite"
+local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local JSON = PluginLoader.load "shared/JSON"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
+local SpotFormats = PluginLoader.load "spots/SpotFormats"
 
 local HandlerSpots = {}
 
@@ -54,11 +57,53 @@ local function withSelected(context, catalog, photo, spotId, body)
     end)
 end
 
+local function displayedPoint(frame, x, y)
+    local u, v = frame.toDisplayed(x, y)
+    return { x = u, y = v }
+end
+
+local function placeSpot(result, frame, shape, mask)
+    local radius
+    if shape == "circle" then
+        result.position = displayedPoint(frame, mask.X, mask.Y)
+        radius = mask.SizeX
+    elseif shape == "stroke" then
+        local points = {}
+        for index, dab in ipairs(BrushStrokes.positionsOf(mask)) do
+            points[index] = displayedPoint(frame, dab.x, dab.y)
+        end
+        result.points = points
+        radius = mask.Radius
+    end
+    if radius then result.size = radius / frame.longEdgeToStored(1) end
+end
+
+local function listStrokes(context, catalog, photo, spots, result)
+    local frame
+    for index, entry in ipairs(spots) do
+        local shape, mask = SpotFormats.shapeOf(entry)
+        if shape == "stroke" then
+            if not frame then
+                local ok, read = LrTasks.pcall(ImageFrame.forPhoto, catalog, photo)
+                if not ok then
+                    context:warn("Could not place spot strokes on the preview: " .. Reply.messageOf(read))
+                    return
+                end
+                frame = read
+                if frame.warning then context:warn(frame.warning) end
+            end
+            placeSpot(result[index], frame, shape, mask)
+        end
+    end
+end
+
 function HandlerSpots.list(args, context)
     local catalog, photo = photoOf(args)
     return inDevelop(context, catalog, photo, function()
         local spots = RemoveTool.readSpots()
-        return { count = #spots, spots = listed(spots) }
+        local result = listed(spots)
+        listStrokes(context, catalog, photo, spots, result)
+        return { count = #spots, spots = result }
     end)
 end
 
@@ -277,11 +322,6 @@ end
 local DEFAULT_OPACITY = 1
 local DEFAULT_HEAL_FEATHER = 0.2
 
-local function displayedPoint(frame, x, y)
-    local u, v = frame.toDisplayed(x, y)
-    return { x = u, y = v }
-end
-
 function HandlerSpots.create(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
@@ -295,14 +335,11 @@ function HandlerSpots.create(args, context)
         generative = args.generative == true,
     })
     local frame, entry = created.frame, created.entry
-    local ellipse = entry.Masks[1]
     if frame.warning then context:warn(frame.warning) end
-    return {
+    local result = {
         photo_id = tostring(photo.localIdentifier),
         spot_id = tostring(maskIdOf(entry)),
         type = args.type,
-        position = displayedPoint(frame, ellipse.X, ellipse.Y),
-        size = ellipse.SizeX / frame.longEdgeToStored(1),
         opacity = entry.Opacity,
         feather = entry.Feather,
         source = GuardedSpotWrite.hasSourcePosition(entry) and displayedPoint(frame, entry.SourceX, entry.OffsetY)
@@ -311,6 +348,8 @@ function HandlerSpots.create(args, context)
         ai_settings_updated = created.ai_settings_updated,
         generative = created.generative,
     }
+    placeSpot(result, frame, SpotFormats.shapeOf(entry))
+    return result
 end
 
 return HandlerSpots

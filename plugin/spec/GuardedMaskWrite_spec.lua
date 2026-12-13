@@ -1225,85 +1225,119 @@ describe("GuardedMaskWrite read-back of a constructed mask", function()
         )
     end)
 
+    local function brushProblems(expected, actual, flow, centerWeight)
+        local function brush(dabs)
+            return oneEntry({
+                What = "Mask/Aggregate",
+                Masks = {
+                    {
+                        What = "Mask/Paint",
+                        Dabs = dabs,
+                        Radius = 0.1,
+                        Flow = flow or 1,
+                        CenterWeight = centerWeight or 0,
+                    },
+                },
+            })
+        end
+        return readBackProblems(brush(expected), brush(actual))
+    end
+
     it("compares dab positions and tolerates a dropped third value", function()
-        local brush = function(dabs)
-            return {
-                What = "Mask/Aggregate",
-                Masks = { { What = "Mask/Paint", Dabs = dabs, Radius = 0.1, Flow = 1, CenterWeight = 0 } },
-            }
-        end
+        assert.are.same({}, brushProblems({ "d 0.1 0.2 0.5" }, { "d 0.100000 0.200000" }))
+        assert.are_not.same({}, brushProblems({ "d 0.1 0.2" }, { "d 0.1 0.3" }))
+        assert.are_not.same({}, brushProblems({ "d 0.1 0.2" }, { "d 0.1 0.2", "d 0.3 0.3" }))
+    end)
 
+    for _, case in ipairs({
+        { name = "flow", token = "f 0.3000", changed = "f 0.5000", flow = 0.3 },
+        { name = "center weight", token = "h 0.4194", changed = "h 0.1621", centerWeight = 0.4194 },
+        { name = "radius", token = "r 0.100000", changed = "r 0.050000" },
+    }) do
+        it("accepts a redundant " .. case.name .. " command on either side of the read-back", function()
+            assert.are.same(
+                {},
+                brushProblems({ case.token, "d 0.1 0.2" }, { "d 0.100000 0.200000" }, case.flow, case.centerWeight)
+            )
+            assert.are.same(
+                {},
+                brushProblems({ "d 0.1 0.2" }, { case.token, "d 0.100000 0.200000" }, case.flow, case.centerWeight)
+            )
+            assert.are_not.same(
+                {},
+                brushProblems(
+                    { case.token, "d 0.1 0.2" },
+                    { case.changed, "d 0.100000 0.200000" },
+                    case.flow,
+                    case.centerWeight
+                )
+            )
+        end)
+
+        it("detects a " .. case.name .. " change applied one dab too late", function()
+            local problems = brushProblems(
+                { "d 0.1 0.2", case.changed, "d 0.3 0.4", "d 0.5 0.6" },
+                { "d 0.1 0.2", "d 0.3 0.4", case.changed, "d 0.5 0.6" },
+                case.flow,
+                case.centerWeight
+            )
+            assert.are.same({ "masks[1].CorrectionMasks[1].Masks[1].Dabs: dab 2 changed" }, problems)
+        end)
+    end
+
+    it("tolerates flow rounding while comparing the position", function()
+        assert.are.same({}, brushProblems({ "f 0.3000", "d 0.1 0.2" }, { "f 0.299998", "d 0.100000 0.200000" }, 0.3))
+        assert.are_not.same({}, brushProblems({ "f 0.3000", "d 0.1 0.2" }, { "f 0.3000", "d 0.1 0.3" }, 0.3))
+    end)
+
+    for _, case in ipairs({
+        { feather = 27, weight = 0.391575, token = "h 0.3916", changed = "h 0.3915" },
+        { feather = 50, weight = 0.16214, token = "h 0.1621", changed = "h 0.1622" },
+    }) do
+        it("accepts the optional center weight echo at feather " .. case.feather, function()
+            local BrushStrokes = require "masks/BrushStrokes"
+            local strokes = BrushStrokes.parseStrokes({ { feather = case.feather, points = { { x = 0.1, y = 0.2 } } } })
+            local brush = BrushStrokes.newAggregate(strokes)
+            local paint = brush.Masks[1]
+            assert.are.same({ case.weight, case.token }, { paint.CenterWeight, paint.Dabs[1] })
+            local withoutEcho = Store.clone(brush)
+            table.remove(withoutEcho.Masks[1].Dabs, 1)
+
+            assert.are.same({}, readBackProblems(oneEntry(brush), oneEntry(withoutEcho)))
+            assert.are.same({}, readBackProblems(oneEntry(withoutEcho), oneEntry(brush)))
+            paint.Dabs[1] = case.changed
+            assert.are_not.same({}, readBackProblems(oneEntry(withoutEcho), oneEntry(brush)))
+        end)
+    end
+
+    it(
+        "compares the second coordinate of an M dab",
+        function()
+            assert.are.same(
+                { "masks[1].CorrectionMasks[1].Masks[1].Dabs: dab 1 changed" },
+                brushProblems({ "M 0.1 0.2" }, { "M 0.1 0.3" })
+            )
+        end
+    )
+
+    it("reads M as setting the mode and placing a dab, and m as clearing it", function()
+        local written = { "M 0.1 0.2", "d 0.3 0.4", "m", "d 0.5 0.6" }
+        assert.are.same({}, brushProblems(written, { "s", "d 0.1 0.2", "d 0.3 0.4", "m", "d 0.5 0.6" }))
         assert.are.same(
-            {},
-            readBackProblems(oneEntry(brush({ "d 0.1 0.2 0.5" })), oneEntry(brush({ "d 0.100000 0.200000" })))
-        )
-        assert.are_not.same({}, readBackProblems(oneEntry(brush({ "d 0.1 0.2" })), oneEntry(brush({ "d 0.1 0.3" }))))
-        assert.are_not.same(
-            {},
-            readBackProblems(oneEntry(brush({ "d 0.1 0.2" })), oneEntry(brush({ "d 0.1 0.2", "d 0.3 0.3" })))
+            { "masks[1].CorrectionMasks[1].Masks[1].Dabs: dab 3 changed" },
+            brushProblems(written, { "M 0.1 0.2", "d 0.3 0.4", "d 0.5 0.6" })
         )
     end)
 
-    it("ignores a flow token one side lacks but compares it when both have it", function()
-        local brush = function(dabs)
-            return {
-                What = "Mask/Aggregate",
-                Masks = { { What = "Mask/Paint", Dabs = dabs, Radius = 0.1, Flow = 0.3, CenterWeight = 0 } },
-            }
+    it(
+        "skips malformed commands, non-finite positions and non-positive radius changes",
+        function()
+            assert.are.same(
+                {},
+                brushProblems({ "d 0.1 0.2" }, { "d bad 0.2", "d 1e999 0.3", "r 0", "r -1", "d 0.1 0.2" })
+            )
         end
-
-        assert.are.same(
-            {},
-            readBackProblems(oneEntry(brush({ "f 0.3000", "d 0.1 0.2" })), oneEntry(brush({ "d 0.100000 0.200000" })))
-        )
-        assert.are.same(
-            {},
-            readBackProblems(oneEntry(brush({ "d 0.1 0.2" })), oneEntry(brush({ "f 0.3000", "d 0.100000 0.200000" })))
-        )
-        assert.are.same(
-            {},
-            readBackProblems(
-                oneEntry(brush({ "f 0.3000", "d 0.1 0.2" })),
-                oneEntry(brush({ "f 0.299998", "d 0.100000 0.200000" }))
-            )
-        )
-        assert.are_not.same(
-            {},
-            readBackProblems(
-                oneEntry(brush({ "f 0.3000", "d 0.1 0.2" })),
-                oneEntry(brush({ "f 0.5000", "d 0.100000 0.200000" }))
-            )
-        )
-        assert.are_not.same(
-            {},
-            readBackProblems(oneEntry(brush({ "f 0.3000", "d 0.1 0.2" })), oneEntry(brush({ "f 0.3000", "d 0.1 0.3" })))
-        )
-    end)
-
-    it("treats a center weight token like a flow token and compares it when both sides have it", function()
-        local brush = function(dabs)
-            return {
-                What = "Mask/Aggregate",
-                Masks = { { What = "Mask/Paint", Dabs = dabs, Radius = 0.1, Flow = 1, CenterWeight = 0.4194 } },
-            }
-        end
-
-        assert.are.same(
-            {},
-            readBackProblems(oneEntry(brush({ "h 0.4194", "d 0.1 0.2" })), oneEntry(brush({ "d 0.100000 0.200000" })))
-        )
-        assert.are.same(
-            {},
-            readBackProblems(oneEntry(brush({ "d 0.1 0.2" })), oneEntry(brush({ "h 0.4194", "d 0.100000 0.200000" })))
-        )
-        assert.are_not.same(
-            {},
-            readBackProblems(
-                oneEntry(brush({ "h 0.4194", "d 0.1 0.2" })),
-                oneEntry(brush({ "h 0.1621", "d 0.100000 0.200000" }))
-            )
-        )
-    end)
+    )
 
     it("compares the value of a paint and leaves it uncompared on other components", function()
         local brush = function(value)
