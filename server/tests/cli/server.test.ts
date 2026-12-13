@@ -1000,6 +1000,7 @@ describe('createMcpServer', () => {
     const text = (result.messages[0].content as { text: string }).text;
     expect(text).toContain('\n# references/tools/tools.md\n\n# Tools: how they fit together');
     expect([...text.matchAll(/^# (references\/.+\.md)$/gm)].map((m) => m[1])).toEqual([
+      'references/tools/develop.md',
       'references/tools/masks.md',
       'references/tools/tools.md',
       'references/workflow/cull.md',
