@@ -134,26 +134,30 @@ function burstReply(
     const answer = answers.get(original);
     if (!answer) return [];
     const photo = ({ photo_id }: PhotoSource) => {
-      if ("absent" in answer) return { photo_id, subject: { kind: "bird", absent: answer.absent } };
+      if ("absent" in answer) return { photo_id, subject: { kind: answer.subject, absent: answer.absent } };
       if (!("stored" in answer)) return { photo_id };
       const position = positions.get(photo_id) ?? { absent: "projection_unavailable" };
-      return { photo_id, subject: { kind: "bird", stored_size: answer.stored.frame_size, ...position } };
+      return { photo_id, subject: { kind: answer.subject, stored_size: answer.stored.frame_size, ...position } };
     };
     const others = original.members.filter((member) => member !== original.lead).map(photo);
     const row = { ...photo(original.lead), ...(others.length ? { same_original: others } : {}) };
     return [{ row, answer }];
   });
   return {
-    ranked: answered
-      .flatMap(({ row, answer }) =>
-        answer.kind === "assessed" ? [{ ...row, blur_on_edges: answer.blur_on_edges }] : [],
-      )
-      .sort((a, b) => b.blur_on_edges - a.blur_on_edges)
-      .map((row, index, ranked) => ({
-        ...row,
-        rank: index + 1,
-        size: ranked.length,
-      })),
+    ranked: (["eye", "subject"] as const).flatMap((reading) =>
+      answered
+        .flatMap(({ row, answer }) =>
+          answer.kind === "assessed" && answer.reading === reading
+            ? [{ ...row, reading, blur_on_edges: answer.blur_on_edges }]
+            : [],
+        )
+        .sort((a, b) => b.blur_on_edges - a.blur_on_edges)
+        .map((row, index, ranked) => ({
+          ...row,
+          rank: index + 1,
+          size: ranked.length,
+        })),
+    ),
     not_assessed: answered.flatMap(({ row, answer }) =>
       answer.kind === "not_assessed"
         ? [

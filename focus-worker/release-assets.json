@@ -10,7 +10,8 @@
   ],
   "licences": {
     "worker": "focus-worker-LICENSE-LGPL-2.1.txt",
-    "models": "focus-models-LICENSE-AGPL-3.0.txt"
+    "models": "focus-models-LICENSE-AGPL-3.0.txt",
+    "yunet": "focus-yunet-LICENSE-MIT.txt"
   },
   "source": "focus-SOURCE.md",
   "checksums": "focus-SHA256SUMS"

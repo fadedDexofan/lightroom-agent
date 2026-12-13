@@ -66,7 +66,7 @@ function sourceNotice({ licences }, models, source) {
     "",
     "## Models",
     "",
-    `The ONNX models are conversions of the synthet bird-detect and eye-pose weights, licensed under the GNU Affero General Public License version 3 (AGPL-3.0), whose text is \`${licences.models}\`. They are separate assets, outside the MIT packages.`,
+    `The two bird models are conversions of the synthet bird-detect and eye-pose weights, licensed under the GNU Affero General Public License version 3 (AGPL-3.0), whose text is \`${licences.models}\`. OpenCV’s YuNet face detector is MIT licensed (\`${licences.yunet}\`). The models are separate assets outside the MIT packages.`,
     "",
     `Their corresponding source is the original weights below and the conversion script, ${source}/focus-worker/models/convert.py, which reads the pins in ${source}/focus-worker/models/models.json and pins the converter.`,
     "",
@@ -127,6 +127,7 @@ function focusAssets(dir, source) {
   requireWorkerStarts(dir, release, models);
   fs.copyFileSync(path.join(FOCUS_WORKER, "models", "LICENSE-AGPL-3.0.txt"), path.join(dir, release.licences.models));
   fs.copyFileSync(path.join(FOCUS_WORKER, "LICENSE-LGPL-2.1.txt"), path.join(dir, release.licences.worker));
+  fs.copyFileSync(path.join(FOCUS_WORKER, "models", "LICENSE-YuNet-MIT.txt"), path.join(dir, release.licences.yunet));
   fs.writeFileSync(path.join(dir, release.source), sourceNotice(release, models, source));
   const sums = fs
     .readdirSync(dir)

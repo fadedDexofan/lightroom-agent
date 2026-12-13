@@ -160,15 +160,23 @@ impl Prediction {
         Ok(self.column(strongest))
     }
 
-    pub(crate) fn strongest_detection(&self) -> Result<Candidate, InferenceError> {
-        match *self.strongest_column(DETECTION_ROWS)? {
-            [cx, cy, w, h, confidence] => Ok(Candidate {
+    pub(crate) fn strongest_detection<const EYES: usize>(
+        &self,
+    ) -> Result<(Candidate, [[f32; 2]; EYES]), InferenceError> {
+        let column = self.strongest_column(DETECTION_ROWS + 2 * EYES)?;
+        let [cx, cy, w, h, confidence, ref points @ ..] = *column else {
+            return Err(self.unexpected());
+        };
+        let (pairs, _) = points.as_chunks::<2>();
+        let eyes = pairs.try_into().map_err(|_| self.unexpected())?;
+        Ok((
+            Candidate {
                 confidence,
                 center: (cx, cy),
                 size: (w, h),
-            }),
-            _ => Err(self.unexpected()),
-        }
+            },
+            eyes,
+        ))
     }
 
     pub(crate) fn strongest_pose(&self) -> Result<Pose, InferenceError> {

@@ -3,13 +3,14 @@ use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 
 use image_orientation::Orientation as Geometry;
 use rawler::decoders::RawDecodeParams;
 use rawler::rawsource::RawSource;
 use serde::Deserialize;
 
-use super::{Assessment, DetectionResize, Eye, StoredBox, StoredSubject, Unassessed, assess};
+use super::{Assessment, DetectionResize, Eye, StoredBox, StoredSubject, Subject, assess};
 use crate::decode::{DecodeError, Frame, decode};
 use crate::grid::{Degenerate, Grid};
 use crate::letterbox::Letterbox;
@@ -57,6 +58,12 @@ fn keypoints_answering(confidence: f32, left_eye: f32, right_eye: f32) -> Outcom
         .chain(keypoints.into_iter().flat_map(|([x, y], c)| [x, y, c]))
         .collect();
     Ok(Canned(Prediction::new(&[1, 23, 1], values)?))
+}
+
+fn face_answering(confidence: f32, eyes: [f32; 4]) -> Outcome<Canned> {
+    let mut values = vec![320.0, 200.0, 64.0, 40.0, confidence];
+    values.extend(eyes);
+    Ok(Canned(Prediction::new(&[1, 9, 1], values)?))
 }
 
 fn size(n: u32) -> Outcome<NonZeroU32> {
@@ -311,7 +318,7 @@ fn detection_follows_the_confidence_row_even_for_a_smaller_box() -> Outcome {
             size: (60.0, 40.0),
             confidence: 0.9,
         },
-        prediction.strongest_detection()?
+        prediction.strongest_detection::<0>()?.0
     );
     Ok(())
 }
@@ -388,15 +395,27 @@ fn scores_blur_on_edges_of_synthetic_checkers() -> Outcome {
     Ok(())
 }
 
+fn load_model(path: &Path) -> Outcome<OnnxNetwork> {
+    static ENVIRONMENT: LazyLock<ort::Result<ort::environment::Environment>> =
+        LazyLock::new(|| ort::init().build());
+    let environment = ENVIRONMENT.as_ref().map_err(ToString::to_string)?;
+    Ok(OnnxNetwork::load(environment, path)?)
+}
+
 #[test]
 fn onnx_runtime_feeds_the_assessment() -> Outcome {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
-    let environment = ort::init().build()?;
-    let mut detector = OnnxNetwork::load(&environment, &fixtures.join("constant-detector.onnx"))?;
-    let mut keypoints = OnnxNetwork::load(&environment, &fixtures.join("constant-keypoints.onnx"))?;
-    let measured = assess(&grey_frame()?, &mut detector, &mut keypoints)?;
+    let mut detector = load_model(&fixtures.join("constant-detector.onnx"))?;
+    let mut keypoints = load_model(&fixtures.join("constant-keypoints.onnx"))?;
+    let measured = assess(
+        &grey_frame()?,
+        &mut detector,
+        &mut keypoints,
+        &mut detector_answering(0.9)?,
+    )?;
     assert_eq!(
-        Assessment::Assessed {
+        Assessment::Eye {
+            subject: Subject::Bird,
             blur_on_edges: 0.0,
             eye: Eye { x: 1600, y: 960 },
             stored: Ok(StoredSubject {
@@ -411,7 +430,7 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
     );
     assert_eq!(
         serde_json::json!({
-            "kind": "assessed", "blur_on_edges": 0.0, "eye": {"x": 1600, "y": 960},
+            "kind": "assessed", "subject":"bird","reading":"eye","blur_on_edges": 0.0, "eye": {"x": 1600, "y": 960},
             "stored": {"frame_size": [3200, 2000], "bounds": [0.45, 0.43, 0.55, 0.53], "eye": [0.500_156_25, 0.48025]}
         }),
         serde_json::to_value(Reply::from(measured))?
@@ -433,10 +452,11 @@ fn a_bird_at_the_threshold_without_an_eye_keeps_its_unpadded_stored_box() -> Out
         &frame,
         &mut detector,
         &mut keypoints_answering(0.8, 0.2, 0.1)?,
+        &mut detector_answering(0.9)?,
     )?;
     assert_eq!(
         serde_json::json!({
-            "kind": "not_assessed", "reason": "no_confident_eye",
+            "kind": "assessed", "subject": "bird", "reading": "subject", "blur_on_edges": 0.0,
             "stored": {"frame_size": [320, 200], "bounds": [0.15, 0.4, 0.35, 0.6]}
         }),
         serde_json::to_value(Reply::from(result))?
@@ -457,12 +477,13 @@ fn the_longer_span_sets_the_pose_margin_and_the_scoring_window() -> Outcome {
             &[1, 5, 1],
             vec![320.0, 224.0, width, height, 0.9],
         )?);
-        let Assessment::Assessed {
+        let Assessment::Eye {
             eye, blur_on_edges, ..
         } = assess(
             &frame,
             &mut detector,
             &mut keypoints_answering(0.8, 0.9, 0.5)?,
+            &mut detector_answering(0.9)?,
         )?
         else {
             return Err(format!("expected a measured eye for {width} × {height}").into());
@@ -480,7 +501,12 @@ fn the_longer_span_sets_the_pose_margin_and_the_scoring_window() -> Outcome {
 fn a_model_with_the_wrong_output_reports_its_shape_and_cause() -> Outcome {
     let mut detector = detector_answering(0.9)?;
     let mut pose = detector_answering(0.9)?;
-    let Err(error) = assess(&grey_frame()?, &mut detector, &mut pose) else {
+    let Err(error) = assess(
+        &grey_frame()?,
+        &mut detector,
+        &mut pose,
+        &mut detector_answering(0.9)?,
+    ) else {
         return Err("expected a pose inference failure".into());
     };
     assert!(
@@ -514,7 +540,7 @@ fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop()
     ] {
         let frame = Frame::developed(&linear, orientation, Ok(()))?;
         let mut detector = Canned(Prediction::new(&[1, 5, 1], detection.to_vec())?);
-        let Assessment::Assessed {
+        let Assessment::Eye {
             eye,
             stored: Ok(subject),
             ..
@@ -522,6 +548,7 @@ fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop()
             &frame,
             &mut detector,
             &mut keypoints_answering(0.8, 0.9, 0.5)?,
+            &mut detector_answering(0.9)?,
         )?
         else {
             return Err("expected a stored subject".into());
@@ -545,10 +572,11 @@ fn an_unregistered_camera_keeps_the_score_without_a_stored_box() -> Outcome {
     let raw = folder.path().join("synthetic.dng");
     fs::write(&raw, linear_dng(15000)?)?;
     let frame = decode(&raw, Orientation::Normal)?;
-    let Assessment::Assessed { stored, .. } = assess(
+    let Assessment::Eye { stored, .. } = assess(
         &frame,
         &mut detector_answering(0.9)?,
         &mut keypoints_answering(0.8, 0.9, 0.5)?,
+        &mut detector_answering(0.9)?,
     )?
     else {
         return Err("expected a measured eye".into());
@@ -561,38 +589,273 @@ fn an_unregistered_camera_keeps_the_score_without_a_stored_box() -> Outcome {
 }
 
 #[test]
-fn no_eye_is_not_assessed() -> Outcome {
+fn a_bird_eye_at_the_confidence_threshold_is_measured() -> Outcome {
+    let measured = assess(
+        &grey_frame()?,
+        &mut detector_answering(0.9)?,
+        &mut keypoints_answering(0.8, 0.3_f32, 0.1)?,
+        &mut detector_answering(0.9)?,
+    )?;
+    std::assert_matches!(
+        measured,
+        Assessment::Eye {
+            subject: Subject::Bird,
+            eye: Eye { x: 1600, y: 960 },
+            ..
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bird_without_a_usable_eye_is_scored_over_its_box() -> Outcome {
     let frame = grey_frame()?;
-    let no_eye = Unassessed::NoConfidentEye(Ok(StoredBox {
-        frame_size: (3200, 2000),
-        bounds: [0.45, 0.43, 0.55, 0.53],
-    }));
-    for (case, mut detector, mut keypoints, expected) in [
+    for (case, mut keypoints) in [
         (
-            "no box reaches 0.15",
-            detector_answering(0.149)?,
-            keypoints_answering(0.8, 0.9, 0.9)?,
-            Unassessed::NoBird,
-        ),
-        (
-            "neither eye exceeds 0.3",
-            detector_answering(0.9)?,
-            keypoints_answering(0.8, 0.299, 0.25)?,
-            no_eye,
+            "the stronger eye is one f32 below 0.3",
+            keypoints_answering(0.8, f32::from_bits(0x3e99_9999), 0.1)?,
         ),
         (
             "the pose stays below 0.1",
-            detector_answering(0.9)?,
             keypoints_answering(0.09, 0.9, 0.9)?,
-            no_eye,
         ),
     ] {
+        let measured = assess(
+            &frame,
+            &mut detector_answering(0.9)?,
+            &mut keypoints,
+            &mut detector_answering(0.9)?,
+        )?;
         assert_eq!(
-            Assessment::NotAssessed(expected),
-            assess(&frame, &mut detector, &mut keypoints)?,
+            serde_json::json!({
+                "kind": "assessed", "subject":"bird", "reading":"subject", "blur_on_edges":0.0,
+                "stored":{"frame_size":[3200,2000],"bounds":[0.45,0.43,0.55,0.53]}
+            }),
+            serde_json::to_value(Reply::from(measured))?,
             "{case}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn the_sharper_usable_face_eye_sets_the_window_or_the_whole_face_is_measured() -> Outcome {
+    let pixels = (0..1000)
+        .flat_map(|y| {
+            (0..1600).map(move |x| {
+                let (w, h) = if x < 800 { (25, 19) } else { (7, 11) };
+                [if (x / w + y / h) % 2 == 0 { 0.0 } else { 1.0 }; 3]
+            })
+        })
+        .collect();
+    let frame = Frame::developed(
+        &Grid::new(size(1600)?, size(1000)?, pixels)?,
+        Orientation::Normal,
+        Ok(()),
+    )?;
+    for (case, points, expected, blur) in [
+        (
+            "sharper second",
+            [220.0, 188.0, 420.0, 188.0],
+            Some(Eye { x: 1050, y: 450 }),
+            0.210_747_316_48,
+        ),
+        (
+            "sharper first",
+            [420.0, 188.0, 220.0, 188.0],
+            Some(Eye { x: 1050, y: 450 }),
+            0.210_747_316_48,
+        ),
+        (
+            "one eye outside",
+            [220.0, 188.0, 480.0, 188.0],
+            Some(Eye { x: 550, y: 450 }),
+            0.435_354_143_38,
+        ),
+        (
+            "neither inside",
+            [150.0, 188.0, 420.0, 310.0],
+            None,
+            0.437_482_416_63,
+        ),
+    ] {
+        let mut values = vec![320.0, 208.0, 320.0, 200.0, 0.6];
+        values.extend(points);
+        let measured = assess(
+            &frame,
+            &mut detector_answering(0.149)?,
+            &mut detector_answering(0.9)?,
+            &mut Canned(Prediction::new(&[1, 9, 1], values)?),
+        )?;
+        let (actual, score, region) = match measured {
+            Assessment::Eye {
+                subject: Subject::Person,
+                eye,
+                blur_on_edges,
+                stored: Ok(stored),
+            } => (Some(eye), blur_on_edges, stored.region),
+            Assessment::Whole {
+                subject: Subject::Person,
+                blur_on_edges,
+                stored: Ok(region),
+            } => (None, blur_on_edges, region),
+            _ => return Err(format!("{case}: expected a face, got {measured:?}").into()),
+        };
+        assert_eq!(expected, actual, "{case}");
+        assert_eq!([0.25, 0.25, 0.75, 0.75], region.bounds, "{case}");
+        assert!(
+            (score - blur).abs() < 1e-5,
+            "{case}: expected {blur}, got {score}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn face_landmarks_and_pixel_centres_must_both_fit_the_sampled_box() -> Outcome {
+    let linear = Grid::new(size(960)?, size(640)?, vec![[0.4; 3]; 960 * 640])?;
+    let frame = Frame::developed(&linear, Orientation::Normal, Ok(()))?;
+    for (case, cx, point, expected) in [
+        (
+            "left of the frame before rounding",
+            15.0,
+            [-0.1, 200.0],
+            None,
+        ),
+        (
+            "left of face before rounding",
+            320.375,
+            [288.49, 200.0],
+            None,
+        ),
+        ("above face before rounding", 320.375, [320.0, 179.99], None),
+        (
+            "pixel centre beyond right edge",
+            320.375,
+            [352.24, 200.0],
+            None,
+        ),
+        (
+            "sampled last row inside face",
+            320.375,
+            [320.0, 219.8],
+            Some(Eye { x: 480, y: 314 }),
+        ),
+    ] {
+        let [x, y] = point;
+        let mut faces = Canned(Prediction::new(
+            &[1, 9, 1],
+            vec![cx, 200.0, 63.75, 40.0, 0.9, x, y, 360.0, 200.0],
+        )?);
+        let measured = assess(
+            &frame,
+            &mut detector_answering(0.1)?,
+            &mut detector_answering(0.9)?,
+            &mut faces,
+        )?;
+        let actual = match measured {
+            Assessment::Eye {
+                subject: Subject::Person,
+                eye,
+                ..
+            } => Some(eye),
+            Assessment::Whole {
+                subject: Subject::Person,
+                ..
+            } => None,
+            _ => return Err(format!("{case}: expected a face, got {measured:?}").into()),
+        };
+        assert_eq!(expected, actual, "{case}: {measured:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn tied_face_eyes_keep_the_first_inside_the_box() -> Outcome {
+    let measured = assess(
+        &grey_frame()?,
+        &mut detector_answering(0.149)?,
+        &mut detector_answering(0.9)?,
+        &mut face_answering(0.6, [310.0, 200.0, 330.0, 200.0])?,
+    )?;
+    assert_eq!(
+        serde_json::json!({
+            "kind":"assessed","subject":"person","reading":"eye","eye":{"x":1550,"y":960},"blur_on_edges":0.0,
+            "stored":{"frame_size":[3200,2000],"bounds":[0.45,0.43,0.55,0.53],"eye":[0.484_531_25,0.48025]}
+        }),
+        serde_json::to_value(Reply::from(measured))?
+    );
+    Ok(())
+}
+
+#[test]
+fn no_detection_is_not_assessed() -> Outcome {
+    let measured = assess(
+        &grey_frame()?,
+        &mut detector_answering(0.149)?,
+        &mut keypoints_answering(0.8, 0.9, 0.9)?,
+        &mut face_answering(0.599, [310., 200., 330., 200.])?,
+    )?;
+    assert_eq!(
+        serde_json::json!({"kind":"not_assessed","reason":"no_subject"}),
+        serde_json::to_value(Reply::from(measured))?
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the converted focus models"]
+fn the_portrait_has_an_eye_inside_the_detected_face() -> Outcome {
+    let (mut detector, mut keypoints, mut faces) = models()?;
+    let portrait = image::open("../tests/e2e/live/fixtures/portrait_cc0.jpg")?
+        .thumbnail(800, 1000)
+        .into_rgb32f();
+    let linear = |channel: f32| {
+        if channel < 0.081 {
+            channel / 4.5
+        } else {
+            ((channel + 0.099) / 1.099).powf(1.0 / 0.45)
+        }
+    };
+    let pixels = Grid::new(
+        size(portrait.width())?,
+        size(portrait.height())?,
+        portrait.pixels().map(|pixel| pixel.0.map(linear)).collect(),
+    )?;
+    let frame = Frame::developed(&pixels, Orientation::Normal, Ok(()))?;
+    assert!(
+        frame
+            .rgb()
+            .cells()
+            .iter()
+            .zip(portrait.pixels())
+            .all(|(rgb, pixel)| {
+                rgb.iter().zip(pixel.0).all(|(&channel, original)| {
+                    (f32::from(channel) - original * 255.0).abs() <= 1.0
+                })
+            }),
+        "the developed portrait must reproduce the JPEG levels within one code value"
+    );
+    let measured = assess(&frame, &mut detector, &mut keypoints, &mut faces)?;
+    let Assessment::Eye {
+        subject: Subject::Person,
+        blur_on_edges,
+        stored: Ok(stored),
+        ..
+    } = measured
+    else {
+        return Err(format!("expected a measured person eye, got {measured:?}").into());
+    };
+    let [left, top, right, bottom] = stored.region.bounds;
+    let (x, y) = stored.eye;
+    assert!(
+        (left..right).contains(&x) && (top..bottom).contains(&y),
+        "{measured:?}"
+    );
+    assert!(
+        (0.0..1.0).contains(&blur_on_edges) && blur_on_edges > 0.0,
+        "{measured:?}"
+    );
     Ok(())
 }
 
@@ -608,6 +871,7 @@ struct Reference {
     exif_orientation: u16,
     catalog_orientation: Option<Orientation>,
     frame_size: [u32; 2],
+    bird_box: Option<[f64; 4]>,
     eye_found: bool,
     eye: Option<[i64; 2]>,
     blur_on_edges_half: Option<f64>,
@@ -624,12 +888,12 @@ fn manifest() -> Outcome<Vec<Reference>> {
     Ok(manifest.frames)
 }
 
-fn models() -> Outcome<(OnnxNetwork, OnnxNetwork)> {
+fn models() -> Outcome<(OnnxNetwork, OnnxNetwork, OnnxNetwork)> {
     let folder = required_path(MODELS_VARIABLE)?;
-    let environment = ort::init().build()?;
     Ok((
-        OnnxNetwork::load(&environment, &folder.join(DETECTOR_FILE))?,
-        OnnxNetwork::load(&environment, &folder.join(KEYPOINTS_FILE))?,
+        load_model(&folder.join(DETECTOR_FILE))?,
+        load_model(&folder.join(KEYPOINTS_FILE))?,
+        load_model(&folder.join("yunet_2023mar_dyn.onnx"))?,
     ))
 }
 
@@ -674,6 +938,7 @@ fn worker_reading(
     reference: &Reference,
     detector: &mut OnnxNetwork,
     keypoints: &mut OnnxNetwork,
+    faces: &mut OnnxNetwork,
 ) -> Outcome<([u32; 2], Assessment)> {
     assert_eq!(
         reference.sha256,
@@ -682,7 +947,7 @@ fn worker_reading(
         reference.path.display()
     );
     let frame = decode(&reference.path, reference.orientation()?)?;
-    let assessment = assess(&frame, detector, keypoints)?;
+    let assessment = assess(&frame, detector, keypoints, faces)?;
     Ok(([frame.rgb().width(), frame.rgb().height()], assessment))
 }
 
@@ -694,17 +959,21 @@ fn camera_of(path: &Path) -> Outcome<(String, String)> {
 #[test]
 #[ignore = "reads the photographer's labelled raws in place and the models"]
 fn scores_match_the_reference_outputs() -> Outcome {
-    let (mut detector, mut keypoints) = models()?;
+    let (mut detector, mut keypoints, mut faces) = models()?;
     let frames = manifest()?;
     assert!(!frames.is_empty(), "the manifest lists no frames");
     let mut mismatches = Vec::new();
     for reference in &frames {
-        let (frame_size, assessment) = worker_reading(reference, &mut detector, &mut keypoints)?;
+        let (frame_size, assessment) =
+            worker_reading(reference, &mut detector, &mut keypoints, &mut faces)?;
         let agrees = frame_size == reference.frame_size
             && match (assessment, reference.eye, reference.blur_on_edges_half) {
                 (
-                    Assessment::Assessed {
-                        blur_on_edges, eye, ..
+                    Assessment::Eye {
+                        subject: Subject::Bird,
+                        blur_on_edges,
+                        eye,
+                        ..
                     },
                     Some([x, y]),
                     Some(score),
@@ -713,7 +982,17 @@ fn scores_match_the_reference_outputs() -> Outcome {
                         && (eye.x - x).pow(2) + (eye.y - y).pow(2) <= 1
                         && (blur_on_edges - score).abs() <= 0.001
                 }
-                (Assessment::NotAssessed(_), None, None) => !reference.eye_found,
+                (
+                    Assessment::Whole {
+                        subject: Subject::Bird,
+                        ..
+                    },
+                    None,
+                    None,
+                ) => !reference.eye_found && reference.bird_box.is_some(),
+                (Assessment::NoSubject, None, None) => {
+                    !reference.eye_found && reference.bird_box.is_none()
+                }
                 _ => false,
             };
         if !agrees {

@@ -93,6 +93,8 @@ function timedWorker(perPhotoMs: number | 'limit', sent: [string, number][] = []
         clock += perPhotoMs === 'limit' ? limitMs : perPhotoMs;
         return {
           kind: 'assessed',
+          subject: 'bird',
+          reading: 'eye',
           blur_on_edges: 0.4,
           stored: { frame_size: [6960, 4640], bounds: [0.2, 0.25, 0.6, 0.55], eye: [0.3, 0.4] },
         };
@@ -128,7 +130,7 @@ describe('assess_focus', () => {
       1: { file: 'r7', capture_seconds: 0 },
       2: { file: 'copy', master: 1, capture_seconds: 0, orientation: 'BC' },
       3: { file: 'r7', capture_seconds: 1 },
-      4: { file: 'no_confident_eye', capture_seconds: 2 },
+      4: { file: 'face', capture_seconds: 2 },
       5: { file: 'blur-0.7', capture_seconds: 3 },
     });
     const box = { x: 0.2, y: 0.25, width: 0.4, height: 0.3 };
@@ -163,11 +165,12 @@ describe('assess_focus', () => {
         bursts: [
           {
             ranked: [
-              { photo_id: '5', rank: 1, size: 3, blur_on_edges: 0.7, subject: unregistered },
+              { photo_id: '5', rank: 1, size: 3, reading: 'eye', blur_on_edges: 0.7, subject: unregistered },
               {
                 photo_id: '1',
                 rank: 2,
                 size: 3,
+                reading: 'eye',
                 blur_on_edges: 0.375,
                 subject: { ...bird, box: clipped, eye_absent: 'outside_frame', warning },
                 same_original: [{ photo_id: '2', subject: { ...bird, ...turned } }],
@@ -176,11 +179,20 @@ describe('assess_focus', () => {
                 photo_id: '3',
                 rank: 3,
                 size: 3,
+                reading: 'eye',
                 blur_on_edges: 0.375,
                 subject: { ...bird, absent: 'unsupported_warp' },
               },
+              {
+                photo_id: '4',
+                reading: 'subject',
+                rank: 1,
+                size: 1,
+                blur_on_edges: 0.85,
+                subject: { kind: 'person', stored_size: [6960, 4640], box },
+              },
             ],
-            not_assessed: [{ photo_id: '4', reason: 'no_confident_eye', subject: { ...bird, box } }],
+            not_assessed: [],
           },
         ],
       },
@@ -195,7 +207,7 @@ describe('assess_focus', () => {
           { photo_id: '2', path: '/shoot/1/r7.CR3', ...measured },
           { photo_id: '1', path: '/shoot/1/r7.CR3', ...measured },
           { photo_id: '3', path: '/shoot/3/r7.CR3', ...measured },
-          { photo_id: '4', path: '/shoot/4/no_confident_eye.CR3', ...stored },
+          { photo_id: '4', path: '/shoot/4/face.CR3', ...stored },
         ],
       },
     ]);
@@ -217,7 +229,7 @@ describe('assess_focus', () => {
       });
     } else {
       expect(call).toHaveBeenCalledTimes(1);
-      const scored = { blur_on_edges: 0.4, subject: { absent: 'out_of_time' } };
+      const scored = { reading: 'eye', blur_on_edges: 0.4, subject: { absent: 'out_of_time' } };
       expect(reply.result?.data).toMatchObject({ bursts: [{ ranked: [scored, scored] }] });
     }
   });
@@ -272,6 +284,7 @@ describe('assess_focus', () => {
               {
                 ranked: ids.map((id) => ({
                   photo_id: String(id),
+                  reading: 'eye',
                   blur_on_edges: 0.4,
                   subject: { absent },
                 })),
@@ -285,43 +298,6 @@ describe('assess_focus', () => {
     },
   );
 
-  it('reports an outdated focus component for detections without geometry, including copies', async () => {
-    const { result, actions } = await assessed(
-      {
-        1: { file: 'old_assessed', capture_seconds: 0 },
-        2: { file: 'old_no_eye', capture_seconds: 1 },
-        3: { file: 'copy', master: 1, capture_seconds: 0 },
-        4: { file: 'no_bird', capture_seconds: 2 },
-      },
-      [1, 2, 3, 4],
-    );
-    const subject = { kind: 'bird', absent: 'outdated_focus_component' };
-    expect(result).toEqual({
-      outcome: 'done',
-      data: {
-        bursts: [
-          {
-            ranked: [
-              {
-                photo_id: '1',
-                rank: 1,
-                size: 1,
-                blur_on_edges: 0.25,
-                subject,
-                same_original: [{ photo_id: '3', subject }],
-              },
-            ],
-            not_assessed: [
-              { photo_id: '2', reason: 'no_confident_eye', subject },
-              { photo_id: '4', reason: 'no_bird' },
-            ],
-          },
-        ],
-      },
-    });
-    expect(actions).toEqual(['read_focus_sources']);
-  });
-
   it('keeps scores when the projection times out after inference', async () => {
     const { dispatcher } = catalog({ 1: { file: 'r7', capture_seconds: 1 } });
     const call = vi
@@ -330,7 +306,44 @@ describe('assess_focus', () => {
       .mockRejectedValueOnce(new PluginTimeoutError(4000, Promise.resolve()));
     const reply = await assessFocus({ photo_ids: [1] }, { call }, BUDGET_MS, undefined, fakeWorker());
     expect(reply.result?.data).toMatchObject({
-      bursts: [{ ranked: [{ blur_on_edges: 0.375, subject: { absent: 'out_of_time' } }] }],
+      bursts: [{ ranked: [{ reading: 'eye', blur_on_edges: 0.375, subject: { absent: 'out_of_time' } }] }],
+    });
+  });
+
+  it('ranks eye and subject readings separately in a mixed burst', async () => {
+    const { result } = await assessed(
+      {
+        1: { file: 'bird_box', capture_seconds: 0 },
+        2: { file: 'portrait', capture_seconds: 1 },
+        3: { file: 'face', capture_seconds: 2 },
+        4: { file: 'blur-0.6', capture_seconds: 3 },
+        5: { file: 'copy', master: 2, capture_seconds: 1 },
+      },
+      [1, 2, 3, 4, 5],
+    );
+    expect(result).toMatchObject({
+      outcome: 'done',
+      data: {
+        bursts: [
+          {
+            ranked: [
+              { photo_id: '4', reading: 'eye', rank: 1, size: 2, blur_on_edges: 0.6, subject: { kind: 'bird' } },
+              {
+                photo_id: '2',
+                reading: 'eye',
+                rank: 2,
+                size: 2,
+                blur_on_edges: 0.35,
+                subject: { kind: 'person' },
+                same_original: [{ photo_id: '5', subject: { kind: 'person' } }],
+              },
+              { photo_id: '3', reading: 'subject', rank: 1, size: 2, blur_on_edges: 0.85, subject: { kind: 'person' } },
+              { photo_id: '1', reading: 'subject', rank: 2, size: 2, blur_on_edges: 0.2, subject: { kind: 'bird' } },
+            ],
+            not_assessed: [],
+          },
+        ],
+      },
     });
   });
 
@@ -391,6 +404,7 @@ describe('assess_focus', () => {
         {
           ranked: [
             {
+              reading: 'eye',
               blur_on_edges: 0.375,
               subject: { absent: 'no saved settings' },
               same_original: [
@@ -407,8 +421,8 @@ describe('assess_focus', () => {
   it('assess_focus_reports_every_worker_state: each worker answer, a crash and the batch limit reach the agent, and nothing is written', async () => {
     const photos: Record<number, Photo> = {
       1: { file: 'blur-0.4', capture_seconds: 0 },
-      2: { file: 'no_bird', capture_seconds: 1 },
-      3: { file: 'no_confident_eye', capture_seconds: 2 },
+      2: { file: 'no_subject', capture_seconds: 1 },
+      3: { file: 'face', capture_seconds: 2 },
       4: { file: 'undecodable', capture_seconds: 3 },
       5: { file: 'unreadable', capture_seconds: 10 },
       6: { file: 'blur-0.3' },
@@ -422,14 +436,16 @@ describe('assess_focus', () => {
       data: {
         bursts: [
           {
-            ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.4 }],
+            ranked: [
+              { photo_id: '1', rank: 1, reading: 'eye', blur_on_edges: 0.4 },
+              { photo_id: '3', reading: 'subject', rank: 1, size: 1, blur_on_edges: 0.85 },
+            ],
             not_assessed: [
-              { photo_id: '2', reason: 'no_bird' },
-              { photo_id: '3', reason: 'no_confident_eye' },
+              { photo_id: '2', reason: 'no_subject' },
               { photo_id: '4', reason: 'undecodable', detail: 'rawler cannot decode this file' },
             ],
           },
-          { ranked: [{ photo_id: '7', rank: 1, blur_on_edges: 0.1 }], not_assessed: [] },
+          { ranked: [{ photo_id: '7', rank: 1, reading: 'eye', blur_on_edges: 0.1 }], not_assessed: [] },
         ],
       },
       failed: [
@@ -460,7 +476,9 @@ describe('assess_focus', () => {
     const { result } = await assessed(photos, [1, 2, 3], BATCH_REPLY_RESERVE_MS + 11_500, pidFile);
     expect(result).toMatchObject({
       outcome: 'partial',
-      data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.3 }], not_assessed: [] }] },
+      data: {
+        bursts: [{ ranked: [{ photo_id: '1', rank: 1, reading: 'eye', blur_on_edges: 0.3 }], not_assessed: [] }],
+      },
       failed: [{ photo_id: '2', reason: expect.stringMatching(/time ran out.*stopped/) as unknown }],
       remaining: [3],
     });
@@ -513,7 +531,9 @@ describe('assess_focus', () => {
     }
     expect(finishReply(true, reply)).toMatchObject({
       outcome: 'partial',
-      data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.4 }], not_assessed: [] }] },
+      data: {
+        bursts: [{ ranked: [{ photo_id: '1', rank: 1, reading: 'eye', blur_on_edges: 0.4 }], not_assessed: [] }],
+      },
       failed: [
         { photo_id: '2', reason: `The focus worker took more than ${FOCUS_PHOTO_SECONDS} s on it, so it was stopped` },
       ],
@@ -544,7 +564,7 @@ describe('assess_focus', () => {
       4: { file: 'blur-0.6', capture_seconds: 1 },
       5: { file: 'copy', capture_seconds: 1, orientation: 'CD', master: 4 },
       6: { file: 'copy', capture_seconds: 1, master: 4 },
-      7: { file: 'no_bird', capture_seconds: 2 },
+      7: { file: 'no_subject', capture_seconds: 2 },
       12: { file: 'copy', capture_seconds: 2, master: 7 },
       8: { file: 'unreadable', capture_seconds: 10 },
       9: { file: 'copy', capture_seconds: 10, master: 8 },
@@ -568,6 +588,7 @@ describe('assess_focus', () => {
                 photo_id: '6',
                 rank: 1,
                 size: 2,
+                reading: 'eye',
                 blur_on_edges: 0.6,
                 subject: unregistered,
                 same_original: [{ photo_id: '5', subject: unregistered }],
@@ -576,6 +597,7 @@ describe('assess_focus', () => {
                 photo_id: '1',
                 rank: 2,
                 size: 2,
+                reading: 'eye',
                 blur_on_edges: 0.2,
                 subject: unregistered,
                 same_original: [
@@ -584,7 +606,7 @@ describe('assess_focus', () => {
                 ],
               },
             ],
-            not_assessed: [{ photo_id: '7', reason: 'no_bird', same_original: [{ photo_id: '12' }] }],
+            not_assessed: [{ photo_id: '7', reason: 'no_subject', same_original: [{ photo_id: '12' }] }],
           },
         ],
       },
@@ -599,7 +621,7 @@ describe('assess_focus', () => {
     expect(sent).toEqual([
       { path: '/shoot/1/blur-0.2.CR3', orientation: 'DA' },
       { path: '/shoot/4/blur-0.6.CR3', orientation: 'AB' },
-      { path: '/shoot/7/no_bird.CR3', orientation: 'AB' },
+      { path: '/shoot/7/no_subject.CR3', orientation: 'AB' },
       { path: '/shoot/8/unreadable.CR3', orientation: 'AB' },
     ]);
   });
@@ -617,7 +639,9 @@ describe('assess_focus', () => {
     );
     expect(result).toMatchObject({
       outcome: 'partial',
-      data: { bursts: [{ ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.3 }], not_assessed: [] }] },
+      data: {
+        bursts: [{ ranked: [{ photo_id: '1', rank: 1, reading: 'eye', blur_on_edges: 0.3 }], not_assessed: [] }],
+      },
       failed: [
         { photo_id: '3', reason: expect.stringMatching(/stopped.*status 101/) as unknown },
         { photo_id: '2', reason: expect.stringMatching(/stopped.*status 101/) as unknown },
@@ -648,7 +672,7 @@ describe('assess_focus', () => {
       data: {
         bursts: [
           {
-            ranked: [{ photo_id: '1', rank: 1, blur_on_edges: 0.4, subject }],
+            ranked: [{ photo_id: '1', rank: 1, reading: 'eye', blur_on_edges: 0.4, subject }],
             not_assessed: [],
           },
         ],
@@ -686,7 +710,7 @@ describe('assess_focus', () => {
       1: { file: 'blur-0.5', capture_seconds: 0 },
       2: { file: 'blur-0.2', capture_seconds: 3 },
       3: { file: 'blur-0.2', capture_seconds: 6 },
-      4: { file: 'no_bird', capture_seconds: 4 },
+      4: { file: 'no_subject', capture_seconds: 4 },
       5: { file: 'blur-0.9', capture_seconds: 10 },
     };
     const pidFile = path.join(scratchFolder(), 'worker.pid');
@@ -698,14 +722,14 @@ describe('assess_focus', () => {
         bursts: [
           {
             ranked: [
-              { photo_id: '1', rank: 1, size: 3, blur_on_edges: 0.5, subject: unregistered },
-              { photo_id: '2', rank: 2, size: 3, blur_on_edges: 0.2, subject: unregistered },
-              { photo_id: '3', rank: 3, size: 3, blur_on_edges: 0.2, subject: unregistered },
+              { photo_id: '1', rank: 1, size: 3, reading: 'eye', blur_on_edges: 0.5, subject: unregistered },
+              { photo_id: '2', rank: 2, size: 3, reading: 'eye', blur_on_edges: 0.2, subject: unregistered },
+              { photo_id: '3', rank: 3, size: 3, reading: 'eye', blur_on_edges: 0.2, subject: unregistered },
             ],
-            not_assessed: [{ photo_id: '4', reason: 'no_bird' }],
+            not_assessed: [{ photo_id: '4', reason: 'no_subject' }],
           },
           {
-            ranked: [{ photo_id: '5', rank: 1, size: 1, blur_on_edges: 0.9, subject: unregistered }],
+            ranked: [{ photo_id: '5', rank: 1, size: 1, reading: 'eye', blur_on_edges: 0.9, subject: unregistered }],
             not_assessed: [],
           },
         ],
@@ -714,14 +738,16 @@ describe('assess_focus', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'starts the installed worker with the detector and keypoint models in that order',
+    'starts the installed worker with the bird, keypoint and face models in that order',
     async () => {
       onHost('darwin', 'arm64');
       const home = scratchFolder();
       vi.spyOn(os, 'homedir').mockReturnValue(home);
       const folder = path.join(home, '.config', 'lightroom-agent', 'focus');
       fs.mkdirSync(folder, { recursive: true });
-      const models = ['bird_detect_v1_dyn.onnx', 'eye_pose_v0_dyn.onnx'].map((name) => path.join(folder, name));
+      const models = ['bird_detect_v1_dyn.onnx', 'eye_pose_v0_dyn.onnx', 'yunet_2023mar_dyn.onnx'].map((name) =>
+        path.join(folder, name),
+      );
       for (const model of models) fs.writeFileSync(model, 'model');
       const argsFile = path.join(home, 'args.txt');
       fs.writeFileSync(
@@ -738,7 +764,7 @@ describe('assess_focus', () => {
         data: {
           bursts: [
             {
-              ranked: [{ photo_id: '1', rank: 1, size: 1, blur_on_edges: 0.5, subject: unregistered }],
+              ranked: [{ photo_id: '1', rank: 1, size: 1, reading: 'eye', blur_on_edges: 0.5, subject: unregistered }],
               not_assessed: [],
             },
           ],
@@ -783,6 +809,26 @@ describe('assess_focus', () => {
         ],
       },
     });
+  });
+
+  it('refuses the two-model installation before starting the worker or reading the catalog', async () => {
+    onHost('darwin', 'arm64');
+    const home = scratchFolder();
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const folder = path.join(home, '.config', 'lightroom-agent', 'focus');
+    fs.mkdirSync(folder, { recursive: true });
+    for (const name of ['focus-worker-darwin-arm64', 'bird_detect_v1_dyn.onnx', 'eye_pose_v0_dyn.onnx']) {
+      fs.writeFileSync(path.join(folder, name), 'previous installation');
+    }
+    const { actions, dispatcher } = catalog({ 1: { file: 'r7', capture_seconds: 0 } });
+    const handler = createCallToolHandler({ admitted: () => 0, dispatcher });
+    expect(envelopeOf(await handler('assess_focus', { photo_ids: [1] }))).toEqual({
+      outcome: 'failed',
+      error: expect.stringContaining(
+        'lacks yunet_2023mar_dyn.onnx. Install it with `lightroom-agent install-focus`',
+      ) as unknown,
+    });
+    expect(actions).toEqual([]);
   });
 
   it('missing_or_mismatched_component_fails_the_call: the call names the install or reinstall command, and other tools are unaffected', async () => {

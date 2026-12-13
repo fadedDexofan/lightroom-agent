@@ -37,7 +37,7 @@ USAGE
   lightroom-agent tools [name]       Print available tool schemas as JSON without connecting
   lightroom-agent call <tool> [json] Call a tool with JSON object arguments (default {})
   lightroom-agent install-plugin     Install or replace the bundled plug-in where Lightroom has it (else Modules)
-  lightroom-agent install-focus      Download the focus worker and its models (AGPL-3.0) from this version's release
+  lightroom-agent install-focus      Download the focus worker and its models (AGPL-3.0 and MIT) from this version's release
   lightroom-agent --help | --version
 
 ENV
