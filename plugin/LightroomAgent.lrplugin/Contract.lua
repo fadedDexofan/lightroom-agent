@@ -286,6 +286,16 @@ return {
         { name = "CropBottom", precision = 0.000001 },
         { name = "CropRight", precision = 0.000001 },
         { name = "CropAngle", precision = 0.0001 },
+        {
+            name = "IncrementalTemperature",
+            precision = 1,
+            writtenWith = { key = "WhiteBalance", value = "Custom" },
+        },
+        {
+            name = "IncrementalTint",
+            precision = 1,
+            writtenWith = { key = "WhiteBalance", value = "Custom" },
+        },
     },
     WHITE_BALANCE_KEYS = { "WhiteBalance", "Temperature", "Tint" },
     LOCAL_KEYS = {
@@ -496,5 +506,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.7.0",
-    BUILD = "702bf66144da5325",
+    BUILD = "cf98c60f13970722",
 }

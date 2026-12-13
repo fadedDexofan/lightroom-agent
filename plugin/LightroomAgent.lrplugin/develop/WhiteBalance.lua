@@ -96,6 +96,18 @@ end
 
 function WhiteBalance.refusal(kind, stored, written)
     local missing, given = missingAndGiven(written)
+    local temperature, tint = written.IncrementalTemperature, written.IncrementalTint
+    if temperature ~= nil or tint ~= nil then
+        if #given > 0 then return "do not mix IncrementalTemperature or IncrementalTint with Temperature or Tint" end
+        if kind ~= "JPG" then return "IncrementalTemperature and IncrementalTint are for JPEG photos only" end
+        if temperature == nil or tint == nil then return "give IncrementalTemperature and IncrementalTint together" end
+        local _, absolute = missingAndGiven(stored)
+        if #absolute > 0 then
+            return "this JPEG stores absolute Temperature or Tint, so the increments may have no effect."
+                .. " Please reset its white balance first and read the settings again"
+        end
+        return nil
+    end
     local class = FileKind.of(kind)
     if class ~= "raw" then return #given > 0 and outsideRawReason(class and kind) or nil end
     if #given == 0 and written[LABEL.key] ~= LABEL.value then return nil end

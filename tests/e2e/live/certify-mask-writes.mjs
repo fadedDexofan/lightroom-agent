@@ -743,9 +743,9 @@ try {
       end: { x: 0.5, y: 0.7 },
     })
   ).mask_id;
-  const global = await toolData("describe_develop_keys", { photo_ids: [ids.arw12] });
-  const local = await toolData("describe_develop_keys", { photo_ids: [ids.pano], mask_id: localRangesMask });
-  ranges = compareRanges([...global.keys, ...local.local]);
+  const raw = await toolData("describe_develop_keys", { photo_ids: [ids.arw12] });
+  const jpeg = await toolData("describe_develop_keys", { photo_ids: [ids.pano], mask_id: localRangesMask });
+  ranges = compareRanges(raw.keys, jpeg.keys, jpeg.local);
 } catch (error) {
   ranges = { error: error.message, compared: [], stale_ranges: [], not_compared: [] };
   console.error(`ranges not compared: ${error.message}`);

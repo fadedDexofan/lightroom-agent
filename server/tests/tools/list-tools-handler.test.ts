@@ -162,16 +162,45 @@ describe('develop setting schema', () => {
   const settingsValid = new Ajv({ strict: false }).compile(developSettingsSchema());
   const settable = (settings: Record<string, unknown>) => settingsValid(settings);
 
-  it('accepts a valid value of every key and every key in the copy and capture lists', () => {
+  const shared = DEVELOP_KEYS.filter((key) => !['IncrementalTemperature', 'IncrementalTint'].includes(key.name));
+
+  it('accepts a valid value of every key and every shared key in the copy and capture lists', () => {
     for (const key of DEVELOP_KEYS) expect([key.name, settable({ [key.name]: sample(key) })]).toEqual([key.name, true]);
-    const names = DEVELOP_KEYS.map((key) => key.name);
-    const copyable = DEVELOP_KEYS.filter((key) => key.writtenBy === undefined).map((key) => key.name);
+    const names = shared.map((key) => key.name);
+    const copyable = shared.filter((key) => key.writtenBy === undefined).map((key) => key.name);
     expect(
       validateToolArgs('copy_develop_settings', { source_photo_id: 914, photo_ids: [915], settings: copyable }),
     ).toBeNull();
     expect(
       validateToolArgs('create_develop_preset', { photo_ids: [914], preset_name: 'p', settings: names }),
     ).toBeNull();
+  });
+
+  it.each([
+    ['IncrementalTemperature', -150, -151],
+    ['IncrementalTemperature', 100, 101],
+    ['IncrementalTint', -100, -101],
+    ['IncrementalTint', 100, 101],
+  ] as const)('limits %s to the JPEG range at %s in both setters', (key, valid, invalid) => {
+    const check = (value: number) => {
+      const settings = { IncrementalTemperature: 0, IncrementalTint: 0, [key]: value };
+      return [
+        validateToolArgs('set_develop_settings', { photo_ids: [914], settings }),
+        validateToolArgs('set_develop_settings_batch', { photos: [{ photo_id: 914, settings }] }),
+      ];
+    };
+    expect(check(valid)).toEqual([null, null]);
+    for (const refusal of check(invalid)) expect(refusal).toContain(key);
+  });
+
+  it.each(['IncrementalTemperature', 'IncrementalTint'])('keeps %s out of presets and named copies', (key) => {
+    expect(validateToolArgs('create_develop_preset', { preset_name: 'p', values: { [key]: 0 } })).toContain(key);
+    expect(
+      validateToolArgs('create_develop_preset', { preset_name: 'p', photo_ids: [914], settings: [key] }),
+    ).toContain('settings.0 must be one of');
+    expect(
+      validateToolArgs('copy_develop_settings', { source_photo_id: 914, photo_ids: [915], settings: [key] }),
+    ).toContain('settings.0 must be one of');
   });
 
   it('generic_setters_refuse_guided_upright: take modes 0 to 4 and no guide key', () => {
@@ -307,7 +336,7 @@ describe('develop setting schema', () => {
     const properties = tool?.inputSchema.properties as Record<string, { items?: { enum?: readonly string[] } }>;
     const args = { photo_ids: [914], preset_name: 'checkpoint' };
 
-    expect(properties.settings.items?.enum).toEqual(DEVELOP_KEYS.map((key) => key.name));
+    expect(properties.settings.items?.enum).toEqual(shared.map((key) => key.name));
     expect(validateToolArgs('create_develop_preset', { ...args, settings: ['Exposure2012'] })).toBeNull();
     expect(validateToolArgs('create_develop_preset', { ...args, settings: [] })).toContain(
       'settings must NOT have fewer than 1 items',
