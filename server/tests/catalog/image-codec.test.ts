@@ -141,6 +141,8 @@ describe('local tool timing', () => {
       expect(lines.map((line) => line.replace(/ms=\d+$/, 'ms=…'))).toEqual([
         expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
         expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
+        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_colour bytes=\d+ ms=…$/),
+        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_colour bytes=\d+ ms=…$/),
         expect.stringMatching(/^\[timing\] call=\d+ tool=measure_image phase=tool ms=…$/),
       ]);
       expect(new Set(lines.map((line) => line.match(/call=(\d+)/)?.[1])).size).toBe(1);

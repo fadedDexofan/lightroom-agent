@@ -38,7 +38,33 @@ interface Cells {
 
 export type GridSize = { edge: number } | { cells: Cells };
 
+interface Colour {
+  colourfulness: number;
+  log_average_lightness: number;
+}
+
+interface GridColour extends Colour {
+  cast: { a: number | null; b: number | null; pixels: number };
+}
+
+interface FullResolution extends Colour {
+  near_clip_any_channel: number;
+  full_clip_all_channels: number;
+  crushed: number;
+  gamut_clip: number;
+  lightness_percentiles: { p1: number; p50: number; p99: number };
+}
+
+type ColourRequest = {
+  width: number;
+  boxes: PixelBox[];
+  mode:
+    | { grid: { min: number; max: number; chroma: number; min_fraction: number } }
+    | { native: { near_clip: number; crushed: number; chroma: number } };
+};
+
 type Request =
+  | { colour: ColourRequest }
   | { measure: { max_pixels: number; size: GridSize } }
   | { sums: { max_pixels: number; cells: Cells } }
   | {
@@ -59,6 +85,7 @@ interface CropReply {
 }
 
 type Reply =
+  | { colour: (GridColour | FullResolution)[] }
   | { measured: { width: number; height: number; profile: ProfileReport; grid_width: number; grid_height: number } }
   | { encoded: { width: number; height: number; crops: ({ fitted: CropReply } | { too_large: CropReply })[] } }
   | {
@@ -75,10 +102,10 @@ type Reply =
   | { unmeasurable: { reason: string; remedy?: Remedy } };
 
 type Answer =
-  | { kind: "measured"; width: number; height: number; profile: ProfileReport; grid: RgbaImage }
+  | DecodedReference
+  | { kind: "colour"; values: (GridColour | FullResolution)[] }
   | { kind: "encoded"; width: number; height: number; crops: EncodedCrop[] }
-  | { kind: "summed"; sums: CellSums }
-  | Refused;
+  | { kind: "summed"; sums: CellSums };
 
 export interface CellSums {
   width: number;
@@ -109,6 +136,7 @@ function codec(): Promise<WebAssembly.Module> {
 function answerOf(reply: Reply, body: Buffer): Answer {
   if ("too_many_pixels" in reply) return { kind: "too_many_pixels", ...reply.too_many_pixels };
   if ("unmeasurable" in reply) return { kind: "unmeasurable", ...reply.unmeasurable };
+  if ("colour" in reply) return { kind: "colour", values: reply.colour };
   if ("summed" in reply) {
     const { cells_width: width, cells_height: height, area, totals } = reply.summed;
     if (totals.length !== width * height * 3) {
@@ -136,7 +164,11 @@ function answerOf(reply: Reply, body: Buffer): Answer {
   return { kind: "measured", width, height, profile, grid: { width: gridWidth, height: gridHeight, data } };
 }
 
-async function run(request: Request, file: Uint8Array): Promise<Answer> {
+async function run<K extends Exclude<Answer["kind"], Refused["kind"]>>(
+  request: Request,
+  file: Uint8Array,
+  kind: K,
+): Promise<Extract<Answer, { kind: K }> | Refused> {
   const module = await codec();
   let outcome;
   const startedAt = Date.now();
@@ -151,17 +183,15 @@ async function run(request: Request, file: Uint8Array): Promise<Answer> {
   const { code, stdout, stderr } = outcome;
   const end = stdout.indexOf(0x0a);
   if (code !== 0 || end < 0) throw new Error(stderr.trim() || `The image codec exited with status ${code}.`);
-  return answerOf(JSON.parse(stdout.toString("utf8", 0, end)) as Reply, stdout.subarray(end + 1));
+  const answer = answerOf(JSON.parse(stdout.toString("utf8", 0, end)) as Reply, stdout.subarray(end + 1));
+  if (answer.kind === "too_many_pixels" || answer.kind === "out_of_memory" || answer.kind === "unmeasurable")
+    return answer;
+  if (answer.kind !== kind) throw new Error(`The image codec returned ${answer.kind} instead of ${kind}.`);
+  return answer as Extract<Answer, { kind: K }>;
 }
 
 export async function decodeReference(file: Uint8Array, maxPixels: number, size: GridSize): Promise<DecodedReference> {
-  const answer = await run({ measure: { max_pixels: maxPixels, size } }, file);
-  if (answer.kind === "encoded" || answer.kind === "summed") throw unexpected("a measure", answer.kind);
-  return answer;
-}
-
-function unexpected(request: string, kind: string): Error {
-  return new Error(`The image codec answered ${request} with ${kind} data.`);
+  return run({ measure: { max_pixels: maxPixels, size } }, file, "measured");
 }
 
 function refusalOf(answer: Refused): Error {
@@ -178,17 +208,21 @@ export async function decodedGrid(
   file: Uint8Array,
   size: GridSize,
 ): Promise<{ width: number; height: number; grid: RgbaImage }> {
-  const answer = await run({ measure: { max_pixels: MAX_DECODE_MEGAPIXELS * 1e6, size } }, file);
-  if (answer.kind === "encoded" || answer.kind === "summed") throw unexpected("a measure", answer.kind);
+  const answer = await decodeReference(file, MAX_DECODE_MEGAPIXELS * 1e6, size);
   if (answer.kind !== "measured") throw refusalOf(answer);
   return answer;
 }
 
 export async function decodedCellSums(file: Uint8Array, cells: Cells): Promise<CellSums> {
-  const answer = await run({ sums: { max_pixels: MAX_DECODE_MEGAPIXELS * 1e6, cells } }, file);
-  if (answer.kind === "measured" || answer.kind === "encoded") throw unexpected("a sum", answer.kind);
+  const answer = await run({ sums: { max_pixels: MAX_DECODE_MEGAPIXELS * 1e6, cells } }, file, "summed");
   if (answer.kind !== "summed") throw refusalOf(answer);
   return answer.sums;
+}
+
+export async function colourMeasures(data: Uint8Array, colour: ColourRequest) {
+  const answer = await run({ colour }, data, "colour");
+  if (answer.kind !== "colour") throw refusalOf(answer);
+  return answer.values;
 }
 
 export async function decodedSize(file: Uint8Array): Promise<{ width: number; height: number }> {
@@ -211,8 +245,8 @@ export async function encodedCrops(
       },
     },
     file,
+    "encoded",
   );
-  if (answer.kind === "measured" || answer.kind === "summed") throw unexpected("an encode", answer.kind);
   if (answer.kind !== "encoded") throw refusalOf(answer);
   return answer;
 }

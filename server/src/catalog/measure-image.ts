@@ -1,9 +1,8 @@
 import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
-import { pixelBox } from "../export/rendered-image.js";
 import { reasonOf } from "../tools/input-batch.js";
 import type { PluginReply } from "../tools/tool-result.js";
-import { fullResolutionMeasures, MEASURE_EDGE, measures, type NamedRegion, regionMeasures } from "./image-measures.js";
+import { fullResolutionMeasures, MEASURE_EDGE, measures, type NamedRegion } from "./image-measures.js";
 import { decodeReference, type GridSize, type Remedy } from "./image-codec.js";
 
 const BANDS = {
@@ -87,10 +86,9 @@ export async function measureImage({
     };
     const { width, height, profile, grid } = await decode({ edge: MEASURE_EDGE });
     const { grid: native } = await decode({ cells: { width, height } });
-    const nativeMeasures = (region: NamedRegion) =>
-      fullResolutionMeasures(native, pixelBox(region, native.width, native.height));
-    const band = (region: (typeof BANDS)[keyof typeof BANDS]) =>
-      measures(grid, pixelBox(region, grid.width, grid.height));
+    const [frame, top, bottom, ...areas] = await measures(grid, [BANDS.top_third, BANDS.bottom_third, ...regions]);
+    const [full_resolution, ...nativeAreas] = await fullResolutionMeasures(native, regions);
+    const band = ({ colourfulness: _colour, log_average_lightness: _lightness, ...rest }: typeof frame) => rest;
     return {
       result: {
         data: {
@@ -98,16 +96,11 @@ export async function measureImage({
           width,
           height,
           profile,
-          ...measures(grid),
-          full_resolution: fullResolutionMeasures(native),
-          bands: { top_third: band(BANDS.top_third), bottom_third: band(BANDS.bottom_third) },
+          ...frame,
+          full_resolution,
+          bands: { top_third: band(top), bottom_third: band(bottom) },
           ...(regions.length
-            ? {
-                regions: regionMeasures(grid, regions).map((region, index) => ({
-                  ...region,
-                  full_resolution: nativeMeasures(regions[index]),
-                })),
-              }
+            ? { regions: regions.map(({ name }, i) => ({ name, ...areas[i], full_resolution: nativeAreas[i] })) }
             : {}),
         },
       },

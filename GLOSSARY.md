@@ -186,6 +186,14 @@ How `render_photo` made the image. The private route (`private`) renders the sav
 
 The photo as a preview shows it: after orientation, crop and straighten. It is the frame an agent reads coordinates from. For an image file `measure_image` reads, it is the file turned upright by its EXIF orientation.
 
+### Colourfulness
+
+The Hasler–Süsstrunk measure of colour intensity and variation in 8-bit sRGB. The red–green and yellow–blue differences are R − G and (R + G) / 2 − B. `colourfulness` is the length of the pair of population standard deviations plus 0.3 times the length of the pair of means.
+
+### Log-average lightness
+
+`log_average_lightness` expresses Reinhard’s log-average luminance on the CIELAB L\* scale (0–100). Each pixel contributes its linear sRGB luminance Y (0–1) plus 0.0001. The tool takes the geometric mean, subtracts 0.0001 and converts the result to L\*.
+
 ### Upright guide
 
 A line along an edge that should be vertical or horizontal. `apply_guided_upright` takes two to four in the displayed frame and Lightroom stores them in the stored frame; they correct the photo only once Lightroom computes Guided Upright (mode 5) from them.

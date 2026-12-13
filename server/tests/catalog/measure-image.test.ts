@@ -9,10 +9,9 @@ import path from 'node:path';
 import { withLocalTools } from '../../src/tools/local-tools.js';
 import { decodeReference } from '../../src/catalog/image-codec.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
-import { MEASURE_EDGE, measures, regionMeasures } from '../../src/catalog/image-measures.js';
+import { MEASURE_EDGE, measures } from '../../src/catalog/image-measures.js';
 import { resampledToEdge } from '../helpers/area-resample.js';
 import { jpegOfPixels } from '../helpers/jpeg.js';
-import { pixelBox } from '../../src/export/rendered-image.js';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
 import {
   blownSaturated420,
@@ -32,9 +31,11 @@ import {
   withJpegSegments,
 } from '../helpers/reference-files.js';
 
-type Measures = ReturnType<typeof measures>;
+type Measures = Omit<Awaited<ReturnType<typeof measures>>[number], 'colourfulness' | 'log_average_lightness'>;
 
 interface FullResolution {
+  colourfulness: number;
+  log_average_lightness: number;
   near_clip_any_channel: number;
   full_clip_all_channels: number;
   crushed: number;
@@ -147,6 +148,50 @@ function expectClose(actual: Measures, expected: Measures, { level, fraction }: 
 }
 
 describe('measure_image', () => {
+  it('measures colourfulness and log-average lightness on the grid and native pixels of each named region', async () => {
+    const bytes = png(1024, 4, (x) => (x < 512 ? (x % 2 ? [255, 0, 0] : [0, 0, 255]) : [255, 255, 255]));
+    const result = await measured({
+      path: await file('stripes.png', bytes),
+      regions: [
+        { name: 'white', x: 0.5, y: 0, width: 0.5, height: 1 },
+        { name: 'stripes', x: 0, y: 0, width: 0.5, height: 1 },
+      ],
+    });
+
+    expect(result).toMatchObject({
+      colourfulness: 93.020428,
+      log_average_lightness: 56.885877,
+      full_resolution: { colourfulness: 198.854889, log_average_lightness: 65.909246 },
+      regions: [
+        {
+          name: 'white',
+          colourfulness: 0,
+          log_average_lightness: 100,
+          full_resolution: { colourfulness: 0, log_average_lightness: 100 },
+        },
+        {
+          name: 'stripes',
+          colourfulness: 42.932505,
+          log_average_lightness: 29.7821,
+          full_resolution: { colourfulness: 272.618694, log_average_lightness: 41.830751 },
+        },
+      ],
+    });
+  });
+
+  it.each([
+    { level: 0, lightness: 42.250338 },
+    { level: 1, lightness: 43.621655 },
+  ])(
+    'averages linear luminance before converting to L* with 5% of pixels at level $level',
+    async ({ level, lightness }) => {
+      const bytes = png(20, 1, (x) => (x === 0 ? [level, level, level] : [119, 119, 119]));
+      const result = await measured({ path: await file(`shadow-${level}.png`, bytes) });
+
+      expect(result.full_resolution.log_average_lightness).toBe(lightness);
+    },
+  );
+
   it('measures an sRGB JPEG and an RGB PNG of one picture as get_photo_stats measures the target, without Lightroom', async () => {
     const colour = scene(768, 512);
     const encoded = withJpegSegments(Buffer.from(await jpegOf(768, 512, colour)), { icc: iccProfile(PROFILES.srgb) });
@@ -171,9 +216,10 @@ describe('measure_image', () => {
     expect(fromJpeg.profile).toEqual({ name: 'sRGB IEC61966-2.1', space: 'sRGB', assumed: false, conversion: null });
 
     const exact = gridOf(rgba(768, 512, colour));
-    expect(measuresOf(fromPng)).toEqual(measures(exact));
+    const [whole, topBand] = await measures(exact, [TOP_THIRD]);
+    expect(measuresOf(fromPng)).toEqual(measuresOf(whole));
     expect(fromPng.regions![0].channels.red.fraction_at_255).toBeGreaterThan(0.95);
-    expect(fromPng.bands.top_third.cast).toEqual(measures(exact, { x: 0, y: 0, width: 512, height: 114 }).cast);
+    expect(fromPng.bands.top_third.cast).toEqual(topBand.cast);
     expectClose(fromJpeg, fromPng, { level: 1, fraction: 0.01 });
   });
 
@@ -189,7 +235,7 @@ describe('measure_image', () => {
 
       const result = await measured({ path: await file(`${kind}.png`, png(200, 120, colour, { kind })) });
 
-      expect(measuresOf(result)).toEqual(measures(gridOf(rgba(200, 120, colour))));
+      expect(measuresOf(result)).toEqual(measuresOf((await measures(gridOf(rgba(200, 120, colour))))[0]));
       expect(result.profile).toEqual({ name: null, space: 'sRGB', assumed: true, conversion: null });
     },
   );
@@ -621,7 +667,7 @@ describe('measure_image', () => {
 
     const result = await measured({ path: await file('split-idat.png', split) });
 
-    expect(measuresOf(result)).toEqual(measures(gridOf(rgba(200, 120, colour))));
+    expect(measuresOf(result)).toEqual(measuresOf((await measures(gridOf(rgba(200, 120, colour))))[0]));
   });
 
   const blackRgba16 = (width: number, height: number) =>
@@ -647,6 +693,8 @@ describe('measure_image', () => {
 
     expect([result.width, result.height]).toEqual([width, height]);
     expect(result.full_resolution).toEqual({
+      colourfulness: 0,
+      log_average_lightness: 0,
       near_clip_any_channel: 0,
       full_clip_all_channels: 0,
       crushed: 1,
@@ -756,7 +804,7 @@ describe('measure_image', () => {
   it('measures a PNG whose image stream is split into two IDATs at every byte', async () => {
     const rows = rgbRows(3, 2);
     const stream = deflateSync(rows);
-    const reference = measures(
+    const [reference] = await measures(
       gridOf(rgba(3, 2, (x, y) => [...rows.subarray(y * 10 + 1 + x * 3, y * 10 + 4 + x * 3)] as unknown as Rgb)),
     );
 
@@ -764,7 +812,7 @@ describe('measure_image', () => {
       const result = await measured({
         path: await file(`split-${cut}.png`, pngOfStreams(3, 2, [stream.subarray(0, cut), stream.subarray(cut)])),
       });
-      expect(measuresOf(result), `split after byte ${cut}`).toEqual(reference);
+      expect(measuresOf(result), `split after byte ${cut}`).toEqual(measuresOf(reference));
     }
   });
 
@@ -815,7 +863,7 @@ describe('measure_image', () => {
     const result = await measured({ path: reference, regions });
 
     const grid = gridOf(upright);
-    const band = (region: typeof TOP_THIRD) => measures(grid, pixelBox(region, grid.width, grid.height));
+    const [frame, top, bottom, ...areas] = await measures(grid, [TOP_THIRD, BOTTOM_THIRD, ...regions]);
     expect(result.full_resolution.lightness_percentiles.p99).toBeGreaterThan(0);
     expect(JSON.stringify(result, (key, value: unknown) => (key === 'full_resolution' ? undefined : value))).toBe(
       JSON.stringify({
@@ -823,9 +871,9 @@ describe('measure_image', () => {
         width,
         height,
         profile: { name: null, space: 'sRGB', assumed: true, conversion: null },
-        ...measures(grid),
-        bands: { top_third: band(TOP_THIRD), bottom_third: band(BOTTOM_THIRD) },
-        regions: regionMeasures(grid, regions),
+        ...frame,
+        bands: { top_third: measuresOf(top), bottom_third: measuresOf(bottom) },
+        regions: regions.map(({ name }, i) => ({ name, ...areas[i] })),
       }),
     );
   });
@@ -958,6 +1006,8 @@ describe('measure_image', () => {
     });
 
     expect(Object.keys(plain.full_resolution)).toEqual([
+      'colourfulness',
+      'log_average_lightness',
       'near_clip_any_channel',
       'full_clip_all_channels',
       'crushed',

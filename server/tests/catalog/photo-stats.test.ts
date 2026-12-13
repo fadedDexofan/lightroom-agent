@@ -218,6 +218,14 @@ describe('photo stats', () => {
     expect(result.cast.b).toBeCloseTo(BLUISH_GREY_LAB.b, 2);
 
     const [bird, sky] = result.regions!;
+    expect(result).toMatchObject({
+      colourfulness: 86.082359,
+      log_average_lightness: 50.500599,
+      regions: [
+        { name: 'bird', colourfulness: 68.311291, log_average_lightness: 58.016703 },
+        { name: 'sky', colourfulness: 8.597238, log_average_lightness: 49.490983 },
+      ],
+    });
     expect(bird.name).toBe('bird');
     expect(bird.channels.red.fraction_at_255).toBe(1);
     expect(bird.cast).toEqual({ a: null, b: null, pixels: 0 });
@@ -278,7 +286,7 @@ describe('photo stats', () => {
       data.set([...(pixel < neutral ? BLUISH_GREY : CLIPPED_ORANGE), 255], pixel * 4);
     }
 
-    const { cast } = measures({ width, height, data });
+    const [{ cast }] = await measures({ width, height, data });
 
     expect(cast.pixels).toBe(0.01);
     expect(cast.a).toBeCloseTo(BLUISH_GREY_LAB.a, 2);
@@ -354,6 +362,8 @@ describe('photo stats', () => {
         'sharpness',
         'channels',
         'cast',
+        'colourfulness',
+        'log_average_lightness',
       ].sort(),
     );
     expect([result.width, result.height]).toEqual([64, 32]);

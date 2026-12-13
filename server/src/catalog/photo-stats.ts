@@ -3,22 +3,17 @@ import { batchReply, reasonOf } from "../tools/input-batch.js";
 import { jpegOf, previewBatch } from "../export/preview-item.js";
 import type { Input, PluginReply } from "../tools/tool-result.js";
 import { decodedGrid } from "./image-codec.js";
-import { MEASURE_EDGE, measures, type NamedRegion, regionMeasures, sharpness } from "./image-measures.js";
+import { MEASURE_EDGE, measures, type NamedRegion, sharpness } from "./image-measures.js";
 
 export async function photoStats(encoded: Buffer, regions: readonly NamedRegion[] = []) {
   const { width, height, grid: image } = await decodedGrid(encoded, { edge: MEASURE_EDGE });
-  const { histogram, mean_luminance, shadow_fraction, highlight_fraction, channels, cast } = measures(image);
+  const [frame, ...areas] = await measures(image, regions);
   return {
     width,
     height,
-    histogram,
-    mean_luminance,
-    shadow_fraction,
-    highlight_fraction,
+    ...frame,
     sharpness: sharpness(image),
-    channels,
-    cast,
-    ...(regions.length ? { regions: regionMeasures(image, regions) } : {}),
+    ...(regions.length ? { regions: regions.map(({ name }, i) => ({ name, ...areas[i] })) } : {}),
   };
 }
 

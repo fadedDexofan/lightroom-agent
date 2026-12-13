@@ -917,7 +917,7 @@ describe('scale to edge', () => {
 
     expect([grid.width, grid.height]).toEqual([512, 342]);
     expect(reds(grid).every((level) => level === 255)).toBe(true);
-    expect(measures(grid).channels.red.fraction_at_255).toBe(1);
+    expect((await measures(grid))[0].channels.red.fraction_at_255).toBe(1);
   });
 
   it('averages a halved gradient exactly, rounding each half-level up', async () => {
@@ -933,7 +933,7 @@ describe('scale to edge', () => {
     expect(differing).toEqual([]);
     expect(Array.from(red.subarray(0, 512))).toEqual(expected);
     const clipped = expected.filter((value) => value === 255).length / 512;
-    expect(measures(grid).channels.red.fraction_at_255).toBe(Math.round(clipped * 1e6) / 1e6);
+    expect((await measures(grid))[0].channels.red.fraction_at_255).toBe(Math.round(clipped * 1e6) / 1e6);
   });
 
   it('weights a cell by the integer overlap of a 3-to-2 reduction', async () => {
