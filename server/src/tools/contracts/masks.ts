@@ -46,6 +46,10 @@ const nameOnlyForNewMask: ArgumentRule = {
 const MAX_MASK_DELETE_IDS = 100;
 
 const MAX_MASK_BATCH_PHOTO_IDS = 200;
+const maskBatchPhotoIds = {
+  ...photoIdArray("Photo IDs or file paths"),
+  maxItems: MAX_MASK_BATCH_PHOTO_IDS,
+};
 
 const CREATE_MASK_TYPES = [...MASK_TYPE_NAMES, "people", "landscape"] as const;
 
@@ -268,6 +272,23 @@ export const MASK_TOOLS: readonly ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_ids: singlePhotoIds("One photo ID or file path"),
+      },
+      required: ["photo_ids"],
+    },
+  },
+  {
+    name: "get_mask_status",
+    toolset: "masks",
+    title: "Get mask status",
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    develop: "reads",
+    run: { plugin: "masks/HandlerMasks.getMaskStatus" },
+    description: `Check saved masks on up to ${MAX_MASK_BATCH_PHOTO_IDS} photos without committing pending edits, opening Develop or running AI. Returns results in input order, once per photo, with photo_id and masks (newest first, empty if none). Each mask has id and name when available, hidden and tools with id when available, type, subtype and part as in list_masks. Only Mask/Image tools have state. A nonzero ErrorReason means failed with error_reason even if a digest exists. Otherwise a nonempty mask digest means computed and its absence means pending. A failed component is still a successful read. Computed guarantees neither coverage nor freshness. Pending does not imply AI is running. A photo whose mask status alone exceeds 1 MB is failed and the batch continues. Photos past the time or cumulative 1 MB data limit are remaining.`,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        photo_ids: maskBatchPhotoIds,
       },
       required: ["photo_ids"],
     },
@@ -790,15 +811,12 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "settings",
     run: { plugin: "masks/HandlerMaskBatch.createMaskBatch" },
-    description: `Create the same Subject, Sky or Background mask with the same adjustments on up to 200 photos by writing it into each photo's saved settings and letting Lightroom compute it for that photo, without opening Develop (needs mask-write admission; shared guarded-write rules apply). Existing masks are not written; an existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the call, is named in a warning. Returns results with photo_id, mask_id, status created and, when adjustments were given, the values Lightroom stored (colour grade in whole numbers, other sliders to six decimals). A photo where Lightroom reports finding nothing (ErrorReason) is failed with its mask removed, ${AI_COMPUTE_CHANGED_MORE}, and the batch goes on; a photo still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute is unknown, and nothing more is written to it. A computed mask's digest does not prove it covers anything useful; compare previews. Stops starting photos when one more would not fit its time budget; resend remaining. Rejected mask formats fail untouched. Exposure is -4 to 4.`,
+    description: `Create the same Subject, Sky or Background mask with the same adjustments on up to ${MAX_MASK_BATCH_PHOTO_IDS} photos by writing it into each photo's saved settings and letting Lightroom compute it for that photo, without opening Develop (needs mask-write admission; shared guarded-write rules apply). Existing masks are not written; an existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the call, is named in a warning. Returns results with photo_id, mask_id, status created and, when adjustments were given, the values Lightroom stored (colour grade in whole numbers, other sliders to six decimals). A photo where Lightroom reports finding nothing (ErrorReason) is failed with its mask removed, ${AI_COMPUTE_CHANGED_MORE}, and the batch goes on; a photo still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute is unknown, and nothing more is written to it. A computed mask's digest does not prove it covers anything useful; compare previews. Stops starting photos when one more would not fit its time budget; resend remaining. Rejected mask formats fail untouched. Exposure is -4 to 4.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: {
-          ...photoIdArray("Photo IDs or file paths"),
-          maxItems: MAX_MASK_BATCH_PHOTO_IDS,
-        },
+        photo_ids: maskBatchPhotoIds,
         type: {
           type: "string",
           enum: [...MASK_TYPE_NAMES],

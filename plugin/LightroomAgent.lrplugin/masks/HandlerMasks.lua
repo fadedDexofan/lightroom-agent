@@ -2,16 +2,18 @@ local LrApplication = import "LrApplication"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local AIMaskData = PluginLoader.load "masks/AIMaskData"
 local AiMaskParts = PluginLoader.load "masks/AiMaskParts"
 local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
+local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local GradientGeometry = PluginLoader.load "masks/GradientGeometry"
-local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local Log = PluginLoader.load "shared/Log"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local RangeMaskGeometry = PluginLoader.load "masks/RangeMaskGeometry"
 local Reply = PluginLoader.load "shared/Reply"
+local SavedSettingsBatch = PluginLoader.load "develop/SavedSettingsBatch"
 
 local MaskHandler = {}
 
@@ -37,65 +39,79 @@ local function frameOf(context, catalog, photo)
     return frame
 end
 
-local function describeTool(component, frameOfPhoto)
-    local tool = {
-        id = component.MaskID,
-        operation = MaskTypes.operationOf(component),
-        inverted = MaskTypes.invertedOf(component),
-    }
+local function toolOf(component)
+    local tool = { id = component.MaskID }
     local name, part = MaskTypes.nameOf(component), AiMaskParts.partOf(component)
+    local shape, range = GradientGeometry.shapeOf(component), RangeMaskGeometry.kindOf(component)
     if name ~= nil then
         tool.type, tool.subtype = AI_SELECTION, name
     elseif part ~= nil then
         tool.type, tool.subtype, tool.part = AI_SELECTION, part.kind, part.name
     elseif BrushStrokes.isBrush(component) then
         tool.type = BRUSH
-    elseif GradientGeometry.shapeOf(component) ~= nil then
-        tool.type = TYPE_OF_GRADIENT_SHAPE[GradientGeometry.shapeOf(component)]
-    elseif RangeMaskGeometry.kindOf(component) ~= nil then
-        tool.type, tool.subtype = RANGE, RangeMaskGeometry.kindOf(component)
+    elseif shape ~= nil then
+        tool.type = TYPE_OF_GRADIENT_SHAPE[shape]
+    elseif range ~= nil then
+        tool.type, tool.subtype = RANGE, range
     else
         tool.type = component.What
-    end
-    if tool.type == RANGE and tool.subtype ~= RangeMaskGeometry.COLOR then
-        tool.range = select(2, RangeMaskGeometry.rangeOf(component))
-    elseif tool.type == RANGE and frameOfPhoto() ~= nil then
-        tool.range = select(2, RangeMaskGeometry.rangeOf(component, frameOfPhoto()))
     end
     return tool
 end
 
-local function describeMask(entry, frameOfPhoto)
-    local tools = {}
-    for _, component in ipairs(entry.CorrectionMasks or {}) do
-        tools[#tools + 1] = describeTool(component, frameOfPhoto)
+local function masksOf(settings, describe)
+    local entries = settings.MaskGroupBasedCorrections or {}
+    local masks = {}
+    for index = #entries, 1, -1 do
+        local entry = entries[index]
+        local tools = {}
+        for _, component in ipairs(entry.CorrectionMasks or {}) do
+            local tool = toolOf(component)
+            describe(tool, component)
+            tools[#tools + 1] = tool
+        end
+        masks[#masks + 1] = {
+            id = entry.CorrectionID,
+            name = entry.CorrectionName,
+            hidden = entry.CorrectionActive == false,
+            tools = tools,
+        }
     end
-    return {
-        id = entry.CorrectionID,
-        name = entry.CorrectionName,
-        hidden = entry.CorrectionActive == false,
-        tools = tools,
-    }
+    return masks
+end
+
+local function addState(tool, component)
+    if component.What ~= AIMaskData.KIND then return end
+    tool.state = AIMaskData.componentState(component)
+    if tool.state == "failed" then tool.error_reason = component.ErrorReason end
+end
+
+function MaskHandler.getMaskStatus(args, context)
+    return SavedSettingsBatch.run(context, LrApplication.activeCatalog(), {
+        inputs = args.photo_ids,
+        field = "results",
+        project = function(settings) return { masks = masksOf(settings, addState) } end,
+        tooLarge = "The mask status of this photo takes %d bytes, over the %d-byte limit",
+    })
 end
 
 function MaskHandler.listMasks(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local photoId = tostring(photo.localIdentifier)
-    local entries = GuardedMaskWrite.readEntries(catalog, photo)
     local read, frame = false, nil
-    local function frameOfPhoto()
-        if not read then
-            read, frame = true, frameOf(context, catalog, photo)
+    local masks = masksOf(DevelopReadBack.savedIn(catalog, photo), function(tool, component)
+        tool.operation = MaskTypes.operationOf(component)
+        tool.inverted = MaskTypes.invertedOf(component)
+        if tool.type ~= RANGE then return end
+        if tool.subtype == RangeMaskGeometry.COLOR then
+            if not read then
+                read, frame = true, frameOf(context, catalog, photo)
+            end
+            if not frame then return end
         end
-        return frame
-    end
-
-    local masks = {}
-    for index = #entries, 1, -1 do
-        masks[#masks + 1] = describeMask(entries[index], frameOfPhoto)
-    end
-
+        tool.range = select(2, RangeMaskGeometry.rangeOf(component, frame))
+    end)
     Log.info(string.format("Listed %d masks on photo %s", #masks, photoId))
     return { photo_id = photoId, count = #masks, masks = masks }
 end

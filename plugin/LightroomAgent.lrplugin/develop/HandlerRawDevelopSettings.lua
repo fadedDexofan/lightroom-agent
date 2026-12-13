@@ -4,17 +4,12 @@ local LrTasks = import "LrTasks"
 local PluginLoader = require "PluginLoader"
 local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
-local JSON = PluginLoader.load "shared/JSON"
 local JsonValue = PluginLoader.load "shared/JsonValue"
-local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local Reply = PluginLoader.load "shared/Reply"
+local SavedSettingsBatch = PluginLoader.load "develop/SavedSettingsBatch"
 
 local DevelopSettingsRead = {}
-
-local MAX_DATA_BYTES = 1000000
-local DATA_WRAPPER_BYTES = #JSON:encode({ photos = { 0 } }) - 1
-local REPLY_RESERVE_SECONDS = 5
 
 local function keyList(settings)
     local keys = {}
@@ -43,46 +38,17 @@ local function valuesOf(settings, keys)
     return values, absent
 end
 
-local function dataBytes(rowBytes, rowCount) return DATA_WRAPPER_BYTES + rowBytes + rowCount - 1 end
-
-local function photoReply(photo, settings, keys)
-    local reply = { photo_id = tostring(photo.localIdentifier) }
-    if keys == nil then
-        reply.keys = keyList(settings)
-    else
-        reply.settings, reply.absent = valuesOf(settings, keys)
-    end
-    return reply
-end
-
 function DevelopSettingsRead.get(args, context)
-    local catalog = LrApplication.activeCatalog()
-    local sizes, bytes, rows = {}, 0, 0
-    local batch = PhotoBatch.run(context, catalog, {
+    return SavedSettingsBatch.run(context, LrApplication.activeCatalog(), {
         inputs = args.photo_ids,
-        reserveSeconds = REPLY_RESERVE_SECONDS,
-        each = function(photo)
-            local reply = photoReply(photo, DevelopReadBack.savedIn(catalog, photo), args.keys)
-            local size = #JSON:encode(reply)
-            if dataBytes(size, 1) > MAX_DATA_BYTES then
-                Reply.refuse(
-                    string.format(
-                        "The requested settings take %d bytes, over the %d-byte limit; request fewer keys",
-                        dataBytes(size, 1),
-                        MAX_DATA_BYTES
-                    )
-                )
-            end
-            sizes[reply] = size
-            return reply
+        field = "photos",
+        project = function(settings)
+            if args.keys == nil then return { keys = keyList(settings) } end
+            local values, absent = valuesOf(settings, args.keys)
+            return { settings = values, absent = absent }
         end,
-        fits = function(reply)
-            if dataBytes(bytes + sizes[reply], rows + 1) > MAX_DATA_BYTES then return false end
-            bytes, rows = bytes + sizes[reply], rows + 1
-            return true
-        end,
+        tooLarge = "The requested settings take %d bytes, over the %d-byte limit; request fewer keys",
     })
-    return PhotoBatch.reply(batch, function(results) return { photos = results } end)
 end
 
 function DevelopSettingsRead.byInput(args, context)
@@ -96,7 +62,7 @@ function DevelopSettingsRead.byInput(args, context)
                 rows[index] = { not_found = true }
             else
                 if rowOf[photo] == nil then
-                    stopped = stopped or context:stopping(REPLY_RESERVE_SECONDS)
+                    stopped = stopped or context:stopping(SavedSettingsBatch.REPLY_RESERVE_SECONDS)
                     if stopped then
                         rowOf[photo] = { remaining = true }
                     else

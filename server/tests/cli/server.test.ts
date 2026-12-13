@@ -102,6 +102,7 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   apply_auto_adjustments: 'destructive',
   update_ai_settings: 'destructive',
   list_masks: 'read-only',
+  get_mask_status: 'read-only',
   list_spots: 'read-only',
   update_spot: 'destructive',
   delete_spot: 'destructive',

@@ -490,7 +490,7 @@ describe("PluginInfoProvider server task", function()
     end)
 
     it(
-        "progress_titles_are_gerunds: every progress report and batch names a gerund title, apart from the silent raw settings read",
+        "progress_titles_are_gerunds: every progress report and batch names a gerund title, apart from silent saved settings reads",
         function()
             local OPENS = { ["("] = true, ["{"] = true, ["["] = true }
             local CLOSES = { [")"] = true, ["}"] = true, ["]"] = true }
@@ -581,7 +581,7 @@ describe("PluginInfoProvider server task", function()
 
             assert.is_true(calls.PhotoBatch > 0 and calls.DevelopBatch > 0)
             assert.are.same(
-                { references = calls, problems = {}, silent = { ["develop/HandlerRawDevelopSettings.lua"] = true } },
+                { references = calls, problems = {}, silent = { ["develop/SavedSettingsBatch.lua"] = true } },
                 { references = references, problems = problems, silent = silent }
             )
         end
@@ -701,7 +701,7 @@ describe("PluginInfoProvider server task", function()
         end)
     end)
 
-    it("catalog_info_commits_no_pending_edit: nor do ping, thumbnail and focus-source reads; a search does", function()
+    it("catalog_info_commits_no_pending_edit: nor do ping, previews, focus sources or mask status", function()
         local events = {}
         local binds, _, state = serving({ develop = events })
         package.loaded["catalog/HandlerSearch"] = {
@@ -733,12 +733,20 @@ describe("PluginInfoProvider server task", function()
             end,
         }
 
+        package.loaded["masks/HandlerMasks"] = {
+            getMaskStatus = function()
+                events[#events + 1] = "mask status"
+                return {}
+            end,
+        }
+
         for _, action in ipairs({
             "get_catalog_info",
             "ping",
             "render_preview",
             "render_duplicate_preview",
             "read_focus_sources",
+            "get_mask_status",
             "search_photos",
         }) do
             binds[1].onMessage(
@@ -754,7 +762,7 @@ describe("PluginInfoProvider server task", function()
         end
 
         assert.are.same(
-            { "catalog info", "preview", "duplicate preview", "focus sources", "commit true", "search" },
+            { "catalog info", "preview", "duplicate preview", "focus sources", "mask status", "commit true", "search" },
             events
         )
     end)
