@@ -1,3 +1,30 @@
+# lightroom-agent 0.8.1
+
+A fix for photos whose develop settings Lightroom has not finished filling in. After a plug-in preset with masks on a JPEG at As Shot, Lightroom keeps both white-balance increments at −999999 until the photo is opened in Develop; 0.8.0 failed `apply_develop_preset` and `get_develop_settings` on such a photo, and the mask certification failed (#158).
+
+## Install
+
+- For Claude Code, run `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`.
+- For Codex CLI, run `codex plugin marketplace upgrade lightroom-agent` and start a new session.
+- For Claude Desktop, open the `.mcpb` attached to this release.
+- For any MCP client, run `npx -y lightroom-agent@0.8.1` over stdio.
+- If you use `assess_focus`, run `npx -y lightroom-agent@0.8.1 install-focus`: the worker must match the server version.
+
+After updating, restart every client, then restart Lightroom Classic and bring its window to the front once. Run the mask certification again (`docs/reference.md`): 0.8.0 could not write a record.
+
+## Changed contracts
+
+- **`get_develop_settings` and `get_develop_settings_file`** return every value Lightroom has filled in and list the others in `unavailable`, with a warning to open the photo in Develop and read again. A request for an unavailable value is partial and leaves that key out of both `settings` and `absent` (#158).
+- **Writes** confirm only what they wrote. A value that becomes available or unavailable does not count as a change, and a warning names unrelated values that become unavailable during the write. A write whose own value cannot be read back is `unknown` (#158).
+- **`apply_auto_adjustments`** waits for the values it reads after opening the photo in Develop. If they stay unavailable, the photo fails before the first command, or is `unknown` if Auto Tone already ran (#158).
+- **`copy_develop_settings`** refuses a named source value that is unavailable. A full copy skips unavailable values with a warning and leaves white balance alone if any of its values are unavailable. The dry run lists unavailable target values in `unavailable`, beyond the detail limit too (#158).
+- **`match_photo_style`** stops before any snapshot when a style value on the reference is unavailable. **`summarize_develop_settings`** leaves unavailable values out of its statistics and names them in a warning (#158).
+- **`render_photo`** renders a photo with unavailable values through the export route, or a development through a temporary copy, instead of rendering in memory without them, and names them in a warning (#158).
+
+## Changes
+
+- The mask certification counts a depth photo Lightroom has not loaded as not exercised, keeps the copies and preset of a failed step, and stops if a removal is unconfirmed (#158).
+
 # lightroom-agent 0.8.0
 
 Use `render_photo` to try one edit on up to 20 photos or compare up to eight versions of one photo on a numbered contact sheet (#142). Auto, Denoise and export can run in the background while you work (#143). `assess_focus` ranks portraits as well as birds (#137). This release has 107 tools.
