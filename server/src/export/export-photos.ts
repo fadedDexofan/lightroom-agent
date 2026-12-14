@@ -21,7 +21,13 @@ export async function exportPhotos(
   const deadline = performance.now() + budgetMs;
   const first = await dispatcher.call("write_exports", args, budgetMs, options);
   if (!needsHdrModes(first)) return first;
-  const read = await storedRows(args.photo_ids, ["HDREditMode"], dispatcher, deadline - performance.now(), options);
+  const read = await storedRows(
+    args.photo_ids,
+    args.photo_ids.map(() => ["HDREditMode"]),
+    dispatcher,
+    deadline - performance.now(),
+    options,
+  );
   if ("reply" in read) throw new PluginNotSentError(read.reply.error);
   return await dispatcher.call(
     "write_exports",

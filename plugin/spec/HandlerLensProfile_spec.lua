@@ -21,6 +21,13 @@ local function setup(settingsById)
 end
 
 describe("HandlerLensProfile.read", function()
+    it("fails only the photo with an unavailable lens field", function()
+        local _, Handler = setup({ ["7"] = { LensProfileEnable = -999999 }, ["8"] = { IncrementalTint = -999999 } })
+        local reply = Handler.read({ photo_ids = { "7", "8" } })
+        assert.are.equal(1, #reply.data.photos)
+        assert.matches("LensProfileEnable", reply.failed[1].reason)
+    end)
+
     it("reports each photo's lens profile as Lightroom stores it, inside one read gate with no query in it", function()
         local catalog, Handler = setup({
             ["7"] = {

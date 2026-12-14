@@ -87,18 +87,45 @@ describe("HandlerRawDevelopSettings.get", function()
         { name = "the wait overruns its budget", budget = 6, elapsed = 2, reads = 1 },
         { name = "the retry also sees the sentinel", budget = 60, reads = 2 },
     }) do
-        it("names the unsettled key when " .. case.name, function()
-            local Handler, inside = setup({ ["7"] = { Saturation = -999999 } }, function()
+        it("returns the settled keys when " .. case.name, function()
+            local Handler, inside = setup({ ["7"] = { Saturation = -999999, Exposure2012 = 1 } }, function()
                 if case.elapsed then helper.clock = case.elapsed end
             end)
-            local reply =
-                Handler.get({ photo_ids = { "7" }, keys = { "Saturation" } }, helper.requestContext(case.budget))
+            local reply = Handler.get(
+                { photo_ids = { "7" }, keys = { "Saturation", "Exposure2012", "Contrast2012" } },
+                helper.requestContext(case.budget)
+            )
 
-            assert.are.same({ { photo_id = "7", reason = "Saturation has not settled for photo 7" } }, reply.failed)
-            assert.is_nil(reply.data)
+            assert.is_nil(reply.failed)
+            assert.is_truthy(reply.problem)
+            assert.are.same({
+                photo_id = "7",
+                settings = { Exposure2012 = 1 },
+                absent = { "Contrast2012" },
+                unavailable = { "Saturation" },
+            }, reply.data.photos[1])
+            assert.are.equal(1, #reply.warnings)
+            assert.matches("Develop", reply.warnings[1])
             assert.are.equal(case.reads, #inside)
         end)
     end
+
+    it("lists both unavailable JPEG increments without failing a names read or an unrelated request", function()
+        local Handler, inside = setup(
+            { ["7"] = { WhiteBalance = "As Shot", IncrementalTemperature = -999999, IncrementalTint = -999999 } },
+            function() end
+        )
+        local names = Handler.get({ photo_ids = { "7" } }, helper.requestContext())
+        assert.is_nil(names.problem)
+        assert.is_nil(names.failed)
+        assert.are.same({ "IncrementalTemperature", "IncrementalTint" }, names.data.photos[1].unavailable)
+        assert.are.equal(1, #names.warnings)
+        local count = #inside
+        local read = Handler.get({ photo_ids = { "7" }, keys = { "WhiteBalance" } }, helper.requestContext())
+        assert.is_nil(read.problem)
+        assert.are.equal(count + 1, #inside)
+        assert.are.same({ photo_id = "7", settings = { WhiteBalance = "As Shot" }, absent = {} }, read.data.photos[1])
+    end)
 
     it("fails a photo whose saved settings Lightroom does not return and keeps the others' rows", function()
         local Handler = setup({ ["1"] = { Exposure2012 = 1 }, ["2"] = false, ["3"] = { Exposure2012 = 3 } })
@@ -345,13 +372,33 @@ describe("HandlerRawDevelopSettings.get", function()
 end)
 
 describe("HandlerRawDevelopSettings.byInput", function()
+    it("projects each alias from the same read with its own companions", function()
+        local Handler, inside = setup({ ["7"] = { Glow = -999999, ConvertToGrayscale = true } })
+        local rows = Handler.byInput(
+            { photo_ids = { "7", "/7.cr2" }, keys = { { "Glow" }, { "ConvertToGrayscale" } } },
+            helper.requestContext()
+        ).rows
+        assert.are.same({ photo_id = "7", settings = { ConvertToGrayscale = true } }, rows[2])
+        assert.matches("Glow", rows[1].failed)
+        assert.are.equal(1, #inside)
+    end)
+
+    it("refuses a required unavailable key only for the row that needs it", function()
+        local Handler = setup({ ["7"] = { Exposure2012 = -999999, Contrast2012 = 1 } })
+        local function row(key)
+            return Handler.byInput({ photo_ids = { "7" }, keys = { { key } } }, helper.requestContext()).rows[1]
+        end
+        assert.are.same({ photo_id = "7", settings = { Contrast2012 = 1 } }, row("Contrast2012"))
+        assert.matches("Exposure2012 is unavailable", row("Exposure2012").failed)
+    end)
+
     it("answers one row per input in order: aliases share their photo's values, then not found", function()
         local Handler = setup({ ["7"] = { Exposure2012 = 0.5, Contrast2012 = 10 } })
 
-        local reply = Handler.byInput(
-            { photo_ids = { "7", "/7.cr2", "404" }, keys = { "Exposure2012" } },
-            helper.requestContext()
-        )
+        local reply = Handler.byInput({
+            photo_ids = { "7", "/7.cr2", "404" },
+            keys = { { "Exposure2012" }, { "Exposure2012" }, { "Exposure2012" } },
+        }, helper.requestContext())
 
         assert.are.same({
             rows = {
@@ -366,7 +413,10 @@ describe("HandlerRawDevelopSettings.byInput", function()
         local Handler, inside = setup({ ["1"] = false, ["2"] = { Exposure2012 = 2 }, ["3"] = { Exposure2012 = 3 } })
         local context = helper.requestContext(nil, { stopping = function() return #inside >= 2 end })
 
-        local reply = Handler.byInput({ photo_ids = { "1", "2", "3", "/3.cr2" }, keys = { "Exposure2012" } }, context)
+        local reply = Handler.byInput({
+            photo_ids = { "1", "2", "3", "/3.cr2" },
+            keys = { { "Exposure2012" }, { "Exposure2012" }, { "Exposure2012" }, { "Exposure2012" } },
+        }, context)
 
         assert.are.same({
             rows = {

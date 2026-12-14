@@ -160,7 +160,7 @@ The saved computation result of one `Mask/Image` component, reported by `get_mas
 
 ### Develop key
 
-The name of one develop setting of a photo, exactly as Lightroom's SDK spells it (for example `Exposure2012`). The same name is used to write and to read.
+The name of one develop setting of a photo, exactly as Lightroom's SDK spells it (for example `Exposure2012`). The same name is used to write and to read. A key in `unavailable` is present but Lightroom has yet to fill in its value. A key in `absent` is missing from the photo. A **Reading** represents each saved key as settled, absent or unavailable. An unavailable value on either side of a comparison proves neither a change nor that the setting stayed the same.
 
 - Avoid: setting name, slider name (not every key is a slider)
 

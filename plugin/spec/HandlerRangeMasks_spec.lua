@@ -400,6 +400,15 @@ describe("HandlerRangeMasks.createRangeMask", function()
             return create, stores["1"], calls
         end
 
+        it("refuses a sample whose private parameters are incomplete", function()
+            local create, store = withSampler()
+            store.settings.IncrementalTint = -999999
+            local ok, reason = pcall(create)
+            assert.are.same({}, store.writes)
+            assert.is_false(ok)
+            assert.matches("IncrementalTint", tostring(reason))
+        end)
+
         it("samples the displayed crop with the photo's rotation and stores the pin once", function()
             local create, store, calls = withSampler()
             local result = create()

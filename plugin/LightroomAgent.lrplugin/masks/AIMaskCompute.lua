@@ -76,11 +76,11 @@ local MAX_NAMED_KEYS = 10
 AIMaskCompute.MASK_KEYS = { MaskGroupBasedCorrections = true }
 
 function AIMaskCompute.changesBetween(settings, now, excluded)
-    return SettingsChanges.between(settings, now, function(key) return excluded[key] == true end)
+    return SettingsChanges.compare(settings, now, { fillIn = true, skip = function(key) return excluded[key] end })
 end
 
 function AIMaskCompute.changesSince(catalog, photo, settings, excluded)
-    return AIMaskCompute.changesBetween(settings, DevelopReadBack.savedIn(catalog, photo), excluded)
+    return AIMaskCompute.changesBetween(settings, DevelopReadBack.readIn(catalog, photo), excluded)
 end
 
 local function requireSettled(context, compute, photoId, computeError, unsettled, waitFor)
@@ -113,14 +113,14 @@ function AIMaskCompute.pending(settings) return anyPending(settings.MaskGroupBas
 function AIMaskCompute.sample(catalog, photo)
     local state, detail = AIMaskCompute.freshness(photo)
     if state ~= "current" and state ~= "outdated" then return { state = state, detail = detail } end
-    local settings = DevelopReadBack.savedIn(catalog, photo)
-    local pending = AIMaskCompute.pending(settings)
-    return { state = state, settings = settings, pending = pending, settled = state == "current" and not pending }
+    local reading = DevelopReadBack.readIn(catalog, photo)
+    local pending = AIMaskCompute.pending(reading.settings)
+    return { state = state, reading = reading, pending = pending, settled = state == "current" and not pending }
 end
 
 local function currentNow(catalog, photo)
     local sampled = AIMaskCompute.sample(catalog, photo)
-    if sampled.settings == nil then
+    if sampled.reading == nil then
         error(
             string.format(
                 "Could not ask Lightroom whether the AI settings of photo %s are out of date: %s",
@@ -130,7 +130,7 @@ local function currentNow(catalog, photo)
             0
         )
     end
-    return sampled.settled, sampled.settings
+    return sampled.settled, sampled.reading
 end
 
 function AIMaskCompute.update(context, catalog, photo)
@@ -156,9 +156,12 @@ function AIMaskCompute.update(context, catalog, photo)
         ),
         "Lightroom has finished computing"
     )
-    local changes = SettingsChanges.between(before, compute.value)
-    if #changes > 0 then
-        context:warn(string.format("Photo %s: Update AI Settings changed %s", photoId, SettingsChanges.listed(changes)))
+    local changes = SettingsChanges.compare(before, compute.value, { fillIn = true })
+    SettingsChanges.warn(context, changes, photoId)
+    if changes.changeCount > 0 then
+        context:warn(
+            string.format("Photo %s: Update AI Settings changed %s", photoId, SettingsChanges.listed(changes.changes))
+        )
     end
     return true
 end
@@ -175,9 +178,13 @@ function AIMaskCompute.changedMoreText(changes) return AIMaskCompute.changedByTe
 local function restoreAndRefuse(context, catalog, photo, write, reason)
     if not write.restore() then error(reason .. "; " .. write.unconfirmed, 0) end
     if #context.ledger:since(write.to) > 0 then
-        local changed = AIMaskCompute.changesSince(catalog, photo, write.settings, AIMaskCompute.MASK_KEYS)
-        if #changed > 0 then
-            error(reason .. "; " .. write.removed .. ", but " .. AIMaskCompute.changedMoreText(changed), 0)
+        local changed = AIMaskCompute.changesSince(catalog, photo, write.reading, AIMaskCompute.MASK_KEYS)
+        if not SettingsChanges.unchanged(changed) then
+            local detail = SettingsChanges.unverified(changed)
+            if changed.changeCount > 0 then
+                detail = AIMaskCompute.changedMoreText(changed.changes) .. (detail and "; " .. detail or "")
+            end
+            error(reason .. "; " .. write.removed .. ", but " .. detail, 0)
         end
         context.ledger:undone(write.to)
     end
@@ -360,7 +367,7 @@ function AIMaskCompute.run(context, catalog, photo, spec)
         previous = applied.previous
         local to = context.ledger:mark()
         write = {
-            settings = applied.settings,
+            reading = applied.reading,
             to = to,
             removed = "the new masks were removed",
             unconfirmed = "the new masks could not be confirmed removed, check the photo's masks in Develop",
@@ -406,7 +413,7 @@ function AIMaskCompute.run(context, catalog, photo, spec)
         warnFoundNothing(context, spec, after, own, photoId)
     end
     warnAboutExisting(context, photoId, existing, after)
-    return { own = own, components = components, previous = previous, settings = write and write.settings }
+    return { own = own, components = components, previous = previous, reading = write and write.reading }
 end
 
 return AIMaskCompute

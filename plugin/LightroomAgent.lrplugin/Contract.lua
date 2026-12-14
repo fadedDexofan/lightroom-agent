@@ -516,5 +516,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.0",
-    BUILD = "349c0b79f9c3867e",
+    BUILD = "e97ce0d4dd5e13bb",
 }

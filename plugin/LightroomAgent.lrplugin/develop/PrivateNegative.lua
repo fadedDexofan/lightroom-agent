@@ -10,7 +10,7 @@ PrivateNegative.DEFAULT_FILL_WARNING = Contract.DEFAULT_FILL_WARNING
 function PrivateNegative.withFinal(photo, edge, use)
     local request, negative
     local acquired = false
-    local ok, result = LrTasks.pcall(function()
+    local ok, result, reason = LrTasks.pcall(function()
         request = photo:requestJpegThumbnail(edge, edge, function() end)
         local info = request.requestSet:loadNegativeInfo(edge, edge)
         negative = info and info.negative
@@ -23,7 +23,7 @@ function PrivateNegative.withFinal(photo, edge, use)
         if request and request.cancel then request:cancel() end
     end)
     if not (ok and invalidated and cancelled) then result = nil end
-    return result, acquired
+    return result, acquired, reason
 end
 
 return PrivateNegative

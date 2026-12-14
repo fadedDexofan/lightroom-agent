@@ -908,7 +908,7 @@ describe('export_photos admission', () => {
     sent[0].resolve({ id: '1', result: { data: {} } });
     await settle();
     expect(actions()).toEqual(['reset_develop_adjustments', 'write_exports', 'read_settings_by_input']);
-    expect(sent[2].params).toEqual({ photo_ids: [1, 2], keys: ['HDREditMode'] });
+    expect(sent[2].params).toEqual({ photo_ids: [1, 2], keys: [['HDREditMode'], ['HDREditMode']] });
     const rows = [
       { photo_id: '1', settings: { HDREditMode: 1 } },
       { photo_id: '2', settings: {} },
@@ -1161,23 +1161,23 @@ describe('create_develop_preset precision', () => {
 type StoredPhoto = Record<string, unknown> | 'unread' | 'remaining';
 
 function storedRead(stored: Record<string, StoredPhoto>, action: string, params: unknown): PluginResponse | undefined {
-  const { photo_ids: inputs, keys } = params as { photo_ids: (string | number)[]; keys: string[] };
+  const { photo_ids: inputs, keys } = params as { photo_ids: (string | number)[]; keys: string[][] };
   const idOf = (input: string | number) => /^\/(\d+)\.arw$/.exec(String(input))?.[1] ?? String(input);
-  const valuesOf = (photo: Record<string, unknown>) =>
-    Object.fromEntries(keys.flatMap((key) => (key in photo ? [[key, photo[key]]] : [])));
+  const valuesOf = (index: number, photo: Record<string, unknown>) =>
+    Object.fromEntries(keys[index].flatMap((key) => (key in photo ? [[key, photo[key]]] : [])));
   if (action === 'read_settings_by_input') {
     return {
       id: 'r',
       result: {
         data: {
-          rows: inputs.map((input) => {
+          rows: inputs.map((input, index) => {
             const id = idOf(input);
             const photo = stored[id];
             if (photo === undefined) return { not_found: true };
             if (photo === 'remaining') return { remaining: true };
             if (photo === 'unread')
               return { photo_id: id, failed: `Lightroom returned no saved settings for photo ${id}` };
-            return { photo_id: id, settings: valuesOf(photo) };
+            return { photo_id: id, settings: valuesOf(index, photo) };
           }),
         },
       },
@@ -1271,7 +1271,7 @@ describe('set_develop_settings rules on stored values', () => {
       outcome: 'failed',
       error: expect.stringContaining('GlowStyle needs Glow above 0') as unknown,
     });
-    expect(calls).toEqual([['read_settings_by_input', { photo_ids: [914], keys: ['Glow'] }]]);
+    expect(calls).toEqual([['read_settings_by_input', { photo_ids: [914], keys: [['Glow']] }]]);
   });
 
   it('writes a Glow style when the stored amount or the same write gives Glow', async () => {
@@ -1322,7 +1322,7 @@ describe('set_develop_settings rules on stored values', () => {
     const refusal = envelopeOf(await color.write({ GrayMixerRed: -40 })).error;
     expect(refusal).toContain('GrayMixer keys need ConvertToGrayscale true');
     expect(refusal).toContain('set_treatment black_and_white first');
-    expect(color.calls).toEqual([['read_settings_by_input', { photo_ids: [914], keys: ['ConvertToGrayscale'] }]]);
+    expect(color.calls).toEqual([['read_settings_by_input', { photo_ids: [914], keys: [['ConvertToGrayscale']] }]]);
     const grey = photoWith({ ConvertToGrayscale: true });
     expect(envelopeOf(await grey.write({ GrayMixerRed: -40, GrayMixerBlue: 20 })).outcome).toBe('done');
     expect(grey.calls.map(([action]) => action)).toEqual(['read_settings_by_input', 'write_develop_settings']);
@@ -1431,13 +1431,25 @@ describe('set_develop_settings_batch', () => {
     expect(envelopeOf(result).warnings).toBeUndefined();
   });
 
+  it('asks for the companions of each input independently', async () => {
+    const { calls, run } = batchWith({ 1: { Glow: 20 }, 2: { ConvertToGrayscale: true } });
+    await run([
+      { photo_id: 1, settings: { GlowStyle: 2 } },
+      { photo_id: 2, settings: { GrayMixerRed: 10 } },
+    ]);
+    expect(calls[0]).toEqual([
+      'read_settings_by_input',
+      { photo_ids: [1, 2], keys: [['Glow'], ['ConvertToGrayscale']] },
+    ]);
+  });
+
   it('sends a photo refused on a rule against its stored values marked refused, so the plug-in still resolves every input', async () => {
     const { calls, run } = batchWith({ 1: { Glow: 0 }, 2: { Glow: 60 } });
     await run([
       { photo_id: 1, settings: { GlowStyle: 2 } },
       { photo_id: 2, settings: { GlowStyle: 2 } },
     ]);
-    expect(calls[0]).toEqual(['read_settings_by_input', { photo_ids: [1, 2], keys: ['Glow'] }]);
+    expect(calls[0]).toEqual(['read_settings_by_input', { photo_ids: [1, 2], keys: [['Glow'], ['Glow']] }]);
     expect(calls[1]).toEqual([
       'write_develop_settings_batch',
       {
@@ -1975,6 +1987,41 @@ describe('get_develop_settings_file', () => {
     }
   }
 
+  it('keeps unavailable settings in the file and reports the partial read once', async () => {
+    await inFolder(async (folder) => {
+      const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
+        const { photo_ids } = params as { photo_ids: number[] };
+        const photo_id = String(photo_ids[0]);
+        return {
+          id: 's',
+          result: {
+            data: {
+              photos: [{ photo_id, settings: { Exposure2012: 1 }, unavailable: ['IncrementalTint'], absent: [] }],
+            },
+            warnings: ['Open in Develop'],
+            problem: 'Some settings are unavailable',
+          },
+        };
+      });
+      const reply = envelopeOf(
+        await makeHandler({ call })('get_develop_settings_file', {
+          photo_ids: [1, 2],
+          keys: ['Exposure2012', 'IncrementalTint'],
+          folder,
+        }),
+      );
+      expect(reply.outcome).toBe('partial');
+      expect(reply.warnings).toEqual(['Open in Develop']);
+      const written = JSON.parse(fs.readFileSync((reply.data as Answer).file.path, 'utf8')) as { photos: unknown[] };
+      expect(written.photos[1]).toEqual({
+        photo_id: '2',
+        settings: { Exposure2012: 1 },
+        unavailable: ['IncrementalTint'],
+        absent: [],
+      });
+    });
+  });
+
   it('develop_settings_written_to_one_file: the listed keys, or every setting, of each photo in one JSON file', async () => {
     await inFolder(async (folder) => {
       const listed = settingsOf();
@@ -2124,16 +2171,29 @@ describe('get_develop_settings_file', () => {
     await inFolder(async (folder) => {
       const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
         const input = (params as { photo_ids: unknown[] }).photo_ids[0];
-        const id = input === '/photos/1.cr2' ? '1' : String(input);
+        if (input === '/photos/1.cr2') {
+          return {
+            id: 's',
+            result: {
+              data: { photos: [{ photo_id: '1', settings: {}, unavailable: ['A'], absent: [] }] },
+              problem: 'A is unavailable',
+              warnings: ['Open in Develop'],
+            },
+          };
+        }
+        const id = String(input);
         return { id: 's', result: { data: { photos: [{ photo_id: id, settings: { A: Number(id) }, absent: [] }] } } };
       });
-      const answer = dataOf(
+      const reply = envelopeOf(
         await makeHandler({ call })('get_develop_settings_file', {
           photo_ids: [1, '/photos/1.cr2', 1, 2],
           keys: ['A'],
           folder,
         }),
-      ) as Answer;
+      );
+      expect(reply.outcome).toBe('done');
+      expect(reply.warnings).toBeUndefined();
+      const answer = reply.data as Answer;
       expect(answer.photo_count).toBe(2);
       expect(JSON.parse(fs.readFileSync(answer.file.path, 'utf8'))).toEqual({
         photos: [

@@ -11,9 +11,9 @@ local SavedSettingsBatch = PluginLoader.load "develop/SavedSettingsBatch"
 
 local DevelopSettingsRead = {}
 
-local function keyList(settings)
+local function keyList(settings, unavailable)
     local keys = {}
-    for _, key in ipairs(JsonValue.sortedKeys(settings)) do
+    for key in pairs(settings) do
         local value = settings[key]
         local entry = { name = tostring(key), type = type(value) }
         if type(value) == "table" then
@@ -22,33 +22,57 @@ local function keyList(settings)
         end
         keys[#keys + 1] = entry
     end
+    for _, key in ipairs(unavailable) do
+        keys[#keys + 1] = { name = key, type = "number" }
+    end
+    table.sort(keys, function(a, b) return a.name < b.name end)
     return keys
 end
 
-local function valuesOf(settings, keys)
+local function valuesOf(settings, keys, unavailable)
     local values, absent = {}, {}
     for _, key in ipairs(keys) do
-        local value = DevelopCurves.read(settings, key)
-        if value == nil then
-            absent[#absent + 1] = key
-        else
-            values[key] = JsonValue.of(value)
+        if not (unavailable and unavailable[key]) then
+            local value = DevelopCurves.read(settings, key)
+            if value == nil then
+                absent[#absent + 1] = key
+            else
+                values[key] = JsonValue.of(value)
+            end
         end
     end
     return values, absent
 end
 
 function DevelopSettingsRead.get(args, context)
-    return SavedSettingsBatch.run(context, LrApplication.activeCatalog(), {
+    local reply = SavedSettingsBatch.run(context, LrApplication.activeCatalog(), {
         inputs = args.photo_ids,
         field = "photos",
-        project = function(settings)
-            if args.keys == nil then return { keys = keyList(settings) } end
-            local values, absent = valuesOf(settings, args.keys)
-            return { settings = values, absent = absent }
+        project = function(reading)
+            local settings = reading:settled()
+            local names = DevelopReadBack.unavailableNames(reading, args.keys)
+            local row = { unavailable = #names > 0 and names or nil }
+            if args.keys then
+                row.settings, row.absent = valuesOf(settings, args.keys, reading.unavailable)
+            else
+                row.keys = keyList(settings, names)
+            end
+            return row
         end,
         tooLarge = "The requested settings take %d bytes, over the %d-byte limit; request fewer keys",
     })
+    for _, row in ipairs(reply.data and reply.data.photos or {}) do
+        if row.unavailable then
+            reply.warnings = {
+                "Lightroom can fill in unavailable settings when you open the photo in Develop. Read it again there.",
+            }
+            if args.keys then
+                reply.problem = "Some requested settings are unavailable. See unavailable on each photo."
+            end
+            break
+        end
+    end
+    return reply
 end
 
 function DevelopSettingsRead.byInput(args, context)
@@ -67,12 +91,20 @@ function DevelopSettingsRead.byInput(args, context)
                         rowOf[photo] = { remaining = true }
                     else
                         local photoId = tostring(photo.localIdentifier)
-                        local read, settings = LrTasks.pcall(DevelopReadBack.saved, photo)
-                        rowOf[photo] = read and { photo_id = photoId, settings = (valuesOf(settings, args.keys)) }
-                            or { photo_id = photoId, failed = Reply.messageOf(settings) }
+                        local ok, reading = LrTasks.pcall(DevelopReadBack.read, photo)
+                        rowOf[photo] = ok and { photo_id = photoId, reading = reading }
+                            or { photo_id = photoId, failed = Reply.messageOf(reading) }
                     end
                 end
-                rows[index] = rowOf[photo]
+                local row = rowOf[photo]
+                if row.reading then
+                    local keys = args.keys[index]
+                    local problem = row.reading:problem(keys)
+                    rows[index] = problem and { photo_id = row.photo_id, failed = problem }
+                        or { photo_id = row.photo_id, settings = (valuesOf(row.reading.settings, keys)) }
+                else
+                    rows[index] = row
+                end
             end
         end
     end)

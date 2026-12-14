@@ -413,6 +413,7 @@ describe("rendering a photo with its saved settings", function()
             settings.Temperature, settings.Tint = 5500, unit.photo_id
             if unit.before then meta.developSettings = unit.before end
         end
+        if case == "unavailable" then settings.IncrementalTint = -999999 end
         if case == "no orientation" then meta.orientation = nil end
         if case == "AI check raises" then
             meta.__aiSettings = { answer = function() error("the query failed", 0) end }
@@ -500,7 +501,7 @@ describe("rendering a photo with its saved settings", function()
             assert.are.same({}, context.ledger:live())
             assert.are.equal(0, #exports.sessions)
             assert.are.same(
-                unit.after or { Exposure2012 = 1.25, Temperature = 5500, Tint = unit.photo_id },
+                unit.after or unit.before or { Exposure2012 = 1.25, Temperature = 5500, Tint = unit.photo_id },
                 meta.developSettings
             )
             return reply, calls, class, context.warnings
@@ -552,6 +553,40 @@ describe("rendering a photo with its saved settings", function()
             assert.are.same({ "negative", "request" }, released)
         end)
     end
+
+    it("routes unavailable saved settings to export with the key named", function()
+        local data, calls, _, sessions, context = render("unavailable", "library")
+        assert.are.equal("export", data.route)
+        assert.is_nil(calls.settings)
+        assert.are.equal(1, #sessions)
+        assert.matches("IncrementalTint", table.concat(context.warnings))
+    end)
+
+    it("requires a copy for an incomplete development overlay", function()
+        local reply, calls, _, warnings = render(
+            "hit",
+            "library",
+            false,
+            { photo_id = 7, after = { IncrementalTint = -999999 }, develop = { settings = { Exposure2012 = 1 } } }
+        )
+        assert.is_true(reply.data.needs_copy)
+        assert.is_nil(calls.settings)
+        assert.matches("IncrementalTint", table.concat(warnings))
+    end)
+
+    it("refuses an unavailable Glow companion for GlowStyle", function()
+        local reason, _, class = render("hit", "library", false, {
+            photo_id = 7,
+            before = { Glow = -999999 },
+            prepareOnly = true,
+            develop = {
+                keys = { "Glow" },
+                settings = { GlowStyle = 2 },
+            },
+        })
+        assert.are.equal("failed", class)
+        assert.matches("Glow", reason)
+    end)
 
     it("names the original photo for a private sheet cell", function()
         local reply = render("hit", "library", false, { photo_id = 7, sheet = true })

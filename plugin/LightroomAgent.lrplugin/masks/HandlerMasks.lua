@@ -90,7 +90,7 @@ function MaskHandler.getMaskStatus(args, context)
     return SavedSettingsBatch.run(context, LrApplication.activeCatalog(), {
         inputs = args.photo_ids,
         field = "results",
-        project = function(settings) return { masks = masksOf(settings, addState) } end,
+        project = function(reading) return { masks = masksOf(reading.settings, addState) } end,
         tooLarge = "The mask status of this photo takes %d bytes, over the %d-byte limit",
     })
 end
@@ -100,7 +100,7 @@ function MaskHandler.listMasks(args, context)
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local photoId = tostring(photo.localIdentifier)
     local read, frame = false, nil
-    local masks = masksOf(DevelopReadBack.savedIn(catalog, photo), function(tool, component)
+    local masks = masksOf(DevelopReadBack.readIn(catalog, photo).settings, function(tool, component)
         tool.operation = MaskTypes.operationOf(component)
         tool.inverted = MaskTypes.invertedOf(component)
         if tool.type ~= RANGE then return end

@@ -168,58 +168,65 @@ local function setMode(write, context, catalog, photo, mode)
 end
 
 local function readBack(context, catalog, photo)
-    return DevelopSession.readBack(catalog, photo, DevelopReadBack.afterWrite, context, catalog, photo)
+    return DevelopSession.readBack(catalog, photo, DevelopReadBack.readAfterWrite, context, catalog, photo)
 end
 
 local function confirmComputed(context, catalog, photo, run, guides, imageBefore)
-    local settings = readBack(context, catalog, photo)
-    requireComputed(settings, guides)
+    local reading = readBack(context, catalog, photo)
+    requireComputed(reading.settings, guides)
     local image = DevelopSession.readBack(catalog, photo, renderedImage, context, photo, run)
     if image == imageBefore then error("the rendered image did not change", 0) end
-    return settings
+    return reading
+end
+
+local function geometryKey(key)
+    local name = tostring(key)
+    return name:find("^Perspective") or name:find("^Crop") or name:find("^Upright")
 end
 
 local function geometryToRestore(previous)
-    local geometry = ImageFrame.storedCrop(previous)
-    for key, value in pairs(previous) do
+    previous:require(geometryKey)
+    local geometry = previous:only(function(key)
         local name = tostring(key)
-        if name:find("^Perspective") and name ~= MODE or name:find("^" .. GUIDE_PREFIX) then geometry[key] = value end
+        return name:find("^Perspective") and name ~= MODE or name:find("^" .. GUIDE_PREFIX)
+    end)
+    for key, value in pairs(ImageFrame.storedCrop(previous.settings)) do
+        geometry[key] = value
     end
-    geometry[GUIDE_COUNT] = previous[GUIDE_COUNT] or 0
+    geometry[GUIDE_COUNT] = previous.settings[GUIDE_COUNT] or 0
     return geometry
 end
 
-local function restoreGeometry(context, catalog, photo, previous)
+local function restoreGeometry(context, catalog, photo, previous, payload)
     if context:timeLeft() < RESTORE_SECONDS then error("too little time is left to restore it", 0) end
-    setMode(CatalogWrite.restoreDevelop, context, catalog, photo, previous[MODE] or UprightMode.OFF)
+    setMode(CatalogWrite.restoreDevelop, context, catalog, photo, previous.settings[MODE] or UprightMode.OFF)
     readBack(context, catalog, photo)
     DevelopSession.requireActive(catalog, photo, "the previous geometry was written")
-    CatalogWrite.restoreSettings(
-        context,
-        catalog,
-        photo,
-        RESTORE_TITLE,
-        function() return geometryToRestore(previous) end
+    CatalogWrite.restoreSettings(context, catalog, photo, RESTORE_TITLE, function() return payload end)
+    local reading = readBack(context, catalog, photo)
+    local inactive = not UprightMode.isGuided(previous.settings)
+    local comparison = SettingsChanges.compare(
+        previous,
+        reading,
+        { scope = geometryKey, skip = function(key) return inactive and key == TRANSFORM end }
     )
-    local settings = readBack(context, catalog, photo)
-    local inactive = not UprightMode.isGuided(previous)
-    local changes = SettingsChanges.between(previous, settings, function(key)
-        local name = tostring(key)
-        if name == TRANSFORM then return inactive end
-        return not (name:find("^Upright") or name:find("^Perspective") or name:find("^Crop"))
-    end)
-    if #changes > 0 then error("Lightroom shows " .. SettingsChanges.listed(changes, NAMED_CHANGES), 0) end
-    local leftover = inactive and settings[TRANSFORM] ~= nil and settings[TRANSFORM] ~= previous[TRANSFORM]
+    if comparison.unavailableCount > 0 then error(SettingsChanges.unverified(comparison), 0) end
+    if comparison.changeCount > 0 then
+        error("Lightroom shows " .. SettingsChanges.listed(comparison.changes, NAMED_CHANGES), 0)
+    end
+    local leftover = inactive
+        and reading:state(TRANSFORM) == "settled"
+        and SettingsChanges.compare(previous, reading, { scope = { TRANSFORM } }).changeCount > 0
     return leftover and "; " .. TRANSFORM .. " keeps the value this call left, inactive under the previous mode" or ""
 end
 
-local function stopRestored(context, catalog, photo, previous, problem)
+local function stopRestored(context, catalog, photo, previous, payload, problem)
     local reason = Reply.messageOf(problem)
     if DevelopSession.isSwitch(problem) then
         error(reason .. "; the previous geometry was not restored" .. READ_FIRST, 0)
     end
     local mark = context.ledger:mark()
-    local restored, result = LrTasks.pcall(restoreGeometry, context, catalog, photo, previous)
+    local restored, result = LrTasks.pcall(restoreGeometry, context, catalog, photo, previous, payload)
     if restored then error(reason .. "; the previous geometry was restored and read back" .. result, 0) end
     local written = context.ledger:since(mark)
     error(
@@ -234,17 +241,21 @@ local function stopRestored(context, catalog, photo, previous, problem)
     )
 end
 
-local function resetsOf(previous, settings)
+local function resetsOf(previous, reading)
     local resets = {}
-    for _, key in ipairs(RESET_KEYS) do
-        if previous[key] ~= nil and previous[key] ~= settings[key] then
-            resets[#resets + 1] = { key = key, was = previous[key], now = settings[key] }
+    local result = SettingsChanges.compare(previous, reading, { scope = RESET_KEYS })
+    if result.unavailableCount > 0 then error(SettingsChanges.unverified(result), 0) end
+    for _, change in ipairs(result.changes) do
+        local key = change.key
+        if previous:state(key) == "settled" then
+            resets[#resets + 1] = { key = key, was = previous.settings[key], now = reading.settings[key] }
         end
     end
     return #resets > 0 and resets or nil
 end
 
-local function described(photo, previous, settings)
+local function described(photo, previous, reading)
+    local settings = reading.settings
     local guides = {}
     for index = 1, settings[GUIDE_COUNT] do
         guides[index] = settings[GUIDE_PREFIX .. (index - 1)]
@@ -254,7 +265,7 @@ local function described(photo, previous, settings)
         stored_guides = guides,
         upright_transform = settings[TRANSFORM],
         crop = ImageFrame.storedCrop(settings),
-        reset = resetsOf(previous, settings),
+        reset = resetsOf(previous, reading),
         left_on_photo = HandlerExport.LEFT_BY_EXPORT,
         exports = EXPORTS,
     }
@@ -271,7 +282,7 @@ local function applyGuides(context, catalog, photo, run, requested, guides)
     requireTime(context)
     local imageBefore = renderedImage(context, photo, run)
     requireTime(context)
-    local previous, warning
+    local previous, warning, payload
     DevelopSession.requireActive(catalog, photo, "the guides were written")
     CatalogWrite.developSettings(context, catalog, photo, GUIDES_TITLE, function()
         local read = ImageFrame.readInGate(photo)
@@ -282,7 +293,8 @@ local function applyGuides(context, catalog, photo, run, requested, guides)
                 "the photo's crop or orientation changed during the call: read the guides again from a fresh preview"
             )
         end
-        previous = read.settings
+        previous = read.reading
+        payload = geometryToRestore(previous)
         return guides
     end)
     if warning then context:warn(warning) end
@@ -294,7 +306,7 @@ local function applyGuides(context, catalog, photo, run, requested, guides)
     if set then
         set, result = LrTasks.pcall(confirmComputed, context, catalog, photo, run, guides, imageBefore)
     end
-    if not set then stopRestored(context, catalog, photo, previous, result) end
+    if not set then stopRestored(context, catalog, photo, previous, payload, result) end
     return described(photo, previous, result)
 end
 

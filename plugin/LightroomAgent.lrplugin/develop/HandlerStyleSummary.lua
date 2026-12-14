@@ -44,7 +44,15 @@ local function summarize(group)
     return group
 end
 
-function Handler.summarize(args)
+local function included(key)
+    return type(key) == "string"
+        and not key:match("^Crop")
+        and not key:match("^Perspective")
+        and key ~= "Temperature"
+        and key ~= "Tint"
+end
+
+function Handler.summarize(args, context)
     local minRating = args.min_rating or Contract.STYLE_SUMMARY_MIN_RATING
     local maximum = args.max_photos or Contract.STYLE_SUMMARY_PHOTO_LIMIT
     local catalog = LrApplication.activeCatalog()
@@ -84,13 +92,14 @@ function Handler.summarize(args)
                     groups[#groups + 1] = group
                 end
                 group.count = group.count + 1
-                for key, value in pairs(DevelopReadBack.saved(photo)) do
+                local reading = DevelopReadBack.read(photo)
+                for _, key in ipairs(DevelopReadBack.unavailableNames(reading, included)) do
+                    group.missing = group.missing or {}
+                    group.missing[key] = (group.missing[key] or 0) + 1
+                end
+                for key, value in pairs(reading:settled()) do
                     if
-                        type(key) == "string"
-                        and not key:match("^Crop")
-                        and not key:match("^Perspective")
-                        and key ~= "Temperature"
-                        and key ~= "Tint"
+                        included(key)
                         and type(value) == "number"
                         and value == value
                         and value > -math.huge
@@ -109,6 +118,15 @@ function Handler.summarize(args)
         return a.camera_model < b.camera_model
     end)
     for _, group in ipairs(groups) do
+        if group.missing then
+            local names = {}
+            for key, count in pairs(group.missing) do
+                names[#names + 1] = key .. " (" .. count .. " unavailable)"
+            end
+            table.sort(names)
+            context:warn(group.camera_model .. " ISO " .. group.iso_bucket .. ": " .. table.concat(names, ", "))
+            group.missing = nil
+        end
         summarize(group)
     end
     return { groups = groups, scanned = #page, matched = matched, truncated = matched > #page }

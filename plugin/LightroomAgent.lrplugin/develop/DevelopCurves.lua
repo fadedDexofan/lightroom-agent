@@ -8,13 +8,6 @@ for _, key in ipairs(Contract.DEVELOP_KEYS) do
     if key.extended then EXTENDED[key.name] = key.extended end
 end
 
-function DevelopCurves.isCompanion(name)
-    for _, extended in pairs(EXTENDED) do
-        if extended == name then return true end
-    end
-    return false
-end
-
 function DevelopCurves.read(settings, key)
     local extended = EXTENDED[key]
     if extended and settings[extended] ~= nil then return settings[extended] end

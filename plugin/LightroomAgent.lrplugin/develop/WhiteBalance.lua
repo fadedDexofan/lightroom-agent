@@ -32,10 +32,9 @@ for _, key in ipairs(Contract.WHITE_BALANCE_KEYS) do
 end
 
 WhiteBalance.SLIDER_KEYS = JsonValue.sortedKeys(SLIDERS)
+WhiteBalance.KEYS = { LABEL.key, "AutoWhiteVersion", unpack(WhiteBalance.SLIDER_KEYS) }
 
 function WhiteBalance.inFamily(key) return key == LABEL.key or key == "AutoWhiteVersion" or SLIDERS[key] == true end
-
-local function outsideFamily(key) return not WhiteBalance.inFamily(key) end
 
 local function namedCount(names)
     local count = 0
@@ -177,6 +176,7 @@ end
 
 local MODE_PART = {
     noun = "white balance",
+    requiredKeys = WhiteBalance.KEYS,
     readBackSeconds = DevelopReadBack.WRITE_SETTLE_SECONDS,
     read = function(settings)
         local balance = { WhiteBalance = settings.WhiteBalance, AutoWhiteVersion = settings.AutoWhiteVersion }
@@ -211,8 +211,8 @@ function WhiteBalance.writeMode(context, catalog, photo, mode, check, warningPho
     local result = GuardedSettingsWrite.submit(context, catalog, photo, MODE_PART, {
         description = "Set White Balance " .. mode,
         write = CatalogWrite.nativeDevelopSettings,
-        build = function(previous, saved)
-            check(saved)
+        build = function(previous, _, reading)
+            check(reading)
             if previous.WhiteBalance == mode then return nil end
             before = previous
             local kind = photo:getRawMetadata("fileFormat")
@@ -233,12 +233,13 @@ function WhiteBalance.writeMode(context, catalog, photo, mode, check, warningPho
             )
         )
     end
-    local balance = result.actual
-    local compare = result.written and SettingsChanges.differences or SettingsChanges.between
+    local balance = DevelopReadBack.fromValues(result.actual)
     return function(stored)
-        local changes = compare(balance, stored, outsideFamily)
-        if #changes > 0 then
-            return "The white balance changed after the mode check. " .. SettingsChanges.listed(changes)
+        local resultOfMode =
+            SettingsChanges.compare(balance, stored, { scope = WhiteBalance.inFamily, fillIn = not result.written })
+        if resultOfMode.unavailableCount > 0 then return SettingsChanges.unverified(resultOfMode) end
+        if resultOfMode.changeCount > 0 then
+            return "The white balance changed after the mode check. " .. SettingsChanges.listed(resultOfMode.changes)
         end
     end
 end
@@ -249,20 +250,21 @@ end
 
 WhiteBalance.UNIT = {
     name = "white balance",
+    requiredKeys = WhiteBalance.KEYS,
     groups = { whiteBalance = true },
     refusesUnpasted = function(_, named) return named end,
     requirePasted = function(target, after)
-        local outside = SettingsChanges.between(target.settings, after, WhiteBalance.inFamily)
-        if #outside > 0 then
-            Reply.refuse("settings outside the white balance changed: " .. SettingsChanges.listed(outside))
+        local outside = SettingsChanges.compare(target.reading, after, { skip = WhiteBalance.inFamily, fillIn = true })
+        if outside.changeCount > 0 then
+            Reply.refuse("settings outside the white balance changed: " .. SettingsChanges.listed(outside.changes))
         end
-        local inside = SettingsChanges.differences(target.settings, after, outsideFamily)
-        if #inside > 0 and not storedAsPasted(target.kind, after) then
+        local inside = SettingsChanges.compare(target.reading, after, { scope = WhiteBalance.inFamily })
+        if inside.changeCount > 0 and not storedAsPasted(target.kind, after.settings) then
             Reply.refuse(
                 "the white balance changed, but not as Lightroom's paste stores it on a "
                     .. target.kind
                     .. " photo: "
-                    .. SettingsChanges.listed(inside)
+                    .. SettingsChanges.listed(inside.changes)
             )
         end
     end,

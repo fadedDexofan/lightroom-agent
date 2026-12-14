@@ -161,13 +161,13 @@ local function setup(opts)
                 constructionMismatches = realGuard.constructionMismatches,
                 readBack = realGuard.readBack,
                 apply = function(context, _, photo, spec)
-                    local settings = Store.clone(photo:getDevelopSettings() or {})
+                    local reading = require("develop/DevelopReadBack").read(photo)
                     local previous = Store.clone(storedMasks(photo))
                     context.ledger:record(spec.description)
                     photo:applyDevelopSettings({
                         MaskGroupBasedCorrections = Store.clone(spec.build(Store.clone(previous))),
                     })
-                    return { previous = previous, settings = settings }
+                    return { previous = previous, reading = reading }
                 end,
                 precheck = function() end,
                 restore = function(context, _, photo, previous, mark)
@@ -673,6 +673,17 @@ describe("HandlerDevelop.createDevelopPreset", function()
         )
         return class, answer, state.pluginPresets, context.ledger:live()
     end
+
+    it("reads an unavailable Upright mode only when capturing that key", function()
+        local class, problem, presets, written = presetFromMode(-999999, { "PerspectiveUpright" })
+        assert.are.equal("failed", class)
+        assert.matches("PerspectiveUpright is unavailable for photo 7", problem)
+        assert.are.same({}, presets)
+        assert.are.same({}, written)
+        local saved, _, captured = presetFromMode(-999999, { "Contrast2012" })
+        assert.are.equal("answered", saved)
+        assert.are.same({ Contrast2012 = 12 }, captured[1]:getSetting())
+    end)
 
     it("preset_refuses_guided_upright_source: creates nothing for a list with PerspectiveUpright", function()
         local class, problem, presets, written = presetFromMode(5, { "Contrast2012", "PerspectiveUpright" })
@@ -1818,6 +1829,34 @@ describe("HandlerDevelop presets that carry masks", function()
         return found
     end
 
+    it("confirms a Subject preset and reads its masks while JPEG increments are unavailable in Library", function()
+        local photo = target({ gradientCorrection("G1", "Linear Gradient") })
+        photo:setRawMetadata("fileFormat", "JPG")
+        local saved = photo:getDevelopSettings()
+        saved.WhiteBalance, saved.IncrementalTemperature, saved.IncrementalTint = "As Shot", 0, 0
+        local write = photo.applyDevelopPreset
+        photo.applyDevelopPreset = function(...)
+            write(...)
+            saved.IncrementalTemperature, saved.IncrementalTint = -999999, -999999
+        end
+        local _, Handler = setup({ photos = { photo }, pluginPresets = { maskPreset("Subject v1") } })
+        local _, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1", replace_masks = true })
+        assert.is_nil(answer.unknown)
+        assert.are.equal(1, answer.data.applied)
+        assert.are.equal(1, answer.data.ai_updated)
+        assert.matches("IncrementalTemperature.*IncrementalTint", table.concat(answer.warnings or {}))
+        package.loaded["develop/HandlerRawDevelopSettings"] = nil
+        local read = require "develop/HandlerRawDevelopSettings"
+        local reply = read.get(
+            { photo_ids = { "9" }, keys = { "MaskGroupBasedCorrections", "ProcessVersion" } },
+            helper.requestContext()
+        )
+        assert.is_nil(reply.problem)
+        local settings = reply.data.photos[1].settings
+        assert.are.equal("15.4", settings.ProcessVersion)
+        assert.are.equal("digest-9", settings.MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskDigest)
+    end)
+
     it("mask_preset_recomputes_on_the_target: the Update computes the stripped seed for the target", function()
         local donor = source("7", { subjectCorrection() })
         local failedSky = gradientCorrection("S1", "Sky")
@@ -2591,6 +2630,38 @@ describe("HandlerDevelop.setProfile", function()
 
     local function setColor(Handler) return setProfile(Handler, { candidate("Adobe Color") }) end
 
+    it("confirms a profile with a warning when unrelated increments become unavailable", function()
+        local photo = colorRaw({ IncrementalTemperature = 0, IncrementalTint = 0 })
+        local apply = photo.applyDevelopSettings
+        photo.applyDevelopSettings = function(...)
+            apply(...)
+            local saved = photo:getDevelopSettings()
+            saved.IncrementalTemperature, saved.IncrementalTint = -999999, -999999
+        end
+        local _, Handler = setup({ photos = { photo } })
+        local context = helper.requestContext()
+        local candidates = { candidate("Adobe Color") }
+        local reply =
+            Handler.setProfile({ photo_ids = { "1" }, candidates = candidates, bases = basesOf(candidates) }, context)
+        assert.is_nil(reply.unknown)
+        assert.matches("IncrementalTemperature.*IncrementalTint", table.concat(context.warnings))
+    end)
+
+    it("confirms an amount with an unrelated unavailable pair", function()
+        local photo = colorRaw({
+            Look = deepCopy(WRITES["Artistic 01"].Look),
+            IncrementalTemperature = -999999,
+            IncrementalTint = -999999,
+        })
+        local _, Handler = setup({ photos = { photo } })
+        local context = helper.requestContext()
+        local reply = Handler.setProfile({ photo_ids = { "1" }, amount = 70 }, context)
+        assert.is_nil(reply.unknown)
+        assert.is_nil(reply.failed)
+        assert.are.equal(70, reply.data.results[1].amount)
+        assert.are.same({}, context.warnings)
+    end)
+
     it("sets the profile photo by photo, each photo with its own outcome", function()
         local function raw(id, settings)
             return helper.fakePhoto({
@@ -3324,6 +3395,17 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         assert.is_nil(target:getRawMetadata("__appliedSettings"))
     end)
 
+    it("keeps a false paste unknown when a saved key cannot be compared", function()
+        local source = landscapeSource({ Exposure2012 = 1 })
+        local target = colorTarget("11", { pasteRefuses = true }, { IncrementalTint = -999999 })
+        local _, Handler = setup({ photos = { source, target } })
+        local result = copy(Handler)
+        assert.is_nil(result.failed)
+        assert.is_nil(target:getRawMetadata("__appliedSettings"))
+        assert.is_truthy(result.unknown)
+        assert.matches("IncrementalTint", result.unknown[1].reason)
+    end)
+
     it("fails a profile-only target Lightroom did not paste onto, once a read shows it unchanged", function()
         for _, meta in ipairs({
             { pasteRefuses = true },
@@ -3667,6 +3749,76 @@ end
 describe("HandlerDevelop.copyDevelopSettings white balance", function()
     local copy, photo = copySettings, photoOfKind
 
+    it(
+        "copies settled keys and leaves the white balance as a unit when the source increments are unavailable",
+        function()
+            local source = photo("10", "JPG", {
+                WhiteBalance = "As Shot",
+                IncrementalTemperature = -999999,
+                IncrementalTint = -999999,
+                Exposure2012 = 1,
+            })
+            local target =
+                photo("11", "JPG", { WhiteBalance = "Custom", IncrementalTemperature = 23, IncrementalTint = 7 })
+            local _, Handler = setup({ photos = { source, target } })
+            local reply = copy(Handler)
+            assert.are.equal(1, reply.data.copied)
+            assert.matches("IncrementalTemperature", reply.data.white_balance_left[1].reason)
+            assert.are.same(
+                { WhiteBalance = "Custom", IncrementalTemperature = 23, IncrementalTint = 7, Exposure2012 = 1 },
+                target:getDevelopSettings()
+            )
+        end
+    )
+
+    it("keeps targets beyond the required availability budget in remaining", function()
+        local ids, photos = {}, { photo("10", "RAW", { Exposure2012 = 1 }) }
+        for id = 11, 210 do
+            ids[#ids + 1] = tostring(id)
+            photos[#photos + 1] = photo(tostring(id), "RAW", { Exposure2012 = -999999 })
+        end
+        local _, Handler = setup({ photos = photos })
+        local preview = copy(Handler, { "Exposure2012" }, ids, true)
+        assert.is_true(preview.data.targets < 200)
+        assert.are.equal(preview.data.targets, #preview.data.unavailable)
+        assert.are.equal(200, preview.data.targets + #preview.remaining)
+        assert.are.equal("210", preview.remaining[#preview.remaining])
+        assert.are.equal(0, preview.data.changed_targets)
+    end)
+
+    it("reports the sixth unavailable target beyond the preview details", function()
+        local photos = { photo("10", "RAW", { Exposure2012 = 1 }) }
+        for id = 11, 16 do
+            photos[#photos + 1] = photo(tostring(id), "RAW", { Exposure2012 = id == 16 and -999999 or 0 })
+        end
+        local _, Handler = setup({ photos = photos })
+        local preview = copy(Handler, { "Exposure2012" }, { "11", "12", "13", "14", "15", "16" }, true).data
+        assert.are.equal(5, preview.changed_targets)
+        assert.are.same({ { photo_id = "16", keys = { "Exposure2012" } } }, preview.unavailable)
+        assert.are.equal(5, #preview.details)
+    end)
+
+    it("names every source omission in full copies and refuses named WB in both modes", function()
+        for _, dry in ipairs({ true, false }) do
+            local source = photo("10", "JPG", {
+                WhiteBalance = "As Shot",
+                IncrementalTemperature = -999999,
+                IncrementalTint = -999999,
+                Exposure2012 = 1,
+            })
+            local _, Handler = setup({ photos = { source, photo("11", "JPG", {}) } })
+            local context = helper.requestContext()
+            local result = copy(Handler, nil, nil, dry, context)
+            assert.matches("IncrementalTemperature.*IncrementalTint", table.concat(context.warnings))
+            local reason = dry and result.data.white_balance[1].reason or result.data.white_balance_left[1].reason
+            assert.matches("IncrementalTemperature.*IncrementalTint", reason)
+            assert.matches(
+                "IncrementalTemperature.*IncrementalTint",
+                helper.failedOf(function() copy(Handler, { "WhiteBalance" }, nil, dry) end)
+            )
+        end
+    end)
+
     it("white_balance_copy_same_kind_unchanged: copies two raws or two non-raws as plain settings", function()
         local absolute = { WhiteBalance = "Custom", Temperature = 6800, Tint = 15, Exposure2012 = 1 }
         local incremental =
@@ -3795,6 +3947,117 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
 
     local function jpgTarget(id, extra, meta) return photo(id, "JPG", merged(JPG_AS_SHOT, extra or {}), meta) end
 
+    local unavailablePair = { IncrementalTemperature = -999999, IncrementalTint = -999999 }
+    for _, title in ipairs({ "Copy Develop Settings", "Apply Develop Preset" }) do
+        for _, initiallyUnavailable in ipairs({ true, false }) do
+            it(
+                "keeps an aborted "
+                    .. title
+                    .. " failed with unavailable increments, initially unavailable="
+                    .. tostring(initiallyUnavailable),
+                function()
+                    local target = jpgTarget("11", initiallyUnavailable and unavailablePair or {})
+                    local preset = fakePreset("Custom", { settings = JPG_CUSTOM })
+                    local _, Handler = setup({
+                        photos = { jpgSource(), target },
+                        folders = { fakeFolder("User", { preset }) },
+                        writeAccessAborts = function(name)
+                            if name ~= title then return false end
+                            local settings = target:getDevelopSettings()
+                            settings.IncrementalTemperature, settings.IncrementalTint = -999999, -999999
+                            return true
+                        end,
+                    })
+                    local context = helper.requestContext()
+                    local reply
+                    if title == "Copy Develop Settings" then
+                        reply = copy(Handler, nil, nil, nil, context)
+                    else
+                        reply = Handler.applyDevelopPreset({ photo_ids = { "11" }, preset_name = "Custom" }, context)
+                    end
+                    assert.are.same({}, context.ledger:live())
+                    assert.is_nil(target:getRawMetadata("__appliedSettings"))
+                    assert.is_nil(target:getRawMetadata("__appliedPreset"))
+                    assert.is_nil(reply.unknown)
+                    assert.are.same({ { photo_id = "11", reason = helper.catalogBusy(title) } }, reply.failed)
+                end
+            )
+        end
+    end
+
+    for _, case in ipairs({
+        { name = "derived", source = jpgSource, keys = { "WhiteBalance" }, totals = { WhiteBalance = 6 } },
+        { name = "pasted", source = rawSource, keys = FAMILY, totals = {} },
+    }) do
+        it("names " .. case.name .. " unavailable increments beyond the preview detail limit", function()
+            local ids = { "11", "12", "13", "14", "15", "16" }
+            local photos = { case.source() }
+            for _, id in ipairs(ids) do
+                photos[#photos + 1] = jpgTarget(id, id == "16" and unavailablePair or {})
+            end
+            local _, Handler = setup({ photos = photos })
+            local context = helper.requestContext()
+            local preview = copy(Handler, case.keys, ids, true, context).data
+            assert.are.equal(5, #preview.details)
+            assert.are.equal(6, preview.changed_targets)
+            assert.are.same(case.totals, preview.setting_totals)
+            assert.are.same(
+                { { photo_id = "16", keys = { "IncrementalTemperature", "IncrementalTint" } } },
+                preview.unavailable
+            )
+            assert.matches("unavailable", table.concat(context.warnings))
+            if case.name == "pasted" then
+                assert.are.same({ { disposition = "pasted", photo_ids = ids } }, preview.white_balance)
+            end
+        end)
+    end
+
+    for _, case in ipairs({
+        {
+            name = "named raw copy",
+            kind = "RAW",
+            before = { Temperature = 5000, Tint = -999999, Exposure2012 = 0 },
+            keys = { "Temperature", "Exposure2012" },
+            missing = "Tint",
+            other = "RAW",
+        },
+        {
+            name = "full copy onto a DNG",
+            kind = "DNG",
+            before = unavailablePair,
+            missing = "Incremental",
+            other = "JPG",
+        },
+    }) do
+        it("isolates an unavailable white balance admission key in a " .. case.name, function()
+            local first = photo("11", case.kind, case.before)
+            local second = case.other == "RAW" and photo("12", "RAW", RAW_AS_SHOT) or jpgTarget("12")
+            local _, Handler = setup({ photos = { rawSource(), first, second } })
+            local ids = { "11", "12" }
+            local ok, reply = pcall(copy, Handler, case.keys, ids, true)
+            assert.is_true(ok, tostring(reply))
+            local preview = reply.data
+            assert.are.equal(2, preview.targets)
+            assert.are.equal(1, preview.changed_targets)
+            assert.are.same({}, preview.details[1].changes)
+            local row = preview.white_balance[1]
+            assert.are.equal("refused", row.disposition)
+            assert.are.same({ "11" }, row.photo_ids)
+            assert.matches("^" .. case.missing .. ".* is unavailable for photo 11$", row.reason)
+            assert.is_nil(second:getRawMetadata("__appliedSettings"))
+            local result = copy(Handler, case.keys, ids)
+            assert.are.same({ { photo_id = "11", reason = row.reason } }, result.failed)
+            assert.is_nil(first:getRawMetadata("__writes"))
+            assert.are.equal(1, result.data.copied)
+            assert.are.equal(1, second:getDevelopSettings().Exposure2012)
+            if case.other == "RAW" then
+                assert.are.equal(3500, second:getDevelopSettings().Temperature)
+            else
+                assert.are.equal(-26, second:getDevelopSettings().IncrementalTemperature)
+            end
+        end)
+    end
+
     for _, case in ipairs({
         { "as Lightroom maps it", {} },
         {
@@ -3915,6 +4178,44 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
             assert.is_nil(table.concat(context.warnings, " "):find("changed nothing", 1, true))
         end)
     end
+
+    it("stops before copying other keys when an apparently unchanged paste lacks proof", function()
+        local source = rawSource(nil, { whiteBalancePasted = ONTO_JPG })
+        local target = jpgTarget("11", merged(ONTO_JPG, { Saturation = -999999 }))
+        local _, Handler = setup({ photos = { source, target } })
+        local reply = copy(Handler, FAMILY_AND_EXPOSURE)
+        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        assert.matches("Saturation", reply.unknown[1].reason)
+    end)
+
+    it("keeps a refused paste with visible changes unknown even if the pair looks valid", function()
+        local target = jpgTarget("11", nil, { pasteRefuses = true, pasteAlso = ONTO_JPG })
+        local _, Handler = setup({ photos = { rawSource(), target } })
+        local reply = copy(Handler, FAMILY_AND_EXPOSURE)
+        assert.are.same({ "paste" }, target:getRawMetadata("__writes"))
+        assert.matches("IncrementalTint", reply.unknown[1].reason)
+    end)
+
+    it("requires pasted sliders to remain available at the final check", function()
+        local target = jpgTarget("11")
+        local _, Handler = setup({ photos = { rawSource(nil, { whiteBalancePasted = ONTO_JPG }), target } })
+        local paste, read, after = target.pasteSettings, target.getDevelopSettings, nil
+        target.pasteSettings = function(...)
+            after = 0
+            return paste(...)
+        end
+        target.getDevelopSettings = function(...)
+            local settings = read(...)
+            if after then
+                after = after + 1
+                if after == 2 then settings.IncrementalTint = -999999 end
+            end
+            return settings
+        end
+        local reply = copy(Handler, FAMILY)
+        assert.is_nil(reply.data)
+        assert.matches("IncrementalTint", reply.unknown[1].reason)
+    end)
 
     it("white_balance_paste_that_changes_nothing_warns: copies everything else and warns", function()
         for _, case in ipairs({
@@ -4894,6 +5195,50 @@ describe("HandlerDevelop white-balance laws", function()
     end
 
     for _, route in ipairs({ "setter", "batch" }) do
+        it("accepts Custom increments over unavailable increments by " .. route, function()
+            local target = photo(
+                "11",
+                "JPG",
+                { WhiteBalance = "As Shot", IncrementalTemperature = -999999, IncrementalTint = -999999 }
+            )
+            local class, reason = ROUTES[route](target, { IncrementalTemperature = 12, IncrementalTint = 5 })
+            assert.are.equal("done", class, reason)
+            assert.are.equal("Custom", target:getDevelopSettings().WhiteBalance)
+        end)
+        for _, case in ipairs({
+            { "RAW", { Temperature = 5000, Tint = -999999 }, { Temperature = 6000 }, "Tint is unavailable" },
+            { "DNG", { Temperature = 5000, Tint = -999999 }, { Tint = 2, Temperature = 6000 }, "Tint is unavailable" },
+            { "JPG", { IncrementalTint = -999999 }, { Temperature = 6000, Tint = 2 }, "not predictable" },
+            {
+                "JPG",
+                { IncrementalTemperature = -999999, IncrementalTint = -999999 },
+                { WhiteBalance = "Auto" },
+                "IncrementalTemperature.*IncrementalTint.*unavailable",
+            },
+        }) do
+            it("refuses before writing on " .. case[1] .. " by " .. route .. ": " .. case[4], function()
+                local other, writes = modePhoto(case[1], case[2])
+                local class, reason = ROUTES[route](other, case[3])
+                assert.are.equal("failed", class, reason)
+                assert.matches(case[4], reason)
+                assert.are.same({}, writes)
+            end)
+        end
+    end
+
+    it("names the unavailable pair when a native white balance write cannot be confirmed", function()
+        local target = modePhoto("JPG", JPEG_AUTO, {
+            WhiteBalance = "As Shot",
+            IncrementalTemperature = -999999,
+            IncrementalTint = -999999,
+        })
+        local class, reason = ROUTES.setter(target, { WhiteBalance = "As Shot", Exposure2012 = 1 })
+        assert.are.equal("unknown", class, reason)
+        assert.matches("IncrementalTemperature, IncrementalTint are unavailable for photo 11", reason)
+        assert.is_nil(target:getDevelopSettings().Exposure2012)
+    end)
+
+    for _, route in ipairs({ "setter", "batch" }) do
         for _, case in ipairs({
             { "RAW", CUSTOM, AS_SHOT_PAIR },
             { "RAW", {}, AS_SHOT_PAIR },
@@ -5594,6 +5939,16 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
         },
             reply
     end
+
+    it("previews other source keys without reading an unavailable Upright mode", function()
+        local refused, problem = copyUpright(-999999, { settings = { "PerspectiveUpright" }, dry_run = true })
+        assert.are.equal("failed", refused.class)
+        assert.matches("PerspectiveUpright is unavailable for photo 10", problem)
+        local result, preview = copyUpright(-999999, { settings = { "Exposure2012" }, dry_run = true })
+        assert.are.equal("answered", result.class)
+        assert.are.same({ Exposure2012 = 1 }, preview.data.setting_totals)
+        assert.are.same({}, result.written)
+    end)
 
     for _, case in ipairs({
         { "PerspectiveUpright alone", { settings = { "PerspectiveUpright" } } },
@@ -7159,6 +7514,43 @@ describe("HandlerDevelop.resetDevelopAdjustments", function()
         end)
     end
 
+    for _, case in ipairs({ { -999999, 0 }, { 0, -999999 }, { -999999, -999999 } }) do
+        it("requires an independent edit when resetting Exposure from " .. case[1] .. " to " .. case[2], function()
+            for _, changed in ipairs({ false, true }) do
+                local Handler = denoiseSetup({
+                    photos = { { id = "1", settings = { Exposure2012 = case[1], Contrast2012 = 5 } } },
+                    resetStores = { Exposure2012 = case[2], Contrast2012 = changed and 0 or 5 },
+                })
+                local reply = Handler.resetDevelopAdjustments({ photo_ids = { "1" } })
+                if changed then
+                    assert.are.same({ "1:reset" }, statuses(reply))
+                else
+                    assert.is_nil(reply.data)
+                    assert.matches("Exposure2012", reply.unknown[1].reason)
+                end
+            end
+        end)
+    end
+
+    for _, suffix in ipairs({ "", "Red", "Green", "Blue" }) do
+        local key = "ExtendedToneCurvePV2012" .. suffix
+        it("counts only a changed Extended-only curve on reset of " .. key, function()
+            for _, changed in ipairs({ false, true }) do
+                local Handler = denoiseSetup({
+                    photos = { { id = "1", settings = { [key] = { 0, 0, 127, 92, 255, 255 } } } },
+                    resetStores = { [key] = changed and { 0, 0, 255, 255 } or { 0, 0, 127, 92, 255, 255 } },
+                })
+                local reply = Handler.resetDevelopAdjustments({ photo_ids = { "1" } })
+                if changed then
+                    assert.are.same({ "1:reset" }, statuses(reply))
+                else
+                    assert.is_nil(reply.data)
+                    assert.are.equal("1", reply.unknown[1].photo_id)
+                end
+            end
+        end)
+    end
+
     it("reset_ignores_as_shot_materialisation: answers unknown when only Temperature and Tint appeared", function()
         local Handler = denoiseSetup({
             photos = { { id = "1", settings = { WhiteBalance = "As Shot" } } },
@@ -8014,6 +8406,50 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
         assert.is_true(durations[2] >= 1500 and durations[2] < 1900, tostring(durations[2]))
     end)
 
+    for _, tone in ipairs({ false, true }) do
+        it("waits for unavailable WB before sending Auto, tone=" .. tostring(tone), function()
+            local Handler, calls, photos, clock = denoiseSetup({ photos = { { id = "1" } } })
+            local read, since = photos[1].getDevelopSettings, nil
+            photos[1].getDevelopSettings = function(self)
+                local saved = read(self)
+                since = since or clock.now
+                saved.IncrementalTint = -999999
+                return saved
+            end
+            local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = tone, white_balance = true })
+            assert.is_nil(calls.autoWhiteBalance)
+            assert.matches("IncrementalTint is unavailable", (tone and reply.unknown or reply.failed)[1].reason)
+            if tone then assert.matches("setAutoTone", reply.unknown[1].reason) end
+            assert.is_true(clock.now - since > 1.3)
+        end)
+    end
+
+    it("lets an increment settle in Develop before invoking Auto White Balance", function()
+        local Handler, calls, photos, clock = denoiseSetup({ photos = { { id = "1" } } })
+        local read, since = photos[1].getDevelopSettings, nil
+        photos[1].getDevelopSettings = function(self)
+            local saved = read(self)
+            since = since or clock.now
+            saved.IncrementalTint = clock.now - since < 1.3 and -999999 or 0
+            return saved
+        end
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, white_balance = true })
+        assert.are.same({ "1:applied" }, statuses(reply))
+        assert.truthy(calls.autoWhiteBalance)
+    end)
+
+    it("confirms Auto Tone while unrelated increments are unavailable", function()
+        local Handler, _, photos = denoiseSetup({ photos = { { id = "1" } } })
+        local read = photos[1].getDevelopSettings
+        photos[1].getDevelopSettings = function(self)
+            local saved = read(self)
+            saved.IncrementalTemperature, saved.IncrementalTint = -999999, -999999
+            return saved
+        end
+        local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
+        assert.are.same({ "1:applied" }, statuses(reply))
+    end)
+
     it("never confirms Auto Tone from an intermediate value held for the entire wait", function()
         local Handler, calls, photos = denoiseSetup({ photos = { { id = "1" } } })
         local read = photos[1].getDevelopSettings
@@ -8025,7 +8461,7 @@ describe("HandlerDevelop.applyAutoAdjustments", function()
         local reply = Handler.applyAutoAdjustments({ photo_ids = { "1" }, tone = true })
 
         assert.are.same({
-            "1:Exposure2012 has not settled for photo 1; written before this stopped: setAutoTone",
+            "1:Exposure2012 is unavailable for photo 1; written before this stopped: setAutoTone",
         }, reasonsOf(reply.unknown))
         assert.is_nil(reply.data)
     end)

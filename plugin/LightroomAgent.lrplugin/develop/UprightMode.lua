@@ -6,9 +6,8 @@ local UprightMode = { KEY = "PerspectiveUpright", OFF = 0, GUIDED = 5 }
 function UprightMode.isGuided(settings) return settings[UprightMode.KEY] == UprightMode.GUIDED end
 
 function UprightMode.refuseWithoutGuides(settings, keys, nextStep)
-    if not UprightMode.isGuided(settings) then return end
     for _, key in ipairs(keys) do
-        if key == UprightMode.KEY then
+        if key == UprightMode.KEY and UprightMode.isGuided(settings) then
             Reply.refuse(
                 "The source is in Guided Upright, and "
                     .. UprightMode.KEY

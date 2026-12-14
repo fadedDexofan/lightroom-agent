@@ -2984,6 +2984,15 @@ describe("create_spot", function()
         end)
     end
 
+    it("cannot prove an empty restore with unavailable collateral", function()
+        local handler, store = spotSetup({ computeProcesses = false })
+        store.settings.IncrementalTint = -999999
+        local class, message = stoppedOf(handler, REMOVE)
+        assert.are.equal("unknown", class, message)
+        assert.matches("IncrementalTint", message)
+        assert.are.equal(1, #store.nativeWrites)
+    end)
+
     it("a_native_restore_error_after_submission_is_unknown: names the restore as written", function()
         local handler, store = spotSetup({ computeProcesses = false, nativeRaises = true })
 

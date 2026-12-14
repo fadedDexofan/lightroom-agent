@@ -28,7 +28,7 @@ local function dispatchAndRead(context, catalog, photo, wanted)
     )
     local settings
     local changed = DevelopSession.waitFor(function()
-        settings = DevelopReadBack.savedIn(catalog, photo)
+        settings = DevelopReadBack.readIn(catalog, photo).settings
         return settings.ConvertToGrayscale == wanted.grayscale
     end, SETTLE_SECONDS)
     return changed, settings
@@ -36,7 +36,7 @@ end
 
 local function convert(context, catalog, photo, state, name)
     local wanted = TREATMENTS[name]
-    local before = ProfileLook.nameOf(DevelopReadBack.savedIn(catalog, photo))
+    local before = ProfileLook.nameOf(DevelopReadBack.readIn(catalog, photo).settings)
     DevelopSession.requireAlone(catalog, photo, state)
     local changed, settings = dispatchAndRead(context, catalog, photo, wanted)
     if not changed then

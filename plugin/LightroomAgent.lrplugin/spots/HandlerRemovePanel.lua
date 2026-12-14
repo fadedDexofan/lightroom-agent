@@ -46,7 +46,7 @@ local function savedFilter(settings, filterId)
 end
 
 local function readPeopleFilter(catalog, photo)
-    local settings = DevelopReadBack.savedIn(catalog, photo)
+    local settings = DevelopReadBack.readIn(catalog, photo).settings
     return {
         saved = savedFilter(settings, PEOPLE_FILTER_ID) ~= nil,
         shown = DevelopSession.readBack(catalog, photo, LrDevelopController.hasFilterWithName, PEOPLE_FILTER),
@@ -170,7 +170,7 @@ function HandlerRemovePanel.removeDistractingPeople(args, context)
         LrDevelopController,
         undo and PEOPLE_FUNCTIONS.undo or PEOPLE_FUNCTIONS.removal
     )
-    local holdsFilter = savedFilter(DevelopReadBack.savedIn(catalog, photo), PEOPLE_FILTER_ID) ~= nil
+    local holdsFilter = savedFilter(DevelopReadBack.readIn(catalog, photo).settings, PEOPLE_FILTER_ID) ~= nil
     if undo and not holdsFilter then Reply.refuse("Photo " .. photoId .. " holds no people filter to undo") end
     if not undo and holdsFilter then refuseHeldFilter(photoId) end
     return inRemovePanel(context, catalog, photo, PEOPLE_PANEL, function()
@@ -183,7 +183,7 @@ local function readReflection(catalog, photo)
     local panel = DevelopSession.readBack(catalog, photo, LrDevelopController.getReflectionRemovalPanelState)
     return {
         panel = type(panel) == "table" and panel or nil,
-        filter = savedFilter(DevelopReadBack.savedIn(catalog, photo), REFLECTION_FILTER_ID),
+        filter = savedFilter(DevelopReadBack.readIn(catalog, photo).settings, REFLECTION_FILTER_ID),
     }
 end
 

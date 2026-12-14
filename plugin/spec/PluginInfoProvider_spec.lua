@@ -1002,7 +1002,7 @@ describe("PluginInfoProvider server task", function()
             package.loaded["catalog/HandlerOrganization"] = {
                 setRatingAndFlag = function(_, context)
                     require("catalog/CatalogWrite").run(context, catalog, "Set Rating", function() end)
-                    require("develop/DevelopReadBack").afterWrite(context, catalog, photo)
+                    require("develop/DevelopReadBack").readAfterWrite(context, catalog, photo)
                     return { ran = true }
                 end,
             }

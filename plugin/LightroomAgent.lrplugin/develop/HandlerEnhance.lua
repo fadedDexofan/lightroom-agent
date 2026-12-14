@@ -37,7 +37,7 @@ local function digestOf(filter) return filter and tostring(filter.CompressedSett
 local function savedOf(catalog, photo)
     local filter, cropped
     catalog:withReadAccessDo(function()
-        filter = filterOf(DevelopReadBack.saved(photo))
+        filter = filterOf(DevelopReadBack.read(photo).settings)
         cropped = photo:getRawMetadata("croppedDimensions")
     end)
     return filter, cropped

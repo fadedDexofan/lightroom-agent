@@ -253,6 +253,15 @@ describe("HandlerSubjectBox.read", function()
         assertRenderGone(state)
     end)
 
+    it("keeps the computed Subject with unrelated unavailable increments", function()
+        local state = readWith({
+            sidecar = BIRD_SIDECAR,
+            settings = birdA({ IncrementalTint = -999999, IncrementalTemperature = -999999 }),
+        })
+        assert.are.equal("answered", state.class, tostring(state.reply))
+        assertNear({ x = 0.5861, y = 0.2699, width = 0.3385, height = 0.2458 }, state.reply.data.box)
+    end)
+
     it("original_export_settings: exports the original with all metadata and no rendering keys", function()
         local state = readWith({ sidecar = BIRD_SIDECAR })
         assert.are.equal(1, #state.sessions)

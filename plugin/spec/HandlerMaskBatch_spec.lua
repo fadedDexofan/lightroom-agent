@@ -80,6 +80,15 @@ describe("HandlerMaskBatch.createMaskBatch in the saved settings", function()
         end
     )
 
+    it("cannot prove a nothing-found restore with unavailable collateral", function()
+        local Handler, world = setup({ photos = { { id = "1", ai = "nothing found" } } })
+        world.stores["1"].settings.IncrementalTint = -999999
+        local result = Handler.createMaskBatch({ photo_ids = { "1" }, type = "subject" })
+        assert.is_nil(result.failed)
+        assert.matches("IncrementalTint", result.unknown[1].reason)
+        assert.are.same({}, world.stores["1"].entries)
+    end)
+
     it("fails a photo where Lightroom finds nothing, removes its mask and finishes the batch", function()
         local Handler, world = setup({ photos = { { id = "1", ai = "nothing found" }, { id = "2" } } })
 

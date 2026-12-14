@@ -21,15 +21,14 @@ function SavedSettingsBatch.run(context, catalog, operation)
         inputs = operation.inputs,
         reserveSeconds = SavedSettingsBatch.REPLY_RESERVE_SECONDS,
         each = function(photo)
-            local settings, problem = DevelopReadBack.sampleIn(catalog, photo)
-            if problem then
-                local reserve = SavedSettingsBatch.REPLY_RESERVE_SECONDS
-                if context:stopping(reserve + RETRY_SECONDS) then error(problem, 0) end
+            local row = operation.project(DevelopReadBack.readIn(catalog, photo))
+            local reserve = SavedSettingsBatch.REPLY_RESERVE_SECONDS
+            if row.unavailable and not context:stopping(reserve + RETRY_SECONDS) then
                 LrTasks.sleep(RETRY_SECONDS)
-                if context:stopping(reserve) then error(problem, 0) end
-                settings = DevelopReadBack.savedIn(catalog, photo)
+                if not context:stopping(reserve) then
+                    row = operation.project(DevelopReadBack.readIn(catalog, photo))
+                end
             end
-            local row = operation.project(settings)
             row.photo_id = tostring(photo.localIdentifier)
             local size = #JSON:encode(row)
             if wrapper + size > MAX_DATA_BYTES then
