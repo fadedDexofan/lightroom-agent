@@ -136,18 +136,11 @@ export const DEPTH_STEP = "depth range";
 export const NOT_EXERCISED = ["depth range (needs a photo with device depth)"];
 const LOCAL_SCALES_NOT_EXERCISED =
   "local slider stored scales (written and checked through the plug-in's own LOCAL_KEYS formula, so not observed independently)";
-const NO_DEPTH_MAP_READ = ["depth range (Lightroom found no depth map in the supplied depth photo)"];
 const NO_PRESET_STEP = "applying a plug-in preset that carries masks (the run has no preset with masks step)";
 export const INVERTED_COPY_STEP = "inverted copy";
 export const INVERTED_IN_PLACE_STEP = "inverted in place";
 const NO_INVERTED_COPY_STEP = "inverted copies (the run has no inverted copy step)";
 const NO_INVERTED_IN_PLACE_STEP = "in-place inversion (the run has no inverted in place step)";
-
-function depthCoverage(step, answer) {
-  if (answer?.outcome === "failed" && /found no depth map/.test(errorOf(answer)))
-    return { step: null, notExercised: NO_DEPTH_MAP_READ };
-  return { step, notExercised: [] };
-}
 
 export function requireThrowaway(status) {
   if (status?.throwaway_catalog !== true) {
@@ -381,6 +374,33 @@ function problemOf(
   return null;
 }
 
+export async function cleanupCopies(session, copies, evidence, readRaw, log) {
+  const passed = [];
+  for (const id of copies) {
+    const entry = evidence.find((step) => step.photo_id === id || step.photo_ids?.includes(id));
+    if (entry && evaluateStep(entry).passed) {
+      passed.push(id);
+      continue;
+    }
+    const kept = `kept copy ${id} for ${entry?.name ?? "incomplete setup"}`;
+    try {
+      log(`${kept}, last read ${JSON.stringify(await readRaw(id))}`);
+    } catch (error) {
+      const last = entry?.photo_id === id && (entry.after ?? entry.answered ?? entry.before);
+      log(`${kept}, final read failed (${error.message}), last read ${last ? JSON.stringify(last) : "none"}`);
+    }
+  }
+  if (!passed.length) return;
+  try {
+    const answer = await session.tool("remove_photos_from_catalog", { photo_ids: passed, confirm: true });
+    if (answer.outcome !== "done" || answer.data?.removed !== passed.length)
+      throw new Error(errorOf(answer) ?? `confirmed ${answer.data?.removed ?? 0} of ${passed.length}`);
+  } catch (error) {
+    await session.stop();
+    throw new Error(`Unconfirmed removal of copies ${passed.join(", ")}: ${error.message}`, { cause: error });
+  }
+}
+
 export const PRESET_STEP = "preset with masks";
 const SUBJECT_SUBTYPE = 1;
 
@@ -413,8 +433,18 @@ export function removeStepPreset(file, presetName, folder) {
   return true;
 }
 
-function presetProblemOf({ before, after, data, rendered, preset_removed: removed }) {
-  if (removed !== true) return `the step's preset file was not removed: ${removed ?? "no removal was recorded"}`;
+export function finishPreset(entry, preset, name, folder, log) {
+  if (!preset) return;
+  entry.preset = { name, uuid: preset.uuid, file: preset.file };
+  if (!evaluateStep(entry).passed) {
+    log(`kept preset for ${entry.name} on copy ${entry.photo_id}: ${JSON.stringify(entry.preset)}`);
+    return;
+  }
+  entry.preset_removed = removeStepPreset(preset.file, name, folder);
+  if (entry.preset_removed !== true) log(`preset cleanup failed for ${entry.name}: ${entry.preset_removed}`);
+}
+
+function presetProblemOf({ before, after, data, rendered }) {
   if (!rendered) return "the step recorded no render check";
   const held = entriesOf(before).map((entry) => String(entry.CorrectionID));
   const now = entriesOf(after);
@@ -554,7 +584,13 @@ function spotProblemOf(step, thresholds) {
   return null;
 }
 
+export function missingDepthMap(name, outcome, error) {
+  return name === DEPTH_STEP && outcome === "failed" && /\bno depth map\b/.test(error);
+}
+
 export function evaluateStep(step, thresholds = THRESHOLDS) {
+  if (!step.failure && step.answer && missingDepthMap(step.name, step.answer.outcome, errorOf(step.answer)))
+    return { name: step.name, notExercised: `${step.name} (Lightroom found no depth map in the supplied depth photo)` };
   const spot = Object.hasOwn(SPOT_STEPS, step.name);
   let problem;
   if (spot) {
@@ -599,13 +635,10 @@ export function judgeRun(evidence, thresholds = THRESHOLDS) {
   let notExercised = NOT_EXERCISED;
   for (const entry of evidence) {
     const step = evaluateStep(entry, thresholds);
-    if (entry.name !== DEPTH_STEP) {
-      steps.push(step);
-      continue;
-    }
-    const depth = depthCoverage(step, entry.answer);
-    notExercised = depth.notExercised;
-    if (depth.step) steps.push(depth.step);
+    if (step.name === DEPTH_STEP) notExercised = step.notExercised ? [step.notExercised] : [];
+    if (!step.notExercised) steps.push(step);
+    if (step.passed && entry.preset_removed !== undefined && entry.preset_removed !== true)
+      steps.push({ name: `${step.name} cleanup`, passed: false, problem: entry.preset_removed });
   }
   if (!evidence.some((entry) => entry.name === PRESET_STEP)) notExercised = [...notExercised, NO_PRESET_STEP];
   if (!evidence.some((entry) => entry.name === INVERTED_COPY_STEP))

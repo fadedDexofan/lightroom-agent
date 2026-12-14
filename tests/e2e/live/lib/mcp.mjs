@@ -162,7 +162,7 @@ export class McpSession {
 
   async toolOrThrow(name, args = {}, options = {}) {
     const answer = await this.tool(name, args, options);
-    if (answer.isError) throw new Error(`${name}: ${answer.text}`);
+    if (answer.isError) throw new Error(`${name}: ${answer.text}`, { cause: answer.envelope });
     return answer;
   }
 
