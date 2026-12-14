@@ -7,12 +7,14 @@ import { test } from "node:test";
 import {
   buildCertificationRecord,
   certificationResult,
+  cleanupCopies,
   clearMasks,
   entryChange,
   evaluateStep,
   INVERTED_IN_PLACE_STEP,
   observeCall,
   removeStepPreset,
+  finishPreset,
   fixtureBaselineProblems,
   fixtureStateProblems,
   isRawFixture,
@@ -50,6 +52,68 @@ const refused = answerOf({
   outcome: "failed",
   error: "Lightroom found no face_skin on any person in photo 2139; no mask was left on the photo",
 });
+
+test("cleanup removes only passed copies and logs each failed copy with its step and last read", async () => {
+  const calls = [];
+  const log = [];
+  const session = {
+    tool: async (...args) => {
+      calls.push(args);
+      return answerOf({ outcome: "done", data: { removed: 1 } });
+    },
+  };
+  const passed = { name: "gradient", answer: ok, added: 1, before: raw([]), after: raw([{}]), admission: admitted() };
+  const evidence = [
+    { ...passed, photo_id: "1" },
+    { ...passed, photo_id: "master" },
+    { name: "preset with masks", photo_id: "2", before: raw([{ CorrectionID: "old" }]), failure: "busy" },
+    { name: "sky batch", photo_id: "3", photo_ids: ["3", "4"], failure: "busy" },
+  ];
+  await cleanupCopies(
+    session,
+    ["1", "2", "3", "4"],
+    evidence,
+    async (id) => {
+      if (id === "2") throw new Error("read failed");
+      return raw([{ CorrectionID: "last-" + id }]);
+    },
+    (line) => log.push(line),
+  );
+  assert.deepEqual(calls, [["remove_photos_from_catalog", { photo_ids: ["1"], confirm: true }]]);
+  assert.equal(log.length, 3);
+  assert.match(log[0], /2.*preset with masks.*read failed.*old/);
+  assert.match(log[1], /3.*sky batch.*last-3/);
+  assert.match(log[2], /4.*sky batch.*last-4/);
+});
+
+for (const [name, answer] of [
+  ["failed", refused],
+  ["unknown", answerOf({ outcome: "unknown", error: "check selection" })],
+  ["short", answerOf({ outcome: "done", data: { removed: 0 } })],
+  ["lost", null],
+])
+  test("an unconfirmed removal stops cleanup and closes the session: " + name, async () => {
+    const events = [];
+    const session = {
+      tool: async () => {
+        events.push("remove");
+        if (!answer) throw new Error("lost reply");
+        return answer;
+      },
+      stop: async () => events.push("stop"),
+    };
+    const entry = {
+      name: "gradient",
+      photo_id: "1",
+      answer: ok,
+      added: 1,
+      before: raw([]),
+      after: raw([{}]),
+      admission: admitted(),
+    };
+    await assert.rejects(cleanupCopies(session, ["1"], [entry], assert.fail, assert.fail), /removal.*1/);
+    assert.deepEqual(events, ["remove", "stop"]);
+  });
 
 test("a photo without the mask setting counts as zero masks", () => {
   assert.equal(maskCount(raw(undefined)), 0);
@@ -616,11 +680,27 @@ test("a preset with masks passes only when the photo holds the preset's computed
   };
 
   assert.equal(evaluateStep(base).passed, true);
-  assert.match(
-    evaluateStep({ ...base, preset_removed: "the preset file is a link; not removed" }).problem,
-    /is a link/,
-  );
-  assert.match(evaluateStep({ ...base, preset_removed: undefined }).problem, /no removal was recorded/);
+  const step = { ...base, preset_removed: undefined };
+  assert.equal(evaluateStep(step).passed, true);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "certify-preset-"));
+  try {
+    const name = "LRAGENT certification masks 1";
+    const file = path.join(folder, name + ".lrtemplate");
+    fs.writeFileSync(file, "s = {}");
+    const preset = { file, uuid: "preset-1" };
+    finishPreset(step, preset, name, folder, assert.fail);
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(step.preset_removed, true);
+    const messages = [];
+    finishPreset(step, preset, name, folder, (message) => messages.push(message));
+    assert.match(messages[0], /cleanup failed/);
+    const { steps } = judgeRun([step]);
+    assert.equal(steps[0].passed, true);
+    assert.equal(steps[1].passed, false);
+    assert.match(steps[1].name, /cleanup/);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
   assert.match(evaluateStep({ ...base, after: raw([gradient, subject()]), added: 1 }).problem, /still there/);
   assert.match(evaluateStep({ ...base, after: raw([subject({ MaskDigest: undefined })]) }).problem, /not computed/);
   assert.match(evaluateStep({ ...base, after: raw([subject({ ErrorReason: 1 })]) }).problem, /ErrorReason 1/);
@@ -657,6 +737,13 @@ test("the step's preset file is removed only when it is the named regular file i
     );
     assert.equal(fs.statSync(directory).isDirectory(), true);
 
+    const log = [];
+    const failed = { name: "preset with masks", photo_id: "2", failure: "apply failed" };
+    const preset = { uuid: "preset-1", file: own, name };
+    finishPreset(failed, preset, name, folder, (message) => log.push(message));
+    assert.equal(fs.existsSync(own), true);
+    assert.match(log.join(" "), /preset with masks.*preset-1/);
+    assert.ok(log.join(" ").includes(own));
     assert.equal(removeStepPreset(own, name, folder), true);
     assert.equal(fs.existsSync(own), false);
   } finally {
@@ -1028,11 +1115,6 @@ test("depth range counts as exercised only when a depth photo was supplied and L
     after,
     admission: admitted(),
   });
-  const noDepth = answerOf({
-    outcome: "failed",
-    error:
-      "Lightroom found no depth map on this photo, so a depth range would select nothing; depth range needs device depth such as an iPhone Portrait HEIC",
-  });
   const judged = (evidence) => {
     const { steps, notExercised } = judgeRun(evidence);
     return {
@@ -1044,14 +1126,29 @@ test("depth range counts as exercised only when a depth photo was supplied and L
   assert.deepEqual(judged([]), { steps: [], notExercised: NOT_EXERCISED });
   assert.deepEqual(judged([depthStep(ok)]), { steps: [["depth range", true]], notExercised: [] });
   assert.deepEqual(judged([depthStep(ok, raw([]))]), { steps: [["depth range", false]], notExercised: [] });
-  assert.deepEqual(judged([depthStep(noDepth, raw([]))]), {
-    steps: [],
-    notExercised: ["depth range (Lightroom found no depth map in the supplied depth photo)"],
-  });
-  assert.deepEqual(
-    judged([depthStep(answerOf({ outcome: "unknown", error: "Lightroom found no depth map on this photo" }), raw([]))]),
-    { steps: [["depth range", false]], notExercised: [] },
-  );
+  for (const error of [
+    "Lightroom found no depth map on this photo, so a depth range would select nothing; depth range needs device depth such as an iPhone Portrait HEIC",
+    "Lightroom did not keep the mask data that was written, so the photo's previous masks were restored: Lightroom read no depth map for this photo, so a depth range would select nothing; it reads one only from a depth photo such as an iPhone Portrait HEIC, and only once the photo has been open in Develop: open it there as the active photo and retry",
+  ]) {
+    const missing = depthStep(answerOf({ outcome: "failed", error }), raw([]));
+    assert.deepEqual(judged([missing]), {
+      steps: [],
+      notExercised: ["depth range (Lightroom found no depth map in the supplied depth photo)"],
+    });
+    assert.deepEqual(judged([{ ...missing, failure: "the step threw: busy" }]), {
+      steps: [["depth range", false]],
+      notExercised: [],
+    });
+    assert.equal(
+      evaluateStep(missing).notExercised,
+      "depth range (Lightroom found no depth map in the supplied depth photo)",
+    );
+    assert.deepEqual(judged([depthStep(answerOf({ outcome: "unknown", error }), raw([]))]), {
+      steps: [["depth range", false]],
+      notExercised: [],
+    });
+  }
+  assert.deepEqual(judged([depthStep(refused, raw([]))]), { steps: [["depth range", false]], notExercised: [] });
 });
 
 test("the record names the running build, the exercised process versions, the time, the checks and what it does not exercise", () => {

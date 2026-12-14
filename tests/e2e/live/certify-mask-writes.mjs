@@ -5,7 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   certificationResult,
+  cleanupCopies,
   clearMasks,
+  DEPTH_STEP,
   evaluateStep,
   FIXTURE_STATE_KEYS,
   fixturesNotProvenReset,
@@ -15,7 +17,7 @@ import {
   observeCall,
   PRESET_STEP,
   REGION_RENDERS,
-  removeStepPreset,
+  finishPreset,
   regionRender,
   renderPasses,
   requireThrowaway,
@@ -49,11 +51,15 @@ const NAMED_WAIT_MS = 15_000;
 const NAMED_POLL_MS = 500;
 const WHOLE_FRAME = { shape: "radial", center: { x: 0.5, y: 0.5 }, width: 2, height: 2, rotation: 0, feather: 0 };
 
+function logStep(step) {
+  if (step.notExercised) return console.log(`not exercised: ${step.notExercised}`);
+  console.log(
+    `${step.passed ? "pass" : "FAIL"} ${step.name}${step.problem ? `: ${step.problem}` : ""}${step.refusal ? ` (answered ${step.refusal})` : ""}`,
+  );
+}
+
 function writeResult(status, steps, { notExercised, ranges, kitCommit, thresholds, judgedFrom, runFile }) {
-  for (const step of steps)
-    console.log(
-      `${step.passed ? "pass" : "FAIL"} ${step.name}${step.problem ? `: ${step.problem}` : ""}${step.refusal ? ` (answered ${step.refusal})` : ""}`,
-    );
+  for (const step of steps) logStep(step);
   try {
     const { record, exitCode, lines } = certificationResult(status, steps, new Date(), {
       kitCommit,
@@ -194,19 +200,19 @@ function savePreview(index, side, pixels) {
 }
 
 const copies = [];
-async function cleanCopy(master, role) {
+async function createCopy(master, role) {
   const copy = String(
     (await toolData("create_virtual_copies", { photo_ids: [master], copy_name: `LRAGENT certification ${role}` }))
       .copies[0].copy_photo_id,
   );
   copies.push(copy);
-  await clearMasks(toolData, [copy]);
   return copy;
 }
 
 async function check({
   name,
   photoId,
+  photoIds,
   setup,
   added,
   expectRefusal = false,
@@ -218,11 +224,15 @@ async function check({
   keptEntry,
   nothingFoundAllowed,
   spot = false,
-  cleanup,
+  preset,
 }) {
-  const entry = { name, photo_id: photoId, added, expectRefusal, nothingFoundAllowed };
+  const entry = { name, photo_id: photoId, photo_ids: photoIds, added, expectRefusal, nothingFoundAllowed };
   try {
     if (setup) entry.photo_id = photoId = await setup();
+    await clearMasks(
+      toolData,
+      (photoIds ?? [photoId]).filter((id) => copies.includes(id)),
+    );
     const prepared = prepare ? await prepare() : undefined;
     if (unchangedEntry) entry.unchangedEntry = unchangedEntry(prepared);
     if (keptEntry) entry.keptEntry = keptEntry(prepared);
@@ -255,13 +265,10 @@ async function check({
   } catch (error) {
     entry.failure = `the step threw: ${error.message}`;
   }
-  if (cleanup) Object.assign(entry, cleanup());
+  if (preset) finishPreset(entry, preset(), maskPresetName, PLUGIN_PRESETS_DIR, console.log);
   evidence.push(entry);
   fs.writeFileSync(partialFile, `${JSON.stringify(evidence)}\n`);
-  const step = evaluateStep(entry);
-  console.log(
-    `${step.passed ? "pass" : "FAIL"} ${name}${step.problem ? `: ${step.problem}` : ""}${step.refusal ? ` (answered ${step.refusal})` : ""}`,
-  );
+  logStep(evaluateStep(entry));
   return entry.data;
 }
 
@@ -336,7 +343,7 @@ const LINEAR_HALVES = [
   { name: "full", x0: 0, y0: 0, x1: 0.15, y1: 1 },
   { name: "beyond", x0: 0.7, y0: 0, x1: 1, y1: 1 },
 ];
-const inverted = await cleanCopy(ids.wide, "inverted copy");
+const inverted = await createCopy(ids.wide, "inverted copy");
 let invertedSource = "missing";
 await check({
   name: INVERTED_COPY_STEP,
@@ -359,7 +366,7 @@ await check({
   call: () => session.tool("invert_mask", { photo_ids: [inverted], mask_id: invertedSource, mode: "copy" }),
   render: regionsChange(LINEAR_HALVES, "beyond", "full"),
 });
-const invertedInPlace = await cleanCopy(ids.wide, "inverted in place");
+const invertedInPlace = await createCopy(ids.wide, "inverted in place");
 const inPlaceMasks = { held: "missing", inverted: "missing" };
 await check({
   name: INVERTED_IN_PLACE_STEP,
@@ -473,7 +480,7 @@ await check({
 });
 if (depthPhoto !== null) {
   await check({
-    name: "depth range",
+    name: DEPTH_STEP,
     photoId: String(depthPhoto),
     added: 1,
     call: tool("create_range_mask", {
@@ -500,7 +507,7 @@ await check({
   call: tool("copy_develop_settings", { source_photo_id: ids.wide, photo_ids: [ids.orient1] }),
 });
 
-const skyKept = await cleanCopy(ids.arw14, "sky kept");
+const skyKept = await createCopy(ids.arw14, "sky kept");
 await check({
   name: "a computed Sky kept by a guarded write",
   photoId: skyKept,
@@ -545,7 +552,7 @@ await check({
     },
   }),
 });
-const landscape = await cleanCopy(ids.arw14, "landscape");
+const landscape = await createCopy(ids.arw14, "landscape");
 await check({
   name: "landscape",
   photoId: landscape,
@@ -556,7 +563,7 @@ await check({
     { timeoutMs: AI_TIMEOUT_MS },
   ),
 });
-const noPerson = await cleanCopy(ids.arw12, "no person");
+const noPerson = await createCopy(ids.arw12, "no person");
 await check({
   name: "people refused with cleanup",
   photoId: noPerson,
@@ -568,16 +575,18 @@ await check({
     { timeoutMs: AI_TIMEOUT_MS },
   ),
 });
-const batchJudged = await cleanCopy(ids.arw12, "sky batch");
-const batchOther = await cleanCopy(ids.arw14, "sky batch");
+const batchJudged = await createCopy(ids.arw12, "sky batch");
+const batchOther = await createCopy(ids.arw14, "sky batch");
+const skyBatch = [batchJudged, batchOther];
 await check({
   name: "sky batch",
   photoId: batchJudged,
+  photoIds: skyBatch,
   added: 1,
   nothingFoundAllowed: [batchOther],
   call: tool(
     "create_mask_batch",
-    { photo_ids: [batchJudged, batchOther], type: "sky", adjustments: AI_AMOUNT },
+    { photo_ids: skyBatch, type: "sky", adjustments: AI_AMOUNT },
     { timeoutMs: AI_TIMEOUT_MS },
   ),
   render: (before, after) =>
@@ -585,7 +594,7 @@ await check({
 });
 
 let subject = null;
-const subjectCopy = await cleanCopy(ids.people, "subject");
+const subjectCopy = await createCopy(ids.people, "subject");
 await check({
   name: "Subject created in the saved settings",
   photoId: subjectCopy,
@@ -625,7 +634,7 @@ const combineSteps = [
   { operation: "intersect", target: WHOLE_FRAME, darkens: inSubject },
 ];
 for (const { operation, target, darkens } of combineSteps) {
-  const combined = await cleanCopy(ids.people, `combine ${operation}`);
+  const combined = await createCopy(ids.people, `combine ${operation}`);
   await check({
     name: `a mask made and Subject combined into it (${operation}) in the saved settings`,
     photoId: combined,
@@ -654,7 +663,7 @@ async function untilNamed(photoId) {
 
 let maskPreset = null;
 const maskPresetName = `LRAGENT certification masks ${startedAt.getTime()}`;
-const presetTarget = await cleanCopy(ids.people, "preset target");
+const presetTarget = await createCopy(ids.people, "preset target");
 await check({
   name: PRESET_STEP,
   photoId: presetTarget,
@@ -682,13 +691,9 @@ await check({
     return answer;
   },
   render: darkensWithin(inSubject),
-  cleanup: () => ({
-    preset_removed: maskPreset
-      ? removeStepPreset(maskPreset.file, maskPresetName, PLUGIN_PRESETS_DIR)
-      : "no preset was created",
-  }),
+  preset: () => maskPreset,
 });
-const background = await cleanCopy(ids.people, "background");
+const background = await createCopy(ids.people, "background");
 await check({
   name: "Background created in the saved settings",
   photoId: background,
@@ -700,7 +705,7 @@ await check({
   ),
   render: darkensWithin(outsideSubject),
 });
-const nothing = await cleanCopy(ids.flat, "nothing found");
+const nothing = await createCopy(ids.flat, "nothing found");
 await check({
   name: "nothing found refused with nothing left",
   photoId: nothing,
@@ -734,7 +739,7 @@ for (const { name, spot } of [
   let copy;
   await check({
     name,
-    setup: async () => (copy = await cleanCopy(ids.arw14, name)),
+    setup: async () => (copy = await createCopy(ids.arw14, name)),
     spot: true,
     call: () => session.tool("create_spot", { photo_ids: [copy], ...spot }, { timeoutMs: AI_TIMEOUT_MS }),
     render: (before, after) => {
@@ -780,7 +785,7 @@ fs.writeFileSync(
   )}\n`,
 );
 fs.rmSync(partialFile, { force: true });
-if (copies.length > 0) await session.tool("remove_photos_from_catalog", { photo_ids: copies, confirm: true });
+await cleanupCopies(session, copies, evidence, readRaw, console.log);
 try {
   await clearMasks(toolData, certified);
 } catch (error) {

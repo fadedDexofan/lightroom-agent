@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { changedEntries } from "./lib/certification.mjs";
+import { changedEntries, DEPTH_STEP, missingDepthMap } from "./lib/certification.mjs";
 import { fixtureIdOrNull, openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 import { createReport } from "./lib/proof.mjs";
 
@@ -100,7 +100,7 @@ const KINDS = [
       }),
   },
   {
-    kind: "depth range",
+    kind: DEPTH_STEP,
     fixture: "depth_heic",
     make: (id) =>
       data("create_range_mask", { photo_ids: [id], type: "depth", depth: { min: 0, max: 0.3 }, adjustments: exposure }),
@@ -169,7 +169,7 @@ try {
         { made, neighbours: before.map((entry) => entry.CorrectionID), created: created.envelope, changed },
       );
     } catch (error) {
-      const noDepthMap = kind === "depth range" && /found no depth map/.test(error.message);
+      const noDepthMap = missingDepthMap(kind, error.cause?.outcome, error.cause?.error);
       report.check(
         noDepthMap
           ? `${kind}: not exercised, Lightroom found no depth map in ${fixture}`

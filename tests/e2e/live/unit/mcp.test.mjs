@@ -65,6 +65,18 @@ test("a tool answer keeps every image block in order beside the envelope", async
   assert.equal(answer.data.regions.length, 2);
 });
 
+test("toolOrThrow keeps the outcome beside the reason when a mask restore is unconfirmed", async () => {
+  const session = new McpSession();
+  session.send = () => {};
+  const pending = session.toolOrThrow("create_range_mask", { photo_ids: ["1"], type: "depth" });
+  const error = "The previous masks could not be confirmed restored: Lightroom read no depth map for this photo";
+  const text = JSON.stringify({ outcome: "unknown", error });
+  const result = { isError: true, content: [{ type: "text", text }] };
+  session.onStdout(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result })}\n`);
+
+  await assert.rejects(pending, { message: `create_range_mask: ${text}`, cause: { outcome: "unknown", error } });
+});
+
 test("a server that exits at start names its exit code and the end of its stderr", async (t) => {
   const { bin } = fakeServerBin(t);
   const saved = { PATH: process.env.PATH, FAKE_SERVER_BEHAVIOUR: process.env.FAKE_SERVER_BEHAVIOUR };
