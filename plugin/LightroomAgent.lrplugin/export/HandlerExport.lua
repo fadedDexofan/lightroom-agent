@@ -832,7 +832,7 @@ function ExportHandler.renderSaved(args, context)
         if args.develop and args.develop.settings and WhiteBalance.derivedMode(args.develop.settings) then
             return { photo_id = tostring(photo.localIdentifier), needs_copy = true }
         end
-        local data = context:timed(
+        local data, reason = context:timed(
             "render",
             "photo " .. tostring(photo.localIdentifier),
             PreviewHandler.privateRender,
@@ -846,7 +846,7 @@ function ExportHandler.renderSaved(args, context)
             data.file_name = fileName
             return data
         end
-        context:warn(PrivateNegative.DEFAULT_FILL_WARNING)
+        context:warn(reason and "Private render unavailable: " .. reason or PrivateNegative.DEFAULT_FILL_WARNING)
         if args.develop then return { photo_id = tostring(photo.localIdentifier), needs_copy = true } end
         return exportSource(args, exported)
     end)

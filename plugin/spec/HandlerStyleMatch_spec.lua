@@ -209,6 +209,21 @@ describe("reference style matching", function()
         assert.same(long, applied["2"].ExtendedToneCurvePV2012)
     end)
 
+    it("requires reference sliders before creating a snapshot", function()
+        reference:getDevelopSettings().Exposure2012 = -999999
+        local ok, reason = pcall(handler.matchPhotoStyle, { reference_photo_id = "1", photo_ids = { "2" } })
+        assert.same({}, events)
+        assert.is_false(ok)
+        assert.matches("Exposure2012", tostring(reason))
+    end)
+
+    it("does not count an unavailable target slider as a change", function()
+        targets[1]:getDevelopSettings().Exposure2012 = -999999
+        local reply = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
+        assert.equals(1, reply.data.results[1].settings_changed)
+        assert.equals(0.5, applied["2"].Exposure2012)
+    end)
+
     it("snapshots before applying global style and counts changed values", function()
         local result = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "3" } })
         assert.same({ "snapshot:2", "apply:2", "snapshot:3", "apply:3" }, events)

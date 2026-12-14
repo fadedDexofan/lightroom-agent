@@ -44,9 +44,14 @@ function GuardedSettingsWrite.describeProblems(problems)
     return text
 end
 
+local function settingsFor(reading, part)
+    if part.requiredKeys then reading:require(part.requiredKeys) end
+    return reading.settings
+end
+
 function GuardedSettingsWrite.read(catalog, photo, part)
-    local settings = DevelopReadBack.savedIn(catalog, photo)
-    return part.read(settings), settings
+    local reading = DevelopReadBack.readIn(catalog, photo)
+    return part.read(settingsFor(reading, part)), reading
 end
 
 local function readOnce(catalog, photo, part, read)
@@ -104,12 +109,13 @@ function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
 end
 
 function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
-    local previous, payload, sent, settings
+    local previous, payload, sent, reading
     local mark = context.ledger:mark()
     local wrote, writeError = LrTasks.pcall(spec.write, context, catalog, photo, spec.description, function()
-        settings = DevelopReadBack.saved(photo)
+        reading = DevelopReadBack.read(photo)
+        local settings = settingsFor(reading, part)
         previous = part.read(settings)
-        payload = spec.build(deepClone(previous), settings)
+        payload = spec.build(deepClone(previous), settings, reading)
         if payload == nil then return nil end
         sent = true
         return deepClone(payload)
@@ -126,7 +132,7 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
             0
         )
     end
-    local result = { previous = previous, settings = settings, mark = mark }
+    local result = { previous = previous, reading = reading, mark = mark }
     if not wrote then
         result.rejected = true
         result.problems = { "Lightroom rejected the write: " .. tostring(writeError) }

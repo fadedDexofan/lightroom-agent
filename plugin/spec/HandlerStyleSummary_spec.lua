@@ -22,6 +22,15 @@ describe("HandlerStyleSummary", function()
         Handler = require "develop/HandlerStyleSummary"
     end
 
+    it("names missing samples in each group without charging the size limit", function()
+        load({ photo(1, 5, "Sony", 100, { Exposure2012 = -999999 }), photo(2, 5, "Sony", 100, { Exposure2012 = 1 }) })
+        local context = helper.requestContext()
+        local result = Handler.summarize({}, context)
+        assert.are.equal(1, result.groups[1].settings.Exposure2012.median)
+        assert.are.equal(0, result.groups[1].settings_omitted)
+        assert.matches("Sony.*1%-400.*Exposure2012.*1", table.concat(context.warnings))
+    end)
+
     it("summarizes numeric settings with odd and even medians", function()
         load({
             photo(1, 5, "Sony", 100, { Exposure2012 = 0.2, Contrast2012 = 10 }),

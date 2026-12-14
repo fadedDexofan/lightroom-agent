@@ -79,6 +79,7 @@ end
 
 local function sampleAt(context, photo, source, frame, range)
     local point = range.samplePoint
+    local settings = source.reading:full()
     local sample, acquired = PrivateNegative.withFinal(photo, SAMPLE_EDGE, function(negative)
         local component = RangeMaskGeometry.newComponent({
             kind = RangeMaskGeometry.COLOR,
@@ -86,7 +87,6 @@ local function sampleAt(context, photo, source, frame, range)
             range = range,
         })
         local entry = MaskTypes.newCorrection(component.MaskName, { component })
-        local settings = source.settings
         settings.MaskGroupBasedCorrections = { entry }
         GuardedMaskWrite.nameAdded(settings.MaskGroupBasedCorrections)
         local params = negative:makeParametersFromSettings(settings, false)

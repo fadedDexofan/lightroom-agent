@@ -13,7 +13,6 @@ local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
-local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local ProfileChoice = PluginLoader.load "profiles/ProfileChoice"
 local Reply = PluginLoader.load "shared/Reply"
@@ -138,12 +137,12 @@ local function preparedRow(photo, selection, preset)
     if not photo then return { not_found = true } end
     local row = { photo_id = tostring(photo.localIdentifier) }
     local base = {}
-    local saved = (selection.keys or selection.profile) and DevelopReadBack.saved(photo)
+    local saved = (selection.keys or selection.profile) and DevelopReadBack.read(photo).settings
     if selection.profile then
         local profile = ProfileChoice.pick(
             selection.profile.candidates,
             selection.profile.bases,
-            ProfileChoice.photoOf(photo, JsonValue.of(saved))
+            ProfileChoice.photoOf(photo, saved)
         )
         overlay(base, profile.settings)
     end
@@ -182,11 +181,12 @@ function PreviewHandler.prepareRenders(args)
 end
 
 local function frameFor(photo, develop)
-    local frame
+    local frame, problem
     LrApplication.activeCatalog():withReadAccessDo(function()
         frame = ImageFrame.readInGate(photo)
-        local merged = {}
-        overlay(merged, frame.settings)
+        problem = frame.reading:problem()
+        if problem then return end
+        local merged = frame.reading:full()
         if develop.base then overlay(merged, develop.base) end
         DevelopHandler.checkCompanions(merged, develop.companions)
         if develop.settings then
@@ -197,15 +197,22 @@ local function frameFor(photo, develop)
         end
         frame.settings = merged
     end)
-    return frame
+    return frame, problem
 end
 
 function PreviewHandler.privateRender(photo, edge, quality, develop)
-    local prepared = develop and frameFor(photo, develop)
-    return PrivateNegative.withFinal(photo, edge, function(negative)
+    local prepared, problem
+    if develop then
+        prepared, problem = frameFor(photo, develop)
+        if problem then return nil, problem end
+    end
+    local rendered, _, reason = PrivateNegative.withFinal(photo, edge, function(negative)
         local frame = prepared or ImageFrame.read(LrApplication.activeCatalog(), photo)
+        local missing = frame.reading:problem()
+        if missing then return nil, missing end
         if not frame.orientation then return end
-        local parameters = negative:makeParametersFromSettings(frame.settings, true)
+        local parameters =
+            negative:makeParametersFromSettings(prepared and frame.settings or frame.reading:full(), true)
         if not parameters then return end
         local blob, width, height = negative:renderToJPEGBlob({
             parameters = parameters,
@@ -227,6 +234,7 @@ function PreviewHandler.privateRender(photo, edge, quality, develop)
         data.route, data.left_on_photo = "private", {}
         return data
     end)
+    return rendered, reason
 end
 
 local function preview(photo, args, deadline, context)

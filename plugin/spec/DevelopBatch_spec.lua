@@ -150,7 +150,7 @@ describe("DevelopBatch.run", function()
                         written = {
                             photo = photo,
                             settings = { Exposure2012 = 0.5 },
-                            before = { Exposure2012 = 0 },
+                            before = DevelopReadBack.fromValues({ Exposure2012 = 0 }),
                             from = from,
                             to = context.ledger:mark(),
                         },

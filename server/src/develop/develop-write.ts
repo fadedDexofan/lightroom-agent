@@ -39,7 +39,7 @@ export async function beforeWrite(read: Promise<PluginReply>): Promise<PluginRep
 
 export async function storedRows(
   inputs: Input[],
-  keys: string[],
+  keys: string[][],
   dispatcher: Pick<Dispatcher, "call">,
   budgetMs: number,
   options?: CallOptions,
@@ -83,7 +83,7 @@ async function judgedAll(
   const stored = reading.length
     ? await storedRows(
         reading.map((index) => items[index].photo_id),
-        [...new Set(unread.flat())],
+        reading.map((index) => unread[index]),
         dispatcher,
         budgetMs,
         options,

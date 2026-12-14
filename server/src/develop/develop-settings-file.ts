@@ -1,7 +1,7 @@
 import { BulkFolder } from "../tools/bulk-files.js";
 import { PluginNotSentError, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
 import { batchItemOf, inputBatch, oncePerPhoto, reasonOf, stoppedAt, type BatchItem } from "../tools/input-batch.js";
-import type { Input, PluginReply } from "../tools/tool-result.js";
+import type { Input, PluginReply, ReplyParts } from "../tools/tool-result.js";
 
 export interface DevelopSettingsFileArgs {
   photo_ids: Input[];
@@ -13,6 +13,7 @@ interface SettingsRow {
   photo_id: string;
   settings: Record<string, unknown>;
   absent: string[];
+  unavailable?: string[];
 }
 
 interface KeyList {
@@ -27,6 +28,7 @@ function rowOf<T>(input: Input, response: PluginReply): BatchItem<T> {
 }
 
 type SettingsRead = (params: { photo_ids: Input[]; keys?: string[] }, timeoutMs: number) => Promise<PluginReply>;
+type ReadRow = SettingsRow & Pick<ReplyParts, "problem" | "warnings">;
 
 async function readSettings(
   send: SettingsRead,
@@ -34,11 +36,16 @@ async function readSettings(
   keys: string[] | undefined,
   timeoutMs: number,
   written: (photoId: string) => boolean,
-): Promise<BatchItem<SettingsRow> | { repeated: Input }> {
+): Promise<BatchItem<ReadRow> | { repeated: Input }> {
   const started = performance.now();
   const left = () => timeoutMs - (performance.now() - started);
-  const read = async (photo: Input, names: string[]) =>
-    rowOf<SettingsRow>(input, await send({ photo_ids: [photo], keys: names }, left()));
+  const read = async (photo: Input, names: string[]) => {
+    const reply = await send({ photo_ids: [photo], keys: names }, left());
+    const row = rowOf<SettingsRow>(input, reply);
+    if (!("value" in row)) return row;
+    const { problem, warnings } = reply.result ?? {};
+    return { value: { ...row.value, problem, warnings } };
+  };
   if (keys) return read(input, keys);
   const listed = rowOf<KeyList>(input, await send({ photo_ids: [input] }, left()));
   if (!("value" in listed)) return listed;
@@ -63,6 +70,8 @@ export async function getDevelopSettingsFile(
     return { error: reasonOf(error), effect: "none" };
   }
   let dispatched = false;
+  const warnings = new Set<string>();
+  const problems = new Set<string>();
   const send: SettingsRead = (params, timeoutMs) =>
     dispatcher.call("get_develop_settings", params, timeoutMs, options).then(
       (reply) => {
@@ -76,9 +85,11 @@ export async function getDevelopSettingsFile(
     );
   const photos: SettingsRow[] = [];
   const read: Input[] = [];
-  const once = oncePerPhoto<SettingsRow>(
+  const once = oncePerPhoto<ReadRow>(
     (input, timeoutMs, written) => readSettings(send, input, args.keys, timeoutMs, written),
-    (row, _fail, input) => {
+    ({ problem, warnings: notices, ...row }, _fail, input) => {
+      for (const warning of notices ?? []) warnings.add(warning);
+      if (problem) problems.add(problem);
       photos.push(row);
       read.push(input);
     },
@@ -90,6 +101,9 @@ export async function getDevelopSettingsFile(
     once.read,
     once.accept,
   );
+  batch.warnings.push(...warnings);
+  if (batch.problem) problems.add(batch.problem);
+  if (problems.size) batch.problem = [...problems].join("; ");
   if (!dispatched || (!photos.length && !batch.remaining.length)) return output.reply(batch, undefined);
   try {
     const file = await output.write(FILE_STEM, "json", Buffer.from(JSON.stringify({ photos })));

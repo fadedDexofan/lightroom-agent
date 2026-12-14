@@ -541,9 +541,9 @@ function GuardedMaskWrite.readBack(catalog, photo, mismatches)
 end
 
 function GuardedMaskWrite.inspect(catalog, photo)
-    local entries, settings = GuardedSettingsWrite.read(catalog, photo, MASKS)
+    local entries, reading = GuardedSettingsWrite.read(catalog, photo, MASKS)
     return {
-        process_version = settings.ProcessVersion,
+        process_version = reading.settings.ProcessVersion,
         mask_count = #entries,
         schema_problems = GuardedMaskWrite.formatProblems(entries),
     }
@@ -607,7 +607,7 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
         if problem then mismatches = { problem } end
     end
     if #mismatches > 0 then failAfterRollback(context, catalog, photo, written.previous, mismatches, written.mark) end
-    return { previous = written.previous, entries = written.actual, settings = written.settings }
+    return { previous = written.previous, entries = written.actual, reading = written.reading }
 end
 
 function GuardedMaskWrite.apply(context, catalog, photo, spec)

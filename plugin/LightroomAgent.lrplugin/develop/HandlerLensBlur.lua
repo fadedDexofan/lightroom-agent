@@ -24,7 +24,7 @@ local function close(a, b) return finite(a) and finite(b) and math.abs(a - b) <=
 local function target(args)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local settings = DevelopReadBack.savedIn(catalog, photo)
+    local settings = DevelopReadBack.readIn(catalog, photo).settings
     local legacy = { [5.0] = "Version 1", [5.7] = "Version 2" }
     local version = legacy[DecimalText.parse(settings.ProcessVersion)]
     if version then Reply.refuse("Lens Blur needs Process Version 3 or later; this photo uses " .. version) end
@@ -59,7 +59,7 @@ local function readPanel(catalog, photo)
     return result
 end
 
-local function stored(photo) return DevelopReadBack.saved(photo).LensBlur or {} end
+local function stored(photo) return DevelopReadBack.read(photo).settings.LensBlur or {} end
 
 local function flush(catalog, photo)
     DevelopSession.requireActive(catalog, photo, "Lens Blur was saved")

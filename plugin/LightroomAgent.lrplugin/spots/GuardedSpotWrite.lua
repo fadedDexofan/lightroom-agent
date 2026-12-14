@@ -67,10 +67,10 @@ local SPOTS = {
     restoresNatively = isEmptyPair,
     restoreRead = function(catalog, photo)
         local sample = AIMaskCompute.sample(catalog, photo)
-        if sample.settings == nil then
+        if sample.reading == nil then
             error("the photo's AI settings do not read current (" .. sample.detail .. ")", 0)
         end
-        return spotPair(sample.settings), sample
+        return spotPair(sample.reading.settings), sample
     end,
     restoreProblems = function(previous, actual, sample)
         if not isEmptyPair(previous) then return JsonValue.differences(previous, actual) end
@@ -166,9 +166,12 @@ local CONVERTED = {
 
 local function earlierChange(key, index, before, after)
     local text = string.format("Lightroom changed the earlier %s[%d]", key, index)
-    local changes = SettingsChanges.differences(before, type(after) == "table" and after or {})
-    if #changes == 0 then return text end
-    return text .. ": " .. SettingsChanges.listed(changes)
+    local comparison = SettingsChanges.compare(
+        DevelopReadBack.fromValues(before),
+        DevelopReadBack.fromValues(type(after) == "table" and after or {})
+    )
+    if comparison.changeCount == 0 then return text end
+    return text .. ": " .. SettingsChanges.listed(comparison.changes)
 end
 
 local function earlierProblems(state, actual, keeps)
@@ -405,19 +408,19 @@ local function readSample(catalog, photo, state)
     local read, sample = LrTasks.pcall(AIMaskCompute.sample, catalog, photo)
     if not read then sample = { detail = Reply.messageOf(sample) } end
     if sample.detail then state.unreadable = sample.detail end
-    if sample.settings then earlierProblems(state, SPOTS.read(sample.settings), EXACT) end
+    if sample.reading then earlierProblems(state, SPOTS.read(sample.reading.settings), EXACT) end
     return sample
 end
 
 local function requireNothingComputing(catalog, photo, state, reason)
     local ready = AIMaskCompute.waitFor(function()
-        local read, spots, settings = LrTasks.pcall(GuardedSettingsWrite.read, catalog, photo, SPOTS)
+        local read, spots, reading = LrTasks.pcall(GuardedSettingsWrite.read, catalog, photo, SPOTS)
         if not read then
             state.unreadable = Reply.messageOf(spots)
             return false
         end
         earlierProblems(state, spots, EXACT)
-        return not AIMaskCompute.pending(settings)
+        return not AIMaskCompute.pending(reading.settings)
     end)
     if not ready then
         error(
@@ -452,11 +455,14 @@ end
 local function restoreAndStop(context, catalog, photo, state, reason, collateral)
     requireNothingComputing(catalog, photo, state, reason)
     local restored = GuardedSettingsWrite.restore(context, catalog, photo, SPOTS, state.previous)
-    local changed = collateral or {}
+    local changed = collateral
     if restored.sample then
-        changed = AIMaskCompute.changesBetween(state.written.settings, restored.sample.settings, KEYS)
+        changed = AIMaskCompute.changesBetween(state.written.reading, restored.sample.reading, KEYS)
     end
-    local changedPart = #changed > 0 and changedText(state, changed) or nil
+    local changedPart = changed and SettingsChanges.unverified(changed)
+    if changed and changed.changeCount > 0 then
+        changedPart = stopText(changedText(state, changed.changes), changedPart)
+    end
     if not isEmptyPair(state.previous) then
         local earlier = earlierSpots(state.previous.RetouchAreas or {})
         error(
@@ -526,9 +532,9 @@ local function settledProblems(request, state, spots)
     return problems
 end
 
-local function confirmed(context, catalog, photo, request, state, settings, reason)
-    local spots = SPOTS.read(settings)
-    local collateral = AIMaskCompute.changesBetween(state.written.settings, settings, KEYS)
+local function confirmed(context, catalog, photo, request, state, reading, reason)
+    local spots = SPOTS.read(reading.settings)
+    local collateral = AIMaskCompute.changesBetween(state.written.reading, reading, KEYS)
     local problems = settledProblems(request, state, spots)
     if #problems > 0 or #state.earlier > 0 then
         restoreAndStop(context, catalog, photo, state, reasonOf(state, reason, problems), collateral)
@@ -567,7 +573,7 @@ local function compute(context, catalog, photo, request, state)
         photo,
         request,
         state,
-        settled.value.settings,
+        settled.value.reading,
         "The new spot was not confirmed after Update AI Settings"
     )
 end
@@ -587,7 +593,7 @@ local function settleHeal(context, catalog, photo, request, state)
                 photo,
                 request,
                 state,
-                sample.settings,
+                sample.reading,
                 "The new spot was not confirmed after Lightroom reported the photo current"
             )
     end
@@ -741,7 +747,8 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
     local photoId = tostring(photo.localIdentifier)
     local route = ROUTES[request.stroke and "stroke" or request.type]
     SpotFormats.requireServed(catalog, photo, request)
-    requireAdmissible(route, GuardedSettingsWrite.read(catalog, photo, SPOTS))
+    local previousSpots, reading = GuardedSettingsWrite.read(catalog, photo, SPOTS)
+    requireAdmissible(route, previousSpots, reading.settings)
     requireCurrent(photo)
     requireTime(context, route, request)
     local planned = storedOf(ImageFrame.forPhoto(catalog, photo), request)
@@ -791,7 +798,10 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
     else
         updated, spots, collateral = settleHeal(context, catalog, photo, request, state)
     end
-    if #collateral > 0 then context:warn("Photo " .. photoId .. ": " .. changedText(state, collateral)) end
+    SettingsChanges.warn(context, collateral, photoId)
+    if collateral.changeCount > 0 then
+        context:warn("Photo " .. photoId .. ": " .. changedText(state, collateral.changes))
+    end
     local generative
     if request.generative then
         generative, spots = convert(context, catalog, photo, state, spots)
@@ -830,9 +840,9 @@ local function requireNoDerivedRowsAlone(spots)
 end
 
 function GuardedSpotWrite.editsSavedSettings(catalog, photo)
-    local spots, settings = GuardedSettingsWrite.read(catalog, photo, SPOTS)
+    local spots, reading = GuardedSettingsWrite.read(catalog, photo, SPOTS)
     requireNoDerivedRowsAlone(spots)
-    return settings.RemoveAreas == nil
+    return reading.settings.RemoveAreas == nil
 end
 
 local function requireSavedOnce(areas, spotId)

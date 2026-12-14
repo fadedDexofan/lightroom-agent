@@ -7,7 +7,7 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local JSON = PluginLoader.load "shared/JSON"
-local JsonValue = PluginLoader.load "shared/JsonValue"
+local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 local Reply = PluginLoader.load "shared/Reply"
 
 local CropTool = {}
@@ -21,15 +21,11 @@ local POLL_SECONDS = 0.25
 local CONFIRM_SECONDS = 2
 local REPLY_SECONDS = DevelopReadBack.REPLY_SECONDS
 
-local function cropOf(photo)
-    local crop = {}
-    for key, value in pairs(DevelopReadBack.saved(photo)) do
-        if type(key) == "string" and key:match("^Crop") then crop[key] = value end
-    end
-    return crop
-end
+local function cropKey(key) return type(key) == "string" and key:match("^Crop") end
+local function compare(before, after) return SettingsChanges.compare(before, after, { scope = cropKey }) end
 
-local function describe(crop)
+local function describe(reading)
+    local crop = reading:only(cropKey)
     local keys = {}
     for key in pairs(crop) do
         keys[#keys + 1] = key
@@ -85,9 +81,11 @@ local function closed(tool) return type(tool) == "string" and tool ~= CROP_TOOL 
 local function settledCrop(photo, closedAt)
     LrTasks.sleep(math.max(0, closedAt + LANDING_SECONDS - LrDate.currentTime()))
     local latest
-    local held = DevelopSession.heldFor(JsonValue.equal)
+    local held = DevelopSession.heldFor(
+        function(left, right) return SettingsChanges.unchanged(compare(left, right)) end
+    )
     local settled = DevelopSession.waitFor(function()
-        latest = cropOf(photo)
+        latest = DevelopReadBack.read(photo)
         return held(latest) >= STEADY_SECONDS
     end, closedAt + LIMIT_SECONDS - LrDate.currentTime(), POLL_SECONDS)
     return settled, latest
@@ -117,7 +115,7 @@ function CropTool.close(context, catalog, reserveSeconds)
         )
         return nil
     end
-    local before = cropOf(photo)
+    local before = DevelopReadBack.read(photo)
     local mark = context.ledger:mark()
     recordCrop(context, photo, recorded)
     local switched = switchSince(context, catalog, photo, recorded)
@@ -149,6 +147,12 @@ function CropTool.close(context, catalog, reserveSeconds)
         )
         return unsettled(id)
     end
+    local result = compare(before, after)
+    local problem = SettingsChanges.unverified(result)
+    if problem then
+        context:warn("The crop of photo " .. id .. " could not be confirmed: " .. problem)
+        return unsettled(id)
+    end
     local crops = "before " .. describe(before) .. "; after " .. describe(after)
     if not settled then
         context:warn(
@@ -162,7 +166,7 @@ function CropTool.close(context, catalog, reserveSeconds)
         )
         return unsettled(id)
     end
-    if JsonValue.equal(before, after) then
+    if SettingsChanges.unchanged(result) then
         context.ledger:undone(mark, written)
         return { photo_id = id, crop_changed = false }
     end

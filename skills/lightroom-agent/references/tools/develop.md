@@ -8,6 +8,12 @@
 
 ## Write develop settings
 
+- Check each photo’s `unavailable` in `get_develop_settings` before saving values for recovery. If a key you need appears there, open the photo in Develop and read again. A request for that value is `partial`. Keep the other values and never substitute zero for a missing reading.
+- A write that cannot confirm a written or derived key is `unknown`. Read the photo before retrying. A warning about another key becoming unavailable can accompany a confirmed write. A value becoming available alone cannot confirm a reset.
+- Auto waits for the sliders it needs in Develop. A timeout before it sends anything is `failed`. If Auto Tone ran first, the photo is `unknown`.
+- When a private render lacks saved values, check the warning and route. Export of saved settings adds an Export history step and marks the photo exported. A temporary development uses a copy. An unavailable companion needed to validate the settings blocks the render.
+- Check missing sample counts in `summarize_develop_settings` warnings before relying on a group median. A style match needs the reference sliders available before it takes snapshots.
+
 - `set_develop_settings` writes by the SDK names; never invent key names, since the schema lists every key it accepts. Never write the raw `Crop*` keys: use `set_crop`.
 - Colour Grading's shadow and highlight hue and saturation, and Balance, are stored under the `SplitToning*` names (`SplitToningShadowHue`, `SplitToningHighlightSaturation`, `SplitToningBalance`); their luminance (`ColorGradeShadowLum`, `ColorGradeHighlightLum`), midtones, global and blending under `ColorGrade*`.
 - To restore the camera white balance or let Lightroom choose it, send `WhiteBalance` as `As Shot` or `Auto` without slider values in `set_develop_settings` or its batch form. The mode gets its own history step before the other keys. If Lightroom already shows that label, the tool leaves white balance unchanged and warns you. This cannot repair stale values. If the mode or slider pair is unconfirmed, the photo is `unknown` and the tool skips the other keys. Read the settings and check a fresh render before retrying.
@@ -83,7 +89,7 @@ To re-crop, read and keep `get_crop`. A tighter frame inside the current crop is
 
 ## Presets, copying and automatic adjustments
 
-- Run `copy_develop_settings` with `dry_run` first, and for a set always name the keys. A full copy replaces the targets' masks. Each profile or white-balance paste overwrites Lightroom's Develop clipboard: tell the person if they rely on it. To derive Auto values on a RAW, use `set_develop_settings` with `WhiteBalance` set to `Auto`. Copying that label alone as a stored setting is refused. For a full copy involving a DNG, check `white_balance_left` for targets that kept their own white balance. Judge white balance moved between a RAW and a JPEG on a render.
+- Run `copy_develop_settings` with `dry_run` first, and for a set always name the keys. A full copy skips unavailable settings and leaves white balance intact if any part is unavailable. A named white-balance copy needs the whole family available. Check the preview’s `unavailable` rows even for targets outside `details`. Resend `remaining`. A full copy replaces the targets' masks. Each profile or white-balance paste overwrites Lightroom's Develop clipboard: tell the person if they rely on it. To derive Auto values on a RAW, use `set_develop_settings` with `WhiteBalance` set to `Auto`. Copying that label alone as a stored setting is refused. For a full copy involving a DNG, check `white_balance_left` for targets that kept their own white balance. Judge white balance moved between a RAW and a JPEG on a render.
 - `apply_develop_preset` and `copy_develop_settings` compute AI masks on each target ([masks](masks.md#ai-masks-judged-on-the-photo)).
 - `match_photo_style` transfers the global look and leaves out what describes one photo; transfer a crop, white balance or masks by other means, one photo at a time. HDR editing stays per photo: `match_photo_style` never carries `HDREditMode`, `HDRMaxValue` or the SDR sliders, so turn HDR on per target with `set_develop_settings`.
 - Saving, comparing and exporting presets: [looks](../workflow/looks.md#make-a-preset-from-a-tuned-look).

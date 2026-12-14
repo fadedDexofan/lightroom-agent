@@ -329,6 +329,15 @@ describe("HandlerRotate", function()
         end
     )
 
+    it("leaves an indeterminate crop on the ledger", function()
+        setup({ module = "develop", tool = "crop" })
+        crops[photos[3]].CropRight = -999999
+        local _, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+        assert.are.same({ { photo_id = "3", crop_changed = JSON.null } }, reply.data.crop_tool_closed)
+        assert.matches("CropRight", reply.warnings[1])
+        assert.are.same({ "the crop of photo 3", "rotateLeft" }, currentContext.ledger:live())
+    end)
+
     it("closes_the_crop_tool_once: a crop still moving at 7 s is reported as not settled and kept", function()
         local moving = {}
         for step = 1, 16 do

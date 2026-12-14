@@ -294,8 +294,8 @@ end
 local function settingsOfSource(args)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local sourceSettings = DevelopReadBack.savedIn(catalog, photo)
     local keys = args.settings or {}
+    local sourceSettings = DevelopReadBack.readIn(catalog, photo):require(keys)
     UprightMode.refuseWithoutGuides(sourceSettings, keys, ": leave " .. UprightMode.KEY .. " out")
 
     local captured = {}
@@ -388,7 +388,7 @@ local function applyPreset(context, catalog, selectedPreset, photo, reserved, ad
     local held, admitted
     CatalogWrite.run(context, catalog, "Apply Develop Preset", function()
         stage.entered = true
-        local settings = DevelopReadBack.saved(photo)
+        local settings = DevelopReadBack.read(photo).settings
         local current = normalizedPresetSettings(selectedPreset.preset)
         if not JsonValue.equal(withoutVolatileIds(current), withoutVolatileIds(reserved)) then
             Reply.refuse(
@@ -441,7 +441,7 @@ local function previewPlan(settings, masks)
     if masks then planned.MaskGroupBasedCorrections = masks end
     return {
         keys = JsonValue.sortedKeys(planned),
-        values = withoutVolatileIds(withoutComputedAIMaskData(planned)),
+        values = DevelopReadBack.fromValues(planned),
         masks = masks ~= nil,
     }
 end
@@ -460,10 +460,18 @@ local function listing(result)
             and not group
             and { disposition = balance.disposition, reason = balance.reason, photo_ids = { photoId } }
         local bytes = row and appendedBytes(result.profiles_left, row) or 0
+        local unavailable = target.unavailable
+        if unavailable then
+            bytes = bytes + appendedBytes(result.unavailable or {}, unavailable) + (result.unavailable and 0 or #"[]")
+        end
         if group then bytes = bytes + appendedBytes(group.photo_ids, photoId) end
         if opened then bytes = bytes + appendedBytes(balances, opened) + (#balances == 0 and #"[]" or 0) end
         if used + bytes > DRY_RUN_LISTED_BUDGET then return false end
         used = used + bytes
+        if unavailable then
+            result.unavailable = result.unavailable or {}
+            result.unavailable[#result.unavailable + 1] = unavailable
+        end
         if row then result.profiles_left[#result.profiles_left + 1] = row end
         if group then group.photo_ids[#group.photo_ids + 1] = photoId end
         if opened then
@@ -475,7 +483,7 @@ local function listing(result)
     end
 end
 
-local function previewDevelopSettings(catalog, entries, resolved, targetOf, lists, declaredPresetOnly)
+local function previewDevelopSettings(context, catalog, entries, resolved, targetOf, lists, declaredPresetOnly)
     local result = {
         dry_run = true,
         targets = 0,
@@ -497,24 +505,37 @@ local function previewDevelopSettings(catalog, entries, resolved, targetOf, list
     end
     local remaining, list = {}, listing(result)
     local detailBytes, missingBytes = 0, 0
-    local function countTarget(entry, current, target)
+    local function countTarget(entry, reading, target)
+        local current = reading.settings
         local plan = target.plan
         result.targets = result.targets + 1
-        if plan.masks and current.MaskGroupBasedCorrections == nil then current.MaskGroupBasedCorrections = {} end
+        local function previewRead(settings, key)
+            local value = settings[key]
+            if key == "MaskGroupBasedCorrections" then
+                if plan.masks and value == nil then return {} end
+                value = withoutComputedAIMaskData({ MaskGroupBasedCorrections = value }).MaskGroupBasedCorrections
+            end
+            return withoutVolatileIds(value)
+        end
+        local comparison = SettingsChanges.compare(reading, plan.values, { scope = plan.keys, values = previewRead })
+        local changes = {}
+        for _, change in ipairs(comparison.changes) do
+            changes[change.key] = true
+        end
         local detail = { id = tostring(entry.id), changes = {} }
         local changed = target.whiteBalance ~= nil and target.whiteBalance.disposition == "pasted"
         for _, key in ipairs(plan.keys) do
-            if declaredPresetOnly and current[key] == nil then
+            if declaredPresetOnly and reading:state(key) ~= "settled" then
                 result.unknown_current_totals[key] = (result.unknown_current_totals[key] or 0) + 1
-            elseif not JsonValue.equal(current[key], plan.values[key]) then
+            elseif changes[key] then
                 changed = true
                 result.setting_totals[key] = (result.setting_totals[key] or 0) + 1
                 detail.changes[#detail.changes + 1] = {
                     key = key,
                     before_present = current[key] ~= nil,
-                    after_present = plan.values[key] ~= nil,
-                    before = previewValue(current[key]),
-                    after = previewValue(plan.values[key]),
+                    after_present = plan.values:state(key) == "settled",
+                    before = previewValue(previewRead(current, key)),
+                    after = previewValue(previewRead(plan.values.settings, key)),
                 }
             end
         end
@@ -547,10 +568,13 @@ local function previewDevelopSettings(catalog, entries, resolved, targetOf, list
         end
     end
     for _, entry in ipairs(entries) do
-        local current = withoutVolatileIds(withoutComputedAIMaskData(DevelopReadBack.savedIn(catalog, entry.photo)))
-        local target = targetOf(entry.photo, current)
-        if list(tostring(entry.photo.localIdentifier), target) then
-            countTarget(entry, current, target)
+        local reading = DevelopReadBack.readIn(catalog, entry.photo)
+        local target = targetOf(entry.photo, reading.settings)
+        local names = DevelopReadBack.unavailableNames(reading, target.scope or target.plan.keys)
+        local photoId = tostring(entry.photo.localIdentifier)
+        target.unavailable = #names > 0 and { photo_id = photoId, keys = names } or nil
+        if list(photoId, target) then
+            countTarget(entry, reading, target)
         else
             remaining[#remaining + 1] = entry.id
         end
@@ -562,6 +586,9 @@ local function previewDevelopSettings(catalog, entries, resolved, targetOf, list
     while #result.missing > 0 and #JSON:encode(result) > 20000 do
         table.remove(result.missing)
         result.missing_truncated = true
+    end
+    if result.unavailable then
+        context:warn("Unavailable settings were not compared. See unavailable for each photo.")
     end
     return result, remaining
 end
@@ -599,7 +626,7 @@ local function presetOperation(context, catalog, selectedPreset, presetSettings,
     end
 
     local function applyOne(photo)
-        local before = DevelopReadBack.before(DevelopReadBack.savedIn(catalog, photo))
+        local before = DevelopReadBack.readIn(catalog, photo)
         local stage, replaced = {}, nil
         local written = DevelopReadBack.attempt(context, photo, presetSettings, before, function(entry)
             stage.admitted = function(admitted)
@@ -615,7 +642,7 @@ local function presetOperation(context, catalog, selectedPreset, presetSettings,
 
     local preflight = admit
         and function(photo)
-            admit(photo, DevelopReadBack.savedIn(catalog, photo), presetSettings.MaskGroupBasedCorrections)
+            admit(photo, DevelopReadBack.readIn(catalog, photo).settings, presetSettings.MaskGroupBasedCorrections)
         end
     return {
         apply = applyOne,
@@ -631,7 +658,17 @@ function DevelopHandler.applyDevelopPreset(args, context)
     if args.dry_run then
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
         local target = { plan = previewPlan(presetSettings) }
-        return (previewDevelopSettings(catalog, entries, resolved, function() return target end, {}, true))
+        local preview, remaining = previewDevelopSettings(
+            context,
+            catalog,
+            entries,
+            resolved,
+            function() return target end,
+            {},
+            true
+        )
+        if #remaining > 0 then return Reply.parts({ data = preview, remaining = remaining }) end
+        return preview
     end
     local operation = presetOperation(context, catalog, selectedPreset, presetSettings, args.replace_masks)
     local batch = PhotoBatch.run(context, catalog, {
@@ -675,33 +712,35 @@ function DevelopHandler.profileChoices(args)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local facts
-    catalog:withReadAccessDo(
-        function() facts = ProfileChoice.photoOf(photo, JsonValue.of(DevelopReadBack.saved(photo))) end
-    )
+    catalog:withReadAccessDo(function() facts = ProfileChoice.photoOf(photo, DevelopReadBack.read(photo).settings) end)
     return ProfileChoice.choices(args.profiles, facts)
 end
 
 local function profilePhoto(context, catalog, photo, args)
-    if args.candidates ~= nil then
-        local before, chosen
-        CatalogWrite.developSettings(context, catalog, photo, "Set Profile", function()
-            before = JsonValue.of(DevelopReadBack.saved(photo))
-            chosen = ProfileChoice.pick(args.candidates, args.bases, ProfileChoice.photoOf(photo, before))
-            return chosen.settings
-        end)
-        local after = DevelopReadBack.afterWrite(context, catalog, photo)
+    local before, chosen
+    local amount = args.amount and args.amount / 100
+    CatalogWrite.developSettings(
+        context,
+        catalog,
+        photo,
+        args.candidates and "Set Profile" or "Set Profile Amount",
+        function()
+            before = DevelopReadBack.read(photo)
+            if args.candidates then
+                chosen = ProfileChoice.pick(args.candidates, args.bases, ProfileChoice.photoOf(photo, before.settings))
+                return chosen.settings
+            end
+            return { Look = ProfileLook.withAmount(ProfileLook.requireAmountTarget(before.settings), amount) }
+        end
+    )
+    local after = DevelopReadBack.readAfterWrite(context, catalog, photo)
+    if chosen then
         ProfileLook.requireNamed(before, after, chosen.settings)
-        return ProfileLook.answer(after)
+    else
+        ProfileLook.requireAmount(before, after, amount)
     end
-    local amount = args.amount / 100
-    local before
-    CatalogWrite.developSettings(context, catalog, photo, "Set Profile Amount", function()
-        before = JsonValue.of(DevelopReadBack.saved(photo))
-        return { Look = ProfileLook.withAmount(ProfileLook.requireAmountTarget(before), amount) }
-    end)
-    local after = DevelopReadBack.afterWrite(context, catalog, photo)
-    ProfileLook.requireAmount(before, after, amount)
-    return ProfileLook.answer(after)
+    SettingsChanges.warn(context, SettingsChanges.availability(before, after), photo.localIdentifier)
+    return ProfileLook.answer(after.settings)
 end
 
 function DevelopHandler.setProfile(args, context)
@@ -721,7 +760,9 @@ local function copyMasks(context, catalog, photo, masks, aiMasks)
     write.subject = "the copied AI masks"
     write.replaces = true
     local computed = AIMaskCompute.run(context, catalog, photo, write)
-    return computed.previous, AIMaskCompute.changesSince(catalog, photo, computed.settings, AIMaskCompute.MASK_KEYS)
+    local comparison = AIMaskCompute.changesSince(catalog, photo, computed.reading, AIMaskCompute.MASK_KEYS)
+    SettingsChanges.warn(context, comparison, photo.localIdentifier)
+    return computed.previous, comparison.changes
 end
 
 local function replaceMasks(context, catalog, photo, target, masks, aiMasks, processVersion)
@@ -800,13 +841,8 @@ end
 
 local function copyPayload(sourceSettings, names, masks, skip)
     local rest, absent = copiedSettings(sourceSettings, names, skip)
-    local requested = { MaskGroupBasedCorrections = masks and true or nil }
-    for key in pairs(rest) do
-        requested[key] = true
-        for _, derived in ipairs(DevelopReadBack.derivedFrom(key)) do
-            requested[derived] = true
-        end
-    end
+    local requested = DevelopReadBack.writtenKeys(rest)
+    if masks then requested.MaskGroupBasedCorrections = true end
     return { rest = rest, absent = absent, requested = requested, empty = masks == nil and next(rest) == nil }
 end
 
@@ -849,15 +885,16 @@ local COPY_UNITS = { ProfileLook.UNIT, WhiteBalance.UNIT }
 
 function DevelopHandler.copyDevelopSettings(args, context)
     local catalog = LrApplication.activeCatalog()
-    local sourceSettings
-
     local source = PhotoLookup.requireOne(catalog, args.source_photo_id)
-    sourceSettings = DevelopReadBack.savedIn(catalog, source)
+    local sourceReading = DevelopReadBack.readIn(catalog, source)
+    local sourceSettings = args.settings and sourceReading:require(args.settings) or sourceReading:settled()
+    local balanceProblem = sourceReading:problem(WhiteBalance.KEYS)
 
     local named = args.settings ~= nil
     local profileUnit = not named
     for _, key in ipairs(args.settings or {}) do
         if key == Contract.PROFILE_UNIT then profileUnit = true end
+        if balanceProblem and WhiteBalance.inFamily(key) then Reply.refuse(balanceProblem) end
     end
     UprightMode.refuseWithoutGuides(
         sourceSettings,
@@ -870,6 +907,11 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local whole = copyPayload(sourceSettings, args.settings, masks, function() return false end)
     local withoutBalance = copyPayload(sourceSettings, args.settings, masks, WhiteBalance.inFamily)
     if not named then
+        for _, key in ipairs(DevelopReadBack.unavailableNames(sourceReading)) do
+            if not WhiteBalance.inFamily(key) then
+                context:warn("A full copy left out the unavailable source setting " .. key)
+            end
+        end
         local filterNames = {}
         for _, filter in ipairs(DevelopReadBack.filtersOf(sourceSettings)) do
             filterNames[#filterNames + 1] = type(filter) == "table" and tostring(filter.Name) or "unnamed"
@@ -913,6 +955,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         local ordinary, ordinaryIds = {}, {}
         for _, entry in ipairs(entries) do
             local decision = WhiteBalance.decide(sourceIdentity.kind, identityOf(entry.photo).kind, args.settings)
+            if balanceProblem and not named then decision = { disposition = "left", reason = balanceProblem } end
             whiteBalance[entry.photo] = decision
             if decision.disposition == "ordinary" then
                 ordinary[#ordinary + 1] = entry.photo
@@ -937,28 +980,38 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local function profileLeftOf(photo, settings)
         return profileUnit and ProfileLook.leftReason(sourceIdentity, identityOf(photo, settings)) or nil
     end
-    local function balanceRefusal(photo, payload, read)
+    local function balanceRefusal(photo, payload, current)
         local kind = identityOf(photo).kind
         if not named and (payload == withoutBalance or kind ~= "DNG" and sourceIdentity.kind ~= "DNG") then
             return nil
         end
-        return WhiteBalance.refusal(kind, read(photo), payload.rest)
+        return WhiteBalance.refusal(kind, current or DevelopReadBack.read(photo).settings, payload.rest)
     end
     local function balancePlan(photo, current)
         local decision = whiteBalance[photo]
         if decision.disposition ~= "ordinary" then return decision, withoutBalance end
-        local refusal = balanceRefusal(photo, whole, function() return current end)
+        local ok, refusal = LrTasks.pcall(balanceRefusal, photo, whole, current)
+        if not ok then return { disposition = "refused", reason = Reply.messageOf(refusal) }, withoutBalance end
         if refusal then return { disposition = named and "refused" or "left", reason = refusal }, withoutBalance end
         return decision, whole
+    end
+    local function pasteUnit(decision, profileLeft, settings)
+        if decision.disposition == "pasted" then return WhiteBalance.UNIT end
+        if profileUnit and not profileLeft and not ProfileLook.sameProfile(sourceSettings, settings) then
+            return ProfileLook.UNIT
+        end
     end
     if args.dry_run then
         local entries, _, resolved = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
         prepare(entries)
         if absentProblem then context:warn(absentProblem) end
+        if not named and balanceProblem then
+            context:warn("A full copy leaves the white balance on each target. " .. balanceProblem)
+        end
         local plans =
             { [whole] = previewPlan(whole.rest, masks), [withoutBalance] = previewPlan(withoutBalance.rest, masks) }
         local unwritten = previewPlan({})
-        local preview, remaining = previewDevelopSettings(catalog, entries, resolved, function(photo, current)
+        local preview, remaining = previewDevelopSettings(context, catalog, entries, resolved, function(photo, current)
             local decision, payload = balancePlan(photo, current)
             local refusal = decision.disposition == "pasted"
                 and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
@@ -969,7 +1022,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 profileLeft = profileLeftOf(photo, current),
                 whiteBalance = decision.disposition ~= "ordinary" and decision or nil,
             }
-            if profileUnit and not target.profileLeft and not ProfileLook.sameProfile(sourceSettings, current) then
+            local unit = pasteUnit(decision, target.profileLeft, current)
+            target.scope = DevelopReadBack.writeScope(payload.requested, unit and unit.requiredKeys)
+            if unit == ProfileLook.UNIT then
                 target.change = {
                     key = "profile",
                     before = ProfileLook.nameOf(current),
@@ -987,22 +1042,17 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local function copyOne(photo)
         if whiteBalance[photo].disposition == "refused" then Reply.refuse(whiteBalance[photo].reason) end
         local photoId = tostring(photo.localIdentifier)
-        local settings = DevelopReadBack.savedIn(catalog, photo)
+        local before = DevelopReadBack.readIn(catalog, photo)
+        local settings = before.settings
         local decision, payload = balancePlan(photo, settings)
         if decision.disposition == "refused" then Reply.refuse(decision.reason) end
-        local before = DevelopReadBack.before(settings)
-        local snapshot = JsonValue.of(settings)
-        local target = identityOf(photo, snapshot)
+        local target = identityOf(photo)
+        target.reading = before
         local left = {
             [ProfileLook.UNIT] = profileLeftOf(photo, settings),
             [WhiteBalance.UNIT] = decision.reason,
         }
-        local unit
-        if decision.disposition == "pasted" then
-            unit = WhiteBalance.UNIT
-        elseif profileUnit and not left[ProfileLook.UNIT] and not ProfileLook.sameProfile(sourceSettings, settings) then
-            unit = ProfileLook.UNIT
-        end
+        local unit = pasteUnit(decision, left[ProfileLook.UNIT], settings)
         local refusal = unit and maskRefusal(catalog, photo, settings, masks, payload.rest.ProcessVersion)
         if refusal then Reply.refuse(refusal) end
         local written, decided = DevelopReadBack.attempt(context, photo, {}, before, function(entry)
@@ -1014,12 +1064,13 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 left[unit] = result.reason
             end
             if result.changedNothing then changedNothing[#changedNothing + 1] = photoId end
-            if payload.empty and not result.settings then
+            if payload.empty and not result.reading then
                 local profileLeft = left[ProfileLook.UNIT]
                 if profileLeft then return { refused = "the profile was left: " .. profileLeft } end
                 return { unchanged = true }
             end
             entry.settings = payload.rest
+            entry.pastedKeys = result.requiredKeys
             entry.unchanged = payload.empty and result.changedNothing
             local changes = {}
             if not payload.empty then
@@ -1032,7 +1083,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
                     payload.rest,
                     masks,
                     aiMasks,
-                    function() return balanceRefusal(photo, payload, DevelopReadBack.saved) end
+                    function() return balanceRefusal(photo, payload) end
                 )
                 if refused then return { refused = refused } end
             end
@@ -1046,10 +1097,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
                     skipped[change.key] = true
                 end
             end
-            local baseline = result.settings or snapshot
-            local compare = entry.unchanged and SettingsChanges.differences or SettingsChanges.between
+            local baseline = result.reading or before
             entry.compare = function(stored)
-                local problem = ProfileLook.finalProblem(compare, baseline, stored, skipped)
+                local problem = ProfileLook.finalProblem(baseline, stored, skipped, entry.unchanged)
                 if #refreshed == 0 then return problem end
                 local refresh = AIMaskCompute.changedMoreText(refreshed)
                 return problem and problem .. "; " .. refresh or refresh
@@ -1129,7 +1179,7 @@ function DevelopHandler.matchPhotoStyle(args, context)
     local function readReference()
         local style = {}
         catalog:withReadAccessDo(function()
-            local reference = DevelopReadBack.saved(source)
+            local reference = DevelopReadBack.read(source):require(function(key) return STYLE_KEYS[key] end)
             grayscale = reference.ConvertToGrayscale == true
             for key in pairs(STYLE_KEYS) do
                 style[key] = DevelopCurves.read(reference, key)
@@ -1139,14 +1189,19 @@ function DevelopHandler.matchPhotoStyle(args, context)
     end
 
     local function matchOne(photo)
-        local current = DevelopReadBack.savedIn(catalog, photo)
-        if (current.ConvertToGrayscale == true) ~= grayscale then
+        local current = DevelopReadBack.readIn(catalog, photo)
+        if (current.settings.ConvertToGrayscale == true) ~= grayscale then
             Reply.refuse("treatment differs from the reference; convert it with set_treatment, then match")
         end
         local photoId = tostring(photo.localIdentifier)
-        local changed = 0
-        for key, value in pairs(settings) do
-            if not JsonValue.equal(value, DevelopCurves.read(current, key)) then changed = changed + 1 end
+        local comparison = SettingsChanges.compare(
+            current,
+            DevelopReadBack.fromValues(settings),
+            { scope = JsonValue.sortedKeys(settings), values = DevelopCurves.read }
+        )
+        local changed = comparison.changeCount
+        if comparison.unavailableCount > 0 then
+            context:warn("Photo " .. photoId .. ": " .. SettingsChanges.unverified(comparison))
         end
         styleMatchSerial = styleMatchSerial + 1
         local name = string.format(
@@ -1156,25 +1211,19 @@ function DevelopHandler.matchPhotoStyle(args, context)
             styleMatchSerial
         )
         local snapshot
-        local written = DevelopReadBack.attempt(
-            context,
-            photo,
-            settings,
-            DevelopReadBack.before(current),
-            function(entry)
-                snapshot = HandlerSnapshots.createVerified(context, catalog, photo, name, false)
-                entry.kept = "the style was not confirmed stored and recovery snapshot "
-                    .. tostring(snapshot.name)
-                    .. " was kept"
-                CatalogWrite.developSettings(
-                    context,
-                    catalog,
-                    photo,
-                    "Match Photo Style",
-                    function() return DevelopCurves.forWrite(settings) end
-                )
-            end
-        )
+        local written = DevelopReadBack.attempt(context, photo, settings, current, function(entry)
+            snapshot = HandlerSnapshots.createVerified(context, catalog, photo, name, false)
+            entry.kept = "the style was not confirmed stored and recovery snapshot "
+                .. tostring(snapshot.name)
+                .. " was kept"
+            CatalogWrite.developSettings(
+                context,
+                catalog,
+                photo,
+                "Match Photo Style",
+                function() return DevelopCurves.forWrite(settings) end
+            )
+        end)
         return { written = written, match = { photo_id = photoId, snapshot = snapshot, settings_changed = changed } }
     end
 
@@ -1231,15 +1280,16 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
     local warningPhotoId = sourcePhotoId or tostring(photo.localIdentifier)
     local before, compare
     local from = context.ledger:mark()
-    local function check(saved)
-        DevelopHandler.checkCompanions(saved, companions)
-        before = DevelopReadBack.before(saved)
+    local function check(reading)
+        DevelopHandler.checkCompanions(reading.settings, companions)
+        before = before or reading
     end
     if plan.mode then compare = WhiteBalance.writeMode(context, catalog, photo, plan.mode, check, warningPhotoId) end
     if next(written) then
         CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
-            local saved = DevelopReadBack.saved(photo)
-            check(saved)
+            local reading = DevelopReadBack.read(photo)
+            check(reading)
+            local saved = reading.settings
             local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
             if refusal then Reply.refuse(refusal) end
             return written
@@ -1248,7 +1298,7 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
     Log.info(string.format("Set develop settings on photo %s", tostring(photo.localIdentifier)))
     local entry = DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
     entry.compare = compare
-    entry.warningOf = function(stored) return LensProfile.scaleWarning(settings, stored, warningPhotoId) end
+    entry.warningOf = function(reading) return LensProfile.scaleWarning(settings, reading, warningPhotoId) end
     entry.removable = DevelopReadBack.removable(settings)
     return entry
 end
@@ -1419,7 +1469,7 @@ for rank, version in ipairs(Contract.PROCESS_VERSIONS) do
 end
 
 local function refuseMaskedDowngrade(catalog, photo)
-    local masks = DevelopReadBack.savedIn(catalog, photo).MaskGroupBasedCorrections
+    local masks = DevelopReadBack.readIn(catalog, photo).settings.MaskGroupBasedCorrections
     if masks and next(masks) ~= nil then
         Reply.refuse(
             "Process-version downgrades are refused on photos with masks;"
@@ -1471,34 +1521,29 @@ local AUTO_PHOTO_AND_RESTORE_SECONDS = 60
 local AUTO_SETTLE_TIMEOUT_SECONDS = Contract.AUTO_CHANGE_WAIT_SECONDS
 local AUTO_STEADY_SECONDS = 1
 
-local function autoValues(settings, keys)
-    local values = {}
-    for _, key in ipairs(keys) do
-        values[key] = settings[key]
-    end
-    return values
-end
-
 local function autoOperation(context, catalog, photo, name, keys, controllerFunction, unchangedText)
-    local before = autoValues(DevelopReadBack.savedIn(catalog, photo), keys)
+    local before, pending
+    waitFor(function()
+        before = DevelopReadBack.readIn(catalog, photo)
+        pending = before:problem(keys)
+        return not pending
+    end, AUTO_SETTLE_TIMEOUT_SECONDS)
+    if pending then Reply.refuse(pending) end
     CatalogWrite.develop(context, catalog, photo, controllerFunction)
     DevelopSession.commitPendingEdits()
-    local latest, pending
-    local held = DevelopSession.heldFor(JsonValue.equal)
-    local function readValues()
-        local settings
-        settings, pending = DevelopReadBack.sampleIn(catalog, photo)
-        return settings and autoValues(settings, keys)
+    local latest
+    local function same(left, right)
+        return SettingsChanges.unchanged(SettingsChanges.compare(left, right, { scope = keys }))
     end
+    local held = DevelopSession.heldFor(same)
     local settled = context:timed("settle", name, waitFor, function()
-        latest = DevelopSession.readBack(catalog, photo, readValues)
-        return held(latest) >= AUTO_STEADY_SECONDS and latest ~= nil and not JsonValue.equal(before, latest)
+        latest = DevelopSession.readBack(catalog, photo, DevelopReadBack.readIn, catalog, photo)
+        pending = latest:problem(keys)
+        return held(latest) >= AUTO_STEADY_SECONDS and not pending and not same(before, latest)
     end, AUTO_SETTLE_TIMEOUT_SECONDS)
     if settled then return end
     if pending then error(pending, 0) end
-    if JsonValue.equal(before, latest) then
-        error(string.format(unchangedText, name, AUTO_SETTLE_TIMEOUT_SECONDS), 0)
-    end
+    if same(before, latest) then error(string.format(unchangedText, name, AUTO_SETTLE_TIMEOUT_SECONDS), 0) end
     error("Auto settings did not settle; check this photo before retrying", 0)
 end
 
@@ -1599,11 +1644,13 @@ local RESET_PHOTO_AND_RESTORE_SECONDS = 60
 local RESET_LANDING_WAIT_SECONDS = Contract.RESET_LANDING_WAIT_SECONDS
 
 local function resetPhoto(context, catalog, photo)
-    local before = DevelopReadBack.savedIn(catalog, photo)
+    local before = DevelopReadBack.readIn(catalog, photo)
     CatalogWrite.develop(context, catalog, photo, "resetAllDevelopAdjustments")
     DevelopSession.commitPendingEdits()
     context:timed("settle", "reset", LrTasks.sleep, RESET_LANDING_WAIT_SECONDS)
-    if #DevelopReadBack.changedEdits(before, DevelopReadBack.savedIn(catalog, photo)) == 0 then
+    local changed, problem = DevelopReadBack.changedEdits(before, DevelopReadBack.readIn(catalog, photo))
+    if not changed then
+        if problem then error(problem, 0) end
         error(
             string.format(
                 "no edit a reset clears (develop sliders, crop, Upright, profile, masks, spots, Enhance)"

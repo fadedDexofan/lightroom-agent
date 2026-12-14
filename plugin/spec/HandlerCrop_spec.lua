@@ -61,6 +61,20 @@ describe("HandlerCrop", function()
         assert.is_truthy(context.warnings[1]:find("PerspectiveUpright 1", 1, true))
     end)
 
+    it("reads a frame without consulting unrelated lens values", function()
+        local Handler =
+            setup({ LensProfileVignettingScale = -999999, LensProfileEnable = 1, LensProfileDistortionScale = 0 })
+        local crop = Handler.read({ photo_ids = { "7" } }, helper.requestContext())
+        assert.are.same({ width = 1500, height = 1000 }, crop.size)
+    end)
+
+    it("does not invent a default for an unavailable coordinate", function()
+        local Handler = setup({ CropRight = -999999 })
+        local ok, problem = pcall(Handler.read, { photo_ids = { "7" } }, helper.requestContext())
+        assert.is_false(ok)
+        assert.matches("CropRight", tostring(problem))
+    end)
+
     it("reads the current crop as the frame in the photo as displayed before any crop, with its pixel size", function()
         local Handler = setup({ CropLeft = 0.15, CropTop = 0.1, CropRight = 0.92, CropBottom = 0.9, CropAngle = 8 })
 

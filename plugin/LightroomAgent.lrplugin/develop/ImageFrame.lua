@@ -396,10 +396,12 @@ function ImageFrame.withinCrop(photo, current, inner)
 end
 
 function ImageFrame.readInGate(photo)
+    local reading = DevelopReadBack.read(photo)
     return {
         orientation = photo:getRawMetadata("orientation"),
         dimensions = photo:getRawMetadata("dimensions"),
-        settings = DevelopReadBack.saved(photo),
+        settings = reading.settings,
+        reading = reading,
     }
 end
 

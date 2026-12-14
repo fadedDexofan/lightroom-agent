@@ -124,7 +124,7 @@ describe("HandlerAiSettings.updateAISettings", function()
                 stale = true,
                 entries = { sky(DIGEST) },
                 compute = function(world)
-                    before = world.photo:getDevelopSettings()
+                    before = require("develop/DevelopReadBack").read(world.photo)
                     local component = world.store.entries[1].CorrectionMasks[1]
                     component.MaskDigest, component.InputDigest = RECOMPUTED, RECOMPUTED
                     world.ai.stale = false
@@ -140,7 +140,8 @@ describe("HandlerAiSettings.updateAISettings", function()
         contains(reply.warnings[1], "MaskGroupBasedCorrections")
         local photo = setting.worlds["1"].photo
         local AIMaskCompute = require("masks/AIMaskCompute")
-        assert.are.same({}, AIMaskCompute.changesSince(setting.catalog, photo, before, AIMaskCompute.MASK_KEYS))
+        local comparison = AIMaskCompute.changesSince(setting.catalog, photo, before, AIMaskCompute.MASK_KEYS)
+        assert.is_true(require("develop/SettingsChanges").unchanged(comparison))
     end)
 
     for _, case in ipairs({

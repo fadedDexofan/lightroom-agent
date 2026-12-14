@@ -70,14 +70,14 @@ function ProfileLook.withAmount(look, amount)
     return written
 end
 
-local function outsideProblem(compare, before, after, excluded, label)
-    local changed = compare(
-        before,
-        after,
-        function(key) return ProfileLook.inFamily(key) or (excluded ~= nil and excluded[key] ~= nil) end
-    )
-    if #changed > 0 then
-        return (label or "settings outside the profile changed") .. ": " .. SettingsChanges.listed(changed)
+local function outsideProblem(before, after, excluded, label, fillIn)
+    local result = SettingsChanges.compare(before, after, {
+        fillIn = fillIn,
+        skip = function(key) return ProfileLook.inFamily(key) or (excluded and excluded[key]) end,
+    })
+    if not fillIn and result.unavailableCount > 0 then return SettingsChanges.unverified(result) end
+    if result.changeCount > 0 then
+        return (label or "settings outside the profile changed") .. ": " .. SettingsChanges.listed(result.changes)
     end
 end
 
@@ -95,18 +95,19 @@ local function settle(problems)
 end
 
 local function mixerSwitch(before, after)
-    if before.ConvertToGrayscale == true or after.ConvertToGrayscale ~= true then return nil end
+    if before.settings.ConvertToGrayscale == true or after.settings.ConvertToGrayscale ~= true then return nil end
     local switched = {}
     for _, key in ipairs(Contract.TREATMENT_KEYS.color) do
-        if after[key] == nil then switched[key] = true end
+        if after:state(key) == "absent" then switched[key] = true end
     end
     for _, key in ipairs(Contract.TREATMENT_KEYS.black_and_white) do
-        if before[key] == nil then switched[key] = true end
+        if before:state(key) == "absent" then switched[key] = true end
     end
     return switched
 end
 
-function ProfileLook.requireNamed(before, after, written)
+function ProfileLook.requireNamed(previous, current, written)
+    local before, after = previous.settings, current.settings
     local look = type(after.Look) == "table" and after.Look or {}
     local cameraProfile = written.CameraProfile or before.CameraProfile
     local name = written.Look.Name or written.CameraProfile
@@ -134,26 +135,27 @@ function ProfileLook.requireNamed(before, after, written)
             .. ", expected "
             .. tostring(expected)
     end
-    problems[#problems + 1] = outsideProblem(SettingsChanges.between, before, after, mixerSwitch(before, after))
+    problems[#problems + 1] = outsideProblem(previous, current, mixerSwitch(previous, current), nil, true)
     settle(problems)
 end
 
-local function withoutLookAmount(settings)
-    local copy = JsonValue.of(settings)
-    if type(copy.Look) == "table" then copy.Look.Amount = nil end
-    return copy
+local function withoutLookAmount(settings, key)
+    if key ~= "Look" or type(settings.Look) ~= "table" then return SettingsChanges.stored(settings, key) end
+    local look = JsonValue.of(settings.Look)
+    look.Amount = nil
+    return look
 end
 
 function ProfileLook.requireAmount(before, after, amount)
-    local look = type(after.Look) == "table" and after.Look or {}
+    local look = type(after.settings.Look) == "table" and after.settings.Look or {}
     local problems = {}
     if type(look.Amount) ~= "number" or math.abs(look.Amount - amount) > AMOUNT_TOLERANCE then
         problems[#problems + 1] = "the profile's amount reads " .. tostring(look.Amount) .. ", not " .. tostring(amount)
     end
-    local changed = SettingsChanges.between(withoutLookAmount(before), withoutLookAmount(after))
-    if #changed > 0 then
+    local changed = SettingsChanges.compare(before, after, { values = withoutLookAmount, fillIn = true })
+    if changed.changeCount > 0 then
         problems[#problems + 1] = "settings other than the profile's amount changed: "
-            .. SettingsChanges.listed(changed)
+            .. SettingsChanges.listed(changed.changes)
     end
     settle(problems)
 end
@@ -224,22 +226,22 @@ ProfileLook.UNIT = {
     groups = { look = true },
     refusesUnpasted = function(result) return result.notCopied == true end,
     requirePasted = function(target, after, source)
-        local before = target.settings
+        local before = target.reading
         settle(
             present(
-                profileProblem(after, source),
-                treatmentProblem(before, after),
-                outsideProblem(SettingsChanges.between, before, after)
+                profileProblem(after.settings, source),
+                treatmentProblem(before.settings, after.settings),
+                outsideProblem(before, after, nil, nil, true)
             )
         )
     end,
 }
 
-function ProfileLook.finalProblem(compare, before, after, written)
+function ProfileLook.finalProblem(before, after, written, unchanged)
     local problems = present(
-        profileProblem(after, before),
-        treatmentProblem(before, after),
-        outsideProblem(compare, before, after, written, "settings the copy did not write changed")
+        profileProblem(after.settings, before.settings),
+        treatmentProblem(before.settings, after.settings),
+        outsideProblem(before, after, written, "settings the copy did not write changed", not unchanged)
     )
     if #problems > 0 then return table.concat(problems, "; ") end
 end

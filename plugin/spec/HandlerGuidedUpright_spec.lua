@@ -601,15 +601,25 @@ describe("HandlerGuidedUpright.apply", function()
         assert.are.equal(-20, world.settings.PerspectiveVertical)
     end)
 
+    it("requires dynamic geometry in the gate before sending guides", function()
+        local world = setup({ render1 = function(w) w.settings.PerspectiveFuture = -999999 end })
+        local _, problem = world.call()
+        assert.are.same({}, geometryEvents(world))
+        contains(problem, "PerspectiveFuture")
+    end)
+
     it("guided_upright_restores_held_keys_only: puts back the turned crop and writes no default", function()
         local world = setup({ sameImage = true, settings = TURNED, unturned = UNTURNED })
         world.settings.PerspectiveX = nil
+        world.settings.IncrementalTint, world.settings.IncrementalTemperature = -999999, -999999
 
         local _, problem = world.call()
 
         contains(problem, "the previous geometry was restored and read back")
         local written = geometryEvents(world)[4].apply
         assert.is_nil(written.PerspectiveX)
+        assert.is_nil(written.IncrementalTint)
+        assert.is_nil(written.IncrementalTemperature)
         for key, value in pairs(TURNED) do
             assert.are.equal(value, written[key])
             assert.are.equal(value, world.settings[key])

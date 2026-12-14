@@ -24,9 +24,11 @@ function LensProfileHandler.read(args)
     catalog:withReadAccessDo(function()
         for _, photo in ipairs(found) do
             local photoId = tostring(photo.localIdentifier)
-            local read, settings = LrTasks.pcall(DevelopReadBack.saved, photo)
+            local read, settings = LrTasks.pcall(
+                function() return LensProfile.of(DevelopReadBack.read(photo).settings) end
+            )
             if read then
-                photos[#photos + 1] = { photo_id = photoId, lens_profile = LensProfile.of(settings) }
+                photos[#photos + 1] = { photo_id = photoId, lens_profile = settings }
             else
                 failed[#failed + 1] = { photo_id = photoId, reason = Reply.messageOf(settings) }
             end
