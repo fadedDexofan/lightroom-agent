@@ -5,26 +5,36 @@ interface ExportSetting {
   readonly type: "boolean" | "number" | "string";
   readonly values?: readonly (number | string)[];
   readonly note?: string;
+  readonly rendering?: true;
 }
 
 export const EXPORT_SETTINGS: readonly ExportSetting[] = [
-  { name: "outputSharpeningOn", type: "boolean" },
-  { name: "outputSharpeningMedia", type: "string", values: ["screen", "matte", "glossy"] },
-  { name: "outputSharpeningLevel", type: "number", values: [1, 2, 3], note: "1 low, 2 standard, 3 high" },
+  { name: "outputSharpeningOn", rendering: true, type: "boolean" },
+  { name: "outputSharpeningMedia", rendering: true, type: "string", values: ["screen", "matte", "glossy"] },
+  {
+    name: "outputSharpeningLevel",
+    rendering: true,
+    type: "number",
+    values: [1, 2, 3],
+    note: "1 low, 2 standard, 3 high",
+  },
   {
     name: "export_colorSpace",
+    rendering: true,
     type: "string",
     values: ["sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3", "Rec2020_hdr"],
     note: "Rec2020_hdr is the HDR colour space, for HDR output",
   },
-  { name: "export_bitDepth", type: "number", values: [8, 10, 16], note: "Bits per channel" },
+  { name: "export_bitDepth", rendering: true, type: "number", values: [8, 10, 16], note: "Bits per channel" },
   {
     name: "enableHDRDisplay",
+    rendering: true,
     type: "boolean",
     note: "HDR output: JPEG, AVIF or JPEG XL in the combinations the description lists, of HDR-edited photos only",
   },
   {
     name: "maximumCompatibility",
+    rendering: true,
     type: "boolean",
     note: "HDR AVIF and JPEG XL in Rec2020_hdr: true writes an SDR base with a gain map, false native PQ",
   },
@@ -52,16 +62,16 @@ interface ExportFormat {
   readonly name: string;
   readonly session: string;
   readonly argumentNeedsHdr?: true;
-  readonly refusesQuality?: true;
+  readonly quality: "jpeg" | "none" | "unverified";
 }
 
 export const EXPORT_FORMATS: readonly ExportFormat[] = [
-  { name: "jpeg", session: "JPEG" },
-  { name: "png", session: "PNG" },
-  { name: "tiff", session: "TIFF" },
-  { name: "original", session: "ORIGINAL" },
-  { name: "avif", session: "AVIF", argumentNeedsHdr: true, refusesQuality: true },
-  { name: "jxl", session: "JXL", argumentNeedsHdr: true, refusesQuality: true },
+  { name: "jpeg", session: "JPEG", quality: "jpeg" },
+  { name: "png", session: "PNG", quality: "none" },
+  { name: "tiff", session: "TIFF", quality: "none" },
+  { name: "original", session: "ORIGINAL", quality: "none" },
+  { name: "avif", session: "AVIF", argumentNeedsHdr: true, quality: "unverified" },
+  { name: "jxl", session: "JXL", argumentNeedsHdr: true, quality: "unverified" },
 ];
 
 interface HdrOutput {

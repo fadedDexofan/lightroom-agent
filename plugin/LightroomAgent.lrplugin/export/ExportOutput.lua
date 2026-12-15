@@ -12,10 +12,12 @@ end
 
 function ExportOutput.session(name) return FORMAT_BY_NAME[name or "jpeg"].session end
 
-function ExportOutput.refusesQuality(session)
-    local format = FORMAT_BY_SESSION[session]
-    return format ~= nil and format.refusesQuality == true
+local function qualityOf(session)
+    local format = FORMAT_BY_SESSION[session or ExportOutput.session()]
+    return format and format.quality or "unverified"
 end
+
+function ExportOutput.takesQuality(session) return qualityOf(session) == "jpeg" end
 
 function ExportOutput.isHdr(settings) return settings.LR_enableHDRDisplay == true end
 
@@ -86,8 +88,31 @@ local function hdrOnlySetting(requested, supplied)
     return nil
 end
 
+local function renderingArgument(args)
+    if args.width then return "width" end
+    if args.height then return "height" end
+    for _, setting in ipairs(Contract.EXPORT_SETTINGS) do
+        if setting.rendering and args.settings and args.settings[setting.name] ~= nil then
+            return "settings " .. setting.name
+        end
+    end
+end
+
 function ExportOutput.complete(settings, args, supplied)
     local hdr = ExportOutput.isHdr(settings)
+    if not hdr and ExportOutput.isHdr(supplied) then
+        return "Cannot turn off HDR output (enableHDRDisplay) on an HDR preset; export without the preset or with HDR"
+    end
+    local session = settings.LR_format
+    if args.quality ~= nil and not ExportOutput.takesQuality(session) then
+        local reason = qualityOf(session) == "none" and "it has no quality setting"
+            or "Lightroom's quality setting for it is not established"
+        return "quality is refused with format " .. session .. ": " .. reason .. "; omit quality"
+    end
+    if session == "ORIGINAL" then
+        local argument = renderingArgument(args)
+        if argument then return argument .. " is refused with format ORIGINAL: the file is copied without rendering" end
+    end
     local hdrOnly = not hdr and hdrOnlySetting(args.settings or {}, supplied)
     if hdrOnly then
         return "settings "
@@ -102,11 +127,6 @@ function ExportOutput.complete(settings, args, supplied)
             .. " needs HDR output (enableHDRDisplay true in settings or the preset): an SDR "
             .. requested.session
             .. " export was not observed"
-    end
-    if args.quality ~= nil and ExportOutput.refusesQuality(settings.LR_format) then
-        return "quality is refused with format "
-            .. settings.LR_format
-            .. ": Lightroom's quality setting for it is not established; omit quality"
     end
     if not hdr then return nil end
     local completed, problem = completedHdr(settings)

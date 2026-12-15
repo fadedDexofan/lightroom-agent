@@ -3,33 +3,40 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { checkOutputSettings, checkPreview, createPresetFolder, preparePreview } from "./lib/export-checks.mjs";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 
-const FOLDER = `lragent-export-presets-${process.pid}`;
 const USER_ROOT = path.join(os.homedir(), "Library", "Application Support", "Adobe", "Lightroom", "Export Presets");
 const CONSTRAIN = "size_doConstrain = true, size_userWantsConstrain = true,";
 
 const { session, marker, catalogPath } = await openLiveSession();
+const output = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-export-presets-"));
+const FOLDER = path.basename(output);
+const folders = new Map();
+const presets = new Set();
 const chart = requireFixtureId(marker, "chart80");
 const ramp = requireFixtureId(marker, "ramp256");
 const wide = requireFixtureId(marker, "wide_plain");
 
 const catalogSettings = path.join(path.dirname(catalogPath), "Lightroom Settings");
-const catalogRootExisted = fs.existsSync(catalogSettings);
 const catalogRoot = path.join(catalogSettings, "Export Presets");
-const output = fs.mkdtempSync(path.join(os.tmpdir(), "lragent-export-presets-"));
+let passed = false;
 const failures = [];
 let directoryCount = 0;
 
-function writePreset(name, settings, { root = USER_ROOT, title = name } = {}) {
-  const directory = path.join(root, FOLDER);
-  fs.mkdirSync(directory, { recursive: true });
-  const value = `exportServiceProvider = "com.adobe.ag.export.file", format = "JPEG", jpeg_quality = 0.6, collisionHandling = "ask", export_colorSpace = "sRGB", renamingTokensOn = true, tokens = "live_{{image_name}}", ${settings}`;
+function writePreset(name, settings, { root = USER_ROOT, title = name, plain = false } = {}) {
+  if (!folders.has(root)) folders.set(root, createPresetFolder(root, FOLDER));
+  const { directory } = folders.get(root);
+  const defaults = plain
+    ? ""
+    : 'format = "JPEG", jpeg_quality = 0.6, collisionHandling = "ask", export_colorSpace = "sRGB", renamingTokensOn = true, tokens = "live_{{image_name}}",';
+  const value = `exportServiceProvider = "com.adobe.ag.export.file", ${defaults} ${settings}`;
   const file = path.join(directory, `${name}.lrtemplate`);
   fs.writeFileSync(
     file,
     `s = { id = "live-${name}", title = "${title}", type = "Export", value = { ${value} }, version = 0 }`,
   );
+  presets.add(file);
   return file;
 }
 
@@ -81,7 +88,8 @@ async function checkLongEdge(label, args, expected) {
   });
 }
 
-try {
+async function checkPresets() {
+  await checkOutputSettings(writePreset, exportTo);
   writePreset(
     "Seq",
     `tokens = "live_{{naming_sequenceNumber_3Digits}}", ${CONSTRAIN} size_resizeType = "longEdge", size_maxWidth = 500, size_maxHeight = 500`,
@@ -269,17 +277,29 @@ try {
     crlfFile,
     's = {\r\n title = "Crlf\\\r\nName",\r\n type = "Export",\r\n value = { format = "JPEG" },\r\n}\r\n',
   );
+  presets.add(crlfFile);
   const crlf = (await session.tool("list_export_presets", { folder: FOLDER })).data.presets.find(
     (preset) => preset.file === crlfFile,
   );
   check("Windows line ends", crlf.usable === true && crlf.name === "Crlf\nName", crlf);
-} finally {
-  await session.stop();
-  fs.rmSync(path.join(USER_ROOT, FOLDER), { recursive: true, force: true });
-  fs.rmSync(catalogRootExisted ? path.join(catalogRoot, FOLDER) : catalogSettings, { recursive: true, force: true });
-  execFileSync("chmod", ["-R", "u+rwx", output]);
-  fs.rmSync(output, { recursive: true, force: true });
 }
 
-console.log(failures.length === 0 ? "all export preset checks passed" : `FAILED: ${failures.join("; ")}`);
-process.exitCode = failures.length === 0 ? 0 : 1;
+try {
+  const [mode, master] = process.argv.slice(2);
+  const directory = fs.realpathSync(path.dirname(catalogPath));
+  if (mode === "--prepare-preview") await preparePreview(session, directory);
+  else if (mode === "--smart-preview" && master) await checkPreview(session, directory, master, newDestination());
+  else if (!mode) await checkPresets();
+  else throw new Error("Use --prepare-preview or --smart-preview <disposable master id>");
+  passed = failures.length === 0;
+} finally {
+  await session.stop();
+  if (passed) {
+    for (const file of presets) fs.unlinkSync(file);
+    for (const folder of folders.values()) folder.remove();
+    fs.rmSync(output, { recursive: true });
+  } else console.error("Kept export evidence", output, [...presets]);
+}
+
+console.log(passed ? "All requested export checks passed" : `FAILED: ${failures.join("; ")}`);
+process.exitCode = passed ? 0 : 1;

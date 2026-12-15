@@ -116,10 +116,11 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     TREATMENT_KEYS,
     WHITE_BALANCE_KEYS,
     LOCAL_KEYS: LOCAL_KEYS.map(({ range: _range, ...key }): LuaValue => key),
-    EXPORT_SETTINGS: EXPORT_SETTINGS.map(({ name, type, values }): LuaValue => ({
+    EXPORT_SETTINGS: EXPORT_SETTINGS.map(({ name, type, values, rendering }): LuaValue => ({
       name,
       type,
       ...(values ? { values } : {}),
+      ...(rendering ? { rendering } : {}),
     })),
     CATALOG_OVERWRITE_REFUSAL,
     EXPORT_FORMATS: EXPORT_FORMATS.map((format): LuaValue => ({ ...format })),

@@ -83,7 +83,7 @@ local RENDITION_QUALITY = jpegQuality(Contract.RENDITION_JPEG_QUALITY)
 local function defaultSettings(args)
     local format = ExportOutput.session(args.format)
     local settings = { LR_format = format }
-    if not ExportOutput.refusesQuality(format) then
+    if ExportOutput.takesQuality(format) then
         settings.LR_jpeg_quality = jpegQuality(args.quality or DEFAULT_JPEG_QUALITY)
     end
     if format == "TIFF" then settings.LR_tiff_compressionMethod = "compressionMethod_LZW" end
@@ -99,7 +99,9 @@ end
 local function presetSettings(preset, args)
     local settings = preset.settings
     if args.format ~= nil then settings.LR_format = ExportOutput.session(args.format) end
-    if args.quality ~= nil then
+    if not ExportOutput.takesQuality(settings.LR_format) then
+        settings.LR_jpeg_quality = nil
+    elseif args.quality ~= nil then
         settings.LR_jpeg_quality = jpegQuality(args.quality)
         settings.LR_jpeg_useLimitSize = false
     end
@@ -335,6 +337,7 @@ local function sourceProblem(photo, format)
     if LrFileUtils.exists(photo:getRawMetadata("path")) ~= false then return nil end
     local preview = format ~= "ORIGINAL" and photo:getRawMetadata("smartPreviewInfo")
     if not (preview and preview.smartPreviewPath) then return "The file could not be found." end
+    return nil, true
 end
 
 local function allocatedItems(plan, session, items, byId)
@@ -350,7 +353,12 @@ local function allocatedItems(plan, session, items, byId)
     local allocated, changed = {}, false
     for _, item in ipairs(items) do
         if not seen or seen[item] then
-            item.problem = item.problem or sourceProblem(item.photo, item.settings.LR_format)
+            if not item.problem then
+                item.problem, item.smartPreview = sourceProblem(item.photo, item.settings.LR_format)
+                if item.smartPreview and plan.fullResolution then
+                    item.problem = "Full resolution requires the original file; only a Smart Preview is available"
+                end
+            end
             if item.problem then
                 changed = true
             else
@@ -547,6 +555,13 @@ local function runExport(args, plan, context, run)
                 if item.name then plan.names:retain(item.name) end
                 if item.skipped then skipped[#skipped + 1] = tostring(item.photo.localIdentifier) end
                 if item.warning then context:warn(item.warning) end
+                if item.smartPreview and not item.problem and not item.skipped then
+                    context:warnWithData(
+                        "Photo "
+                            .. tostring(item.photo.localIdentifier)
+                            .. ": exported from a Smart Preview (original missing, up to 2560 pixels on the long edge)"
+                    )
+                end
             end,
             compatible = compatible,
             run = function(items, reserve) return renderSession(context, run, plan, items, reserve) end,
@@ -725,12 +740,18 @@ local function renderFile(context, photo, run, rendition)
     local beforeFolder = context.ledger:mark()
     local ready, directory = LrTasks.pcall(newDetailDirectory, context)
     if not ready then return nil, directory, beforeFolder, "prepared" end
-    local plan = { files = {}, destination = directory }
+    local plan = { files = {}, destination = directory, fullResolution = not rendition.long_edge }
     local beforeExport = context.ledger:mark()
     local item = { photo = photo, settings = exportSettingsFor(directory, rendition) }
     local rendered, outcome = LrTasks.pcall(renderSession, context, run, plan, { item }, rendition.reserve)
     local render = { directory = directory, original = rendition.format == "ORIGINAL", afterFolder = beforeExport }
     if rendered and #plan.files == 1 and not item.problem then
+        if item.smartPreview and not run.warnedPreview then
+            local id = rendition.sourceId or tostring(photo.localIdentifier)
+            local purpose = context.title == "apply_guided_upright" and "Guided Upright confirmation " or ""
+            context:warn("Photo " .. id .. ": " .. purpose .. "rendered from a Smart Preview (original missing)")
+            run.warnedPreview = true
+        end
         render.path = plan.files[1].path
         return render
     end
@@ -745,7 +766,7 @@ local function renderFile(context, photo, run, rendition)
 end
 
 function ExportHandler.render(context, photo, run, rendition)
-    local ready, issue = checkRenderAI(context, photo, rendition.temporary)
+    local ready, issue = checkRenderAI(context, photo, rendition.sourceId ~= nil)
     if not ready then return nil, issue, context.ledger:mark(), "refused" end
     return renderFile(context, photo, run, rendition)
 end
@@ -798,7 +819,7 @@ local function temporaryRender(context, catalog, state, photo, args, run, apply,
             context,
             copy,
             run,
-            { long_edge = args.long_edge, reserve = COPY_EXPORT_RESERVE, temporary = true }
+            { long_edge = args.long_edge, reserve = COPY_EXPORT_RESERVE, sourceId = photoId }
         )
         afterFolder = folderEnd
         if not render then error(problem, 0) end
