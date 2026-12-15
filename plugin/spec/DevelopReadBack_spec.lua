@@ -115,6 +115,41 @@ describe("DevelopReadBack.read", function()
 end)
 
 describe("DevelopReadBack.check", function()
+    it("checks presence without comparing normalised values outside the develop table", function()
+        local read = load()
+        local context = helper.requestContext()
+        local from = context.ledger:mark()
+        context.ledger:record("Copy Develop Settings")
+        local to = context.ledger:mark()
+        local photo = photoReading("7", { RetouchAreas = { { Opacity = 0.8 } }, GrainSeed = -999999 })
+        local before = read.fromValues({ RetouchAreas = {} })
+        local checked = read.check(context, helper.fakeCatalog({ photos = {} }), {
+            read.entry(photo, { RetouchAreas = { { Opacity = 0.81 } } }, before, from, to),
+            read.entry(photo, { GrainSeed = 3 }, before, from, to),
+        })
+        assert.are.same({}, checked[1].adjusted)
+        assert.matches("GrainSeed is unavailable for photo 7", checked[1].unavailableWarning)
+        assert.matches("GrainSeed is unavailable for photo 7", checked[2].error)
+        assert.are.same({}, checked[2].absent)
+        assert.are.same({}, checked[2].notStored)
+        assert.are.same({ RetouchAreas = { { Opacity = 0.8 } } }, checked[1].stored)
+    end)
+
+    it("keeps an unavailable Extended curve separate from missing keys on a base curve write", function()
+        local read = load()
+        local context = helper.requestContext()
+        local mark = context.ledger:mark()
+        context.ledger:record("Set Develop Settings")
+        local photo = photoReading("7", { ExtendedToneCurvePV2012 = -999999 })
+        local requested = { ToneCurvePV2012 = { 0, 0, 255, 255 } }
+        local checked = read.check(context, helper.fakeCatalog({ photos = {} }), {
+            read.entry(photo, requested, read.fromValues({}), mark, context.ledger:mark()),
+        })
+        assert.matches("ExtendedToneCurvePV2012 is unavailable", checked[1].error)
+        assert.are.same({}, checked[1].absent)
+        assert.are.same({}, checked[1].notStored)
+    end)
+
     it("keeps a previously unavailable written key unknown when it disappears", function()
         local read = load()
         local photo = photoReading("7", { Exposure2012 = -999999 })

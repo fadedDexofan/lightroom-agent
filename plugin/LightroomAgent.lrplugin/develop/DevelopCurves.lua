@@ -3,10 +3,15 @@ local Contract = PluginLoader.load "Contract"
 
 local DevelopCurves = {}
 
-local EXTENDED = {}
+local EXTENDED, BASE = {}, {}
 for _, key in ipairs(Contract.DEVELOP_KEYS) do
-    if key.extended then EXTENDED[key.name] = key.extended end
+    if key.extended then
+        EXTENDED[key.name] = key.extended
+        BASE[key.extended] = key.name
+    end
 end
+
+function DevelopCurves.isCompanion(settings, key) return BASE[key] ~= nil and settings[BASE[key]] ~= nil end
 
 function DevelopCurves.read(settings, key)
     local extended = EXTENDED[key]

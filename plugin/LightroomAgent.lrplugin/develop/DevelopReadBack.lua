@@ -2,6 +2,7 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
+local JsonValue = PluginLoader.load "shared/JsonValue"
 local JSON = PluginLoader.load "shared/JSON"
 local Reply = PluginLoader.load "shared/Reply"
 local ProfileLook = PluginLoader.load "profiles/ProfileLook"
@@ -21,7 +22,7 @@ local function valueText(value)
     return tostring(value)
 end
 
-local function sortedKeys(settings)
+local function developKeys(settings)
     local keys = {}
     for key in pairs(settings) do
         if KEYS[key] then keys[#keys + 1] = key end
@@ -48,7 +49,7 @@ function DevelopReadBack.writtenWith(key) return (KEYS[key] or {}).writtenWith e
 
 function DevelopReadBack.removable(settings)
     local keys, causes = {}, {}
-    for _, key in ipairs(sortedKeys(settings)) do
+    for _, key in ipairs(developKeys(settings)) do
         local removes = KEYS[key].removes
         if removes and settings[key] == removes.value then
             causes[#causes + 1] = key .. " " .. tostring(removes.value)
@@ -72,7 +73,7 @@ function DevelopReadBack.withLabel(values, named)
     return labelled
 end
 
-local DEVELOP_NAMES = sortedKeys(KEYS)
+local DEVELOP_NAMES = JsonValue.sortedKeys(KEYS)
 
 function DevelopReadBack.changedEdits(before, after)
     local result = SettingsChanges.compare(before, after, { scope = DEVELOP_NAMES, values = "develop", fillIn = true })
@@ -212,6 +213,8 @@ function DevelopReadBack.writtenKeys(settings)
     local keys = {}
     for key in pairs(settings) do
         keys[key] = true
+        local extended = KEYS[key] and KEYS[key].extended
+        if extended then keys[extended] = true end
         for _, derived in ipairs(DevelopReadBack.derivedFrom(key)) do
             keys[derived] = true
         end
@@ -224,7 +227,8 @@ function DevelopReadBack.writeScope(requested, pastedKeys)
     return function(key) return requested[key] or (pasted and pasted(key)) end
 end
 
-local function observedWrite(entry, after, keys)
+local function observedWrite(entry, after)
+    local keys = developKeys(entry.settings)
     local edits = SettingsChanges.compare(entry.before, after, { scope = keys, values = "develop", fillIn = true })
     if edits.changeCount > 0 then return true end
     local requested = DevelopReadBack.fromValues(entry.settings)
@@ -242,6 +246,30 @@ local function observedWrite(entry, after, keys)
     return false
 end
 
+local function checkKeys(entry, after, result)
+    for _, key in ipairs(JsonValue.sortedKeys(entry.settings)) do
+        if not DevelopCurves.isCompanion(entry.settings, key) and not DevelopCurves.read(after.unavailable, key) then
+            local requested, value = entry.settings[key], DevelopCurves.read(after.settings, key)
+            if value == nil then
+                local held = DevelopCurves.read(entry.before.unavailable, key)
+                    or DevelopCurves.read(entry.before.settings, key) ~= nil
+                local missing = held and result.absent or result.notStored
+                missing[#missing + 1] = key
+            elseif not result.error then
+                result.stored[key] = value
+                if SettingsChanges.adjusted(key, requested, value) then
+                    result.adjusted[#result.adjusted + 1] = {
+                        photo_id = result.photo_id,
+                        key = key,
+                        requested = requested,
+                        stored = value,
+                    }
+                end
+            end
+        end
+    end
+end
+
 function DevelopReadBack.check(context, catalog, entries)
     if #entries == 0 then return {} end
     context:timed("settle", nil, LrTasks.sleep, NORMALISE_SECONDS)
@@ -252,17 +280,6 @@ function DevelopReadBack.check(context, catalog, entries)
             local read, after = false, "not read back within the time budget"
             if reached then
                 read, after = LrTasks.pcall(DevelopReadBack.read, entry.photo)
-            end
-            local keys = sortedKeys(entry.settings)
-            local mismatch, warning
-            local stored = read and after.settings
-            if read then
-                mismatch, warning = SettingsChanges.confirm(
-                    SettingsChanges.availability(entry.before, after),
-                    DevelopReadBack.writeScope(DevelopReadBack.writtenKeys(entry.settings), entry.pastedKeys),
-                    entry.photo.localIdentifier
-                )
-                if not entry.error and not mismatch and entry.compare then mismatch = entry.compare(after) end
             end
             local result = {
                 photo_id = tostring(entry.photo.localIdentifier),
@@ -277,34 +294,18 @@ function DevelopReadBack.check(context, catalog, entries)
             if not read then
                 result.error = entry.error
                     or (reached and "the read-back failed: " .. Reply.messageOf(after) or "written; " .. after)
-            elseif entry.error ~= nil or mismatch ~= nil then
-                result.error = entry.error or mismatch
+            elseif entry.error then
+                result.error = entry.error
             else
-                result.warning = entry.warningOf and entry.warningOf(after)
-                result.unavailableWarning = warning
-                for _, key in ipairs(keys) do
-                    local requested, value = entry.settings[key], DevelopCurves.read(stored, key)
-                    if
-                        value == nil
-                        and entry.before:state(key) == "absent"
-                        and DevelopCurves.read(entry.before.settings, key) == nil
-                    then
-                        result.notStored[#result.notStored + 1] = key
-                    elseif value == nil then
-                        result.absent[#result.absent + 1] = key
-                    else
-                        result.stored[key] = value
-                        if not SettingsChanges.same(key, requested, value) then
-                            result.adjusted[#result.adjusted + 1] = {
-                                photo_id = result.photo_id,
-                                key = key,
-                                requested = requested,
-                                stored = value,
-                            }
-                        end
-                    end
-                end
-                if entry.removable then
+                result.error, result.unavailableWarning = SettingsChanges.confirm(
+                    SettingsChanges.availability(entry.before, after),
+                    DevelopReadBack.writeScope(DevelopReadBack.writtenKeys(entry.settings), entry.pastedKeys),
+                    entry.photo.localIdentifier
+                )
+                if not result.error and entry.compare then result.error = entry.compare(after) end
+                checkKeys(entry, after, result)
+                if not result.error and entry.warningOf then result.warning = entry.warningOf(after) end
+                if not result.error and entry.removable then
                     local removed = SettingsChanges.compare(entry.before, after, { scope = entry.removable.keys })
                     for _, change in ipairs(removed.changes) do
                         if after:state(change.key) == "absent" then result.removed[#result.removed + 1] = change.key end
@@ -314,7 +315,7 @@ function DevelopReadBack.check(context, catalog, entries)
             end
             if not isConfirmed(result) then
                 result.written = context.ledger:since(entry.from, entry.to)
-                if read and entry.error and #result.written == 0 and observedWrite(entry, after, keys) then
+                if read and entry.error and #result.written == 0 and observedWrite(entry, after) then
                     result.written = { "settings Lightroom now shows changed" }
                 end
             end
@@ -329,12 +330,18 @@ function DevelopReadBack.classify(checked)
     for _, result in ipairs(checked) do
         if not isConfirmed(result) then
             local replaced = result.replaced and "; " .. result.replaced or ""
-            local class, reason =
-                "unknown", "Lightroom shows no " .. table.concat(result.absent, ", ") .. " after the write" .. replaced
-            if result.error ~= nil then
-                local issue = result.error
-                if #result.written > 0 then issue = issue .. replaced .. (result.kept and "; " .. result.kept or "") end
-                class, reason = Reply.stopped(issue, result.written)
+            local class, reason = "unknown", result.error
+            if #result.absent > 0 then
+                local lost = "Lightroom shows no " .. table.concat(result.absent, ", ") .. " after the write"
+                reason = reason and reason .. "; " .. lost or lost
+            end
+            if result.error then
+                if #result.written > 0 then
+                    reason = reason .. replaced .. (result.kept and "; " .. result.kept or "")
+                end
+                class, reason = Reply.stopped(reason, result.written)
+            else
+                reason = reason .. replaced
             end
             local list = class == "failed" and failed or unknown
             list[#list + 1] = Reply.item({ photo_id = result.photo_id }, reason, result.written)
