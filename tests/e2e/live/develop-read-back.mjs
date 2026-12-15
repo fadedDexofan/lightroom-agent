@@ -9,6 +9,7 @@ import { DEVELOP_KEYS } from "../../../server/dist/develop/develop-keys.js";
 import { showLightroomModule } from "./lib/ax.mjs";
 import { requireRemoval } from "./lib/certification.mjs";
 import { openLiveSession } from "./lib/live-catalog.mjs";
+import { RpcTimeout } from "./lib/mcp.mjs";
 import { sameRendering } from "./lib/preview.mjs";
 import { createReport } from "./lib/proof.mjs";
 
@@ -69,17 +70,26 @@ function requirePresence(settings, keys) {
   for (const key of keys) assert.ok(Object.hasOwn(settings, key), "Missing fixture key " + key);
 }
 
-export async function runReadBack(session, report, ids, { showModule = showLightroomModule } = {}) {
+export async function runReadBack(
+  session,
+  report,
+  ids,
+  {
+    showModule = showLightroomModule,
+    profileWait = { withinMs: 30_000, pollMs: 500 },
+    clock = { now: Date.now, sleep },
+  } = {},
+) {
   const selector = { preset_uuid: ids.preset };
   const keys = [ids.held, ids.missing];
   async function row(label, exercise) {
     const evidence = { copies: [], calls: [] };
     let pending;
-    const answer = async (tool, args) => {
+    const answer = async (tool, args, timeoutMs = 300_000) => {
       const entry = { tool, args };
       evidence.calls.push(entry);
       if (args.develop || tool === "remove_photos_from_catalog") pending = tool;
-      const reply = await session.tool(tool, args, { timeoutMs: 300_000 });
+      const reply = await session.tool(tool, args, { timeoutMs });
       entry.reply = reply.envelope;
       if (args.develop && reply.outcome !== "unknown") pending = null;
       assert.equal(reply.outcome, "done", tool);
@@ -92,8 +102,8 @@ export async function runReadBack(session, report, ids, { showModule = showLight
       evidence.copies.push(id);
       return id;
     };
-    const read = async (id, keys = geometry) =>
-      (await answer("get_develop_settings", { photo_ids: [id], keys })).data.photos[0].settings;
+    const read = async (id, keys = geometry, timeoutMs = undefined) =>
+      (await answer("get_develop_settings", { photo_ids: [id], keys }, timeoutMs)).data.photos[0].settings;
     const set = (id, settings) => answer("set_develop_settings", { photo_ids: [id], settings });
     const show = async (module) => evidence.calls.push({ module, ...(await showModule(module)) });
     const render = async (id, develop) => {
@@ -128,10 +138,32 @@ export async function runReadBack(session, report, ids, { showModule = showLight
         assert.equal(photo.file_format, "RAW");
         assert.ok(photo.lens && photo.camera_model);
       }
+      const enableLens = async (id, role, base) => {
+        await set(id, { LensProfileEnable: 1 });
+        const deadline = clock.now() + profileWait.withinMs;
+        const remaining = () => deadline - clock.now();
+        const unresolved = (cause) =>
+          new Error(
+            `fixture: ${role} (photo ${base}) has no resolved LensProfileName ${profileWait.withinMs / 1000} s after LensProfileEnable 1 on its copy ${id}; give a lens Lightroom has a profile for`,
+            { cause },
+          );
+        for (;;) {
+          if (remaining() <= 0) throw unresolved();
+          let settings;
+          try {
+            settings = await read(id, ["LensProfileName"], remaining());
+          } catch (error) {
+            throw error instanceof RpcTimeout ? unresolved(error) : error;
+          }
+          if (remaining() <= 0) throw unresolved();
+          if (settings.LensProfileName) return;
+          await clock.sleep(Math.min(profileWait.pollMs, remaining()));
+        }
+      };
       const readGeometry = async (id) => {
         const settings = await read(id);
         if (mode !== "Auto" || settings[matrices[1]] !== undefined) return settings;
-        await sleep(2000);
+        await clock.sleep(2000);
         return read(id);
       };
       const applyGuides = async (id) => {
@@ -150,9 +182,12 @@ export async function runReadBack(session, report, ids, { showModule = showLight
       if (mode === "Auto") {
         assert.notEqual(origin.camera_model, destination.camera_model);
         assert.notEqual(origin.lens, destination.lens);
-        await set(from, { LensProfileEnable: 1 });
+        await enableLens(from, "--source", ids.source);
         await set(from, { PerspectiveUpright: 1 });
-        await set(to, { LensProfileEnable: 1 });
+        await enableLens(to, "--target", ids.target);
+      } else if (mode === "Custom") {
+        await enableLens(from, "--custom", ids.custom);
+        await set(from, { LensProfileDistortionScale: 150 });
       } else if (mode === "Guided") {
         await set(from, { LensProfileEnable: 0, PerspectiveUpright: 0 });
       }
@@ -206,6 +241,7 @@ export async function runReadBack(session, report, ids, { showModule = showLight
         assert.equal(after.PerspectiveUpright, 1);
         assert.ok(warnings.includes("UprightTransform_1"));
         const control = await copy(ids.target);
+        await enableLens(control, "--target", ids.target);
         await set(control, { PerspectiveUpright: 1 });
         const own = await readGeometry(control);
         requireCorrection(

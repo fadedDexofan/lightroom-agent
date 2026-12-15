@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { encodedCrops } from "../../../../server/dist/catalog/image-codec.js";
 import { runReadBack } from "../develop-read-back.mjs";
+import { RpcTimeout } from "../lib/mcp.mjs";
 
 const ids = {
   source: "1",
@@ -34,21 +35,28 @@ const preset = { settings: declared };
 const warning = (id) => "Lightroom stores no GrainSeed for photo " + id;
 const done = (data, warnings = []) => ({ outcome: "done", data, envelope: { outcome: "done", data, warnings } });
 
-async function simulate(fault, calls = []) {
+async function simulate(fault, calls = [], wait = {}) {
+  const timing = { withinMs: 50, pollMs: 1, readMs: 0, ...wait };
+  let now = 0;
+  const profileReads = [];
   const inputs = {
     1: { ...wide, LensProfileEnable: 1 },
-    2: { ...(fault === "unresolved target" ? {} : own), LensProfileEnable: 1, PerspectiveUpright: 0 },
-    3: { ...wide, LensProfileEnable: 1, LensProfileSetup: "Custom", LensProfileDistortionScale: 70 },
+    2: { LensProfileEnable: 0, PerspectiveUpright: 0 },
+    3: { LensProfileEnable: 0 },
     4: { LensProfileEnable: 0 },
     5: fault === "unstored source" ? { ProcessVersion: "15.4" } : declared,
     6: { ProcessVersion: "11.0" },
   };
+  const profiles = { 2: own, 3: wide };
+  const resolving = { 2: "target", 3: "custom" };
+  const readsBeforeProfile = (base) =>
+    fault === "unresolved " + resolving[base] ? Infinity : fault === "late " + resolving[base] ? 2 : 0;
   const photos = new Map();
   const removed = [];
   const rows = new Map();
   let label;
   const session = {
-    async tool(tool, args) {
+    async tool(tool, args, { timeoutMs }) {
       calls.push(tool);
       const id = args.photo_ids?.[0];
       const photo = photos.get(id);
@@ -67,6 +75,18 @@ async function simulate(fault, calls = []) {
             }),
           });
         case "get_develop_settings": {
+          const start = now;
+          now += Math.min(timing.readMs, timeoutMs);
+          if (args.keys.join() === "LensProfileName")
+            profileReads.push({ id, start, end: now, deadline: photo.enabledAt + timing.withinMs });
+          if (timing.readMs > timeoutMs) throw new RpcTimeout("rpc timeout after " + timeoutMs + " ms: tools/call");
+          if (photo.settings.LensProfileEnable === 1 && !photo.settings.LensProfileName && profiles[photo.base]) {
+            const resolved =
+              timing.resolveAfterMs === undefined
+                ? photo.unresolvedReads-- <= 0
+                : now >= photo.enabledAt + timing.resolveAfterMs;
+            if (resolved) Object.assign(photo.settings, profiles[photo.base]);
+          }
           const settings = { ...photo.settings };
           if (photo.late) {
             delete settings.UprightTransform_1;
@@ -76,8 +96,16 @@ async function simulate(fault, calls = []) {
         }
         case "set_develop_settings":
           Object.assign(photo.settings, args.settings);
+          if (args.settings.LensProfileEnable === 1) {
+            photo.settings.LensProfileSetup ??= "LensDefaults";
+            photo.unresolvedReads = readsBeforeProfile(photo.base);
+            photo.enabledAt = now;
+          }
+          if ("LensProfileDistortionScale" in args.settings)
+            photo.settings.LensProfileSetup = photo.settings.LensProfileName ? "Custom" : "LensDefaults";
           if (args.settings.PerspectiveUpright === 1) {
-            photo.settings.UprightTransform_1 = photo.base === "1" ? auto : target;
+            photo.settings.UprightTransform_1 =
+              photo.base === "1" ? auto : photo.settings.LensProfileEnable === 1 ? target : "0.9,0,0.1,0,1,0,0,0,1";
             if (photo.base === "2" && fault === "flat target") photo.settings.UprightTransform_1 = "1,0,0,0,1,0,0,0,1";
             if (photo.base === "1" && fault === "near identity")
               photo.settings.UprightTransform_1 = "1.000000001,0,0,0,1,0,0,0,1";
@@ -188,14 +216,23 @@ async function simulate(fault, calls = []) {
   };
   const report = {
     check(name, passed, evidence) {
-      rows.set(name, { passed, ...evidence });
+      rows.set(name, { passed, at: now, ...evidence });
     },
     preview() {
       return "preview.jpg";
     },
   };
-  await runReadBack(session, report, ids, { showModule: async () => ({ switched: true }) });
-  return { rows, removed };
+  await runReadBack(session, report, ids, {
+    showModule: async () => ({ switched: true }),
+    profileWait: { withinMs: timing.withinMs, pollMs: timing.pollMs },
+    clock: {
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+    },
+  });
+  return { rows, removed, profileReads };
 }
 
 test("checks target renders, all three presence paths and both snapshot modules", async () => {
@@ -222,6 +259,25 @@ test("accepts a control copy rendered on the export route within the measured to
   const routes = guided.calls.filter(({ tool }) => tool === "render_photo").map(({ reply }) => reply.data.route);
   assert.deepEqual(routes.slice(0, 2), ["private", "export"]);
 });
+
+for (const [fault, row, role] of [
+  ["late custom", "Custom", "custom"],
+  ["late target", "Auto", "target"],
+]) {
+  test("waits for the --" + role + " lens profile to resolve before going on", async () => {
+    const { rows } = await simulate(fault);
+    const passed = rows.get(row);
+    assert.equal(passed.passed, true, passed.error);
+    const copy = passed.copies[role === "custom" ? 0 : 1];
+    const reads = passed.calls.filter(
+      ({ tool, args }) => tool === "get_develop_settings" && args.photo_ids[0] === copy && args.keys.length === 1,
+    );
+    assert.deepEqual(
+      reads.map(({ reply }) => reply.data.photos[0].settings.LensProfileName),
+      [undefined, undefined, role === "custom" ? "wide" : "own"],
+    );
+  });
+}
 
 for (const spelling of ["equivalent matrix", "late matrix"]) {
   test("accepts the target's " + spelling, async () => {
@@ -266,7 +322,10 @@ for (const [fault, row] of [
 
 for (const [fault, message] of [
   ["flat target", /^fixture: Upright Auto computes the identity on --target; give a photo with converging verticals/],
-  ["unresolved target", /^fixture: --target has no resolved LensProfileName; give a lens Lightroom has a profile for$/],
+  [
+    "unresolved target",
+    /^fixture: --target \(photo 2\) has no resolved LensProfileName 0\.05 s after LensProfileEnable 1 on its copy \d+; give a lens Lightroom has a profile for$/,
+  ],
 ]) {
   test("names the Auto fixture miss for the " + fault, async () => {
     const calls = [];
@@ -283,6 +342,60 @@ for (const [fault, message] of [
       ),
       "the target's lens profile was not enabled",
     );
+  });
+}
+
+test("names the --custom fixture and writes no scale when its lens profile never resolves", async () => {
+  const { rows, removed } = await simulate("unresolved custom");
+  const custom = rows.get("Custom");
+  assert.equal(custom.passed, false);
+  assert.match(
+    custom.error,
+    /^fixture: --custom \(photo 3\) has no resolved LensProfileName 0\.05 s after LensProfileEnable 1 on its copy \d+; give a lens Lightroom has a profile for$/,
+  );
+  assert.ok(
+    !custom.calls.some(
+      ({ tool, args }) => tool === "set_develop_settings" && "LensProfileDistortionScale" in args.settings,
+    ),
+  );
+  for (const id of custom.copies) assert.ok(!removed.includes(id));
+});
+
+for (const [path, wait, seconds] of [
+  ["a poll the sleep carries past it", { withinMs: 30_000, pollMs: 500, readMs: 9, resolveAfterMs: 30_010 }, "30"],
+  ["a read that runs past it", { withinMs: 1100, pollMs: 300, readMs: 200, resolveAfterMs: 1101 }, "1\\.1"],
+  ["a read that answers at it", { withinMs: 1200, pollMs: 300, readMs: 200, resolveAfterMs: 1200 }, "1\\.2"],
+]) {
+  test("refuses a lens profile that resolves at or after the deadline through " + path, async () => {
+    const { rows, profileReads } = await simulate(undefined, [], wait);
+    for (const [row, role, base] of [
+      ["Auto", "target", "2"],
+      ["Custom", "custom", "3"],
+    ]) {
+      const failed = rows.get(row);
+      assert.equal(failed.passed, false, row + " accepted a late lens profile");
+      const pattern = new RegExp(
+        `^fixture: --${role} \\(photo ${base}\\) has no resolved LensProfileName ${seconds} s after LensProfileEnable 1 on its copy (\\d+); give a lens Lightroom has a profile for$`,
+      );
+      assert.match(failed.error, pattern);
+      const [, copy] = pattern.exec(failed.error);
+      assert.equal(
+        failed.at,
+        profileReads.find(({ id }) => id === copy).deadline,
+        row + " did not fail at its deadline",
+      );
+    }
+    assert.ok(
+      !rows
+        .get("Custom")
+        .calls.some(
+          ({ tool, args }) => tool === "set_develop_settings" && "LensProfileDistortionScale" in args.settings,
+        ),
+    );
+    for (const { start, end, deadline } of profileReads) {
+      assert.ok(start < deadline, `a profile read started at ${start} ms, past its deadline ${deadline} ms`);
+      assert.ok(end <= deadline, `a profile read ran to ${end} ms, past its deadline ${deadline} ms`);
+    }
   });
 }
 
