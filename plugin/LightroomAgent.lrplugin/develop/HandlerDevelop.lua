@@ -182,6 +182,11 @@ local function withoutVolatileIds(value)
     return out
 end
 
+local function comparable(key, value)
+    if key == "MaskGroupBasedCorrections" then value = GuardedMaskWrite.withoutOwned(value) end
+    return withoutVolatileIds(value)
+end
+
 local ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 local function isPunctuationOnly(token)
@@ -274,8 +279,8 @@ function DevelopHandler.compareDevelopPresets(args)
 
     local changes = {}
     for _, key in ipairs(keyList) do
-        local before = withoutVolatileIds(baseSettings[key])
-        local after = withoutVolatileIds(candidateSettings[key])
+        local before = comparable(key, baseSettings[key])
+        local after = comparable(key, candidateSettings[key])
         if not JsonValue.equal(before, after) then
             local change = {
                 key = key,
@@ -555,7 +560,7 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
                 if plan.masks and value == nil then return {} end
                 value = withoutComputedAIMaskData({ MaskGroupBasedCorrections = value }).MaskGroupBasedCorrections
             end
-            return withoutVolatileIds(value)
+            return comparable(key, value)
         end
         local comparison = SettingsChanges.compare(reading, plan.values, { scope = plan.keys, values = previewRead })
         local changes = {}

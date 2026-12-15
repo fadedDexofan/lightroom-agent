@@ -1785,8 +1785,6 @@ describe("GuardedMaskWrite on a field a constructing write sent", function()
 
     for _, case in ipairs({
         { key = "CorrectionSyncID", change = function(stored) stored[1].CorrectionSyncID = "OTHER" end },
-        { key = "CorrectionReferenceX", change = function(stored) stored[1].CorrectionReferenceX = 0.6 end },
-        { key = "CorrectionReferenceY", change = function(stored) stored[1].CorrectionReferenceY = 0.6 end },
         { key = "LocalCurveRefineSaturation", change = function(stored) stored[1].LocalCurveRefineSaturation = 50 end },
         { key = "MaskSyncID", change = function(stored) stored[1].CorrectionMasks[1].MaskSyncID = "OTHER" end },
         {
@@ -1836,4 +1834,28 @@ describe("GuardedMaskWrite on a field a constructing write sent", function()
             end
         )
     end
+
+    it("reference_point_is_lightroom_owned: a written reference read back otherwise confirms the write", function()
+        local Guard, catalog, photo, state = setup({
+            entries = {},
+            transformWrite = function(stored, number)
+                if number == 1 then
+                    stored[1].CorrectionReferenceX, stored[1].CorrectionReferenceY = 0.5, 0.5
+                end
+                return stored
+            end,
+        })
+
+        Guard.apply(helper.requestContext(), catalog, photo, {
+            description = "Create masks",
+            build = function() return written() end,
+        })
+
+        assert.are.same({ 0.5, 0.5 }, { state.entries[1].CorrectionReferenceX, state.entries[1].CorrectionReferenceY })
+        local held = written()[1]
+        local moved = written()[1]
+        held.CorrectionReferenceX, held.CorrectionReferenceY = 0.456098, 0.654297
+        moved.CorrectionReferenceX, moved.CorrectionReferenceY = 0.5, 0.5
+        assert.are.same({}, Guard.differences(held, moved))
+    end)
 end)

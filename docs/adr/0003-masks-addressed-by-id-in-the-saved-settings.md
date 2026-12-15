@@ -11,7 +11,7 @@ The SDK's mask calls (`LrDevelopController`) act on the photo open in Develop an
 
 ## Decision
 
-Mask value edits, creation, combine, inversion and deletion address the photo and the mask's `CorrectionID` in the photo's saved `MaskGroupBasedCorrections`. The call reads the array inside its write gate, changes the named entry, writes the whole array and reads it back: every field written returns with its value, and only the fields Lightroom fills on a write may appear. AI masks (Subject, Sky, Background, People and Landscape parts, combine) are written as a seed component in the same way, Lightroom's Update AI Settings computes them, and the call judges them on the photo by their stored state.
+Mask value edits, creation, combine, inversion and deletion address the photo and the mask's `CorrectionID` in the photo's saved `MaskGroupBasedCorrections`. The call reads the array inside its write gate, changes the named entry, writes the whole array and reads it back: every field written returns with its value, except an entry's reference point (`CorrectionReferenceX`/`Y`), which Lightroom owns and is never compared (it set a preset's captured point to 0.5/0.5 on the photo the preset was applied to, Lightroom Classic 16.0.1), and only the fields Lightroom fills on a write may appear. AI masks (Subject, Sky, Background, People and Landscape parts, combine) are written as a seed component in the same way, Lightroom's Update AI Settings computes them, and the call judges them on the photo by their stored state.
 
 These facts were observed on Lightroom Classic 16.0 before the code was written:
 

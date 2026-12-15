@@ -160,6 +160,7 @@ local function setup(opts)
                 constructionProblems = realGuard.constructionProblems,
                 constructionMismatches = realGuard.constructionMismatches,
                 readBack = realGuard.readBack,
+                withoutOwned = realGuard.withoutOwned,
                 apply = function(context, _, photo, spec)
                     local reading = require("develop/DevelopReadBack").read(photo)
                     local previous = Store.clone(storedMasks(photo))
@@ -446,6 +447,38 @@ describe("HandlerDevelop.compareDevelopPresets volatile ids", function()
         assert.are.equal(10, r.changes[1].before)
         assert.are.equal(40, r.changes[1].after)
     end)
+
+    for _, case in ipairs({
+        { "ignores the entry reference point Lightroom owns", { 0.5, 0.5, 0 }, 0 },
+        { "still reports a changed mask adjustment beside it", { 0.5, 0.5, 0.25 }, 1 },
+    }) do
+        it(case[1], function()
+            local function referenced(name, uuid, x, y, exposure)
+                return fakePreset(name, {
+                    uuid = uuid,
+                    settings = {
+                        MaskGroupBasedCorrections = {
+                            {
+                                What = "Correction",
+                                CorrectionActive = true,
+                                CorrectionReferenceX = x,
+                                CorrectionReferenceY = y,
+                                LocalExposure2012 = exposure,
+                                CorrectionMasks = { { What = "Mask/Image", MaskSubType = 1 } },
+                            },
+                        },
+                    },
+                })
+            end
+            local base = referenced("Subject A", "a", 0.456098, 0.654297, 0)
+            local candidate = referenced("Subject B", "b", case[2][1], case[2][2], case[2][3])
+            local _, Handler = setup({ folders = { fakeFolder("F", { base, candidate }) } })
+
+            local r = Handler.compareDevelopPresets({ base = { preset_uuid = "a" }, candidate = { preset_uuid = "b" } })
+
+            assert.are.equal(case[3], r.changed_count)
+        end)
+    end
 
     it("strips volatile ids from the reported diff values", function()
         local base = maskedPreset("Masked A", "a", "mask-1")
@@ -2134,6 +2167,48 @@ describe("HandlerDevelop presets that carry masks", function()
         local settings = reply.data.photos[1].settings
         assert.are.equal("15.4", settings.ProcessVersion)
         assert.are.equal("digest-9", settings.MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskDigest)
+    end)
+
+    local function recordedSeed()
+        local seed = deepCopy(SUBJECT_SEED)
+        seed.CorrectionReferenceX, seed.CorrectionReferenceY = 0.456098, 0.654297
+        return seed
+    end
+
+    local function referenceReset(settings)
+        for _, entry in ipairs(settings.MaskGroupBasedCorrections or {}) do
+            entry.CorrectionReferenceX, entry.CorrectionReferenceY = 0.5, 0.5
+        end
+    end
+
+    it("mask_preset_leaves_the_reference_point_to_lightroom: a reset reference is not a mask difference", function()
+        local photo = target(nil)
+        local applyPreset = photo.applyDevelopPreset
+        photo.applyDevelopPreset = function(self, ...)
+            applyPreset(self, ...)
+            referenceReset(self:getDevelopSettings())
+        end
+        local preset = fakePreset("Subject v1", {
+            uuid = "plugin-Subject v1",
+            settings = { MaskGroupBasedCorrections = { recordedSeed() } },
+        })
+        local _, Handler = setup({ photos = { photo }, pluginPresets = { preset } })
+
+        local class, answer = apply(Handler, { photo_ids = { "9" }, preset_name = "Subject v1" })
+
+        assert.are.equal("answered", class)
+        assert.is_nil(answer.unknown)
+        assert.are.equal(1, answer.data.applied)
+        assert.are.equal(0.5, photo:getDevelopSettings().MaskGroupBasedCorrections[1].CorrectionReferenceX)
+    end)
+
+    it("temporary_mask_preset_leaves_the_reference_point_to_lightroom: renders after a reset reference", function()
+        local trial = helper.temporaryRender({ preset = { preset_name = "Trial" } }, {
+            preset = { MaskGroupBasedCorrections = { recordedSeed() } },
+            afterPreset = referenceReset,
+        })
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.equal(0.5, trial.rendered.MaskGroupBasedCorrections[1].CorrectionReferenceY)
     end)
 
     it("mask_preset_recomputes_on_the_target: the Update computes the stripped seed for the target", function()
@@ -5029,6 +5104,7 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
                 photos = { source, target },
                 guardedMaskWrite = {
                     precheck = function() error("mask 1 has no id yet", 0) end,
+                    withoutOwned = function(value) return value end,
                 },
             })
             return Handler, target
@@ -9923,6 +9999,46 @@ describe("HandlerDevelop batch dry runs", function()
         local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true }).data
         assert.are.equal(1, r.setting_totals.MaskGroupBasedCorrections)
     end)
+
+    for _, case in ipairs({
+        { "ignores the entry reference point Lightroom owns", 0, 0, {} },
+        { "still counts a changed mask adjustment beside it", 0.25, 1, { MaskGroupBasedCorrections = 1 } },
+    }) do
+        it("in copy and preset previews " .. case[1], function()
+            local function entries(x, y, exposure)
+                return {
+                    {
+                        What = "Correction",
+                        CorrectionActive = true,
+                        CorrectionReferenceX = x,
+                        CorrectionReferenceY = y,
+                        LocalExposure2012 = exposure,
+                        CorrectionMasks = { { What = "Mask/Gradient", MaskID = "m" } },
+                    },
+                }
+            end
+            local source = helper.fakePhoto({
+                id = "1001",
+                developSettings = { MaskGroupBasedCorrections = entries(0.456098, 0.654297, 0) },
+            })
+            local target = helper.fakePhoto({
+                id = "1002",
+                developSettings = { MaskGroupBasedCorrections = entries(0.5, 0.5, case[2]) },
+            })
+            local preset = fakePreset("Referenced", {
+                settings = { MaskGroupBasedCorrections = entries(0.456098, 0.654297, 0) },
+            })
+            local _, Handler = setup({ photos = { source, target }, folders = { fakeFolder("User", { preset }) } })
+            local copied =
+                Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "1002" }, dry_run = true }).data
+            local applied =
+                Handler.applyDevelopPreset({ photo_ids = { "1002" }, preset_name = "Referenced", dry_run = true })
+            for _, preview in ipairs({ copied, applied }) do
+                assert.are.equal(case[3], preview.changed_targets)
+                assert.are.same(case[4], preview.setting_totals)
+            end
+        end)
+    end
 
     it("previews the mask replacement and removal a full copy writes, per target", function()
         local masked = { MaskGroupBasedCorrections = { { CorrectionMasks = { { What = "Mask/Gradient" } } } } }
