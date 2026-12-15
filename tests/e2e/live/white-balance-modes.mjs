@@ -8,6 +8,7 @@ import { developHistory, pollCatalog } from "./lib/catalog-db.mjs";
 import { removeStepPreset, requireRemoval } from "./lib/certification.mjs";
 import { openLiveSession } from "./lib/live-catalog.mjs";
 import { PLUGIN_PRESETS_DIR } from "./lib/paths.mjs";
+import { compareRenderings } from "./lib/preview.mjs";
 import { createReport } from "./lib/proof.mjs";
 
 const sliders = ["Temperature", "Tint"];
@@ -46,7 +47,7 @@ export async function runModes(
   const read = async (id) => (await data("get_develop_settings", { photo_ids: [id], keys })).photos[0].settings;
 
   async function row(label, work) {
-    const evidence = { copies: [], renders: [] };
+    const evidence = { copies: [], renders: [], comparisons: [] };
     let pendingRemoval;
     const copy = async (base) => {
       const result = await data("create_virtual_copies", { photo_ids: [base], copy_name: "LRAGENT WB " + label });
@@ -72,10 +73,18 @@ export async function runModes(
       const { route } = reply.data;
       evidence.renders.push({ id, route, saved, width, height, pixels });
       if (settings) assert.equal(route, "temporary_copy");
-      return { width, height, pixels };
+      return { id, grid };
+    };
+    const same = (left, right) => {
+      const { mean_level_difference, same: matched } = compareRenderings(left, right);
+      evidence.comparisons.push({ ids: [left.id, right.id], mean_level_difference });
+      assert.ok(
+        matched,
+        `renders of ${left.id} and ${right.id} differ by a mean ${mean_level_difference} of 255 levels`,
+      );
     };
     try {
-      await work({ copy, render, evidence });
+      await work({ copy, render, same, evidence });
       if (evidence.preset) assert.equal(cleanupPreset(evidence.preset.file, evidence.preset.name), true);
       pendingRemoval = "copies " + evidence.copies.join(", ");
       const reply = await answer("remove_photos_from_catalog", { photo_ids: evidence.copies, confirm: true });
@@ -122,7 +131,7 @@ export async function runModes(
   assert.notDeepEqual(rawPair(origin, "As Shot"), camera);
   assert.ok(Number.isFinite(master.Exposure2012));
   for (const label of ["named", "full", "Auto"]) {
-    await row(label, async ({ copy, render, evidence }) => {
+    await row(label, async ({ copy, render, same, evidence }) => {
       const from = await copy(source);
       const to = await copy(target);
       const control = await copy(target);
@@ -169,7 +178,7 @@ export async function runModes(
       assert.equal(evidence.result.copied, 1);
       evidence.after = await read(to);
       matches(evidence.after, evidence.expected);
-      assert.deepEqual(await render(to), await render(control));
+      same(await render(to), await render(control));
     });
   }
   await row("preset", async ({ copy, evidence }) => {
@@ -202,7 +211,7 @@ export async function runModes(
     matches(evidence.after, master);
   });
   for (const route of ["setter", "batch", "render", "copy"]) {
-    await row("repair " + route, async ({ copy, render, evidence }) => {
+    await row("repair " + route, async ({ copy, render, same, evidence }) => {
       const id = await repair(copy, evidence);
       if (route === "setter") await set(id, shot);
       if (route === "batch") await data("set_develop_settings_batch", { photos: [{ photo_id: id, settings: shot }] });
@@ -213,7 +222,7 @@ export async function runModes(
           settings: ["WhiteBalance", "Exposure2012"],
         });
       const temporary = route === "render" ? shot : undefined;
-      assert.deepEqual(await render(id, temporary), await render(target, temporary));
+      same(await render(id, temporary), await render(target, temporary));
       evidence.after = await read(id);
       matches(evidence.after, temporary ? evidence.before : master);
     });

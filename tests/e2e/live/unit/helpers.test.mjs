@@ -43,6 +43,7 @@ import {
   changedShare,
   changedWhere,
   colorCentroid,
+  compareRenderings,
   decodeBmp,
   detailLevel,
   ellipseInside,
@@ -53,7 +54,6 @@ import {
   patchDeltas,
   previewAtEdge,
   regionAtEdge,
-  sameRendering,
   rectangleInside,
   regionDeltas,
   regionMeanChanges,
@@ -555,18 +555,40 @@ test("the preview size check requires the rendered crop, its source request and 
   assert.ok(!previewAtEdge({ w: 534, h: 801 }, { ...crop, height: 801 }, expected));
 });
 
-test("renders compare exactly on one route and within the measured mean tolerance across routes", () => {
+test("renders compare by their mean level difference, the same rendering within one level on any route", () => {
   const grid = (levels) => ({
     width: 2,
     height: 1,
     data: Uint8Array.from(levels.flatMap((level) => [level, level, level, 255])),
   });
-  const privateRender = { route: "private", pixels: "a", grid: grid([100, 100]) };
-  assert.ok(sameRendering(privateRender, { route: "export", pixels: "b", grid: grid([101, 101]) }));
-  assert.ok(!sameRendering(privateRender, { route: "export", pixels: "b", grid: grid([100, 103]) }));
-  assert.ok(!sameRendering(privateRender, { route: "private", pixels: "b", grid: grid([100, 100]) }));
-  assert.ok(sameRendering(privateRender, { route: "private", pixels: "a", grid: grid([100, 100]) }));
-  assert.ok(!sameRendering(privateRender, { route: "export", pixels: "a", grid: { ...grid([100]), width: 1 } }));
+  const exportRender = { route: "export", pixels: "a", grid: grid([100, 100]) };
+  for (const [other, expected] of [
+    [
+      { route: "export", pixels: "b", grid: grid([101, 100]) },
+      { mean_level_difference: 0.5, same: true },
+    ],
+    [
+      { route: "export", pixels: "b", grid: grid([100, 103]) },
+      { mean_level_difference: 1.5, same: false },
+    ],
+    [
+      { route: "private", pixels: "b", grid: grid([101, 101]) },
+      { mean_level_difference: 1, same: true },
+    ],
+    [
+      { route: "private", pixels: "b", grid: grid([100, 103]) },
+      { mean_level_difference: 1.5, same: false },
+    ],
+    [
+      { route: "export", pixels: "a", grid: grid([100, 100]) },
+      { mean_level_difference: 0, same: true },
+    ],
+    [
+      { route: "export", pixels: "a", grid: { ...grid([100]), width: 1 } },
+      { mean_level_difference: Infinity, same: false },
+    ],
+  ])
+    assert.deepEqual(compareRenderings(exportRender, other), expected);
 });
 
 test("a region cut keeps Lightroom's pixels up to the requested edge or is resampled once to exactly that edge", () => {

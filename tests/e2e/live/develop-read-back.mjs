@@ -10,7 +10,7 @@ import { showLightroomModule } from "./lib/ax.mjs";
 import { requireRemoval } from "./lib/certification.mjs";
 import { openLiveSession } from "./lib/live-catalog.mjs";
 import { RpcTimeout } from "./lib/mcp.mjs";
-import { sameRendering } from "./lib/preview.mjs";
+import { compareRenderings } from "./lib/preview.mjs";
 import { createReport } from "./lib/proof.mjs";
 
 const profile = ["LensProfileName", "LensProfileFilename", "LensProfileDigest"];
@@ -84,7 +84,7 @@ export async function runReadBack(
   const selector = { preset_uuid: ids.preset };
   const keys = [ids.held, ids.missing];
   async function row(label, exercise) {
-    const evidence = { copies: [], calls: [] };
+    const evidence = { copies: [], calls: [], comparisons: [] };
     let pending;
     const answer = async (tool, args, timeoutMs = 300_000) => {
       const entry = { tool, args };
@@ -106,7 +106,14 @@ export async function runReadBack(
     const read = async (id, keys = geometry, timeoutMs = undefined) =>
       (await answer("get_develop_settings", { photo_ids: [id], keys }, timeoutMs)).data.photos[0].settings;
     const set = (id, settings) => answer("set_develop_settings", { photo_ids: [id], settings });
-    const show = async (module) => evidence.calls.push({ module, ...(await showModule(module)) });
+    const show = async (module) => {
+      try {
+        evidence.calls.push({ module, ...(await showModule(module)) });
+      } catch (error) {
+        evidence.calls.push({ module, error: error.message });
+        throw error;
+      }
+    };
     const render = async (id, develop) => {
       const reply = await answer("render_photo", { photo_ids: [id], size: 1024, ...(develop ? { develop } : {}) });
       const jpeg = reply.image.data;
@@ -114,11 +121,17 @@ export async function runReadBack(
       const { grid } = await decodedGrid(Buffer.from(jpeg, "base64"), { edge: 1024 });
       const pixels = createHash("sha256").update(grid.data).digest("hex");
       Object.assign(evidence.calls.at(-1), { saved, pixels });
-      return { reply, route: reply.data.route, pixels, grid };
+      return { id, reply, route: reply.data.route, grid };
+    };
+    const compare = (label, left, right) => {
+      const comparison = compareRenderings(left, right);
+      const { mean_level_difference } = comparison;
+      evidence.comparisons.push({ label, ids: [left.id, right.id], mean_level_difference });
+      return comparison;
     };
     const full = (source, target) => answer("copy_develop_settings", { source_photo_id: source, photo_ids: [target] });
     try {
-      await exercise({ answer, copy, read, set, show, render, full, evidence });
+      await exercise({ answer, copy, read, set, show, render, compare, full, evidence });
       const removal = await answer("remove_photos_from_catalog", { photo_ids: evidence.copies, confirm: true });
       requireRemoval(removal, evidence.copies.length);
     } catch (error) {
@@ -130,7 +143,7 @@ export async function runReadBack(
   }
 
   for (const mode of ["Auto", "Custom", "Guided"]) {
-    await row(mode, async ({ copy, answer, read, set, full, render }) => {
+    await row(mode, async ({ copy, answer, read, set, full, render, compare }) => {
       const from = await copy(mode === "Custom" ? ids.custom : ids.source);
       const to = await copy(mode === "Custom" ? ids.unresolved : ids.target);
       const metadata = (await answer("get_photo_metadata", { photo_ids: [from, to] })).data.photos;
@@ -284,7 +297,11 @@ export async function runReadBack(
       const control = await copy(to);
       const corrected = await render(to);
       let previous = await render(control);
-      assert.ok(sameRendering(corrected, previous), "Control copy differs before disabling corrections");
+      const matched = compare("control copy", corrected, previous);
+      assert.ok(
+        matched.same,
+        `Control copy differs before disabling corrections by a mean ${matched.mean_level_difference} of 255 levels`,
+      );
       for (const setting of [
         mode !== "Custom" && "PerspectiveUpright",
         mode !== "Guided" && "LensProfileEnable",
@@ -292,7 +309,11 @@ export async function runReadBack(
         await set(control, { [setting]: 0 });
         const next = await render(control);
         assert.equal(next.route, previous.route);
-        assert.notEqual(next.pixels, previous.pixels, setting + " made no visible change");
+        const moved = compare(setting + " off", next, previous);
+        assert.ok(
+          !moved.same,
+          `${setting} made no visible change: the render moved by a mean ${moved.mean_level_difference} of 255 levels`,
+        );
         previous = next;
       }
     });
@@ -360,18 +381,29 @@ export async function runReadBack(
       assert.ok(snapshot_id);
       await set(id, { Exposure2012: -1 });
       assert.equal((await read(id, ["Exposure2012"])).Exposure2012, -1);
-      await show(module);
-      const reply = await answer("apply_develop_snapshot", { photo_ids: [id], snapshot_id });
-      const after = await read(id, ["Exposure2012"]);
-      assert.ok(
-        after.Exposure2012 === 1 ||
-          (after.Exposure2012 === -1 &&
-            reply.envelope.warnings?.some((text) =>
-              text.includes("already matched the snapshot or Lightroom did not apply it"),
-            )),
-        "Snapshot did not land and no warning explained it",
-      );
-      await answer("delete_develop_snapshot", { photo_ids: [id], snapshot_id });
+      let failure;
+      try {
+        await show(module);
+        const reply = await answer("apply_develop_snapshot", { photo_ids: [id], snapshot_id });
+        const after = await read(id, ["Exposure2012"]);
+        assert.ok(
+          after.Exposure2012 === 1 ||
+            (after.Exposure2012 === -1 &&
+              reply.envelope.warnings?.some((text) =>
+                text.includes("already matched the snapshot or Lightroom did not apply it"),
+              )),
+          "Snapshot did not land and no warning explained it",
+        );
+        await answer("delete_develop_snapshot", { photo_ids: [id], snapshot_id });
+      } catch (error) {
+        failure = error;
+      }
+      try {
+        await show("Library");
+      } catch (error) {
+        if (!failure) throw error;
+      }
+      if (failure) throw failure;
     });
   }
 }

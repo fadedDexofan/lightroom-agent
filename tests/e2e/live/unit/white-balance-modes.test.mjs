@@ -7,6 +7,7 @@ const fixture = (name) =>
   readFileSync(new URL("../../../../measure-image/fixtures/" + name, import.meta.url)).toString("base64");
 const original = fixture("lines.jpg");
 const other = fixture("saturated-444.jpg");
+const subsampled = fixture("lines-444.jpg");
 const ids = { source: "1", target: "2", stale: "3", jpeg: "4", dng: "5" };
 const raw = { WhiteBalance: "As Shot", Temperature: 4900, Tint: 8, Exposure2012: 0 };
 const rendered = { WhiteBalance: "As Shot", IncrementalTemperature: 0, IncrementalTint: 0 };
@@ -26,6 +27,7 @@ async function run(fault, probe, { rows = new Map(), calls = [] } = {}) {
   let presetRemoved = false;
   let pending;
   let next = 6;
+  let renders = 0;
   const session = {
     async tool(name, args) {
       calls.push(args.develop ? "temporary render" : name);
@@ -130,8 +132,14 @@ async function run(fault, probe, { rows = new Map(), calls = [] } = {}) {
         case "render_photo": {
           if (args.develop && fault === "lost render") throw new Error("lost render reply");
           if (fault === "mutated source" && args.develop) photos.set(id, raw);
+          const namedControl = ++renders === 2;
           const different = fault === "pixels" && args.develop && id !== "2";
-          const jpeg = different ? other : original;
+          const jpeg =
+            different || (fault === "changed control" && namedControl)
+              ? other
+              : fault === "sub-level control" && namedControl
+                ? subsampled
+                : original;
           const data = {
             photo_id: id,
             route: args.develop && fault !== "wrong route" ? "temporary_copy" : "private",
@@ -200,6 +208,7 @@ for (const [fault, label] of [
   ["one step", "healthy"],
   ["stray pair", "incremental DNG"],
   ["pixels", "repair render"],
+  ["changed control", "named"],
   ["wrong route", "repair render"],
   ["mutated source", "repair render"],
   ["foreign preset", "preset"],
@@ -213,6 +222,19 @@ for (const [fault, label] of [
     if (label === "preset") assert.equal(presetRemoved, false);
   });
 }
+
+test("accepts a named copy whose render differs from its control's by less than a level on average", async () => {
+  const { rows, removed } = await run("sub-level control");
+  const row = rows.get("named");
+  assert.equal(row.passed, true, row.detail.error);
+  const [target, control] = row.detail.renders;
+  assert.equal(target.route, control.route);
+  assert.notEqual(target.pixels, control.pixels);
+  const [{ ids: compared, mean_level_difference: difference }] = row.detail.comparisons;
+  assert.deepEqual(compared, [target.id, control.id]);
+  assert.ok(difference > 0 && difference < 1, String(difference));
+  for (const id of row.detail.copies) assert.ok(removed.has(id));
+});
 
 for (const [fault, label, reason] of [
   ["foreign source", "full", /^fixture: a full copy from --source would also change AutoLateralCA;/],

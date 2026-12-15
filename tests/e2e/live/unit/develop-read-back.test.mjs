@@ -20,7 +20,7 @@ const jpeg = (file) =>
   readFileSync(new URL("../../../../measure-image/fixtures/" + file, import.meta.url)).toString("base64");
 const normal = jpeg("lines.jpg");
 const corrected = jpeg("saturated.jpg");
-const off = jpeg("two-rows.jpg");
+const off = jpeg("restart-rows-420.jpg");
 const reencoded = async (base64) =>
   (await encodedCrops(Buffer.from(base64, "base64"), { maxBytes: 1 << 24 })).crops[0].jpeg.toString("base64");
 const exported = new Map(
@@ -55,6 +55,7 @@ async function simulate(fault, calls = [], wait = {}) {
   const photos = new Map();
   const removed = [];
   const rows = new Map();
+  let module = "Develop";
   let label;
   const session = {
     async tool(tool, args, { timeoutMs }) {
@@ -198,7 +199,9 @@ async function simulate(fault, calls = [], wait = {}) {
                 ? corrected
                 : photo.settings.LensProfileEnable
                   ? normal
-                  : off;
+                  : fault === "sub-level change"
+                    ? exported.get(normal)
+                    : off;
           const sent = cold
             ? fault === "cold control changed" && data === corrected
               ? normal
@@ -224,6 +227,8 @@ async function simulate(fault, calls = [], wait = {}) {
               : [],
           );
         case "delete_develop_snapshot":
+          if (fault === "refused deletion")
+            return { outcome: "unknown", envelope: { outcome: "unknown", error: "deletion not confirmed" } };
           return done({});
         case "remove_photos_from_catalog":
           if (fault === "short removal") return done({ removed: 0 });
@@ -243,7 +248,12 @@ async function simulate(fault, calls = [], wait = {}) {
     },
   };
   await runReadBack(session, report, ids, {
-    showModule: async () => ({ switched: true }),
+    showModule: async (next) => {
+      if (fault?.endsWith("no Library") && next === "Library") throw new Error("Library menu item not found");
+      const switched = module !== next;
+      module = next;
+      return { switched };
+    },
     profileWait: { withinMs: timing.withinMs, pollMs: timing.pollMs },
     clock: {
       now: () => now,
@@ -252,7 +262,7 @@ async function simulate(fault, calls = [], wait = {}) {
       },
     },
   });
-  return { rows, removed, profileReads, uprightReads };
+  return { rows, removed, profileReads, uprightReads, module };
 }
 
 test("checks target renders, all three presence paths and both snapshot modules", async () => {
@@ -272,12 +282,35 @@ test("checks target renders, all three presence paths and both snapshot modules"
   }
 });
 
+test("the snapshot rows leave Lightroom in Library when they end", async () => {
+  const { rows, module } = await simulate();
+  assert.equal(module, "Library");
+  for (const label of ["snapshot library", "snapshot develop"]) {
+    const { calls } = rows.get(label);
+    const index = calls.findIndex(({ tool }) => tool === "delete_develop_snapshot");
+    assert.deepEqual(calls.slice(index + 1, -1), [{ module: "Library", switched: label === "snapshot develop" }]);
+  }
+});
+
 test("accepts a control copy rendered on the export route within the measured tolerance", async () => {
   const { rows } = await simulate("cold control");
   const guided = rows.get("Guided");
   assert.equal(guided.passed, true, guided.error);
   const routes = guided.calls.filter(({ tool }) => tool === "render_photo").map(({ reply }) => reply.data.route);
   assert.deepEqual(routes.slice(0, 2), ["private", "export"]);
+  const [control, switchedOff] = guided.comparisons;
+  assert.equal(control.label, "control copy");
+  assert.ok(control.mean_level_difference > 0 && control.mean_level_difference <= 1, control.mean_level_difference);
+  assert.equal(switchedOff.label, "PerspectiveUpright off");
+  const switchOffs = [...rows.values()].flatMap(({ comparisons = [] }) =>
+    comparisons.filter(({ label }) => label.endsWith(" off")),
+  );
+  assert.deepEqual(
+    switchOffs.map(({ label }) => label),
+    ["PerspectiveUpright off", "LensProfileEnable off", "LensProfileEnable off", "PerspectiveUpright off"],
+  );
+  for (const { label, mean_level_difference: difference } of switchOffs)
+    assert.ok(Number.isFinite(difference) && difference > 1, label + " " + difference);
 });
 
 for (const [fault, row, role] of [
@@ -434,16 +467,65 @@ for (const [fault, row] of [
   ["private", "temporary"],
   ["temporary", "temporary"],
   ["snapshot ignored", "snapshot library"],
+  ["refused deletion", "snapshot library"],
 ]) {
   test("keeps the failed row and its evidence for " + fault, async () => {
-    const { rows, removed } = await simulate(fault);
+    const { rows, removed, module } = await simulate(fault);
     const failed = rows.get(row);
     assert.equal(failed.passed, false, fault + " was accepted");
     assert.ok(failed.calls.length > 0);
     for (const id of failed.copies) assert.ok(!removed.includes(id));
-    if (row.startsWith("snapshot")) assert.ok(!failed.calls.some(({ tool }) => tool === "delete_develop_snapshot"));
+    if (row.startsWith("snapshot")) {
+      const deleted = failed.calls.some(({ tool }) => tool === "delete_develop_snapshot");
+      assert.equal(deleted, fault === "refused deletion");
+      assert.equal(module, "Library");
+      assert.deepEqual(rows.get("snapshot develop").calls.at(-1), { module: "Library", switched: true });
+    }
   });
 }
+
+test("keeps a failed snapshot row's own error when Lightroom cannot return to Library", async () => {
+  const { rows } = await simulate("snapshot ignored, no Library");
+  const failed = rows.get("snapshot develop");
+  assert.equal(failed.passed, false);
+  assert.equal(failed.error, "Snapshot did not land and no warning explained it");
+  assert.deepEqual(failed.calls.at(-1), { module: "Library", error: "Library menu item not found" });
+  assert.equal(failed.calls.filter(({ module }) => module === "Library").length, 1);
+});
+
+test("fails a snapshot row that passed when Lightroom cannot return to Library, recording the switch", async () => {
+  const { rows, removed } = await simulate("no Library");
+  const failed = rows.get("snapshot develop");
+  assert.equal(failed.passed, false);
+  assert.equal(failed.error, "Library menu item not found");
+  assert.ok(failed.calls.some(({ tool }) => tool === "delete_develop_snapshot"));
+  assert.deepEqual(failed.calls.at(-1), { module: "Library", error: "Library menu item not found" });
+  for (const id of failed.copies) assert.ok(!removed.includes(id));
+});
+
+test("refuses a correction whose switch-off moves the render by less than a level on average", async () => {
+  const { rows, removed } = await simulate("sub-level change");
+  const failed = rows.get("Custom");
+  assert.equal(failed.passed, false);
+  const { label, mean_level_difference: difference } = failed.comparisons.at(-1);
+  assert.equal(label, "LensProfileEnable off");
+  assert.ok(difference > 0 && difference <= 1, difference);
+  assert.equal(
+    failed.error,
+    `LensProfileEnable made no visible change: the render moved by a mean ${difference} of 255 levels`,
+  );
+  for (const id of failed.copies) assert.ok(!removed.includes(id));
+});
+
+test("records how far a cold control copy's render is from its target's", async () => {
+  const { rows } = await simulate("cold control changed");
+  const failed = rows.get("Guided");
+  assert.equal(failed.passed, false);
+  const [{ label, mean_level_difference: difference }] = failed.comparisons;
+  assert.equal(label, "control copy");
+  assert.ok(difference > 1, difference);
+  assert.equal(failed.error, `Control copy differs before disabling corrections by a mean ${difference} of 255 levels`);
+});
 
 for (const [fault, message] of [
   ["flat target", /^fixture: Upright Auto computes the identity on --target; give a photo with converging verticals/],

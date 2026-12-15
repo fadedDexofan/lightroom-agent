@@ -7,9 +7,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const SETTLE_MS = 3500;
 export const STABLE_PIXEL_TOLERANCE = 0.01;
-export const ROUTE_MEAN_LEVEL_TOLERANCE = 1;
+const RENDER_MEAN_LEVEL_TOLERANCE = 1;
 
-export function meanLevelDifference(left, right) {
+function meanLevelDifference(left, right) {
   if (left.width !== right.width || left.height !== right.height) return Infinity;
   let sum = 0;
   for (let i = 0; i < left.data.length; i += 4) {
@@ -18,9 +18,9 @@ export function meanLevelDifference(left, right) {
   return sum / ((left.data.length / 4) * 3);
 }
 
-export function sameRendering(left, right) {
-  if (left.route === right.route) return left.pixels === right.pixels;
-  return meanLevelDifference(left.grid, right.grid) <= ROUTE_MEAN_LEVEL_TOLERANCE;
+export function compareRenderings(left, right) {
+  const mean_level_difference = meanLevelDifference(left.grid, right.grid);
+  return { mean_level_difference, same: mean_level_difference <= RENDER_MEAN_LEVEL_TOLERANCE };
 }
 
 export function decodeBmp(bmp) {

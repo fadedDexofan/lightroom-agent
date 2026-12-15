@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { cliOf, exercise, keepsAdjustments, matchesAnsweredRange, samplePath } from "../mask-frames.mjs";
+import { cliOf, exercise, keepsAdjustments, matchesAnsweredRange, runRows, samplePath } from "../mask-frames.mjs";
 import { createReport } from "../lib/proof.mjs";
 
 test("mask-frames runs its rows in the kit's order unless --first names one", () => {
@@ -236,5 +236,50 @@ for (const { name, warnings, previewAfterWrite, getMask, kept } of [
       },
     });
     assert.equal(calls.includes("remove_photos_from_catalog"), false);
+  });
+}
+
+for (const { first, order, events } of [
+  {
+    first: "green-corner first",
+    order: ["green-corner", "brush"],
+    events: ["show Library", "create_virtual_copies", "create_virtual_copies"],
+  },
+  {
+    first: "another row first",
+    order: ["brush", "green-corner"],
+    events: ["create_virtual_copies", "create_virtual_copies"],
+  },
+]) {
+  test(`mask-frames shows Library before its first row only when the cold colour sample runs first: ${first}`, async () => {
+    const seen = [];
+    const checks = [];
+    const live = {
+      session: {},
+      report: {
+        check(label, passed, detail) {
+          checks.push({ label, passed, detail });
+          return passed;
+        },
+        preview() {},
+      },
+      showModule: async (module) => {
+        seen.push("show " + module);
+        return { switched: true };
+      },
+      call: async (tool) => {
+        seen.push(tool);
+        throw new Error("no catalog");
+      },
+      data: async (tool) => live.call(tool),
+    };
+    await runRows(live, "7", order);
+    assert.deepEqual(seen, events);
+    assert.deepEqual(
+      checks.filter(({ label }) => !order.includes(label)),
+      first === "green-corner first"
+        ? [{ label: "Library before the cold colour sample", passed: true, detail: { switched: true } }]
+        : [],
+    );
   });
 }
