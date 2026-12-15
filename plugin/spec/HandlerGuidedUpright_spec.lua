@@ -835,6 +835,50 @@ describe("HandlerGuidedUpright.apply", function()
         lacks(problem, "inactive")
     end)
 
+    local HELD_GUIDED = {
+        PerspectiveUpright = 5,
+        UprightFourSegmentsCount = 2,
+        UprightFourSegments_0 = FACADE_STORED[1],
+        UprightFourSegments_1 = FACADE_STORED[2],
+        UprightTransform_5 = COMPUTED,
+    }
+
+    it("guided_upright_reapplies_held_guides: answers done with a warning and restores nothing", function()
+        local world = setup({ settings = HELD_GUIDED })
+
+        local class, reply = world.call()
+
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.equal(COMPUTED, reply.data.upright_transform)
+        assert.are.equal(
+            "Photo 1 already held these guides under Guided Upright, so its rendered image is unchanged",
+            reply.warnings[#reply.warnings]
+        )
+        local events = geometryEvents(world)
+        assert.are.equal(2, #events)
+        assert.are.same({ set = "PerspectiveUpright", value = 5, active = true }, events[2])
+    end)
+
+    for _, case in ipairs({
+        { "the guides differ", { UprightFourSegments_1 = "0.7,0.1,0.7,0.9" } },
+        { "the mode was Auto", { PerspectiveUpright = 1 } },
+        { "the matrix was another", { UprightTransform_5 = "1.1,0,0,0,1.1,0,0,0,1" } },
+    }) do
+        it("guided_upright_unchanged_image_after_a_change: stays unknown when " .. case[1], function()
+            local settings = copied(HELD_GUIDED)
+            for key, value in pairs(case[2]) do
+                settings[key] = value
+            end
+            local world = setup({ sameImage = true, settings = settings })
+
+            local class, problem = world.call()
+
+            assert.are.equal("unknown", class)
+            contains(problem, "the rendered image did not change")
+            assert.are.equal(4, #geometryEvents(world))
+        end)
+    end
+
     for _, case in ipairs({
         { "as they are written", { apply1 = function(w) w.switch() end } },
         { "while their gate waits", { gate1 = function(w) w.switch() end } },
