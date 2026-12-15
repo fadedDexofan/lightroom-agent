@@ -126,7 +126,12 @@ export async function checkPreview(session, directory, master, destination) {
   assert.equal(path.dirname(fs.realpathSync(root)), fs.realpathSync(directory));
   assert.match(path.basename(root), /^lragent-preview-[a-zA-Z0-9]{6}$/);
   assert.equal(path.basename(original), "portrait.jpg");
-  assert.ok(fs.lstatSync(original).isFile() && fs.readFileSync(original).equals(fs.readFileSync(portrait)));
+  const file = fs.openSync(original, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    assert.ok(fs.fstatSync(file).isFile() && fs.readFileSync(file).equals(fs.readFileSync(portrait)));
+  } finally {
+    fs.closeSync(file);
+  }
   const roles = new Map();
   for (const id of photo.virtual_copy.copy_photo_ids) {
     const copy = await session.photoMetadata(id);
