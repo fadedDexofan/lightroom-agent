@@ -9,28 +9,20 @@ local ProfileChoice = {}
 local ADOBE_RAW_BASE = "Adobe Standard"
 local LISTED_MISFITS = 3
 
-local function cameraName(make, model)
-    model = PhotoRecord.nonEmptyText(model)
-    if type(model) ~= "string" then return nil end
-    local brand = type(make) == "string" and make:match("^%s*(%S+)") or nil
-    if brand and model:lower():sub(1, #brand) ~= brand:lower() then return brand .. " " .. model end
-    return model
-end
-
 function ProfileChoice.photoOf(photo, settings)
     local make = photo:getFormattedMetadata("cameraMake")
-    local camera = cameraName(make, photo:getFormattedMetadata("cameraModel"))
+    local camera = ProfileLook.camera(make, photo:getFormattedMetadata("cameraModel"))
     local format = photo:getRawMetadata("fileFormat")
     return {
         id = tostring(photo.localIdentifier),
         kind = format == "DNG" and "unproven" or FileKind.of(format),
-        camera = camera and camera:lower(),
-        shownCamera = camera or PhotoRecord.nonEmptyText(make) or "an unknown camera",
+        camera = camera,
+        shownCamera = camera and camera.name or PhotoRecord.nonEmptyText(make) or "an unknown camera",
         settings = settings,
     }
 end
 
-local function forCamera(name, photo) return photo.camera ~= nil and photo.camera == name:lower() end
+local function forCamera(name, photo) return ProfileLook.sameCamera(name, photo.camera) end
 
 local UNPROVEN_RAW = "whether this DNG holds raw data is not established"
 

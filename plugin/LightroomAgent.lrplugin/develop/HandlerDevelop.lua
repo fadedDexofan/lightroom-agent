@@ -801,12 +801,13 @@ end
 
 local function identitiesOf(catalog, photos)
     local raw = catalog:batchGetRawMetadata(photos, { "fileFormat" }) or {}
-    local formatted = catalog:batchGetFormattedMetadata(photos, { "cameraModel", "lens" }) or {}
+    local formatted = catalog:batchGetFormattedMetadata(photos, { "cameraMake", "cameraModel", "lens" }) or {}
     return function(photo, settings)
+        local facts = formatted[photo] or {}
         return {
             kind = (raw[photo] or {}).fileFormat,
-            model = (formatted[photo] or {}).cameraModel,
-            lens = PhotoRecord.nonEmptyText((formatted[photo] or {}).lens),
+            camera = ProfileLook.camera(facts.cameraMake, facts.cameraModel),
+            lens = PhotoRecord.nonEmptyText(facts.lens),
             settings = settings,
         }
     end
