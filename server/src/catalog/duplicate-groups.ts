@@ -19,6 +19,11 @@ interface Sample {
 
 const HASH_CELLS = { width: 9, height: 8 } as const;
 
+export const HASH_BITS = (HASH_CELLS.width - 1) * HASH_CELLS.height;
+export const DUPLICATE_PREVIEW_EDGE = 64;
+export const MAX_DUPLICATE_PHOTO_IDS = 100;
+export const DUPLICATE_DEFAULTS = { time_window_seconds: 5, max_hamming_distance: 10 } as const;
+
 async function hashPreview(encoded: Buffer): Promise<boolean[]> {
   const { totals } = await decodedCellSums(encoded, HASH_CELLS);
   const cell = (offset: number) => luma(totals, offset * 3);
@@ -34,8 +39,8 @@ export async function findDuplicateGroups(
   budgetMs: number,
   options?: CallOptions,
 ): Promise<PluginReply> {
-  const window = args.time_window_seconds ?? 5;
-  const distance = args.max_hamming_distance ?? 10;
+  const window = args.time_window_seconds ?? DUPLICATE_DEFAULTS.time_window_seconds;
+  const distance = args.max_hamming_distance ?? DUPLICATE_DEFAULTS.max_hamming_distance;
   const samples: Sample[][] = [];
   const once = oncePerPhoto<RenderedPreview>(
     (input, timeoutMs) => previewItem(dispatcher, { action: "render_duplicate_preview", input }, timeoutMs, options),

@@ -4037,6 +4037,21 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         assert.are.equal("12", r.profiles_left[1].photo_id)
         assert.is_nil(kept:getRawMetadata("__pastedFrom"))
     end)
+
+    it("previews a profile name over 128 characters by its length and first 128 characters", function()
+        local long = deepCopy(LANDSCAPE)
+        long.Name = string.rep("あ", 129)
+        local source, target = photo("10", { CameraProfile = "Adobe Standard", Look = long }), colorTarget("11")
+        local _, Handler = setup({ photos = { source, target } })
+
+        local r = copy(Handler, { "profile" }, { "11" }, true).data
+
+        assert.are.same({
+            key = "profile",
+            before = "Adobe Color",
+            after = { type = "string", length = 129, prefix = string.rep("あ", 128) },
+        }, r.details[1].changes[1])
+    end)
 end)
 
 local FAMILY = { "WhiteBalance", "Temperature", "Tint" }
@@ -9714,7 +9729,7 @@ describe("HandlerDevelop batch dry runs", function()
         assert.are.equal(200, r.missing_count)
         assert.are.equal(200, #r.missing_indices)
         assert.is_true(r.missing_truncated)
-        assert.is_true(#r.missing < 200)
+        assert.are.equal(18, #r.missing)
         for i, id in ipairs(r.missing) do
             assert.are.equal(ids[i], id)
         end
@@ -9765,6 +9780,109 @@ describe("HandlerDevelop batch dry runs", function()
         assert.are.equal(200, r.setting_totals.Exposure2012)
         assert.are.equal(200, r.setting_totals.ToneCurvePV2012)
         assert.are.same({ type = "table", entries = 4 }, r.details[1].changes[2].after)
+    end)
+
+    it("summarizes a string over 128 characters by length and prefix and keeps one of 128", function()
+        local long, edge = string.rep("a", 129), string.rep("b", 128)
+        local source = helper.fakePhoto({
+            id = "1001",
+            developSettings = { DevelopSettingLong = long, DevelopSettingEdge = edge },
+        })
+        local _, Handler = setup({ photos = { source, helper.fakePhoto({ id = "2", developSettings = {} }) } })
+
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "2" }, dry_run = true }).data
+
+        local after = {}
+        for _, change in ipairs(r.details[1].changes) do
+            after[change.key] = change.after
+        end
+        assert.are.same({ type = "string", length = 129, prefix = string.rep("a", 128) }, after.DevelopSettingLong)
+        assert.are.equal(edge, after.DevelopSettingEdge)
+    end)
+
+    it("counts a string's characters, not its bytes, and cuts its prefix on a whole character", function()
+        local character = "\227\129\130"
+        local long, short = string.rep(character, 129), string.rep(character, 100)
+        local source = helper.fakePhoto({
+            id = "1001",
+            developSettings = { DevelopSettingLong = long, DevelopSettingShort = short },
+        })
+        local _, Handler = setup({ photos = { source, helper.fakePhoto({ id = "2", developSettings = {} }) } })
+
+        local r = Handler.copyDevelopSettings({ source_photo_id = "1001", photo_ids = { "2" }, dry_run = true }).data
+
+        local after = {}
+        for _, change in ipairs(r.details[1].changes) do
+            after[change.key] = change.after
+        end
+        assert.are.same(
+            { type = "string", length = 129, prefix = string.rep(character, 128) },
+            after.DevelopSettingLong
+        )
+        assert.are.equal(short, after.DevelopSettingShort)
+    end)
+
+    describe("detail budget over four equal targets", function()
+        local keys = {}
+        for _, key in ipairs(require("Contract").DEVELOP_KEYS) do
+            if #keys < 32 and key.style and key.precision and not key.writtenWith then keys[#keys + 1] = key.name end
+        end
+        local function photos(first)
+            local list, ids, look = {}, {}, {}
+            for _, name in ipairs(keys) do
+                look[name] = 1
+            end
+            if first then list[1] = helper.fakePhoto({ id = first, developSettings = look }) end
+            for id = 1001, 1004 do
+                local zero = {}
+                for _, name in ipairs(keys) do
+                    zero[name] = 0
+                end
+                ids[#ids + 1] = tostring(id)
+                list[#list + 1] = helper.fakePhoto({ id = tostring(id), developSettings = zero })
+            end
+            return list, ids, look
+        end
+        local previews = {
+            preset = function()
+                local list, ids, look = photos()
+                local _, Handler = setup({
+                    photos = list,
+                    folders = { fakeFolder("User", { fakePreset("Budget", { settings = look }) }) },
+                })
+                return Handler.applyDevelopPreset({ photo_ids = ids, preset_name = "Budget", dry_run = true })
+            end,
+            copy = function()
+                local list, ids = photos("1000")
+                local _, Handler = setup({ photos = list })
+                return Handler.copyDevelopSettings({
+                    source_photo_id = "1000",
+                    photo_ids = ids,
+                    settings = keys,
+                    dry_run = true,
+                }).data
+            end,
+        }
+        for name, preview in pairs(previews) do
+            it(name .. " keeps the details that fit 12,000 bytes and totals all four targets", function()
+                local JSON = require "shared/JSON"
+                local r = preview()
+                assert.are.equal(32, #keys)
+                assert.are.equal(3, #r.details)
+                for _, detail in ipairs(r.details) do
+                    local size = #JSON:encode(detail)
+                    assert.is_true(size > 3000 and size <= 4000, tostring(size))
+                end
+                assert.is_true(r.detail_truncated)
+                assert.are.same({ "1001", "1002", "1003" }, { r.details[1].id, r.details[2].id, r.details[3].id })
+                assert.are.equal(4, r.targets)
+                assert.are.equal(4, r.changed_targets)
+                for _, key in ipairs(keys) do
+                    assert.are.equal(4, r.setting_totals[key], key)
+                end
+                assert.is_true(#JSON:encode(r) <= 20000)
+            end)
+        end
     end)
 end)
 

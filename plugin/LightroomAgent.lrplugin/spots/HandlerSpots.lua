@@ -5,6 +5,7 @@ local LrTasks = import "LrTasks"
 local PluginLoader = require "PluginLoader"
 local BrushStrokes = PluginLoader.load "masks/BrushStrokes"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
+local Contract = PluginLoader.load "Contract"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local GuardedSpotWrite = PluginLoader.load "spots/GuardedSpotWrite"
@@ -319,8 +320,7 @@ function HandlerSpots.delete(args, context)
     }
 end
 
-local DEFAULT_OPACITY = 1
-local DEFAULT_HEAL_FEATHER = 0.2
+local DEFAULTS = Contract.SPOT_ARGUMENT_DEFAULTS
 
 function HandlerSpots.create(args, context)
     local catalog = LrApplication.activeCatalog()
@@ -330,8 +330,8 @@ function HandlerSpots.create(args, context)
         position = args.position,
         stroke = args.stroke,
         size = args.size,
-        opacity = args.opacity or DEFAULT_OPACITY,
-        feather = args.type == "heal" and (args.feather or DEFAULT_HEAL_FEATHER) or nil,
+        opacity = args.opacity or DEFAULTS.opacity,
+        feather = args.type == "heal" and (args.feather or DEFAULTS.feather) or nil,
         source = args.source,
         generative = args.generative == true,
     })

@@ -1,11 +1,17 @@
 import { POINT_COLOR } from "../lightroom-tables.js";
 import type { ArgumentRule } from "./contract.js";
 
-const swatchNumber = (description: string, minimum: number, maximum: number) => ({
+const SWATCH_RANGE_EDGE = { minimum: 0, maximum: 1 } as const;
+
+const SOURCE_RANGES = { SrcHue: [0, 6], SrcSat: [0, 1], SrcLum: [0, 1] } as const;
+
+export const POINT_COLOR_SOURCE_TEXT = `SrcHue (${SOURCE_RANGES.SrcHue.join("..")}), SrcSat (${SOURCE_RANGES.SrcSat.join("..")}) and SrcLum (${SOURCE_RANGES.SrcLum.join("..")})`;
+
+const swatchNumber = (label: string, minimum: number, maximum: number, fallback?: number) => ({
   type: "number",
   minimum,
   maximum,
-  description,
+  description: `${label}, ${minimum} to ${maximum}${fallback === undefined ? "" : ` (default ${fallback})`}`,
 });
 
 const SWATCH_RANGE_EDGE_DESCRIPTIONS: Record<(typeof POINT_COLOR.range_edges)[number], string> = {
@@ -16,19 +22,22 @@ const SWATCH_RANGE_EDGE_DESCRIPTIONS: Record<(typeof POINT_COLOR.range_edges)[nu
 };
 
 const SWATCH_RANGE_DESCRIPTIONS: Record<(typeof POINT_COLOR.ranges)[number], string> = {
-  HueRange: "Hue range limits, each 0 to 1",
-  SatRange: "Saturation range limits, each 0 to 1",
-  LumRange: "Luminance range limits, each 0 to 1",
+  HueRange: "Hue range limits",
+  SatRange: "Saturation range limits",
+  LumRange: "Luminance range limits",
 };
 
 const swatchRange = (description: string) => ({
   type: "object",
   additionalProperties: false,
   properties: Object.fromEntries(
-    POINT_COLOR.range_edges.map((edge) => [edge, swatchNumber(SWATCH_RANGE_EDGE_DESCRIPTIONS[edge], 0, 1)]),
+    POINT_COLOR.range_edges.map((edge) => [
+      edge,
+      { type: "number", ...SWATCH_RANGE_EDGE, description: SWATCH_RANGE_EDGE_DESCRIPTIONS[edge] },
+    ]),
   ),
   required: [...POINT_COLOR.range_edges],
-  description,
+  description: `${description}, each ${SWATCH_RANGE_EDGE.minimum} to ${SWATCH_RANGE_EDGE.maximum}`,
 });
 
 export const swatchRangesOrderedRule = (consequence: string): ArgumentRule => ({
@@ -48,14 +57,14 @@ export const swatchRangesOrderedRule = (consequence: string): ArgumentRule => ({
 });
 
 const pointColorSwatchProperties = {
-  SrcHue: swatchNumber("Source color hue, 0 to 6", 0, 6),
-  SrcSat: swatchNumber("Source color saturation, 0 to 1", 0, 1),
-  SrcLum: swatchNumber("Source color luminance, 0 to 1", 0, 1),
-  HueShift: swatchNumber("Hue shift, -1 to 1 (default 0)", -1, 1),
-  SatScale: swatchNumber("Saturation shift, -1 to 1 (default 0)", -1, 1),
-  LumScale: swatchNumber("Luminance shift, -1 to 1 (default 0)", -1, 1),
-  RangeAmount: swatchNumber("Range amount, 0 to 1 (default 0.5)", 0, 1),
-  Variance: swatchNumber("Variance, -1 to 1 (default 0)", -1, 1),
+  SrcHue: swatchNumber("Source color hue", ...SOURCE_RANGES.SrcHue),
+  SrcSat: swatchNumber("Source color saturation", ...SOURCE_RANGES.SrcSat),
+  SrcLum: swatchNumber("Source color luminance", ...SOURCE_RANGES.SrcLum),
+  HueShift: swatchNumber("Hue shift", -1, 1, POINT_COLOR.added.HueShift),
+  SatScale: swatchNumber("Saturation shift", -1, 1, POINT_COLOR.added.SatScale),
+  LumScale: swatchNumber("Luminance shift", -1, 1, POINT_COLOR.added.LumScale),
+  RangeAmount: swatchNumber("Range amount", 0, 1, POINT_COLOR.added.RangeAmount),
+  Variance: swatchNumber("Variance", -1, 1, POINT_COLOR.added.Variance),
   ...Object.fromEntries(POINT_COLOR.ranges.map((name) => [name, swatchRange(SWATCH_RANGE_DESCRIPTIONS[name])])),
 };
 

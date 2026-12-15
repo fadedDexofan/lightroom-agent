@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn measures_colourfulness_and_log_average_lightness() -> Result<(), serde_json::Error> {
         let request = serde_json::from_str(
-            r#"{"colour":{"width":2,"boxes":[{"x":0,"y":0,"width":2,"height":1}],
+            r#"{"colour":{"width":2,"boxes":[{"x":0,"y":0,"width":2,"height":1}],"log_offset":0.0001,
                  "mode":{"grid":{"min":20,"max":90,"chroma":10,"min_fraction":0.01}}}}"#,
         )?;
         for (rgba, colourfulness, lightness) in [
@@ -422,8 +422,8 @@ mod tests {
     fn log_average_rounds_uniform_lightness_once_for_the_whole_grid()
     -> Result<(), serde_json::Error> {
         let request = serde_json::from_str(
-            r#"{"colour":{"width":512,"boxes":[{"x":0,"y":0,"width":512,"height":512}],
-                 "mode":{"native":{"near_clip":250,"crushed":3,"chroma":50}}}}"#,
+            r#"{"colour":{"width":512,"boxes":[{"x":0,"y":0,"width":512,"height":512}],"log_offset":0.0001,
+                 "mode":{"native":{"near_clip":250,"crushed":3,"chroma":50,"percentile_steps":10}}}}"#,
         )?;
         for (pixel, expected) in [
             ([235, 241, 241, 255], 94.705_781),
@@ -457,6 +457,7 @@ mod tests {
                         {"x":1,"y":1,"width":3,"height":2},
                         {"x":0,"y":0,"width":4,"height":1}
                     ],
+                    "log_offset": 0.0001,
                     "mode": mode
                 }
             }))?;
@@ -472,7 +473,9 @@ mod tests {
             Some(&serde_json::json!({"a":-5.512_698,"b":-7.458_453,"pixels":0.5})),
             grid.pointer("/colour/1/cast")
         );
-        let native = read(serde_json::json!({"native":{"near_clip":250,"crushed":3,"chroma":50}}))?;
+        let native = read(
+            serde_json::json!({"native":{"near_clip":250,"crushed":3,"chroma":50,"percentile_steps":10}}),
+        )?;
         for (key, expected) in [
             ("0/near_clip_any_channel", 0.5),
             ("0/full_clip_all_channels", 0.166_667),
@@ -503,8 +506,8 @@ mod tests {
         ] {
             let request = serde_json::from_value(serde_json::json!({
                 "colour": {
-                    "width":1, "boxes":[{"x":0,"y":0,"width":width,"height":height}],
-                    "mode":{"native":{"near_clip":250,"crushed":3,"chroma":50}}
+                    "width":1, "boxes":[{"x":0,"y":0,"width":width,"height":height}], "log_offset":0.0001,
+                    "mode":{"native":{"near_clip":250,"crushed":3,"chroma":50,"percentile_steps":10}}
                 }
             }))?;
             let result: serde_json::Value =

@@ -9,6 +9,8 @@ import {
   type ToolResult,
 } from "./tool-result.js";
 
+export const FINISHED_JOBS = { kept: 50, minutes: 30 } as const;
+
 type Status = { state: "queued" } | { state: "running"; progress?: { done: number; total: number; message: string } };
 
 type Active = { controller: AbortController; status: Status };
@@ -26,7 +28,7 @@ export class Jobs {
     const job: Active = { controller: new AbortController(), status: { state: "queued" } };
     const settled = runSlices(job, name, inputs, run).then((result) => {
       this.active.delete(job_id);
-      this.finished.set(job_id, { result, expires: Date.now() + 30 * 60_000 });
+      this.finished.set(job_id, { result, expires: Date.now() + FINISHED_JOBS.minutes * 60_000 });
       this.prune();
     });
     this.active.set(job_id, { job, settled });
@@ -66,7 +68,7 @@ export class Jobs {
   private prune() {
     const now = Date.now();
     for (const [id, record] of this.finished) {
-      if (record.expires <= now || this.finished.size > 50) this.finished.delete(id);
+      if (record.expires <= now || this.finished.size > FINISHED_JOBS.kept) this.finished.delete(id);
     }
   }
 }

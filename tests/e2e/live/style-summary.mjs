@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { STYLE_SUMMARY_GROUP_BYTES } from "../../../server/dist/tools/contracts/style-summary.js";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
+import { pluginJsonBytes } from "./lib/plugin-json.mjs";
 
 const { session, marker } = await openLiveSession();
 const photoId = requireFixtureId(marker, "arw_14bit");
@@ -83,7 +85,10 @@ try {
   assert.equal(result.data.scanned, 200);
   assert.ok(result.data.matched >= 200);
   assert.ok(result.ms < 30_000, `summary took ${result.ms} ms`);
-  for (const group of result.data.groups) assert.ok(JSON.stringify(group).length <= 6000);
+  for (const group of result.data.groups) {
+    const bytes = pluginJsonBytes(group);
+    assert.ok(bytes <= STYLE_SUMMARY_GROUP_BYTES, `group ${group.camera_model} ${group.iso_bucket}: ${bytes} bytes`);
+  }
   console.log(JSON.stringify({ check: "200-photo-budget", ms: result.ms, summary: result.data }));
 } finally {
   await batch.session.stop();

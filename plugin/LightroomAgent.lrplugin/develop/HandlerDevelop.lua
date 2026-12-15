@@ -431,10 +431,28 @@ local function applyPreset(context, catalog, selectedPreset, photo, reserved, ad
     return held, admitted
 end
 
-local DRY_RUN_DETAIL_LIMIT = 5
-local DRY_RUN_DETAIL_BUDGET = 12000
-local DRY_RUN_MISSING_BUDGET = 4000
-local DRY_RUN_LISTED_BUDGET = 6000
+local DRY_RUN = Contract.DRY_RUN_LIMITS
+
+local function isCharacterStart(byte) return byte < 0x80 or byte >= 0xC0 end
+
+local function characterCount(text)
+    local count = 0
+    for position = 1, #text do
+        if isCharacterStart(text:byte(position)) then count = count + 1 end
+    end
+    return count
+end
+
+local function characterPrefix(text, characters)
+    local count = 0
+    for position = 1, #text do
+        if isCharacterStart(text:byte(position)) then
+            if count == characters then return text:sub(1, position - 1) end
+            count = count + 1
+        end
+    end
+    return text
+end
 
 local function previewValue(value)
     if type(value) == "table" then
@@ -444,8 +462,11 @@ local function previewValue(value)
         end
         return { type = "table", entries = count }
     end
-    if type(value) == "string" and #value > 128 then
-        return { type = "string", length = #value, prefix = value:sub(1, 128) }
+    if type(value) == "string" then
+        local length = characterCount(value)
+        if length > DRY_RUN.string_characters then
+            return { type = "string", length = length, prefix = characterPrefix(value, DRY_RUN.string_characters) }
+        end
     end
     return value
 end
@@ -485,7 +506,7 @@ local function listing(result)
         end
         if group then bytes = bytes + appendedBytes(group.photo_ids, photoId) end
         if opened then bytes = bytes + appendedBytes(balances, opened) + (#balances == 0 and #"[]" or 0) end
-        if used + bytes > DRY_RUN_LISTED_BUDGET then return false end
+        if used + bytes > DRY_RUN.listed_bytes then return false end
         used = used + bytes
         if unavailable then
             result.unavailable = result.unavailable or {}
@@ -512,7 +533,7 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
         missing_indices = {},
         missing_truncated = false,
         details = {},
-        detail_limit = DRY_RUN_DETAIL_LIMIT,
+        detail_limit = DRY_RUN.detail_targets,
         detail_truncated = false,
         setting_totals = {},
         profiles_left = lists.profiles_left,
@@ -565,8 +586,8 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
             detail.changes[#detail.changes + 1] = target.change
         end
         if changed then result.changed_targets = result.changed_targets + 1 end
-        local bytes = #result.details < DRY_RUN_DETAIL_LIMIT and #JSON:encode(detail)
-        if bytes and detailBytes + bytes <= DRY_RUN_DETAIL_BUDGET then
+        local bytes = #result.details < DRY_RUN.detail_targets and #JSON:encode(detail)
+        if bytes and detailBytes + bytes <= DRY_RUN.detail_bytes then
             result.details[#result.details + 1] = detail
             detailBytes = detailBytes + bytes
         else
@@ -579,7 +600,7 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
             result.missing_indices[#result.missing_indices + 1] = index
             local id = tostring(entry.id)
             local bytes = #JSON:encode(id)
-            if not result.missing_truncated and missingBytes + bytes <= DRY_RUN_MISSING_BUDGET then
+            if not result.missing_truncated and missingBytes + bytes <= DRY_RUN.missing_bytes then
                 result.missing[#result.missing + 1] = id
                 missingBytes = missingBytes + bytes
             else
@@ -599,11 +620,11 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
             remaining[#remaining + 1] = entry.id
         end
     end
-    while #result.details > 0 and #JSON:encode(result) > 20000 do
+    while #result.details > 0 and #JSON:encode(result) > DRY_RUN.data_bytes do
         table.remove(result.details)
         result.detail_truncated = true
     end
-    while #result.missing > 0 and #JSON:encode(result) > 20000 do
+    while #result.missing > 0 and #JSON:encode(result) > DRY_RUN.data_bytes do
         table.remove(result.missing)
         result.missing_truncated = true
     end
@@ -1141,8 +1162,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
             if unit == ProfileLook.UNIT then
                 target.change = {
                     key = "profile",
-                    before = ProfileLook.nameOf(current),
-                    after = ProfileLook.nameOf(sourceSettings),
+                    before = previewValue(ProfileLook.nameOf(current)),
+                    after = previewValue(ProfileLook.nameOf(sourceSettings)),
                 }
             end
             return target

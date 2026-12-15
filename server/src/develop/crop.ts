@@ -3,6 +3,8 @@ import { outOfRange, roundToPrecision } from "./develop-keys.js";
 import { beforeWrite, roundingNote, writeDevelopSettings } from "./develop-write.js";
 import { finishReply, withWarnings, type OnePhoto, type PluginReply } from "../tools/tool-result.js";
 
+export const CROP_ARGUMENT_DEFAULTS = { scale: 1, angle: 0 } as const;
+
 interface Rectangle {
   left: number;
   top: number;
@@ -39,7 +41,7 @@ export async function setCrop(
     photo_ids: [photoId],
     ...geometry
   } = args;
-  const requested = roundToPrecision({ CropAngle: args.angle ?? 0 });
+  const requested = roundToPrecision({ CropAngle: args.angle ?? CROP_ARGUMENT_DEFAULTS.angle });
   const plan = await beforeWrite(
     dispatcher.call(
       "plan_crop",

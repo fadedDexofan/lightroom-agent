@@ -1,5 +1,10 @@
 import type { JSONObject } from "@modelcontextprotocol/server";
-import { POINT_CURVE_MAX_PAIRS, TONE_CURVE_CHANNELS } from "../tools/lightroom-tables.js";
+import {
+  CURVE_LEVELS,
+  POINT_CURVE_MAX_PAIRS,
+  POINT_CURVE_MIN_PAIRS,
+  TONE_CURVE_CHANNELS,
+} from "../tools/lightroom-tables.js";
 
 type Bounds = readonly [number, number];
 
@@ -279,11 +284,15 @@ export function localAdjustmentsSchema(): JSONObject {
   };
 }
 
-const POINT_CURVE_MIN_PAIRS = 2;
-const POINT_CURVE_SHAPE = "start at input 0, end at input 255 and have strictly increasing inputs";
+const POINT_CURVE_SHAPE = `start at input ${CURVE_LEVELS.minimum}, end at input ${CURVE_LEVELS.maximum} and have strictly increasing inputs`;
 
 export function isPointCurve(points: unknown): boolean {
-  if (!Array.isArray(points) || points[0] !== 0 || points[points.length - 2] !== 255) return false;
+  if (
+    !Array.isArray(points) ||
+    points[0] !== CURVE_LEVELS.minimum ||
+    points[points.length - 2] !== CURVE_LEVELS.maximum
+  )
+    return false;
   for (let index = 2; index < points.length; index += 2) {
     if ((points[index] as number) <= (points[index - 2] as number)) return false;
   }
@@ -294,14 +303,14 @@ export const pointCurveRuleText = (subject: string) => `${subject} must ${POINT_
 
 export const pointCurveSchema = (subject: string): JSONObject => ({
   type: "array",
-  items: { type: "integer", minimum: 0, maximum: 255 },
+  items: { type: "integer", ...CURVE_LEVELS },
   minItems: POINT_CURVE_MIN_PAIRS * 2,
   maxItems: POINT_CURVE_MAX_PAIRS * 2,
   anyOf: Array.from({ length: POINT_CURVE_MAX_PAIRS - POINT_CURVE_MIN_PAIRS + 1 }, (_, index) => {
     const length = (POINT_CURVE_MIN_PAIRS + index) * 2;
     return { minItems: length, maxItems: length };
   }),
-  description: `Flat input/output pairs for ${subject}, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from 0 to 255 and the array holds 2 to ${POINT_CURVE_MAX_PAIRS} pairs, so its length is always even. The curve must ${POINT_CURVE_SHAPE}.`,
+  description: `Flat input/output pairs for ${subject}, e.g. [0, 0, 64, 48, 192, 210, 255, 255]. Values are integers from ${CURVE_LEVELS.minimum} to ${CURVE_LEVELS.maximum} and the array holds ${POINT_CURVE_MIN_PAIRS} to ${POINT_CURVE_MAX_PAIRS} pairs, so its length is always even. The curve must ${POINT_CURVE_SHAPE}.`,
 });
 
 function described(schema: JSONObject, ...parts: (string | false | undefined)[]): JSONObject {
@@ -387,6 +396,12 @@ const RANGE = new Map(
   DEVELOP_KEYS.flatMap((key) => (key.kind === "number" && key.range !== "photo" ? [[key.name, key.range]] : [])),
 );
 
+export function rangeOf(name: string): Bounds {
+  const range = RANGE.get(name);
+  if (range === undefined) throw new Error(`${name} has no fixed range`);
+  return range;
+}
+
 export function outOfRange(settings: Readonly<Record<string, unknown>>): OutOfRange[] {
   return Object.entries(settings).flatMap(([key, value]) => {
     const range = RANGE.get(key);
@@ -412,6 +427,10 @@ const pair = (low: string, high: string, text: string, apart: (difference: numbe
     apart((values[high] as number) - (values[low] as number)),
 });
 
+const DEFRINGE_HUE_GAP = 10;
+
+const GLOW_DIRECTION_STYLES = { motion: 3, streak: 4 } as const;
+
 export const DEVELOP_RULES: readonly DevelopRule[] = [
   pair("CropLeft", "CropRight", "CropLeft must be less than CropRight", (difference) => difference > 0),
   pair("CropTop", "CropBottom", "CropTop must be less than CropBottom", (difference) => difference > 0),
@@ -419,8 +438,8 @@ export const DEVELOP_RULES: readonly DevelopRule[] = [
     pair(
       `Defringe${color}HueLo`,
       `Defringe${color}HueHi`,
-      `Defringe${color}HueHi must be at least 10 above Defringe${color}HueLo (Lightroom resets the pair otherwise)`,
-      (difference) => difference >= 10,
+      `Defringe${color}HueHi must be at least ${DEFRINGE_HUE_GAP} above Defringe${color}HueLo (Lightroom resets the pair otherwise)`,
+      (difference) => difference >= DEFRINGE_HUE_GAP,
     ),
   ),
   {
@@ -437,10 +456,10 @@ export const DEVELOP_RULES: readonly DevelopRule[] = [
     holds: (values) => values.ConvertToGrayscale === true,
   },
   {
-    text: "GlowDirection needs GlowStyle 3 (motion) or 4 (streak) (it renders nothing with the other styles)",
+    text: `GlowDirection needs GlowStyle ${GLOW_DIRECTION_STYLES.motion} (motion) or ${GLOW_DIRECTION_STYLES.streak} (streak) (it renders nothing with the other styles)`,
     triggers: ["GlowDirection"],
     reads: ["GlowStyle"],
-    holds: (values) => values.GlowStyle === 3 || values.GlowStyle === 4,
+    holds: (values) => Object.values(GLOW_DIRECTION_STYLES).some((style) => values.GlowStyle === style),
   },
 ];
 

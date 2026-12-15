@@ -1,6 +1,7 @@
 import type { JSONObject } from "@modelcontextprotocol/server";
 import {
   isPointCurve,
+  LOCAL_KEYS,
   localAdjustmentsSchema,
   pointCurveRuleText,
   pointCurveSchema,
@@ -11,11 +12,15 @@ import {
   MASK_TYPE_NAMES,
   PEOPLE_MASK_PART_NAMES,
   POINT_COLOR,
+  POINT_CURVE_MAX_PAIRS,
+  STRAIGHT_CURVE,
   STORED_MASK_DECIMAL_PLACES,
+  pointColorAddedDefaults,
 } from "../lightroom-tables.js";
 import type { ToolContract, ArgumentRule } from "./contract.js";
 import {
   POINT_COLOR_SWATCH_FIELDS,
+  POINT_COLOR_SOURCE_TEXT,
   pointColorEditProperties,
   pointColorEditRules,
   swatchRangesOrderedRule,
@@ -32,6 +37,7 @@ import {
   AI_MASK_COMPUTE_WAIT_SECONDS,
   AI_COMPUTE_CHANGED_MORE,
   POSITION_WRITE,
+  SAVED_SETTINGS_DATA,
 } from "./shared.js";
 
 const exclusiveWithMaskId: ArgumentRule = {
@@ -45,6 +51,12 @@ const nameOnlyForNewMask: ArgumentRule = {
 };
 
 const MAX_MASK_DELETE_IDS = 100;
+
+const STRAIGHT_CURVE_TEXT = `[${STRAIGHT_CURVE.join(",")}]`;
+
+const MASK_FEATHER = { minimum: 0, maximum: 100 } as const;
+
+const COLOR_RANGE_AMOUNT = { exclusiveMinimum: 0, maximum: 1 } as const;
 
 const MAX_MASK_BATCH_PHOTO_IDS = 200;
 const maskBatchPhotoIds = {
@@ -78,6 +90,14 @@ export const MASK_ARGUMENT_DEFAULTS = {
 
 const DEFAULTS = MASK_ARGUMENT_DEFAULTS;
 
+const BRUSH_FRACTION = { minimum: 0.01, maximum: 1 } as const;
+
+const LOCAL_EXPOSURE_RANGE = LOCAL_KEYS.find(({ name }) => name === "local_Exposure")!.range;
+
+export const MAX_DABS_PER_STROKE = 2000;
+export const DAB_SPACING_IN_RADII = 0.5;
+export const DAB_PATH = `dabs fill consecutive points at most ${DAB_SPACING_IN_RADII} of a radius apart, and a stroke that needs more than ${MAX_DABS_PER_STROKE.toLocaleString("en-US")} dabs is refused before anything is written (use a larger radius or a shorter path)`;
+
 const combineModeSchema = (polarity: string) => ({
   type: "string",
   enum: [...MASK_COMBINE_OPERATIONS],
@@ -109,9 +129,8 @@ const gradientGeometryProperties = {
   },
   feather: {
     type: "number",
-    minimum: 0,
-    maximum: 100,
-    description: `Radial only: edge softness, 0 hard to 100 soft (default ${DEFAULTS.radial.feather})`,
+    ...MASK_FEATHER,
+    description: `Radial only: edge softness, ${MASK_FEATHER.minimum} hard to ${MASK_FEATHER.maximum} soft (default ${DEFAULTS.radial.feather})`,
   },
   area: {
     type: "string",
@@ -210,19 +229,17 @@ const brushStrokeProperties = {
           type: "number",
           exclusiveMinimum: 0,
           maximum: 1,
-          description: `Brush size as a fraction of the longer edge of the preview (default ${DEFAULTS.brush.radius}, Lightroom's default brush; 0.04 is clearly narrower). It is the radius of the brush at feather 100: a lower feather keeps the brush size and the tool stores the smaller radius Lightroom stores for it`,
+          description: `Brush size as a fraction of the longer edge of the preview (default ${DEFAULTS.brush.radius}, Lightroom's default brush; 0.04 is clearly narrower). It is the radius of the brush at feather ${MASK_FEATHER.maximum}: a lower feather keeps the brush size and the tool stores the smaller radius Lightroom stores for it`,
         },
         feather: {
           type: "number",
-          minimum: 0,
-          maximum: 100,
-          description: `Edge softness like Lightroom's Feather slider: 0 is a hard edge, 100 the soft brush (default ${DEFAULTS.brush.feather}). Intermediate values interpolate between brushes authored in Lightroom (accurate within a fraction of a percent)`,
+          ...MASK_FEATHER,
+          description: `Edge softness like Lightroom's Feather slider: ${MASK_FEATHER.minimum} is a hard edge, ${MASK_FEATHER.maximum} the soft brush (default ${DEFAULTS.brush.feather}). Intermediate values interpolate between brushes authored in Lightroom (accurate within a fraction of a percent)`,
         },
         density: {
           type: "number",
-          minimum: 0.01,
-          maximum: 1,
-          description: `Density, 0.01 to 1 (default ${DEFAULTS.brush.density}): the most opacity the stroke can reach however often it is stamped`,
+          ...BRUSH_FRACTION,
+          description: `Density, ${BRUSH_FRACTION.minimum} to ${BRUSH_FRACTION.maximum} (default ${DEFAULTS.brush.density}): the most opacity the stroke can reach however often it is stamped`,
         },
         erase: {
           type: "boolean",
@@ -230,9 +247,8 @@ const brushStrokeProperties = {
         },
         flow: {
           type: "number",
-          minimum: 0.01,
-          maximum: 1,
-          description: `Flow, 0.01 to 1 (default ${DEFAULTS.brush.flow}); each stroke can carry its own`,
+          ...BRUSH_FRACTION,
+          description: `Flow, ${BRUSH_FRACTION.minimum} to ${BRUSH_FRACTION.maximum} (default ${DEFAULTS.brush.flow}); each stroke can carry its own`,
         },
       },
       required: ["points"],
@@ -286,7 +302,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
     run: { plugin: "masks/HandlerMasks.getMaskStatus" },
-    description: `Check saved masks on up to ${MAX_MASK_BATCH_PHOTO_IDS} photos without committing pending edits, opening Develop or running AI. Returns results in input order, once per photo, with photo_id and masks (newest first, empty if none). Each mask has id and name when available, hidden and tools with id when available, type, subtype and part as in list_masks. Only Mask/Image tools have state. A nonzero ErrorReason means failed with error_reason even if a digest exists. Otherwise a nonempty mask digest means computed and its absence means pending. A failed component is still a successful read. Computed guarantees neither coverage nor freshness. Pending does not imply AI is running. A photo whose mask status alone exceeds 1 MB is failed and the batch continues. Photos past the time or cumulative 1 MB data limit are remaining.`,
+    description: `Check saved masks on up to ${MAX_MASK_BATCH_PHOTO_IDS} photos without committing pending edits, opening Develop or running AI. Returns results in input order, once per photo, with photo_id and masks (newest first, empty if none). Each mask has id and name when available, hidden and tools with id when available, type, subtype and part as in list_masks. Only Mask/Image tools have state. A nonzero ErrorReason means failed with error_reason even if a digest exists. Otherwise a nonempty mask digest means computed and its absence means pending. A failed component is still a successful read. Computed guarantees neither coverage nor freshness. Pending does not imply AI is running. A photo whose mask status alone exceeds ${SAVED_SETTINGS_DATA} is failed and the batch continues. Photos past the time or cumulative ${SAVED_SETTINGS_DATA} data limit are remaining.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -321,7 +337,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerGradientMasks.createGradientMask" },
-    description: `Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). ${POSITION_WRITE} Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather 0 hard to 100 soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). area outside is accepted only with add. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape, mode and the geometry read back.`,
+    description: `Place a linear or radial gradient (needs mask-write admission; shared guarded-write and coordinate rules apply). ${POSITION_WRITE} Linear: full strength at start, fading to zero at end. Radial: center, width, height, clockwise rotation, feather ${MASK_FEATHER.minimum} hard to ${MASK_FEATHER.maximum} soft, area inside or outside. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). area outside is accepted only with add. New masks start neutral. Returns mask_id, tool_id for update_gradient_mask, shape, mode and the geometry read back.`,
     rules: [
       linearNeedsEnds,
       radialNeedsEllipse,
@@ -387,7 +403,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerBrushMasks.createBrushMask" },
-    description: `Paint strokes into a new optionally named brush mask, or supply mask_id to add a brush component (needs mask-write admission; shared guarded-write and coordinate rules apply). ${POSITION_WRITE} Each nonempty stroke has points; dabs fill consecutive points at most half a radius apart. radius defaults to ${DEFAULTS.brush.radius}; its soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Lightroom's Size slider depends on Develop zoom; use radius. Per-stroke flow defaults to ${DEFAULTS.brush.flow} and density to ${DEFAULTS.brush.density}, feather to ${DEFAULTS.brush.feather}, erase to ${DEFAULTS.brush.erase}; erase removes only earlier paint of that brush. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.`,
+    description: `Paint strokes into a new optionally named brush mask, or supply mask_id to add a brush component (needs mask-write admission; shared guarded-write and coordinate rules apply). ${POSITION_WRITE} Each nonempty stroke has points; ${DAB_PATH}. radius defaults to ${DEFAULTS.brush.radius}; its soft edge fades near 60% (0.05 on a 1000 px photo gives about 60 px width). Lightroom's Size slider depends on Develop zoom; use radius. Per-stroke flow defaults to ${DEFAULTS.brush.flow} and density to ${DEFAULTS.brush.density}, feather to ${DEFAULTS.brush.feather}, erase to ${DEFAULTS.brush.erase}; erase removes only earlier paint of that brush. Empty strokes are rejected. New masks start neutral. Use add_brush_strokes for an existing brush. Read-back checks every dab position and flow. Returns mask_id, tool_id, strokes_added and stroke_count.`,
     rules: [eraseHasNoDensity, exclusiveWithMaskId, nameOnlyForNewMask],
     inputSchema: {
       type: "object",
@@ -422,7 +438,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerBrushMasks.addBrushStrokes" },
-    description: `Append strokes to a brush by tool_id from list_masks or create_brush_mask (needs mask-write admission; shared guarded-write and coordinate rules apply). ${POSITION_WRITE} Uses create_brush_mask stroke settings and path filling; existing strokes, ids and adjustments stay unchanged. Empty strokes are rejected. Append erase strokes to remove paint, or delete the brush with delete_masks tool_ids and repaint. Returns mask_id, tool_id, strokes_added and stroke_count.`,
+    description: `Append strokes to a brush by tool_id from list_masks or create_brush_mask (needs mask-write admission; shared guarded-write and coordinate rules apply). ${POSITION_WRITE} Uses create_brush_mask stroke settings; ${DAB_PATH}. Existing strokes, ids and adjustments stay unchanged. Empty strokes are rejected. Append erase strokes to remove paint, or delete the brush with delete_masks tool_ids and repaint. Returns mask_id, tool_id, strokes_added and stroke_count.`,
     rules: [eraseHasNoDensity],
     inputSchema: {
       type: "object",
@@ -444,7 +460,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "masks/HandlerRangeMasks.createRangeMask" },
-    description: `Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest) and requires a depth photo such as an iPhone Portrait HEIC. Only depth opens the photo in Develop for the write and read-back, then restores the view under the shared restoration rules. Falloff may be 0. Color takes exactly one sample. ${POSITION_WRITE} A second sample point is rejected because Lightroom crashes on it. Give color.sample_point {x, y} on the displayed preview for Lightroom to sample. If sampling fails, no mask is written. If Lightroom lacks a full-quality negative, retry after opening the photo in Develop. Check the selection on a render. Reuse a list_masks sample as color.sample {x, y, l, a, b} only when both displayed pin coordinates are in 0..1. Selection uses Lightroom's photo-specific l, a, b values in 0..1, which cannot be derived from sRGB alone. Use copy_sample_from {mask_id, tool_id, optional source_photo_id} for a single-sample range even if a later crop has put its pin outside the frame. This keeps the values, displayed pin and amount unless color.amount overrides the amount, and returns copied_from. The same values can select different colors on different photos. color.amount is >0 to 1 (default ${DEFAULTS.range.amount}), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component. A malformed numeric list on read-back counts as a mismatch and triggers restoration of the previous masks.`,
+    description: `Create a luminance, color or depth range (needs mask-write admission; shared guarded-write and coordinate rules apply). Luminance selects min..max (0 black, 1 white), fading over falloff on each side, clipped at 0 and 1. Depth uses device depth (0 nearest, 1 farthest) and requires a depth photo such as an iPhone Portrait HEIC. Only depth opens the photo in Develop for the write and read-back, then restores the view under the shared restoration rules. Falloff may be 0. Color takes exactly one sample. ${POSITION_WRITE} A second sample point is rejected because Lightroom crashes on it. Give color.sample_point {x, y} on the displayed preview for Lightroom to sample. If sampling fails, no mask is written. If Lightroom lacks a full-quality negative, retry after opening the photo in Develop. Check the selection on a render. Reuse a list_masks sample as color.sample {x, y, l, a, b} only when both displayed pin coordinates are in 0..1. Selection uses Lightroom's photo-specific l, a, b values in 0..1, which cannot be derived from sRGB alone. Use copy_sample_from {mask_id, tool_id, optional source_photo_id} for a single-sample range even if a later crop has put its pin outside the frame. This keeps the values, displayed pin and amount unless color.amount overrides the amount, and returns copied_from. The same values can select different colors on different photos. color.amount is >${COLOR_RANGE_AMOUNT.exclusiveMinimum} to ${COLOR_RANGE_AMOUNT.maximum} (default ${DEFAULTS.range.amount}), narrow to broad. Omit mask_id for a new optionally named mask; supply it to add a component with mode add, subtract or intersect (default ${DEFAULTS.mode}). invert true selects outside the range and is accepted only with add; invert false goes with any mode. New masks start neutral. Returns mask_id, tool_id, type, mode, invert and the range read back in list_masks' form (a color range as color.samples, one entry); invert reads true only for an add component. A malformed numeric list on read-back counts as a mismatch and triggers restoration of the previous masks.`,
     rules: [
       bandNeedsItsValues,
       rangeValuesOfItsType,
@@ -559,9 +575,8 @@ export const MASK_TOOLS: readonly ToolContract[] = [
             },
             amount: {
               type: "number",
-              exclusiveMinimum: 0,
-              maximum: 1,
-              description: `How far from the sampled color still counts, small narrow to 1 broad (default ${DEFAULTS.range.amount})`,
+              ...COLOR_RANGE_AMOUNT,
+              description: `How far from the sampled color still counts, small narrow to ${COLOR_RANGE_AMOUNT.maximum} broad (default ${DEFAULTS.range.amount})`,
             },
           },
           description:
@@ -692,8 +707,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     develop: "reads",
     run: { plugin: "masks/HandlerMaskRead.getMask" },
-    description:
-      "Read local adjustments, tone curves and Point Color of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask. kinds defaults to all; only requested kinds are returned. Returns adjustments (every local slider by its SDK name; a slider the mask does not store reads as its neutral value), curves (main/red/green/blue flat input/output arrays; an extended curve before a plain one, [0,0,255,255] when the channel is not stored) and swatches (Lightroom order, indexed from 1, with the six decimals Lightroom stores). Stored curve points can be fractional. The unreadable list and a warning identify any curve channel or Point Color swatch that could not be read. For curves.<channel> the channel is null. For an unreadable swatch (swatches[n]) or malformed Point Color lists (swatches), the reply gives swatch_count instead of swatches. The count is null if the color list itself cannot be counted. Unknown ids fail without reading values.",
+    description: `Read local adjustments, tone curves and Point Color of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask. kinds defaults to all; only requested kinds are returned. Returns adjustments (every local slider by its SDK name; a slider the mask does not store reads as its neutral value), curves (main/red/green/blue flat input/output arrays; an extended curve before a plain one, ${STRAIGHT_CURVE_TEXT} when the channel is not stored) and swatches (Lightroom order, indexed from 1, with the six decimals Lightroom stores). Stored curve points can be fractional. The unreadable list and a warning identify any curve channel or Point Color swatch that could not be read. For curves.<channel> the channel is null. For an unreadable swatch (swatches[n]) or malformed Point Color lists (swatches), the reply gives swatch_count instead of swatches. The count is null if the color list itself cannot be counted. Unknown ids fail without reading values.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -813,7 +827,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "settings",
     run: { plugin: "masks/HandlerMaskBatch.createMaskBatch" },
-    description: `Create the same Subject, Sky or Background mask with the same adjustments on up to ${MAX_MASK_BATCH_PHOTO_IDS} photos by writing it into each photo's saved settings and letting Lightroom compute it for that photo, without opening Develop (needs mask-write admission; shared guarded-write rules apply). Existing masks are not written; an existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the call, is named in a warning. Returns results with photo_id, mask_id, status created and, when adjustments were given, the values Lightroom stored (colour grade in whole numbers, other sliders to six decimals). A photo where Lightroom reports finding nothing (ErrorReason) is failed with its mask removed, and the batch goes on; a photo still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute is unknown, and nothing more is written to it. ${AI_COMPUTE_CHANGED_MORE} A computed mask's digest does not prove it covers anything useful; compare previews. Stops starting photos when one more would not fit its time budget; resend remaining. Rejected mask formats fail untouched. Exposure is -4 to 4.`,
+    description: `Create the same Subject, Sky or Background mask with the same adjustments on up to ${MAX_MASK_BATCH_PHOTO_IDS} photos by writing it into each photo's saved settings and letting Lightroom compute it for that photo, without opening Develop (needs mask-write admission; shared guarded-write rules apply). Existing masks are not written; an existing AI mask whose result Lightroom's photo-wide recompute changed, or one already failed before the call, is named in a warning. Returns results with photo_id, mask_id, status created and, when adjustments were given, the values Lightroom stored (colour grade in whole numbers, other sliders to six decimals). A photo where Lightroom reports finding nothing (ErrorReason) is failed with its mask removed, and the batch goes on; a photo still computing ${AI_MASK_COMPUTE_WAIT_SECONDS} s after the compute is unknown, and nothing more is written to it. ${AI_COMPUTE_CHANGED_MORE} A computed mask's digest does not prove it covers anything useful; compare previews. Stops starting photos when one more would not fit its time budget; resend remaining. Rejected mask formats fail untouched. Exposure is ${LOCAL_EXPOSURE_RANGE[0]} to ${LOCAL_EXPOSURE_RANGE[1]}.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -841,8 +855,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     develop: "settings",
     run: { plugin: "masks/HandlerMaskCurves.setMaskCurves" },
     rules: [maskCurveRule],
-    description:
-      "Set local tone curves of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask. curves takes any subset of main (RGB), red, green, blue as flat point arrays of at most 16 points; [0,0,255,255] is straight and is stored as no curve. Other channels stay unchanged; a written channel replaces any extended (HDR) curve of that channel. Shared mask slider and curve rules apply. Returns the stored curves, changed channels (from/to) and unchanged. The previous points in from can be fractional. For each requested channel whose previous stored curve could not be read, from is null and a warning names the channel.",
+    description: `Set local tone curves of a mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask. curves takes any subset of main (RGB), red, green, blue as flat point arrays of at most ${POINT_CURVE_MAX_PAIRS} points; ${STRAIGHT_CURVE_TEXT} is straight and is stored as no curve. Other channels stay unchanged; a written channel replaces any extended (HDR) curve of that channel. Shared mask slider and curve rules apply. Returns the stored curves, changed channels (from/to) and unchanged. The previous points in from can be fractional. For each requested channel whose previous stored curve could not be read, from is null and a warning names the channel.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -867,7 +880,7 @@ export const MASK_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     develop: "settings",
     run: { plugin: "masks/HandlerMaskPointColors.editMaskPointColors" },
-    description: `Edit local Point Color swatches by mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask; shared mask slider rules apply. Up to ${POINT_COLOR.max_swatches} swatches, indexed from 1 as in get_mask swatches. add needs swatch SrcHue (0..6), SrcSat and SrcLum (0..1) and appends a swatch; like Lightroom's own add it stores the source rounded to two decimals; the fields it omits take Lightroom's defaults (shifts, scales and Variance 0, RangeAmount 0.5, Hue range 0/0.333333/0.666667/1, Saturation and Luminance ranges centred on the rounded source as Lightroom's own add centres them); an add to a mask already holding ${POINT_COLOR.max_swatches} swatches, or of a source color the mask already holds (after that rounding), is refused. update needs index and changed swatch fields and writes them to that swatch; delete needs index and removes that swatch, the later ones moving up by one; clear removes every swatch, and a mask without swatches is left unchanged. Values are stored with six decimals. Optional shift/scale/range/Variance fields and limits are in the schema. Preserves mask sliders and other/global settings. Returns action, affected index (for add, the new swatch's), changed flag and resulting swatches. Malformed color or variance lists, including a variance list shorter than the color list, prevent every action. An unreadable individual swatch prevents add and update. Delete and clear remain available and return swatch_count with a warning if an unreadable swatch remains.`,
+    description: `Edit local Point Color swatches by mask_id from list_masks in the photo's saved settings, without opening Develop or selecting the mask; shared mask slider rules apply. Up to ${POINT_COLOR.max_swatches} swatches, indexed from 1 as in get_mask swatches. add needs swatch ${POINT_COLOR_SOURCE_TEXT} and appends a swatch; like Lightroom's own add it stores the source rounded to ${POINT_COLOR.write_places} decimals; the fields it omits take Lightroom's defaults (${pointColorAddedDefaults(STORED_MASK_DECIMAL_PLACES)}, Saturation and Luminance ranges centred on the rounded source as Lightroom's own add centres them); an add to a mask already holding ${POINT_COLOR.max_swatches} swatches, or of a source color the mask already holds (after that rounding), is refused. update needs index and changed swatch fields and writes them to that swatch; delete needs index and removes that swatch, the later ones moving up by one; clear removes every swatch, and a mask without swatches is left unchanged. Values are stored with six decimals. Optional shift/scale/range/Variance fields and limits are in the schema. Preserves mask sliders and other/global settings. Returns action, affected index (for add, the new swatch's), changed flag and resulting swatches. Malformed color or variance lists, including a variance list shorter than the color list, prevent every action. An unreadable individual swatch prevents add and update. Delete and clear remain available and return swatch_count with a warning if an unreadable swatch remains.`,
     rules: [...pointColorEditRules, swatchRangesOrderedRule("Lightroom drops every swatch of the mask otherwise")],
     inputSchema: {
       type: "object",

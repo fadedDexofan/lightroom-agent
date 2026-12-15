@@ -9,9 +9,11 @@ import {
   writtenElsewhereText,
   writtenWithText,
 } from "../../develop/develop-keys.js";
-import { batchStartLimitMs } from "../input-batch.js";
+import { batchStartLimitMs, SAVED_SETTINGS_DATA_BYTES } from "../input-batch.js";
 import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
-import { COLOR_LABEL_NAMES, PHOTO_FLAG_NAMES } from "../lightroom-tables.js";
+import { COLOR_LABEL_NAMES, PHOTO_FLAG_NAMES, STAR_RATING } from "../lightroom-tables.js";
+import { LEFT_BY_EXPORT_TEXT } from "../../export/export-settings.js";
+import { WRITTEN_BEFORE_STOP } from "../tool-result.js";
 import type { ToolArgs, ArgumentRule } from "./contract.js";
 
 export const anyGiven =
@@ -134,9 +136,8 @@ export const searchFilterProperties = {
   keywords: stringArray("Search by keywords"),
   rating: {
     type: "integer",
-    description: "Filter by star rating (0-5)",
-    minimum: 0,
-    maximum: 5,
+    description: `Filter by star rating (${STAR_RATING.minimum}-${STAR_RATING.maximum})`,
+    ...STAR_RATING,
   },
   start_date: dateStringSchema("Start date (YYYY-MM-DD)"),
   end_date: dateStringSchema("End date (YYYY-MM-DD)"),
@@ -164,12 +165,22 @@ export const searchFilterProperties = {
   },
 };
 
-export const OUTDATED_AI_SETTINGS =
-  'A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the call continues with a warning. Lightroom\'s AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos ("Updating may visibly change the photos.") or to export with the existing settings. When exporting the requested photo itself, Cancel is unknown and names one Export history step and the exported mark, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown.';
+export const OUTDATED_AI_SETTINGS = `A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the call continues with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos ("Updating may visibly change the photos.") or to export with the existing settings. When exporting the requested photo itself, Cancel is unknown and names ${LEFT_BY_EXPORT_TEXT}, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown.`;
+
+export const PLUGIN_ENCODED_BYTES =
+  "bytes of UTF-8 JSON as the plug-in encodes it, which writes some small numbers shorter than the reply does (1e-05 for 0.00001)";
 
 export const DEFAULT_PAGE_LIMIT = 100;
 
+export const DEFAULT_PAGE_OFFSET = 0;
+
+export const DISPLAYED_BOX_DECIMAL_PLACES = 4;
+
 export const CATALOG_WRITE_WAIT_SECONDS = 10;
+
+export const WRITE_SETTLE_SECONDS = 2;
+
+export const SAVED_SETTINGS_DATA = `${SAVED_SETTINGS_DATA_BYTES / 1_000_000} MB`;
 
 export const AI_MASK_COMPUTE_WAIT_SECONDS = 30;
 
@@ -193,7 +204,7 @@ export const ABSOLUTE_PATH_RULE =
 
 export const pagingProperties = (items: string) => ({
   limit: { type: "integer", minimum: 0, description: `Max ${items} to return (default ${DEFAULT_PAGE_LIMIT})` },
-  offset: { type: "integer", minimum: 0, description: `Number of ${items} to skip (default 0)` },
+  offset: { type: "integer", minimum: 0, description: `Number of ${items} to skip (default ${DEFAULT_PAGE_OFFSET})` },
 });
 
 export const BATCH_START_LIMIT = `${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s`;
@@ -215,5 +226,4 @@ export const bulkFolderIsAbsolute: ArgumentRule = {
 export const BULK_PHOTOS_ONCE =
   "A photo is written once: a repeated input, or a photo id after a path that resolved to it, is not read again; a path after its photo's id is read once more, because only that read resolves it.";
 
-export const BULK_FILES =
-  'A folder path that names a file fails the call before anything is read. A missing folder you named is created at the first file write and can stay, empty, if that write fails; the per-call temporary folder is created at the first file write and removed if it ends without a file. No folder is created before the first file write. The call only creates files: a name already taken gets -2, -3 and so on, so no file is overwritten. A file a write error cut short is removed; when its removal cannot be confirmed, the call is unknown and its error names the file after "written before this stopped:". When you are done, delete the whole folder only when it is the per-call temporary one; in a folder you named, delete only the files the reply lists.';
+export const BULK_FILES = `A folder path that names a file fails the call before anything is read. A missing folder you named is created at the first file write and can stay, empty, if that write fails; the per-call temporary folder is created at the first file write and removed if it ends without a file. No folder is created before the first file write. The call only creates files: a name already taken gets -2, -3 and so on, so no file is overwritten. A file a write error cut short is removed; when its removal cannot be confirmed, the call is unknown and its error names the file after "${WRITTEN_BEFORE_STOP}:". When you are done, delete the whole folder only when it is the per-call temporary one; in a folder you named, delete only the files the reply lists.`;

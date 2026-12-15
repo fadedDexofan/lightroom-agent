@@ -165,7 +165,19 @@ describe("HandlerStyleSummary", function()
         end
         load({ photo(1, 5, string.rep("Camera", 30), 100, settings) })
         local group = Handler.summarize({}).groups[1]
-        assert.is_true(#JSON:encode(group) <= 6000)
+        local size = #JSON:encode(group)
+        assert.is_true(size <= 5900 and size > 5700, tostring(size))
         assert.is_true(group.settings_omitted > 0)
+    end)
+
+    it("keeps a group within its bound once the omitted count gains a digit", function()
+        local settings = {}
+        for index = 1, 300 do
+            settings[string.rep("setting", 8) .. index] = 1.234567890123456e100
+        end
+        load({ photo(1, 5, string.rep("c", 123), 100, settings) })
+        local group = Handler.summarize({}).groups[1]
+        assert.is_true(group.settings_omitted >= 100, tostring(group.settings_omitted))
+        assert.is_true(#JSON:encode(group) <= 5900, tostring(#JSON:encode(group)))
     end)
 end)

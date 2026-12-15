@@ -338,6 +338,26 @@ describe("HandlerRotate", function()
         assert.are.same({ "the crop of photo 3", "rotateLeft" }, currentContext.ledger:live())
     end)
 
+    for _, case in ipairs({ { after = 4.6, changed = true }, { after = 5.5, changed = false } }) do
+        it(
+            "closes_the_crop_tool_once: reads the crop from 4 s after the close until it holds 1 s, so a crop landing at "
+                .. case.after
+                .. " s reads changed "
+                .. tostring(case.changed),
+            function()
+                setup({
+                    module = "develop",
+                    tool = "crop",
+                    pendingCrop = { { after = case.after, set = { CropRight = 0.9 } } },
+                })
+
+                local _, reply = helper.outcomeOf(function(context) return rotate({ "1" }, "left", context) end)
+
+                assert.are.same({ { photo_id = "3", crop_changed = case.changed } }, reply.data.crop_tool_closed)
+            end
+        )
+    end
+
     it("closes_the_crop_tool_once: a crop still moving at 7 s is reported as not settled and kept", function()
         local moving = {}
         for step = 1, 16 do

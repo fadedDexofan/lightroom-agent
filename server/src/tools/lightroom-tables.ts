@@ -1,10 +1,28 @@
+export const STAR_RATING = { minimum: 0, maximum: 5 } as const;
+
 export const PROCESS_VERSIONS = ["Version 1", "Version 2", "Version 3", "Version 4", "Version 5", "Version 6"] as const;
 
 export const POINT_COLOR = {
   ranges: ["HueRange", "SatRange", "LumRange"],
   range_edges: ["LowerNone", "LowerFull", "UpperFull", "UpperNone"],
   max_swatches: 8,
+  added: {
+    HueShift: 0,
+    SatScale: 0,
+    LumScale: 0,
+    RangeAmount: 0.5,
+    Variance: 0,
+    HueRange: { LowerNone: 0, LowerFull: 1 / 3, UpperFull: 2 / 3, UpperNone: 1 },
+  },
+  write_places: 2,
+  full_band_width: 0.01,
 } as const;
+
+export const pointColorAddedDefaults = (places: number) => {
+  const { HueRange, ...scalars } = POINT_COLOR.added;
+  const hue = POINT_COLOR.range_edges.map((edge) => Number(HueRange[edge].toFixed(places))).join("/");
+  return [...Object.entries(scalars).map(([name, value]) => `${name} ${value}`), `Hue range ${hue}`].join(", ");
+};
 
 export const MASK_TYPES = [
   { name: "subject", label: "Subject", stored: { MaskSubType: 1 } },
@@ -57,9 +75,31 @@ export const TONE_CURVE_CHANNELS = [
   { stored: "ToneCurvePV2012Blue", extended: "ExtendedToneCurvePV2012Blue" },
 ] as const;
 
+export const POINT_CURVE_MIN_PAIRS = 2;
+
 export const POINT_CURVE_MAX_PAIRS = 16;
 
+export const CURVE_LEVELS = { minimum: 0, maximum: 255 } as const;
+
+export const STRAIGHT_CURVE = [CURVE_LEVELS.minimum, CURVE_LEVELS.minimum, CURVE_LEVELS.maximum, CURVE_LEVELS.maximum];
+
 export const STORED_MASK_DECIMAL_PLACES = 6;
+
+export const UPRIGHT_MODES = { off: 0, automatic: [1, 2, 3, 4], guided: 5 } as const;
+
+export const WARP_NEUTRALS = [
+  { key: "PerspectiveUpright", neutral: UPRIGHT_MODES.off, guidedUpright: "admitted" },
+  { key: "PerspectiveVertical", neutral: 0, guidedUpright: "admitted" },
+  { key: "PerspectiveHorizontal", neutral: 0, guidedUpright: "refused" },
+  { key: "PerspectiveRotate", neutral: 0, guidedUpright: "refused" },
+  { key: "PerspectiveScale", neutral: 100, guidedUpright: "refused" },
+  { key: "PerspectiveAspect", neutral: 0, guidedUpright: "refused" },
+  { key: "PerspectiveX", neutral: 0, guidedUpright: "refused" },
+  { key: "PerspectiveY", neutral: 0, guidedUpright: "refused" },
+  { key: "LensManualDistortionAmount", neutral: 0, guidedUpright: "refused" },
+] as const;
+
+export const AUTOMATIC_UPRIGHT_MODES_TEXT = `${UPRIGHT_MODES.automatic[0]}–${UPRIGHT_MODES.automatic[UPRIGHT_MODES.automatic.length - 1]}`;
 
 export const MASK_CURVE_CHANNEL_NAMES = MASK_CURVE_CHANNELS.map((channel) => channel.name);
 

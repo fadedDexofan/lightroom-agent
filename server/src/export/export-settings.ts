@@ -1,5 +1,13 @@
 import type { JSONObject } from "@modelcontextprotocol/server";
 
+export const EXPORT_JPEG_QUALITY_DEFAULT = 90;
+export const SDR_JPEG_COLOR_SPACE = "sRGB";
+export const RENDER_COLOR_SPACE = "sRGB";
+export const EXPORT_LOCK_STALE_SECONDS = 300;
+export const LEFT_BY_EXPORT = ["one Export history step", "the exported mark"] as const;
+export const LEFT_BY_EXPORT_TEXT = LEFT_BY_EXPORT.join(" and ");
+export const LEFT_BY_EXPORT_QUOTED = LEFT_BY_EXPORT.map((phrase) => `"${phrase}"`);
+
 interface ExportSetting {
   readonly name: string;
   readonly type: "boolean" | "number" | "string";

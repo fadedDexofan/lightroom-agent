@@ -22,10 +22,9 @@ local SOURCES = PointColor.SOURCES
 local RANGES = Contract.POINT_COLOR.ranges
 local RANGE_EDGES = Contract.POINT_COLOR.range_edges
 
-PointColor.DEFAULT_VARIANCE = 0
-PointColor.WRITE_PLACES = 2
-local DEFAULT_RANGE_AMOUNT = 0.5
-local DEFAULT_HUE_RANGE = { LowerNone = 0, LowerFull = 1 / 3, UpperFull = 2 / 3, UpperNone = 1 }
+local ADDED = Contract.POINT_COLOR.added
+PointColor.DEFAULT_VARIANCE = ADDED.Variance
+PointColor.WRITE_PLACES = Contract.POINT_COLOR.write_places
 local FULL_HALF_WIDTH = 0.18
 local FADE_WIDTH = 0.55
 local SRGB_LINEAR_LIMIT = 0.0031308
@@ -127,12 +126,12 @@ function PointColor.newSwatch(fields)
         SrcHue = DecimalText.round(fields.SrcHue, PointColor.WRITE_PLACES),
         SrcSat = srcSat,
         SrcLum = srcLum,
-        HueShift = fields.HueShift or 0,
-        SatScale = fields.SatScale or 0,
-        LumScale = fields.LumScale or 0,
-        RangeAmount = fields.RangeAmount or DEFAULT_RANGE_AMOUNT,
+        HueShift = fields.HueShift or ADDED.HueShift,
+        SatScale = fields.SatScale or ADDED.SatScale,
+        LumScale = fields.LumScale or ADDED.LumScale,
+        RangeAmount = fields.RangeAmount or ADDED.RangeAmount,
         Variance = fields.Variance or PointColor.DEFAULT_VARIANCE,
-        HueRange = copyRange(fields.HueRange or DEFAULT_HUE_RANGE),
+        HueRange = copyRange(fields.HueRange or ADDED.HueRange),
         SatRange = copyRange(fields.SatRange or rangeAround(srcSat)),
         LumRange = copyRange(fields.LumRange or rangeAround(PointColor.srgbEncoded(srcLum))),
     }

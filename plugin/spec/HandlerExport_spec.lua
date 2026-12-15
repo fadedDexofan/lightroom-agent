@@ -3511,8 +3511,13 @@ describe("HandlerExport.renderSource", function()
     end
 
     it(
-        "renders the photo at full size, quality 100, sRGB, unsharpened and unimported into its own temporary folder",
+        "renders the photo at full size with the contract's detail settings, unimported, into its own temporary folder",
         function()
+            local contract = require "Contract"
+            finally(function() package.loaded.Contract = contract end)
+            package.loaded.Contract = setmetatable({
+                DETAIL_RENDER = { jpeg_quality = 90, color_space = "AdobeRGB", output_sharpening = "off" },
+            }, { __index = contract })
             local Handler, sessions, _, _, _, photo = detailSetup()
 
             local r = Handler.renderSource({ photo_id = "/p/a.arw", tool = "get_photo_detail" })
@@ -3528,7 +3533,7 @@ describe("HandlerExport.renderSource", function()
                 left_on_photo = { "one Export history step", "the exported mark" },
             }, r)
             local s = sessions[1].exportSettings
-            assert.are.same({ "JPEG", 1, "sRGB", false, false, false, "specificFolder", folder, false }, {
+            assert.are.same({ "JPEG", 0.9, "AdobeRGB", false, false, false, "specificFolder", folder, false }, {
                 s.LR_format,
                 s.LR_jpeg_quality,
                 s.LR_export_colorSpace,

@@ -4,6 +4,7 @@ import { beforeWrite } from "../develop/develop-write.js";
 import { cropFrame, pixelBox, type NormalizedRegion, type PixelBox } from "./rendered-image.js";
 import { encodedCrops } from "../catalog/image-codec.js";
 import { fittedJpeg, MAX_IMAGE_BYTES } from "./preview-sizes.js";
+import { RENDER_COLOR_SPACE } from "./export-settings.js";
 import { reasonOf } from "../tools/input-batch.js";
 import type { OnePhoto, PluginReply, ReplyConsumer } from "../tools/tool-result.js";
 
@@ -25,7 +26,7 @@ export interface RenderSource {
 export const DEFAULT_DETAIL_EDGE = 1024;
 export const MAX_DETAIL_EDGE = 2048;
 export const MAX_DETAIL_REGIONS = 4;
-export const DETAIL_RENDER = { jpeg_quality: 100, color_space: "sRGB", output_sharpening: "off" } as const;
+export const DETAIL_RENDER = { jpeg_quality: 100, color_space: RENDER_COLOR_SPACE, output_sharpening: "off" } as const;
 
 const floor4 = (value: number) => Math.floor(value * 10_000) / 10_000;
 
