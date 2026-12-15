@@ -94,9 +94,18 @@ dir = "focus-worker"
 run = "bash ../scripts/mutants-task.sh"
 
 [tasks."focus:test:reference"]
-description = "Run the focus worker's ignored reference test on the photographer's raws (set LIGHTROOM_AGENT_FOCUS_MANIFEST and LIGHTROOM_AGENT_FOCUS_MODELS)"
+description = "Check focus readings and burst orders (set LIGHTROOM_AGENT_FOCUS_MANIFEST and LIGHTROOM_AGENT_FOCUS_MODELS)"
 dir = "focus-worker"
-run = "cargo nextest run --locked --run-ignored only"
+run = '''
+set -eu
+manifest=$(realpath "$LIGHTROOM_AGENT_FOCUS_MANIFEST")
+scratch=$(mktemp -d)
+trap '/bin/rm -f "$scratch/readings.json"; rmdir "$scratch"' EXIT
+export LIGHTROOM_AGENT_FOCUS_READINGS="$scratch/readings.json"
+cargo nextest run --locked --release --run-ignored only --test-threads 1
+cd ../server
+LIGHTROOM_AGENT_FOCUS_MANIFEST="$manifest" npx vitest run tests/focus/focus.test.ts -t 'reference burst orders'
+'''
 
 [tasks."measure:lint"]
 description = "Check the image codec's formatting, Clippy lints for the host and WebAssembly, dependency licences and advisories"
