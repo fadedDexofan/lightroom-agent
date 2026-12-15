@@ -107,15 +107,12 @@ function OrganizationHandler.setKeywords(args, context)
 
     local removeNames = {}
     local removePaths = {}
-    local hasRemovePaths = false
     for _, entry in ipairs(parseKeywordList(args.remove_keywords)) do
-        if entry.parts then
-            removePaths[KeywordTree.fold(entry.key)] = true
-            hasRemovePaths = true
-        else
-            removeNames[entry.name] = true
-        end
+        local removals = entry.parts and removePaths or removeNames
+        removals[KeywordTree.fold(entry.key)] = true
     end
+    local hasRemoveNames = next(removeNames) ~= nil
+    local hasRemovePaths = next(removePaths) ~= nil
 
     if not createMissing and #addEntries > 0 then
         local problems = {}
@@ -169,12 +166,12 @@ function OrganizationHandler.setKeywords(args, context)
                 CatalogWrite.call(context, photo, "addKeyword", kwObj)
             end
 
-            if next(removeNames) or hasRemovePaths then
+            if hasRemoveNames or hasRemovePaths then
                 local existingKeywords = photo:getRawMetadata("keywords")
                 if existingKeywords then
                     for _, kw in ipairs(existingKeywords) do
-                        local byPath = hasRemovePaths and removePaths[KeywordTree.fold(KeywordTree.pathOf(kw))]
-                        if removeNames[kw:getName()] or byPath then
+                        local byName = hasRemoveNames and removeNames[KeywordTree.fold(kw:getName())]
+                        if byName or (hasRemovePaths and removePaths[KeywordTree.fold(KeywordTree.pathOf(kw))]) then
                             CatalogWrite.call(context, photo, "removeKeyword", kw)
                         end
                     end

@@ -715,16 +715,19 @@ describe("HandlerOrganization.setKeywords", function()
         assert.are.same({ t.typePortrait }, removed(p1))
     end)
 
-    it("removes plain names differing only in case as two exact removals", function()
-        local upper = helper.fakeKeyword("Paris")
-        local lower = helper.fakeKeyword("paris", { parent = helper.fakeKeyword("Cities") })
-        local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = { upper, lower } })
-        local _, Handler = setup({ photos = { p1 } })
+    for _, names in ipairs({ { "heron" }, { "HERON" }, { "Heron", "heron" } }) do
+        it("removes every matching plain name once for " .. table.concat(names, ", "), function()
+            local upper = helper.fakeKeyword("Heron")
+            local lower = helper.fakeKeyword("heron", { parent = helper.fakeKeyword("Birds") })
+            local p1 = helper.fakePhoto({ id = "1", keywords = { upper, lower, helper.fakeKeyword("Egret") } })
+            local _, Handler = setup({ photos = { p1 } })
 
-        Handler.setKeywords({ photo_ids = { "1" }, remove_keywords = { "Paris", "paris" } })
+            local result = Handler.setKeywords({ photo_ids = { "1" }, remove_keywords = names })
 
-        assert.are.same({ upper, lower }, removed(p1))
-    end)
+            assert.are.same({ upper, lower }, removed(p1))
+            assert.are.same({ updated = 1 }, result.data)
+        end)
+    end
 
     it("trims plain names and rejects a blank one", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg", keywords = {} })
