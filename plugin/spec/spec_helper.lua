@@ -104,6 +104,7 @@ function M.installImport(modules)
     end
     package.loaded["catalog/CatalogWrite"] = nil
     package.loaded["export/ExportNames"] = nil
+    package.loaded["export/DetailFolders"] = nil
     M.clock = 0
     local tasks = clockedTasks(modules.LrTasks)
     if modules.LrDate and modules.LrDate.timeFromPosixDate == nil then

@@ -15,6 +15,7 @@ import {
 } from "../export/export-settings.js";
 import { MAX_IMAGE_BYTES } from "../export/preview-sizes.js";
 import { DETAIL_RENDER_FOLDER } from "../tools/tool-result.js";
+import { DETAIL_RENDER_STALE_MS } from "../tools/tool-durations.js";
 import {
   DEFAULT_FILL_WARNING,
   EXPORT_PHOTO_RESERVE_SECONDS,
@@ -139,6 +140,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     PREVIEW_REPLY_RESERVE_SECONDS: BATCH_REPLY_RESERVE_MS / 1000,
     SAVED_SETTINGS_REPLY_RESERVE_SECONDS: SAVED_SETTINGS_REPLY_RESERVE_MS / 1000,
     DETAIL_RENDER_FOLDER,
+    DETAIL_RENDER_STALE_MS,
     MAX_IMAGE_BYTES,
     DEFAULT_FILL_WARNING,
     EXPORT_PHOTO_RESERVE_SECONDS,

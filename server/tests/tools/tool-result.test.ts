@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import {
+  DETAIL_RENDER_FOLDER,
   finishLost,
   finishReply,
   toolResponse,
   type PluginReply,
+  settlePluginReply,
   type ToolResult,
 } from '../../src/tools/tool-result.js';
 
@@ -157,5 +161,58 @@ describe('toolResponse', () => {
     expect(JSON.parse(response.content[0].text)).toEqual({ outcome: 'done', data: { width: 2 } });
     expect(response.content[1]).toEqual({ type: 'image', data: 'abc', mimeType: 'image/jpeg' });
     expect(response.isError).toBeUndefined();
+  });
+});
+
+describe('settlePluginReply', () => {
+  const roots: string[] = [];
+  afterEach(() => roots.splice(0).forEach((root) => fs.rmSync(root, { recursive: true, force: true })));
+  function renderFolders(...names: string[]) {
+    const root = fs.mkdtempSync(join(tmpdir(), 'lragent-settle-'));
+    roots.push(root);
+    return names.map((name) => {
+      const folder = join(root, DETAIL_RENDER_FOLDER, name);
+      fs.mkdirSync(folder, { recursive: true });
+      return folder;
+    });
+  }
+  const data = { photo_id: '7' };
+
+  it('removes a confirmed render folder with the file it consumed', async () => {
+    const [folder] = renderFolders('1-1');
+    const file = join(folder, 'a.jpg');
+    fs.writeFileSync(file, 'render');
+
+    const settled = await settlePluginReply({ created_folders: [folder], result: { data } }, async (raw) => ({
+      answer: raw,
+      file,
+    }));
+
+    expect(settled).toEqual({ result: { data } });
+    expect(fs.existsSync(folder)).toBe(false);
+    expect(fs.existsSync(dirname(folder))).toBe(true);
+  });
+
+  it('leaves a file in an unconfirmed folder with its warning and still removes the other folder it created', async () => {
+    const [unconfirmed, second] = renderFolders('1-1', '2-2');
+    const file = join(unconfirmed, 'a.jpg');
+    fs.writeFileSync(file, 'render');
+
+    const settled = await settlePluginReply(
+      { created_folders: [unconfirmed, second], result: { data } },
+      async (raw) => ({ answer: raw, file }),
+    );
+
+    expect(settled).toEqual({
+      result: {
+        data,
+        warnings: [
+          `Left the render file ${file}: the plug-in did not confirm its render directory`,
+          `Could not remove the render folder ${unconfirmed}: ENOTEMPTY`,
+        ],
+      },
+    });
+    expect(fs.readFileSync(file, 'utf8')).toBe('render');
+    expect(fs.existsSync(second)).toBe(false);
   });
 });

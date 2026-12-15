@@ -111,8 +111,14 @@ local function installStubs(prefs, asyncTasks, opts)
             leafName = helper.leafName,
             removeExtension = helper.removeExtension,
         },
-        LrFileUtils = { createAllDirectories = opts.createDirectories or function() end },
+        LrFileUtils = {
+            createAllDirectories = opts.createDirectories or function() end,
+            exists = function() return false end,
+        },
     })
+    for name, fn in pairs(opts.fileUtils or {}) do
+        import("LrFileUtils")[name] = fn
+    end
     package.loaded["shared/JSON"] = {}
     package.loaded["bridge/HandlerLoads"] = nil
     for _, target in pairs(require("Contract").DISPATCH) do
@@ -224,6 +230,135 @@ describe("PluginInfoProvider lifecycle", function()
         local mod = loadInfoProvider()
         assert.has_no.errors(function() mod.resetForReload() end)
         assert.is_false(_G.LightroomAgent_State.running)
+    end)
+end)
+
+describe("PluginInfoProvider start removes stale detail render folders", function()
+    local BASE = "/home/lightroom-agent-detail"
+    local STALE_MS = 360000
+    local NOW_MS = 800000000000
+    local realOpen
+    before_each(function()
+        _G.LightroomAgent_State = nil
+        realOpen = io.open
+        io.open = function(path, mode, ...)
+            if mode and mode:find("w", 1, true) then return { write = function() end, close = function() end } end
+            return realOpen(path, mode, ...)
+        end
+    end)
+    after_each(function() io.open = realOpen end)
+
+    local function startedOver(entries, links)
+        local disk = {}
+        for path, kind in pairs(entries) do
+            disk[path] = kind
+        end
+        local function children(directory)
+            local list = {}
+            for path in pairs(disk) do
+                if path:match("^(.+)/[^/]+$") == directory then list[#list + 1] = path end
+            end
+            table.sort(list)
+            local index = 0
+            return function()
+                index = index + 1
+                return list[index]
+            end
+        end
+        installStubs(nil, nil, {
+            clock = { now = NOW_MS / 1000 },
+            fileUtils = {
+                exists = function(path) return disk[path] or false end,
+                directoryEntries = function(directory) return children(directory) end,
+                resolveAllAliases = function(path)
+                    for link, target in pairs(links) do
+                        if path == link then return target end
+                        if path:sub(1, #link + 1) == link .. "/" then return target .. path:sub(#link + 1) end
+                    end
+                    return path
+                end,
+                delete = function(path)
+                    for found in pairs(disk) do
+                        if found:sub(1, #path + 1) == path .. "/" then disk[found] = nil end
+                    end
+                    disk[path] = nil
+                    return true
+                end,
+            },
+        })
+        loadInfoProvider().startServer()
+        return disk
+    end
+
+    it("removes only its own subfolders named past the threshold by LrDate's clock", function()
+        local past = string.format("%s/%d-1", BASE, NOW_MS - STALE_MS - 1)
+        local at = string.format("%s/%d-2", BASE, NOW_MS - STALE_MS)
+        local younger = string.format("%s/%d-3", BASE, NOW_MS - 1000)
+        local foreign = BASE .. "/old-render"
+        local file = string.format("%s/%d-4", BASE, NOW_MS - STALE_MS - 1)
+        local linked = string.format("%s/%d-5", BASE, NOW_MS - STALE_MS - 1)
+        local entries = {
+            [BASE] = "directory",
+            [past] = "directory",
+            [past .. "/render.jpg"] = "file",
+            [at] = "directory",
+            [at .. "/render.jpg"] = "file",
+            [younger] = "directory",
+            [foreign] = "directory",
+            [foreign .. "/render.jpg"] = "file",
+            [file] = "file",
+            [linked] = "directory",
+            [linked .. "/photo.jpg"] = "file",
+        }
+
+        local disk = startedOver(entries, { [linked] = "/Users/me/Pictures/Shoot" })
+
+        local expected = {}
+        for path, kind in pairs(entries) do
+            if path ~= past and path ~= past .. "/render.jpg" then expected[path] = kind end
+        end
+        assert.are.same(expected, disk)
+    end)
+
+    it("removes nothing when its parent folder resolves outside Lightroom's temporary folder", function()
+        local entries = {
+            [BASE] = "directory",
+            [string.format("%s/%d-1", BASE, NOW_MS - STALE_MS - 1)] = "directory",
+            [string.format("%s/%d-1/photo.jpg", BASE, NOW_MS - STALE_MS - 1)] = "file",
+            [string.format("%s/%d-2", BASE, NOW_MS - 7 * 86400000)] = "directory",
+        }
+
+        local disk = startedOver(entries, { [BASE] = "/Users/me/Pictures" })
+
+        assert.are.same(entries, disk)
+    end)
+
+    it("still removes its stale subfolders when Lightroom's temporary folder is itself a link", function()
+        local stale = string.format("%s/%d-1", BASE, NOW_MS - STALE_MS - 1)
+        local entries = { [BASE] = "directory", [stale] = "directory", [stale .. "/render.jpg"] = "file" }
+
+        local disk = startedOver(entries, { ["/home"] = "/private/home" })
+
+        assert.are.same({ [BASE] = "directory" }, disk)
+    end)
+
+    it("leaves names its own renders never take", function()
+        local old = NOW_MS - 7 * 86400000
+        local entries = { [BASE] = "directory" }
+        for _, leaf in ipairs({
+            "2024-12",
+            "99999999999-1",
+            string.format("0%d-1", old),
+            string.format("%d-0", old),
+            string.format("%d-01", old),
+            string.format("%d-", old),
+        }) do
+            entries[BASE .. "/" .. leaf] = "directory"
+        end
+
+        local disk = startedOver(entries, {})
+
+        assert.are.same(entries, disk)
     end)
 end)
 

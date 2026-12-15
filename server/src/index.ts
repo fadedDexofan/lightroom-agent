@@ -7,7 +7,7 @@ import { Dispatcher } from "./bridge/dispatcher.js";
 import { readToken, tokenFilePath } from "./bridge/token.js";
 import { requestPort, responsePort } from "./bridge/ports.js";
 import { parseToolsets, type Toolset } from "./tools/toolsets.js";
-import { TIMEOUT_MS_BY_DURATION } from "./tools/tool-durations.js";
+import { LONGEST_CALL_MS } from "./tools/tool-durations.js";
 import { DEFAULT_READ_ONLY, parseBooleanSetting } from "./cli/settings.js";
 import { serveMcp } from "./cli/create-server.js";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
@@ -60,7 +60,7 @@ const PLUGIN_RESTARTED_MESSAGE =
   "The Lightroom plug-in restarted during this call, so its result is unknown. Check the catalog before retrying.";
 const PLUGIN_CONNECTION_LOST_MESSAGE =
   "The connection to the Lightroom plug-in was lost during this call, so its result is unknown. Check the catalog before retrying.";
-const SHUTDOWN_GRACE_MS = Math.max(...Object.values(TIMEOUT_MS_BY_DURATION)) + 5_000;
+const SHUTDOWN_GRACE_MS = LONGEST_CALL_MS + 5_000;
 const SHUTDOWN_EXIT_MARGIN_MS = 1_000;
 
 const here = path.dirname(fileURLToPath(import.meta.url));

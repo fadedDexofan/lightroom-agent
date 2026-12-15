@@ -499,6 +499,7 @@ return {
     PREVIEW_REPLY_RESERVE_SECONDS = 10,
     SAVED_SETTINGS_REPLY_RESERVE_SECONDS = 5,
     DETAIL_RENDER_FOLDER = "lightroom-agent-detail",
+    DETAIL_RENDER_STALE_MS = 360000,
     MAX_IMAGE_BYTES = 3670016,
     DEFAULT_FILL_WARNING = "Lightroom may fill in default settings on this photo shortly after the call.",
     EXPORT_PHOTO_RESERVE_SECONDS = 60,
@@ -524,5 +525,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.1",
-    BUILD = "2c535c27a2442418",
+    BUILD = "f87e1ff519d8b9ef",
 }
