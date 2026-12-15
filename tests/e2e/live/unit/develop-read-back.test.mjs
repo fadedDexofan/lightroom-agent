@@ -163,8 +163,6 @@ async function simulate(fault, calls = []) {
         }
         case "create_develop_snapshot":
           return done({ results: [{ photo_id: id, snapshot: { id: "snap", name: args.name } }] });
-        case "show_module":
-          return done({ module: args.module });
         case "apply_develop_snapshot":
           if (!fault?.includes("snapshot")) photo.settings.Exposure2012 = 1;
           return done(
@@ -196,7 +194,7 @@ async function simulate(fault, calls = []) {
       return "preview.jpg";
     },
   };
-  await runReadBack(session, report, ids);
+  await runReadBack(session, report, ids, { showModule: async () => ({ switched: true }) });
   return { rows, removed };
 }
 
@@ -210,10 +208,10 @@ test("checks target renders, all three presence paths and both snapshot modules"
     assert.equal(row.passed, true, name + " " + row.error);
     for (const id of row.copies) assert.ok(removed.includes(id));
   }
-  for (const module of ["library", "develop"]) {
-    const calls = rows.get("snapshot " + module).calls;
+  for (const module of ["Library", "Develop"]) {
+    const calls = rows.get("snapshot " + module.toLowerCase()).calls;
     const index = calls.findIndex(({ tool }) => tool === "apply_develop_snapshot");
-    assert.deepEqual(calls[index - 1].args, { module });
+    assert.deepEqual(calls[index - 1], { module, switched: true });
   }
 });
 

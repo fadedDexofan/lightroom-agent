@@ -1,10 +1,13 @@
 local helper = require "spec_helper"
 
 local function setup(options)
-    local first, second =
-        helper.fakePhoto({ id = "1", path = "/1.jpg" }), helper.fakePhoto({ id = "2", path = "/2.jpg" })
-    local catalog = helper.fakeCatalog({ photos = { first, second } })
-    local active, selected = first, { first, second }
+    local photos = {}
+    for index = 1, options and options.photos or 2 do
+        photos[index] = helper.fakePhoto({ id = tostring(index), path = "/" .. index .. ".jpg" })
+    end
+    local first, second = photos[1], photos[2]
+    local catalog = helper.fakeCatalog({ photos = photos })
+    local active, selected = first, photos
     local module, events = "library", {}
     catalog.getTargetPhoto = function() return active end
     catalog.getTargetPhotos = function() return selected end
@@ -247,6 +250,39 @@ describe("DevelopSession.run", function()
         assert.are.equal(ctx.first, active)
         assert.are.same({ ctx.first }, selected)
         assert.are.same({}, context.warnings)
+    end)
+
+    it("names the first ten photos of a selection it could not restore and counts the rest", function()
+        local DevelopSession, ctx = setup({ photos = 12 })
+        local context = helper.requestContext(nil, { title = "tool" })
+
+        DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
+            ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
+            ctx.catalog.setSelectedPhotos = function() end
+        end)
+
+        assert.matches(
+            "tool could not restore the view: the previous selection was not restored:"
+                .. " it asked for photo 1 active with 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more selected,"
+                .. " and the last read showed photo 2 active with 2 selected;",
+            context.warnings[1],
+            1,
+            true
+        )
+    end)
+
+    it("names Lightroom's error when restoring the selection raises", function()
+        local DevelopSession, ctx = setup()
+        local context = helper.requestContext(nil, { title = "tool" })
+
+        DevelopSession.run(context, ctx.catalog, DevelopSession.VIEW_RESTORE, function()
+            ctx.catalog:setSelectedPhotos(ctx.second, { ctx.second })
+            ctx.catalog.setSelectedPhotos = function() error("AgLibrarySelection assertion", 0) end
+        end)
+
+        assert.are.same({
+            "tool could not restore the view: restoring the previous selection raised: AgLibrarySelection assertion",
+        }, context.warnings)
     end)
 
     for _, case in ipairs({
@@ -528,62 +564,6 @@ describe("DevelopSession source steps", function()
 
         assert.is_true(open({ photos.a })[1][1])
         assert.are.same({}, events)
-    end)
-end)
-
-describe("DevelopSession.viewProblem", function()
-    local function viewOf(count, activeReads)
-        local photos = {}
-        for index = 1, count do
-            photos[index] = helper.fakePhoto({ id = tostring(index), path = "/" .. index .. ".jpg" })
-        end
-        local catalog = helper.fakeCatalog({ photos = photos })
-        local reads = 0
-        catalog.getTargetPhoto = function()
-            reads = reads + 1
-            return activeReads(photos, reads)
-        end
-        catalog.getTargetPhotos = function() return { photos[1], photos[2] } end
-        catalog.getActiveSources = function() return { "folder" } end
-        helper.installImport({
-            LrApplicationView = { getCurrentModuleName = function() return "library" end },
-            LrTasks = { pcall = pcall, sleep = function() end },
-        })
-        package.loaded["develop/DevelopSession"] = nil
-        local DevelopSession = require "develop/DevelopSession"
-        return DevelopSession, catalog, photos
-    end
-
-    it("describes the one observation it compared", function()
-        local DevelopSession, catalog, photos = viewOf(
-            2,
-            function(all, reads) return reads == 1 and all[2] or all[1] end
-        )
-
-        local problem = DevelopSession.viewProblem(
-            catalog,
-            { module = "library", active = photos[1], selection = { photos[1], photos[2] } }
-        )
-
-        assert.are.equal(
-            "the previous selection is not showing: it had photo 1 active with 1, 2 selected,"
-                .. " and Lightroom shows photo 2 active with 1, 2 selected",
-            problem
-        )
-    end)
-
-    it("names the first ten photos of a selection and counts the rest", function()
-        local DevelopSession, catalog, photos = viewOf(12, function(all) return all[2] end)
-
-        local problem =
-            DevelopSession.viewProblem(catalog, { module = "library", active = photos[1], selection = photos })
-
-        assert.matches(
-            "it had photo 1 active with 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more selected,",
-            problem,
-            1,
-            true
-        )
     end)
 end)
 

@@ -13,7 +13,6 @@ import { DEVELOP_SETTINGS_TOOLS } from "./contracts/develop-settings.js";
 import { DEVELOP_OPERATION_TOOLS } from "./contracts/develop-operations.js";
 import { SPOT_TOOLS } from "./contracts/spots.js";
 import { MASK_TOOLS } from "./contracts/masks.js";
-import { VIEW_TOOLS } from "./contracts/views.js";
 
 export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "read_photo_metadata", plugin: "catalog/HandlerMetadata.getPhotoMetadata" },
@@ -52,7 +51,6 @@ export const TOOL_CONTRACTS: ToolContract[] = [
   ...ORGANIZATION_TOOLS,
   ...IMPORT_EXPORT_TOOLS,
   ...JOB_TOOLS,
-  ...VIEW_TOOLS,
   ...DEVELOP_PRESET_TOOLS,
   ...DEVELOP_SETTINGS_TOOLS,
   ...DEVELOP_OPERATION_TOOLS,

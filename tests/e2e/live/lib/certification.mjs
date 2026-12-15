@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { showLightroomModule } from "./ax.mjs";
 import { measureChange } from "./preview.mjs";
 
 const entriesOf = (rawAnswer) => {
@@ -633,10 +634,8 @@ export function evaluateStep(step, thresholds = THRESHOLDS) {
   return step.expectRefusal ? { ...passed, refusal: refusalClass(step.answer) } : passed;
 }
 
-async function librarySelection(session) {
-  const {
-    data: { switched },
-  } = await session.toolOrThrow("show_module", { module: "library" });
+async function librarySelection(session, showModule) {
+  const { switched } = await showModule("Library");
   const selection = [];
   for (;;) {
     const { data } = await session.toolOrThrow("get_selected_photos", { offset: selection.length });
@@ -655,15 +654,20 @@ function rangePhases(log, start) {
   );
 }
 
-export async function observeCall(session, photoId, call, { readOnAnswer, measure, rangeLog } = {}) {
+export async function observeCall(
+  session,
+  photoId,
+  call,
+  { readOnAnswer, measure, rangeLog, showModule = showLightroomModule } = {},
+) {
   let answer;
   let answered;
-  const rangeView = rangeLog ? { before: (await librarySelection(session)).selection } : undefined;
+  const rangeView = rangeLog ? { before: (await librarySelection(session, showModule)).selection } : undefined;
   const respond = async () => {
     const start = rangeLog && fs.statSync(rangeLog);
     answer = await call();
     if (rangeView) {
-      const { switched, selection } = await librarySelection(session);
+      const { switched, selection } = await librarySelection(session, showModule);
       Object.assign(rangeView, { switched, after: selection, phases: rangePhases(rangeLog, start) });
     }
     if (readOnAnswer) answered = await readOnAnswer(photoId);

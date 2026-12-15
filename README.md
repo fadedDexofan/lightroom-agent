@@ -67,7 +67,6 @@ For Codex, Claude Desktop or another client, and to update or uninstall, see [In
 | **Organise** | Set ratings, flags, labels, keywords, collections, metadata and GPS, plus a private score and reason per photo | *Give my Iceland photos place keywords and put the five-star ones in a collection.* |
 | **Export** | Export to a folder or through a preset, see which folders appeared even if every photo failed, set sharpening, colour space, metadata and file names per call, keep earlier exports with `-v2`, `-v3` and so on, export HDR JPEG, AVIF and JPEG XL for HDR screens, then check an exported JPEG or PNG for clipping inside the subject. A warning identifies exports made from Smart Previews. Overwrite protection checks each photo’s destination, including links to online catalog folders. Other eligible photos still export. | *Prepare my five-star photos from this week for an Instagram feed at 4:5.* |
 | **Background jobs** | Start Auto adjustments, Denoise or an export over MCP with `background: true`. Check progress and results with `get_job` or request a stop with `cancel_job`. | *Start Denoise on my picks and tell me which photos finished.* |
-| **Show** | Open a Lightroom module or Library's People view, and play a slideshow of chosen photos on your screen | *Show me today's five-star photos as a slideshow.* |
 
 [What the tools do](docs/reference.md#what-the-tools-do) has the details and limits.
 
