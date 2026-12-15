@@ -1382,7 +1382,7 @@ function DevelopHandler.checkCompanions(settings, companions)
     end
 end
 
-local function settingsPlan(requested)
+function DevelopHandler.settingsPlan(requested)
     local mode = WhiteBalance.derivedMode(requested)
     local settings = DevelopReadBack.withLabel(requested, requested)
     local written = DevelopCurves.forWrite(settings)
@@ -1437,7 +1437,7 @@ end
 function DevelopHandler.setDevelopSettings(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local plan = settingsPlan(args.settings)
+    local plan = DevelopHandler.settingsPlan(args.settings)
     plan.cropBasis = args.crop_basis
     local written = writeSettings(context, catalog, photo, plan)
     local checked = DevelopReadBack.check(context, catalog, { written })
@@ -1457,7 +1457,7 @@ function DevelopHandler.setDevelopSettingsBatch(args, context)
     local items, inputs, plans = args.photos, {}, {}
     for index, item in ipairs(items) do
         inputs[index] = item.photo_id
-        if item.settings then plans[index] = settingsPlan(item.settings) end
+        if item.settings then plans[index] = DevelopHandler.settingsPlan(item.settings) end
     end
     return DevelopBatch.run(context, catalog, {
         inputs = inputs,
@@ -1734,7 +1734,7 @@ local function confirmTemporary(context, catalog, written)
 end
 
 function DevelopHandler.temporaryDevelopment(context, catalog, develop, sourcePhotoId)
-    local plan = develop.settings and settingsPlan(develop.settings)
+    local plan = develop.settings and DevelopHandler.settingsPlan(develop.settings)
     local preset
     if develop.preset then
         local selected, settings = DevelopHandler.resolvePreset(develop.preset)

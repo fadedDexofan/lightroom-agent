@@ -11,7 +11,7 @@
 - Check each photo’s `unavailable` in `get_develop_settings` before saving values for recovery. If a key you need appears there, open the photo in Develop and read again. A request for that value is `partial`. Keep the other values and never substitute zero for a missing reading.
 - A write that cannot confirm a written or derived key is `unknown`. Read the photo before retrying. A warning about another key becoming unavailable can accompany a confirmed write. A value becoming available alone cannot confirm a reset.
 - Auto waits for the sliders it needs in Develop. A timeout before it sends anything is `failed`. If Auto Tone ran first, the photo is `unknown`.
-- When a private render lacks saved values, check the warning and route. Export of saved settings adds an Export history step and marks the photo exported. A temporary development uses a copy. An unavailable companion needed to validate the settings blocks the render.
+- When a private render lacks saved values, check the warning and route. Export of saved settings adds an Export history step and marks the photo exported. A temporary development uses a copy. A photo whose companion needed to validate the settings is unavailable or breaks the key's rule, or that the profile does not fit, fails alone in `failed` with the reason; the others render.
 - Check missing sample counts in `summarize_develop_settings` warnings before relying on a group median. A style match needs the reference sliders available before it takes snapshots.
 
 - `set_develop_settings` writes by the SDK names; never invent key names, since the schema lists every key it accepts. Never write the raw `Crop*` keys: use `set_crop`.

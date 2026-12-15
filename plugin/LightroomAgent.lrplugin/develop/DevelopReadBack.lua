@@ -156,9 +156,12 @@ function Reading:require(keys)
     return self.settings
 end
 
-function Reading:only(keys)
-    local include = selected(keys)
-    self:require(include)
+local function everything() return true end
+
+function Reading:available(keys)
+    local include = keys and selected(keys) or everything
+    local problem = self:problem(include)
+    if problem then return nil, problem end
     local result = {}
     for key in self:keys() do
         if include(key) then result[key] = self.settings[key] end
@@ -166,9 +169,13 @@ function Reading:only(keys)
     return result
 end
 
-function Reading:full()
-    return self:only(function() return true end)
+function Reading:only(keys)
+    local result, problem = self:available(keys)
+    if problem then error(problem, 0) end
+    return result
 end
+
+function Reading:full() return self:only(everything) end
 
 function DevelopReadBack.read(photo)
     local values = photo:getDevelopSettings()

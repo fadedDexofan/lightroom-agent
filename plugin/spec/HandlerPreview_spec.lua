@@ -478,6 +478,7 @@ describe("rendering a photo with its saved settings", function()
                 })
                 local row = prepared.rows[1]
                 if unit.prepareOnly then return row end
+                if row.failed then require("shared/Reply").refuse(row.failed) end
                 if unit.after then meta.developSettings = unit.after end
                 if develop then
                     develop = {
@@ -574,20 +575,6 @@ describe("rendering a photo with its saved settings", function()
         assert.matches("IncrementalTint", table.concat(warnings))
     end)
 
-    it("refuses an unavailable Glow companion for GlowStyle", function()
-        local reason, _, class = render("hit", "library", false, {
-            photo_id = 7,
-            before = { Glow = -999999 },
-            prepareOnly = true,
-            develop = {
-                keys = { "Glow" },
-                settings = { GlowStyle = 2 },
-            },
-        })
-        assert.are.equal("failed", class)
-        assert.matches("Glow", reason)
-    end)
-
     it("names the original photo for a private sheet cell", function()
         local reply = render("hit", "library", false, { photo_id = 7, sheet = true })
         assert.are.equal("a.arw", reply.data.file_name)
@@ -634,6 +621,22 @@ describe("rendering a photo with its saved settings", function()
             { "base", "private", "cool", "private" },
             { base.data.label, base.data.route, cool.data.label, cool.data.route }
         )
+    end)
+
+    it("renders explicit settings privately in the form set_develop_settings writes", function()
+        local curve = { 0, 0, 22, 16, 255, 255 }
+        local _, calls = render("hit", "library", false, {
+            photo_id = 7,
+            develop = { settings = { ToneCurvePV2012 = curve, Temperature = 4800 } },
+        })
+        assert.are.same({
+            Exposure2012 = 1.25,
+            Temperature = 4800,
+            Tint = 7,
+            WhiteBalance = "Custom",
+            ToneCurvePV2012 = curve,
+            ExtendedToneCurvePV2012 = curve,
+        }, calls.settings)
     end)
 
     local function camera(model)
@@ -736,7 +739,6 @@ describe("rendering a photo with its saved settings", function()
     for _, item in ipairs({
         { "Preset not found", { preset = film } },
         { "ambiguous", { preset = film }, { {}, {} } },
-        { "Nikon", { profile = camera("Nikon") } },
     }) do
         it("checks the second variant before touching a cold saved frame: " .. item[1], function()
             local reason, calls, class = render("miss", "library", false, {
@@ -828,6 +830,32 @@ describe("rendering a photo with its saved settings", function()
                 companions = { { key = "Glow", value = 25 }, { key = "ConvertToGrayscale", value = false } },
             },
             { not_found = true },
+        }, prepared.rows)
+    end)
+
+    it("fails only the photo whose companion is unavailable and prepares the others", function()
+        local photos = {}
+        for index, glow in ipairs({ 4, -999999, 6 }) do
+            photos[index] = helper.fakePhoto({
+                id = tostring(6 + index),
+                path = "/" .. index .. ".cr3",
+                developSettings = { Glow = glow },
+            })
+        end
+        local catalog = helper.fakeCatalog({ photos = photos })
+        helper.installImport({ LrApplication = { activeCatalog = function() return catalog end } })
+        package.loaded["develop/HandlerDevelop"] = nil
+        package.loaded["export/HandlerPreview"] = nil
+
+        local prepared = require("export/HandlerPreview").prepareRenders({
+            photo_ids = { 7, 8, 9 },
+            developments = { { keys = { "Glow" } } },
+        })
+
+        assert.are.same({
+            { photo_id = "7", companions = { { key = "Glow", value = 4 } } },
+            { photo_id = "8", failed = "Glow is unavailable for photo 8" },
+            { photo_id = "9", companions = { { key = "Glow", value = 6 } } },
         }, prepared.rows)
     end)
 
