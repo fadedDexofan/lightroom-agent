@@ -7,6 +7,7 @@ local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -162,7 +163,7 @@ end
 function HandlerRemovePanel.removeDistractingPeople(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local undo = args.undo == true
     DevelopSession.requireFunctions(
         "remove_distracting_people",
@@ -316,7 +317,7 @@ end
 function HandlerRemovePanel.setReflectionRemoval(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     DevelopSession.requireFunctions(
         "set_reflection_removal",
         "LrDevelopController",

@@ -12,6 +12,7 @@ local HandlerExport = PluginLoader.load "export/HandlerExport"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 local UprightMode = PluginLoader.load "develop/UprightMode"
@@ -261,7 +262,7 @@ local function described(photo, previous, reading)
         guides[index] = settings[GUIDE_PREFIX .. (index - 1)]
     end
     return {
-        photo_id = tostring(photo.localIdentifier),
+        photo_id = PhotoRecord.idOf(photo),
         stored_guides = guides,
         upright_transform = settings[TRANSFORM],
         crop = ImageFrame.storedCrop(settings),

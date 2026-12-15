@@ -13,6 +13,7 @@ local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local RangeMaskGeometry = PluginLoader.load "masks/RangeMaskGeometry"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -211,7 +212,7 @@ function MaskInvertHandler.invertMask(args, context)
     local maskId = tostring(args.mask_id)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
 
     local invert = args.mode == MODE_COPY and invertAsCopy or invertInPlace
     local result = invert(context, catalog, photo, photoId, maskId)

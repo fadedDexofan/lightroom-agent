@@ -13,6 +13,7 @@ local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
@@ -429,7 +430,7 @@ local function requireNothingComputing(catalog, photo, state, reason)
                 string.format(
                     "an AI mask on photo %s was still computing, or the photo could not be read, %d s later%s, so"
                         .. " its spots were not written back. %s",
-                    tostring(photo.localIdentifier),
+                    PhotoRecord.idOf(photo),
                     Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
                     unreadableText(state),
                     FREEZE
@@ -502,7 +503,7 @@ local function stillComputing(state, photo, after)
         string.format(
             "The AI settings of photo %s did not read current, or an AI mask was still computing, %d s after"
                 .. " %s%s, so nothing more was written to it. %s",
-            tostring(photo.localIdentifier),
+            PhotoRecord.idOf(photo),
             Contract.AI_MASK_COMPUTE_WAIT_SECONDS,
             after,
             unreadableText(state),
@@ -542,7 +543,7 @@ local function confirmed(context, catalog, photo, request, state, reading, reaso
 end
 
 local function compute(context, catalog, photo, request, state)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     state.computeMark = context.ledger:mark()
     local settled = AIMaskCompute.settle(context, catalog, photo, function() return sampled(catalog, photo, state) end)
     state.computed = settled.entered
@@ -743,7 +744,7 @@ local function convert(context, catalog, photo, state, spots)
 end
 
 function GuardedSpotWrite.create(context, catalog, photo, request)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local route = ROUTES[request.stroke and "stroke" or request.type]
     SpotFormats.requireServed(catalog, photo, request)
     local previousSpots, reading = GuardedSettingsWrite.read(catalog, photo, SPOTS)

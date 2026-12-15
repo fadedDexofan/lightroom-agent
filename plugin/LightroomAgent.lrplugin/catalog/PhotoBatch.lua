@@ -2,6 +2,7 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local PhotoBatch = {}
@@ -38,7 +39,7 @@ local function captionsOf(catalog, entries)
     local captions = {}
     for _, photo in ipairs(photos) do
         local name = read and formatted and formatted[photo] and formatted[photo].fileName
-        captions[photo] = name or tostring(photo.localIdentifier)
+        captions[photo] = name or PhotoRecord.idOf(photo)
     end
     return captions
 end
@@ -109,7 +110,7 @@ function PhotoBatch.run(context, catalog, operation)
     local title = operation.progress
 
     local function finish(entry, ok, value, written)
-        local photoId = tostring(entry.photo.localIdentifier)
+        local photoId = PhotoRecord.idOf(entry.photo)
         if ok and operation.fits and not operation.fits(value) then
             batch.remaining[#batch.remaining + 1] = entry.id
             return false
@@ -138,7 +139,7 @@ function PhotoBatch.run(context, catalog, operation)
         end
         while at <= #entries do
             local entry, count = entries[at], 1
-            local photoId = tostring(entry.photo.localIdentifier)
+            local photoId = PhotoRecord.idOf(entry.photo)
             local held = blocked(entry)
             if listedTwice[entry.photo] then
                 for _, reason in ipairs(listedTwice[entry.photo]) do
@@ -182,7 +183,7 @@ function PhotoBatch.run(context, catalog, operation)
     end
     local positionOf = {}
     for _, entry in ipairs(entries) do
-        positionOf[tostring(entry.photo.localIdentifier)] = entry.index
+        positionOf[PhotoRecord.idOf(entry.photo)] = entry.index
     end
     inInputOrder(batch.failed, positionOf)
     inInputOrder(batch.unknown, positionOf)

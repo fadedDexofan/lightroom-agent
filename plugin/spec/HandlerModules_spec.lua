@@ -9,11 +9,11 @@ local function setup(opts)
         ["/C"] = helper.fakeFolder("/C"),
     }
     local photos = {
-        a = helper.fakePhoto({ id = "1", path = "/A/a.jpg" }),
-        a2 = helper.fakePhoto({ id = "2", path = "/A/a2.jpg" }),
-        b = helper.fakePhoto({ id = "3", path = "/B/b.jpg" }),
-        b2 = helper.fakePhoto({ id = "4", path = "/B/b2.jpg" }),
-        c = helper.fakePhoto({ id = "5", path = "/C/c.jpg" }),
+        a = helper.fakePhoto({ localIdentifier = 1, path = "/A/a.jpg" }),
+        a2 = helper.fakePhoto({ localIdentifier = 2, path = "/A/a2.jpg" }),
+        b = helper.fakePhoto({ localIdentifier = 3, path = "/B/b.jpg" }),
+        b2 = helper.fakePhoto({ localIdentifier = 4, path = "/B/b2.jpg" }),
+        c = helper.fakePhoto({ localIdentifier = 5, path = "/C/c.jpg" }),
     }
     local catalog = helper.fakeCatalog({ photos = { photos.a, photos.a2, photos.b, photos.b2, photos.c } })
     local ui = {

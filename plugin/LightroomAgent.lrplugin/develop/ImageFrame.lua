@@ -4,6 +4,7 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local ImageFrame = {}
@@ -425,7 +426,7 @@ end
 function ImageFrame.read(catalog, photo)
     local read
     catalog:withReadAccessDo(function() read = ImageFrame.readInGate(photo) end)
-    Log.info("Photo " .. tostring(photo.localIdentifier) .. " reports orientation " .. tostring(read.orientation))
+    Log.info("Photo " .. PhotoRecord.idOf(photo) .. " reports orientation " .. tostring(read.orientation))
     return read
 end
 

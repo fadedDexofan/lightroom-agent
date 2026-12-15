@@ -8,6 +8,7 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local JSON = PluginLoader.load "shared/JSON"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -44,10 +45,8 @@ local function openTool()
     return tool
 end
 
-local function idOf(photo) return tostring(photo.localIdentifier) end
-
 local function recordCrop(context, photo, recorded)
-    local id = idOf(photo)
+    local id = PhotoRecord.idOf(photo)
     if recorded[id] then return end
     recorded[id] = true
     recorded[#recorded + 1] = id
@@ -70,8 +69,8 @@ local function switchWarning(photo, switch, recorded)
     return string.format(
         "Develop's crop tool was not closed: photo %s was active with the crop tool when its crop was read,"
             .. " and photo %s with the %s tool is now; %s may have been saved",
-        idOf(photo),
-        switch.active and idOf(switch.active) or "none",
+        PhotoRecord.idOf(photo),
+        switch.active and PhotoRecord.idOf(switch.active) or "none",
         tostring(switch.tool),
         cropsNamed(recorded)
     )
@@ -101,7 +100,7 @@ function CropTool.close(context, catalog, reserveSeconds)
         DevelopSession.commitPendingEdits()
         return nil
     end
-    local id = idOf(photo)
+    local id = PhotoRecord.idOf(photo)
     if context:stopping(reserveSeconds + CONFIRM_SECONDS + LIMIT_SECONDS + REPLY_SECONDS) then
         recordCrop(context, photo, recorded)
         DevelopSession.commitPendingEdits()

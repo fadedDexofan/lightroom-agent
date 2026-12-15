@@ -64,9 +64,7 @@ local function overwriteFolder(plan, photo)
     return folder
 end
 
-local function overwriteCheck(plan, photo)
-    return plan.overwriteChecks and plan.overwriteChecks[tostring(photo.localIdentifier)]
-end
+local function overwriteCheck(plan, photo) return plan.overwriteChecks and plan.overwriteChecks[PhotoRecord.idOf(photo)] end
 
 local function approvedOverwriteFolder(plan, photo, mismatch)
     local folder = overwriteFolder(plan, photo)
@@ -240,7 +238,7 @@ function ExportHandler.readExportFolders(args)
     local entries = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
     local destinations = {}
     for _, entry in ipairs(entries) do
-        destinations[tostring(entry.photo.localIdentifier)] = overwriteFolder(plan, entry.photo)
+        destinations[PhotoRecord.idOf(entry.photo)] = overwriteFolder(plan, entry.photo)
     end
     return { destinations = destinations, catalog_folders = catalogPaths(CatalogFolders.of(catalog)) }
 end
@@ -345,7 +343,7 @@ local function allocatedItems(plan, session, items, byId)
     if items[1].settings.LR_collisionHandling == "skip" then
         seen = {}
         for _, rendition in session:renditions() do
-            local item = byId[tostring(rendition.photo.localIdentifier)]
+            local item = byId[PhotoRecord.idOf(rendition.photo)]
             seen[item] = true
             item.problem = item.problem or versionMismatch(plan, item.name, rendition.destinationPath)
         end
@@ -397,7 +395,7 @@ end
 local function exportRenditions(context, run, plan, items, reserve)
     local byId = {}
     for index, item in ipairs(items) do
-        local id = tostring(item.photo.localIdentifier)
+        local id = PhotoRecord.idOf(item.photo)
         byId[id] = item
         item.index = index
         item.write = "Export photo " .. id .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")"
@@ -411,14 +409,14 @@ local function exportRenditions(context, run, plan, items, reserve)
         collected, problem = LrTasks.pcall(function()
             session:doExportOnCurrentTask()
             for _, rendition in session:renditions() do
-                local renditions = byId[tostring(rendition.photo.localIdentifier)].renditions
+                local renditions = byId[PhotoRecord.idOf(rendition.photo)].renditions
                 renditions[#renditions + 1] = rendition
             end
         end)
     end)
     if not sent then return { finished = 0 } end
     for _, item in ipairs(allocated) do
-        local id = tostring(item.photo.localIdentifier)
+        local id = PhotoRecord.idOf(item.photo)
         if #item.renditions == 0 then
             item.problem = collected and "Lightroom rendered no file" or problem
         else
@@ -434,7 +432,7 @@ local function exportRenditions(context, run, plan, items, reserve)
 end
 
 local function renderSession(context, run, plan, items, reserve)
-    local detail = "photo " .. tostring(items[1].photo.localIdentifier)
+    local detail = "photo " .. PhotoRecord.idOf(items[1].photo)
     return context:timed("render", detail, exportRenditions, context, run, plan, items, reserve)
 end
 
@@ -443,7 +441,7 @@ local function requireCurrentAISettings(photo, temporary)
     if state == "raised" then
         return string.format(
             "Could not check whether the AI settings of photo %s are out of date: %s",
-            tostring(photo.localIdentifier),
+            PhotoRecord.idOf(photo),
             detail
         )
     elseif state == "outdated" then
@@ -478,7 +476,7 @@ local function namedSettingsFor(plan, photo, index, total, items, stopping)
 end
 
 local function hdrHold(row, photo)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     if type(row) ~= "table" then return { reason = "its HDR mode was not read; nothing was exported" } end
     if row.remaining then return { remaining = true } end
     if row.not_found then return { reason = "it was not found when its HDR mode was read; nothing was exported" } end
@@ -553,12 +551,12 @@ local function runExport(args, plan, context, run)
             end,
             retain = function(item)
                 if item.name then plan.names:retain(item.name) end
-                if item.skipped then skipped[#skipped + 1] = tostring(item.photo.localIdentifier) end
+                if item.skipped then skipped[#skipped + 1] = PhotoRecord.idOf(item.photo) end
                 if item.warning then context:warn(item.warning) end
                 if item.smartPreview and not item.problem and not item.skipped then
                     context:warnWithData(
                         "Photo "
-                            .. tostring(item.photo.localIdentifier)
+                            .. PhotoRecord.idOf(item.photo)
                             .. ": exported from a Smart Preview (original missing, up to 2560 pixels on the long edge)"
                     )
                 end
@@ -745,7 +743,7 @@ local function renderFile(context, photo, run, rendition)
     local render = { directory = directory, original = rendition.format == "ORIGINAL", afterFolder = beforeExport }
     if rendered and #plan.files == 1 and not item.problem then
         if item.smartPreview and not run.warnedPreview then
-            local id = rendition.sourceId or tostring(photo.localIdentifier)
+            local id = rendition.sourceId or PhotoRecord.idOf(photo)
             local purpose = context.title == "apply_guided_upright" and "Guided Upright confirmation " or ""
             context:warn("Photo " .. id .. ": " .. purpose .. "rendered from a Smart Preview (original missing)")
             run.warnedPreview = true
@@ -776,7 +774,7 @@ end
 local function sourceFor(args, context, serve)
     local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), args.photo_id)
     if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local function stopped(problem, mark)
         local class, item = Reply.stoppedItem({ photo_id = photoId }, problem, context.ledger:since(mark))
         return Reply.parts({ [class] = { item } })
@@ -808,7 +806,7 @@ local function temporaryRender(context, catalog, state, photo, args, run, apply,
     local identity, copy =
         VirtualCopies.createOne(context, catalog, photo, state, "Lightroom Agent temporary render", reserve)
     if not copy then return Reply.parts({ remaining = { args.label or args.photo_id } }) end
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local beforeFolder, afterFolder
     local ok, value = LrTasks.pcall(function()
         apply(copy, state, CLEANUP_RESERVE)
@@ -857,7 +855,7 @@ function ExportHandler.renderCopy(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
     local apply, developmentSeconds =
-        DevelopHandler.temporaryDevelopment(context, catalog, args.develop, tostring(photo.localIdentifier))
+        DevelopHandler.temporaryDevelopment(context, catalog, args.develop, PhotoRecord.idOf(photo))
     local reserve = developmentSeconds + COPY_EXPORT_RESERVE
     if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
@@ -887,11 +885,11 @@ function ExportHandler.renderSaved(args, context)
     end
     return sourceFor(args, context, function(photo, exported, fileName)
         if args.develop and args.develop.settings and WhiteBalance.derivedMode(args.develop.settings) then
-            return { photo_id = tostring(photo.localIdentifier), needs_copy = true }
+            return { photo_id = PhotoRecord.idOf(photo), needs_copy = true }
         end
         local data, reason = context:timed(
             "render",
-            "photo " .. tostring(photo.localIdentifier),
+            "photo " .. PhotoRecord.idOf(photo),
             PreviewHandler.privateRender,
             photo,
             args.long_edge,
@@ -904,7 +902,7 @@ function ExportHandler.renderSaved(args, context)
             return data
         end
         context:warn(reason and "Private render unavailable: " .. reason or PrivateNegative.DEFAULT_FILL_WARNING)
-        if args.develop then return { photo_id = tostring(photo.localIdentifier), needs_copy = true } end
+        if args.develop then return { photo_id = PhotoRecord.idOf(photo), needs_copy = true } end
         return exportSource(args, exported)
     end)
 end

@@ -4,6 +4,7 @@ local PluginLoader = require "PluginLoader"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local SpotFormats = PluginLoader.load "spots/SpotFormats"
 
 local HandlerMaskAdmission = {}
@@ -16,7 +17,7 @@ local function photoAdmission(catalog, photoId, status)
     local strokes = MaskWriteAdmission.decide(status, state.process_version, "strokes")
     local formats = SpotFormats.of(catalog, photo)
     return {
-        photo_id = tostring(photo.localIdentifier),
+        photo_id = PhotoRecord.idOf(photo),
         process_version = state.process_version,
         mask_count = state.mask_count,
         schema_problems = state.schema_problems,

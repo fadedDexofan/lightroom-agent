@@ -6,6 +6,7 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopBatch = PluginLoader.load "develop/DevelopBatch"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local Handler = {}
@@ -13,20 +14,20 @@ Handler.RESERVE_SECONDS = 30
 
 function Handler.createOne(context, catalog, photo, state, copyName, reserve)
     DevelopSession.requireAlone(catalog, photo, state)
-    local masterId = tostring(PhotoLookup.masterOf(photo).localIdentifier)
+    local masterId = PhotoRecord.idOf(PhotoLookup.masterOf(photo))
     local collapsed = photo:getRawMetadata("stackInFolderIsCollapsed") == true
     local created = CatalogWrite.createVirtualCopies(context, catalog, photo, copyName, reserve)
     if not created then return end
     if collapsed and #created > 0 then
         context:warn(
             "Creating a virtual copy expanded the collapsed stack of photo "
-                .. tostring(photo.localIdentifier)
+                .. PhotoRecord.idOf(photo)
                 .. ". Collapse it again in Lightroom."
         )
     end
     local createdIds = {}
     for index, made in ipairs(created) do
-        createdIds[index] = tostring(made.localIdentifier)
+        createdIds[index] = PhotoRecord.idOf(made)
     end
     local function stop(problem)
         if #createdIds > 0 then problem = problem .. "; virtual copies created: " .. table.concat(createdIds, ", ") end
@@ -37,7 +38,7 @@ function Handler.createOne(context, catalog, photo, state, copyName, reserve)
     local read, copyMaster = LrTasks.pcall(PhotoLookup.copyMaster, created[1])
     if not read then stop(Reply.messageOf(copyMaster)) end
     if not copyMaster then stop("Lightroom did not return a distinct virtual copy") end
-    local copyMasterId = tostring(copyMaster.localIdentifier)
+    local copyMasterId = PhotoRecord.idOf(copyMaster)
     if copyMasterId ~= masterId then
         stop(
             "Lightroom made virtual copy "

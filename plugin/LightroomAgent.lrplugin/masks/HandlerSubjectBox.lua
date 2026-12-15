@@ -12,6 +12,7 @@ local HandlerExport = PluginLoader.load "export/HandlerExport"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local HandlerSubjectBox = {}
@@ -318,7 +319,7 @@ end
 function HandlerSubjectBox.read(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local read = ImageFrame.read(catalog, photo)
     local plan, absent = prepared(photoId, read)
     if not plan then return absent end

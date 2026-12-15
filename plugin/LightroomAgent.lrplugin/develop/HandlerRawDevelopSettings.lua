@@ -6,6 +6,7 @@ local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local SavedSettingsBatch = PluginLoader.load "develop/SavedSettingsBatch"
 
@@ -90,7 +91,7 @@ function DevelopSettingsRead.byInput(args, context)
                     if stopped then
                         rowOf[photo] = { remaining = true }
                     else
-                        local photoId = tostring(photo.localIdentifier)
+                        local photoId = PhotoRecord.idOf(photo)
                         local ok, reading = LrTasks.pcall(DevelopReadBack.read, photo)
                         rowOf[photo] = ok and { photo_id = photoId, reading = reading }
                             or { photo_id = photoId, failed = Reply.messageOf(reading) }

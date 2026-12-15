@@ -7,6 +7,7 @@ local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PhotoSources = PluginLoader.load "catalog/PhotoSources"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -56,14 +57,6 @@ local function chosenPhotos(catalog, photoIds)
         photos[#photos + 1] = entry.photo
     end
     return photos
-end
-
-local function idsOf(photos)
-    local ids = {}
-    for _, photo in ipairs(photos) do
-        ids[#ids + 1] = photo.localIdentifier
-    end
-    return ids
 end
 
 local function viewProblem(catalog, view)
@@ -141,7 +134,11 @@ function HandlerModules.startSlideshow(args, context)
             error(err, 0)
         end
         captured = { view = view }
-        return { photo_ids = idsOf(photos), source_changed = state.switchedSource == true, next_call = NEXT_CALL }
+        local ids = {}
+        for index, photo in ipairs(photos) do
+            ids[index] = PhotoRecord.idOf(photo)
+        end
+        return { photo_ids = ids, source_changed = state.switchedSource == true, next_call = NEXT_CALL }
     end)
 end
 

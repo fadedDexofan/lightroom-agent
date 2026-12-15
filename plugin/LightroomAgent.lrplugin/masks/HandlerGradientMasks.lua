@@ -10,6 +10,7 @@ local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskFields = PluginLoader.load "masks/MaskFields"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local GradientMaskHandler = {}
@@ -35,7 +36,7 @@ end
 local function writeGradient(args, context, description, geometry, place)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local function map(frame) return GradientGeometry.toStoredFrame(geometry, frame) end
     local original = ImageFrame.forPhoto(catalog, photo)
     local planned = map(original)

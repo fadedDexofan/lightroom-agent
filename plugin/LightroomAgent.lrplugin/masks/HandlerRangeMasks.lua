@@ -9,6 +9,7 @@ local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local RangeMaskGeometry = PluginLoader.load "masks/RangeMaskGeometry"
 local Reply = PluginLoader.load "shared/Reply"
@@ -43,7 +44,7 @@ local function copiedComponent(photo, entries, copy)
                 "copy_sample_from: tool %s is not in mask %s on photo %s",
                 copy.toolId,
                 copy.maskId,
-                tostring(photo.localIdentifier)
+                PhotoRecord.idOf(photo)
             )
         )
     end
@@ -56,7 +57,7 @@ local function resolveCopiedSample(catalog, photo, photoId, request, context)
     if copy.photoId ~= nil and copy.photoId ~= photoId then
         sourcePhoto = PhotoLookup.requireOne(LrApplication.activeCatalog(), copy.photoId)
     end
-    local sourcePhotoId = tostring(sourcePhoto.localIdentifier)
+    local sourcePhotoId = PhotoRecord.idOf(sourcePhoto)
     local sourceEntries = GuardedMaskWrite.readEntries(catalog, sourcePhoto)
     local source = { photo = sourcePhoto, entries = sourceEntries, masks = { copy.maskId }, tools = { copy.toolId } }
     local addresses = { source }
@@ -157,7 +158,7 @@ function RangeMaskHandler.createRangeMask(args, context)
 
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
 
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local copiedFrom
     if request.copy ~= nil then copiedFrom = resolveCopiedSample(catalog, photo, photoId, request, context) end
     local source = ImageFrame.read(catalog, photo)

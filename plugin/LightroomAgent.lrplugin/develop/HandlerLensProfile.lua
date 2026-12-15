@@ -6,6 +6,7 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local LensProfileHandler = {}
@@ -23,7 +24,7 @@ function LensProfileHandler.read(args)
     local photos, failed = {}, {}
     catalog:withReadAccessDo(function()
         for _, photo in ipairs(found) do
-            local photoId = tostring(photo.localIdentifier)
+            local photoId = PhotoRecord.idOf(photo)
             local read, settings = LrTasks.pcall(
                 function() return LensProfile.of(DevelopReadBack.read(photo).settings) end
             )

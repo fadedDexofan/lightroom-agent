@@ -7,6 +7,7 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local MaskSelection = PluginLoader.load "masks/MaskSelection"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local RunningLightroom = PluginLoader.load "shared/RunningLightroom"
 
 local Handler = {}
@@ -27,7 +28,7 @@ end
 function Handler.ranges(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local processVersion = DevelopReadBack.readIn(catalog, photo).settings.ProcessVersion
     local lightroom = RunningLightroom.versionAndBuild()
     return DevelopSession.withPhoto(context, catalog, photo, function()

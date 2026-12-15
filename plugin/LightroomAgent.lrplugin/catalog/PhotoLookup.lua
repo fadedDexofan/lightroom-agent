@@ -1,5 +1,6 @@
 local PluginLoader = require "PluginLoader"
 local PathForms = PluginLoader.load "shared/PathForms"
+local PhotoId = PluginLoader.load "catalog/PhotoId"
 local Reply = PluginLoader.load "shared/Reply"
 
 local PhotoLookup = {}
@@ -32,7 +33,7 @@ function PhotoLookup.masterOf(photo) return photo:getRawMetadata("masterPhoto") 
 function PhotoLookup.copyMaster(photo)
     if photo:getRawMetadata("isVirtualCopy") ~= true then return end
     local master = photo:getRawMetadata("masterPhoto")
-    if master and tostring(master.localIdentifier) ~= tostring(photo.localIdentifier) then return master end
+    if master and PhotoId.of(master) ~= PhotoId.of(photo) then return master end
 end
 
 local function localIdOf(id)

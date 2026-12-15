@@ -1,5 +1,6 @@
 local PluginLoader = require "PluginLoader"
 local PhotoMarks = PluginLoader.load "catalog/PhotoMarks"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PhotoStack = PluginLoader.load "catalog/PhotoStack"
 
 local PhotoSummary = {}
@@ -17,7 +18,7 @@ function PhotoSummary.rows(catalog, photos, includePath)
         local f = formatted[photo] or {}
         local marks = PhotoMarks.of(r)
         rows[i] = {
-            photo_id = tostring(photo.localIdentifier),
+            photo_id = PhotoRecord.idOf(photo),
             filename = f.fileName,
             rating = marks.rating,
             flag = marks.flag,

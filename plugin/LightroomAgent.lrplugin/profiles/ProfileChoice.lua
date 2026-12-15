@@ -14,7 +14,7 @@ function ProfileChoice.photoOf(photo, settings)
     local camera = ProfileLook.camera(make, photo:getFormattedMetadata("cameraModel"))
     local format = photo:getRawMetadata("fileFormat")
     return {
-        id = tostring(photo.localIdentifier),
+        id = PhotoRecord.idOf(photo),
         kind = format == "DNG" and "unproven" or FileKind.of(format),
         camera = camera,
         shownCamera = camera and camera.name or PhotoRecord.nonEmptyText(make) or "an unknown camera",

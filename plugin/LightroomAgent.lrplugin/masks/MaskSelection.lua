@@ -2,6 +2,7 @@ local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
@@ -27,7 +28,7 @@ local function savedMaskCount(catalog, photo) return #GuardedMaskWrite.readEntri
 local function holdsSavedMasks(catalog, photo, masks) return #masks >= savedMaskCount(catalog, photo) end
 
 local function readMasks(catalog, photo)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local masks, lastError
     local ready = DevelopSession.waitFor(function()
         local ok, result = LrTasks.pcall(DevelopSession.readBack, catalog, photo, LrDevelopController.getAllMasks)
@@ -111,7 +112,7 @@ local function keepingSelection(body)
 end
 
 function MaskSelection.withMaskSelected(catalog, photo, maskId, body)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local masks = readMasks(catalog, photo)
     requireMask(masks, maskId, photoId)
     openMaskingPanel()

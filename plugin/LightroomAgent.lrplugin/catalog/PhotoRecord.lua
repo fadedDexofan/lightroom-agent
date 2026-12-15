@@ -1,4 +1,5 @@
 local PluginLoader = require "PluginLoader"
+local PhotoId = PluginLoader.load "catalog/PhotoId"
 local KeywordTree = PluginLoader.load "catalog/KeywordTree"
 local PhotoMarks = PluginLoader.load "catalog/PhotoMarks"
 local PhotoStack = PluginLoader.load "catalog/PhotoStack"
@@ -98,7 +99,9 @@ local function keywordReader()
     end
 end
 
-local function idOf(photo) return photo and tostring(photo.localIdentifier) end
+PhotoRecord.idOf = PhotoId.of
+
+local idOf = PhotoRecord.idOf
 
 local function idsOf(photos)
     if not photos or #photos == 0 then return nil end
