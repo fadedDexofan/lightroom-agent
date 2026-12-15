@@ -84,7 +84,7 @@ fn missing_model_arguments_report_startup_failure_and_exit_one() -> Outcome {
 fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
     let folder = ScratchFolder::new()?;
     let raw = folder.path().join("synthetic.dng");
-    fs::write(&raw, linear_dng(1000)?)?;
+    fs::write(&raw, linear_dng(15000)?)?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
     let mut worker = Worker::start(&[
         fixtures.join("constant-detector.onnx"),
@@ -100,9 +100,15 @@ fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
         worker.child.stdin.as_mut().ok_or("missing stdin")?,
         "{request}"
     )?;
+    let answer = worker.message()?;
+    let blur = answer
+        .get("blur_on_edges")
+        .and_then(Value::as_f64)
+        .ok_or("missing score")?;
+    assert!(blur > 0.0 && blur <= 1.0, "{blur}");
     assert_eq!(
         json!({
-            "kind": "assessed", "subject": "bird", "reading": "eye", "blur_on_edges": 0.0,
+            "kind": "assessed", "subject": "bird", "reading": "eye", "blur_on_edges": blur,
             "eye": {"x": 2, "y": 1},
             "stored": {
                 "frame_size": [6, 4],
@@ -110,7 +116,7 @@ fn fixture_models_assess_a_raw_before_stdin_closes() -> Outcome {
                 "eye": [0.416_666_666_666_666_7, 0.375]
             }
         }),
-        worker.message()?
+        answer
     );
     worker.finish(0)
 }

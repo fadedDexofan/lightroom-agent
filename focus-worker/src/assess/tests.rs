@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::num::NonZeroU32;
@@ -19,7 +20,7 @@ use crate::network::{Candidate, InferenceError, Network, OnnxNetwork, Prediction
 use crate::orientation::Orientation;
 use crate::protocol::Reply;
 use crate::raster::ResizeError;
-use crate::test_support::{Outcome, ScratchFolder, linear_dng};
+use crate::test_support::{Outcome, ScratchFolder, linear, linear_dng};
 
 const MANIFEST_VARIABLE: &str = "LIGHTROOM_AGENT_FOCUS_MANIFEST";
 const MODELS_VARIABLE: &str = "LIGHTROOM_AGENT_FOCUS_MODELS";
@@ -89,6 +90,35 @@ fn checker(width: u32, height: u32, cell: (u32, u32), spots: &[(u32, u32)]) -> O
         })
         .collect();
     Ok(Grid::new(size(width)?, size(height)?, cells)?)
+}
+
+#[test]
+fn the_file_white_level_preserves_the_scene_across_bit_depths() -> Outcome {
+    let folder = ScratchFolder::new()?;
+    let path = folder.path().join("levels.raw");
+    for (white, quarter, half) in [
+        ([4000_u16; 3], 1000, 2000),
+        ([4095; 3], 1024, 2048),
+        ([16383; 3], 4096, 8192),
+        ([65535; 3], 16384, 32768),
+        ([2047, 4095, 3071], 1024, 2048),
+    ] {
+        let pixels = std::array::from_fn(|i| if i < 12 { quarter } else { half });
+        fs::write(
+            &path,
+            linear(
+                pixels,
+                |ifd| ifd.add_tag(rawler::tags::DngTag::WhiteLevel, white),
+                None,
+            )?,
+        )?;
+        let frame = decode(&path, Orientation::Normal)?;
+        assert_eq!(Some([125; 3]), frame.rgb().at(0, 0), "{white:?}");
+        assert_eq!(Some([180; 3]), frame.rgb().at(0, 3), "{white:?}");
+        let mean = frame.luma().cells().iter().sum::<f32>() / 24.0;
+        assert!((mean - 0.598).abs() < 0.001, "{white:?}: {mean}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -938,11 +968,18 @@ fn scores_match_the_reference_outputs() -> Outcome {
     let frames = manifest()?;
     assert!(!frames.is_empty(), "the manifest lists no frames");
     let mut mismatches = Vec::new();
+    let mut readings = BTreeMap::new();
     for reference in &frames {
         let (frame_size, assessment) =
             worker_reading(reference, &mut detector, &mut keypoints, &mut faces)?;
+        readings.insert(&reference.path, Reply::from(assessment));
+        let score_matches = |score: f64| {
+            reference
+                .blur_on_edges_half
+                .is_some_and(|expected| (score - expected).abs() <= 0.001)
+        };
         let agrees = frame_size == reference.frame_size
-            && match (assessment, reference.eye, reference.blur_on_edges_half) {
+            && match (assessment, reference.eye) {
                 (
                     Assessment::Eye {
                         subject: Subject::Bird,
@@ -951,22 +988,27 @@ fn scores_match_the_reference_outputs() -> Outcome {
                         ..
                     },
                     Some([x, y]),
-                    Some(score),
                 ) => {
                     reference.eye_found
                         && (eye.x - x).pow(2) + (eye.y - y).pow(2) <= 1
-                        && (blur_on_edges - score).abs() <= 0.001
+                        && score_matches(blur_on_edges)
                 }
                 (
                     Assessment::Whole {
                         subject: Subject::Bird,
+                        blur_on_edges,
                         ..
                     },
                     None,
-                    None,
-                ) => !reference.eye_found && reference.bird_box.is_some(),
-                (Assessment::NoSubject, None, None) => {
-                    !reference.eye_found && reference.bird_box.is_none()
+                ) => {
+                    !reference.eye_found
+                        && reference.bird_box.is_some()
+                        && score_matches(blur_on_edges)
+                }
+                (Assessment::NoSubject, None) => {
+                    !reference.eye_found
+                        && reference.bird_box.is_none()
+                        && reference.blur_on_edges_half.is_none()
                 }
                 _ => false,
             };
@@ -998,5 +1040,8 @@ fn scores_match_the_reference_outputs() -> Outcome {
         rotated_r7,
         "the reference manifest holds no portrait R7 CR3 with its catalog orientation"
     );
+    if let Some(path) = std::env::var_os("LIGHTROOM_AGENT_FOCUS_READINGS") {
+        serde_json::to_writer(fs::File::create_new(path)?, &readings)?;
+    }
     Ok(())
 }

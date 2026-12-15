@@ -106,7 +106,7 @@ impl From<DecodeError> for Reply {
                 message: error.to_string(),
             },
             DecodeError::Undecodable(_)
-            | DecodeError::DevelopPanicked(_)
+            | DecodeError::RawlerPanicked(_)
             | DecodeError::NotThreeColour
             | DecodeError::Degenerate(_) => Self::NotAssessed {
                 reason: Reason::Undecodable {
@@ -173,6 +173,8 @@ pub(crate) fn serve(
 mod tests {
     use std::error::Error;
 
+    use rawler::formats::tiff::SRational;
+    use rawler::tags::DngTag;
     use serde_json::{Value, json};
 
     use std::fs;
@@ -182,7 +184,7 @@ mod tests {
     use crate::decode::DecodeError;
     use crate::letterbox::Letterbox;
     use crate::network::{InferenceError, Network, Prediction};
-    use crate::test_support::{Outcome, ScratchFolder, dng_that_panics_rawler};
+    use crate::test_support::{Outcome, ScratchFolder, linear};
 
     struct Unreached;
 
@@ -231,15 +233,27 @@ mod tests {
     }
 
     #[test]
-    fn a_panicking_decode_still_answers_the_next_request() -> Outcome {
+    fn rawler_panics_during_decode_and_development_leave_the_worker_ready() -> Outcome {
         let folder = ScratchFolder::new()?;
-        let raw = folder.path().join("panics.dng");
-        fs::write(&raw, dng_that_panics_rawler()?)?;
+        let decode = folder.path().join("invalid-black-level.dng");
+        let develop = folder.path().join("invalid-matrix.dng");
+        let bad_levels = linear(
+            [1000; 24],
+            |ifd| {
+                ifd.add_tag(DngTag::BlackLevelRepeatDim, [1_u16, 1]);
+                ifd.add_tag(DngTag::BlackLevel, 0_u16);
+            },
+            None,
+        )?;
+        fs::write(&decode, bad_levels)?;
+        let bad_matrix = linear([1000; 24], |_| {}, Some(vec![SRational::new(1, 1); 12]))?;
+        fs::write(&develop, bad_matrix)?;
         let request =
             |path: &std::path::Path| json!({"path": path, "orientation": "AB"}).to_string();
         let input = format!(
-            "{}\n{}\n",
-            request(&raw),
+            "{}\n{}\n{}\n",
+            request(&decode),
+            request(&develop),
             request(&folder.path().join("absent.CR3"))
         );
         let mut output = Vec::new();
@@ -254,13 +268,23 @@ mod tests {
             .lines()
             .map(serde_json::from_str::<Value>)
             .collect::<Result<Vec<_>, _>>()?;
-        let [panicked, next] = replies.as_slice() else {
+        let [decode_failure, develop_failure, next] = replies.as_slice() else {
             return Err(format!("expected one reply per request, got {replies:?}").into());
         };
-        assert_eq!(
-            [Some(&json!("not_assessed")), Some(&json!("undecodable"))],
-            [panicked.get("kind"), panicked.get("reason")]
-        );
+        for reply in [decode_failure, develop_failure] {
+            assert_eq!(
+                [Some(&json!("not_assessed")), Some(&json!("undecodable"))],
+                [reply.get("kind"), reply.get("reason")]
+            );
+            let detail = reply
+                .get("detail")
+                .and_then(Value::as_str)
+                .ok_or("missing detail")?;
+            assert!(
+                detail.starts_with("rawler failed while processing the raw: "),
+                "{detail}"
+            );
+        }
         assert_eq!(Some(&json!("unreadable")), next.get("error"));
         Ok(())
     }

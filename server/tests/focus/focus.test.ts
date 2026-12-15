@@ -12,7 +12,7 @@ import {
 } from '../../src/bridge/dispatcher.js';
 import { assessFocus, FOCUS_PHOTO_SECONDS } from '../../src/focus/assess-focus.js';
 import * as focusComponent from '../../src/focus/focus-component.js';
-import type { FocusWorker } from '../../src/focus/focus-worker.js';
+import type { FocusAnswer, FocusWorker } from '../../src/focus/focus-worker.js';
 import { stdioFocusWorker } from '../../src/focus/stdio-focus-worker.js';
 import { BATCH_REPLY_RESERVE_MS } from '../../src/tools/input-batch.js';
 import { developUseOf, isReadOnlyTool } from '../../src/tools/tool-contracts.js';
@@ -336,6 +336,31 @@ describe('assess_focus', () => {
         },
       ],
     });
+  });
+
+  const readingsPath = process.env.LIGHTROOM_AGENT_FOCUS_READINGS;
+  it.runIf(readingsPath)('matches the reference burst orders with the measured scores', async () => {
+    const manifest = process.env.LIGHTROOM_AGENT_FOCUS_MANIFEST;
+    if (!manifest || !readingsPath) throw new Error('Expected the reference manifest and worker readings');
+    const { frames, bursts } = JSON.parse(fs.readFileSync(manifest, 'utf8')) as {
+      frames: { path: string; capture_seconds: number }[];
+      bursts: unknown[];
+    };
+    const readings = JSON.parse(fs.readFileSync(readingsPath, 'utf8')) as Record<string, FocusAnswer>;
+    const photos = frames.map(({ path, capture_seconds }, index) => ({
+      path,
+      capture_seconds,
+      input: index + 1,
+      photo_id: String(index + 1),
+    }));
+    const call = vi
+      .fn()
+      .mockResolvedValueOnce({ result: { data: { photos } } })
+      .mockResolvedValue({ result: { data: { results: [] } } });
+    const reply = await assessFocus({ photo_ids: photos.map(({ input }) => input) }, { call }, BUDGET_MS, undefined, {
+      start: async () => ({ assess: async ({ path }) => readings[path], stop: () => {} }),
+    });
+    expect(finishReply(true, reply)).toMatchObject({ outcome: 'done', data: { bursts } });
   });
 
   it('ranks eye and subject readings separately in a mixed burst', async () => {

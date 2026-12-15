@@ -5,7 +5,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
 use num_traits::ToPrimitive;
-use rawler::decoders::RawDecodeParams;
+use rawler::decoders::{FormatHint, RawDecodeParams};
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawimage::RawPhotometricInterpretation;
 use rawler::rawsource::RawSource;
@@ -14,7 +14,6 @@ use rawler::{RawImageData, RawlerError};
 use crate::grid::{Degenerate, Grid};
 use crate::orientation::Orientation;
 
-const LIBRAW_NOMINAL_WHITE: u16 = 16383;
 const LIBRAW_MAXIMUM_THRESHOLD: f64 = 0.75;
 const GAMMA_POWER: f64 = 1.0 / 2.222;
 const GAMMA_TOE_SLOPE: f64 = 4.5;
@@ -26,7 +25,7 @@ const LUMA_WEIGHTS: [f32; 3] = [0.2126, 0.7152, 0.0722];
 pub(crate) enum DecodeError {
     Unreadable(io::Error),
     Undecodable(RawlerError),
-    DevelopPanicked(String),
+    RawlerPanicked(String),
     NotThreeColour,
     Degenerate(Degenerate),
 }
@@ -36,8 +35,8 @@ impl fmt::Display for DecodeError {
         match self {
             Self::Unreadable(cause) => write!(f, "the file cannot be read: {cause}"),
             Self::Undecodable(cause) => write!(f, "the raw cannot be decoded: {cause}"),
-            Self::DevelopPanicked(cause) => {
-                write!(f, "rawler failed while developing the raw: {cause}")
+            Self::RawlerPanicked(cause) => {
+                write!(f, "rawler failed while processing the raw: {cause}")
             }
             Self::NotThreeColour => write!(f, "the raw does not develop to a three-colour image"),
             Self::Degenerate(cause) => write!(f, "the developed image is unusable: {cause}"),
@@ -50,7 +49,7 @@ impl std::error::Error for DecodeError {
         match self {
             Self::Unreadable(cause) => Some(cause),
             Self::Undecodable(cause) => Some(cause),
-            Self::DevelopPanicked(_) | Self::NotThreeColour => None,
+            Self::RawlerPanicked(_) | Self::NotThreeColour => None,
             Self::Degenerate(cause) => Some(cause),
         }
     }
@@ -117,13 +116,23 @@ impl Frame {
 
 pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, DecodeError> {
     let source = RawSource::new(path).map_err(DecodeError::Unreadable)?;
-    let mut raw =
-        rawler::decode(&source, &RawDecodeParams::default()).map_err(DecodeError::Undecodable)?;
-    if let RawImageData::Integer(samples) = &raw.data {
-        let white = libraw_white_level(samples);
-        raw.whitelevel.0.iter_mut().for_each(|level| *level = white);
-    }
     let developed = panic::catch_unwind(AssertUnwindSafe(|| {
+        let decoder = rawler::get_decoder(&source).map_err(DecodeError::Undecodable)?;
+        let mut raw = decoder
+            .raw_image(&source, &RawDecodeParams::default(), false)
+            .map_err(DecodeError::Undecodable)?;
+        if let RawImageData::Integer(samples) = &raw.data {
+            let white = raw
+                .whitelevel
+                .0
+                .iter()
+                .copied()
+                .max()
+                .ok_or(Degenerate::Empty)?;
+            raw.whitelevel
+                .0
+                .fill(libraw_white_level(samples, white, decoder.format_hint()));
+        }
         let mut steps = vec![ProcessingStep::Rescale];
         if matches!(raw.photometric, RawPhotometricInterpretation::Cfa(_)) {
             steps.extend([ProcessingStep::Demosaic, ProcessingStep::CropActiveArea]);
@@ -133,10 +142,12 @@ pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, Dec
             ProcessingStep::Calibrate,
             ProcessingStep::CropDefault,
         ]);
-        RawDevelop { steps }.develop_intermediate(&raw)
+        RawDevelop { steps }
+            .develop_intermediate(&raw)
+            .map_err(DecodeError::Undecodable)
     }))
     .map_err(|payload| {
-        DecodeError::DevelopPanicked(
+        DecodeError::RawlerPanicked(
             payload
                 .downcast_ref::<&str>()
                 .map(|text| (*text).to_owned())
@@ -144,7 +155,7 @@ pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, Dec
                 .unwrap_or_else(|| "a panic without a message".to_owned()),
         )
     })?;
-    match developed.map_err(DecodeError::Undecodable)? {
+    match developed? {
         Intermediate::ThreeColor(image) => {
             let size = |n: usize| {
                 u32::try_from(n)
@@ -161,19 +172,21 @@ pub(crate) fn decode(path: &Path, orientation: Orientation) -> Result<Frame, Dec
     }
 }
 
-fn libraw_white_level(samples: &[u16]) -> u32 {
-    let nominal = LIBRAW_NOMINAL_WHITE;
-    u32::from(
-        samples
-            .iter()
-            .copied()
-            .max()
-            .filter(|&maximum| {
-                maximum < nominal
-                    && f64::from(maximum) > LIBRAW_MAXIMUM_THRESHOLD * f64::from(nominal)
-            })
-            .unwrap_or(nominal),
-    )
+fn libraw_white_level(samples: &[u16], white: u32, format: FormatHint) -> u32 {
+    let nominal = if format == FormatHint::DNG {
+        white
+    } else {
+        u32::MAX.unbounded_shr(white.leading_zeros())
+    };
+    samples
+        .iter()
+        .max()
+        .copied()
+        .map(u32::from)
+        .filter(|&maximum| {
+            maximum < nominal && f64::from(maximum) > LIBRAW_MAXIMUM_THRESHOLD * f64::from(nominal)
+        })
+        .unwrap_or(nominal)
 }
 
 fn libraw_gamma_curve() -> Result<Vec<u16>, Degenerate> {
@@ -212,6 +225,24 @@ mod tests {
 
     use crate::orientation::Orientation;
     use crate::test_support::{Outcome, ScratchFolder, dng, linear};
+
+    #[test]
+    fn integer_raws_use_the_range_containing_the_reported_white() {
+        for (white, maximum, expected) in [
+            (4000, 2000, 4095),
+            (4000, 3274, 3274),
+            (12735, 7436, 16383),
+            (15360, 16604, 16383),
+            (16383, 10000, 16383),
+            (60000, 32768, 65535),
+        ] {
+            assert_eq!(
+                expected,
+                super::libraw_white_level(&[maximum], white, super::FormatHint::ORF),
+                "white {white}, maximum {maximum}"
+            );
+        }
+    }
 
     #[test]
     fn cfa_development_preserves_the_r7_margins_before_orientation() -> Outcome {
@@ -276,6 +307,7 @@ mod tests {
         let bytes = linear(
             pixels,
             |ifd| {
+                ifd.add_tag(DngTag::WhiteLevel, [16383_u16; 3]);
                 ifd.add_tag(DngTag::ActiveArea, [1_u32, 2, 4, 6]);
                 ifd.add_tag(DngTag::DefaultCropOrigin, [1_u16, 1]);
                 ifd.add_tag(DngTag::DefaultCropSize, [3_u16, 2]);

@@ -92,5 +92,10 @@ pub(crate) fn linear(
 pub(crate) fn linear_dng(bright: u16) -> Outcome<Vec<u8>> {
     let mut pixels = [1000; 24];
     pixels[0] = bright;
-    linear(pixels, |_| {}, None)
+    pixels[6] = bright;
+    linear(
+        pixels,
+        |ifd| ifd.add_tag(rawler::tags::DngTag::WhiteLevel, [16383_u16; 3]),
+        None,
+    )
 }
