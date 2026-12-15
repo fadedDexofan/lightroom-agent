@@ -7,6 +7,7 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
@@ -124,7 +125,7 @@ local function currentNow(catalog, photo)
         error(
             string.format(
                 "Could not ask Lightroom whether the AI settings of photo %s are out of date: %s",
-                tostring(photo.localIdentifier),
+                PhotoRecord.idOf(photo),
                 sampled.detail
             ),
             0
@@ -134,7 +135,7 @@ local function currentNow(catalog, photo)
 end
 
 function AIMaskCompute.update(context, catalog, photo)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local current, before = currentNow(catalog, photo)
     if current then return false end
     local compute = AIMaskCompute.settle(context, catalog, photo, function() return currentNow(catalog, photo) end)
@@ -375,7 +376,7 @@ local function failureText(spec, own, failedComponents, photoId)
 end
 
 function AIMaskCompute.run(context, catalog, photo, spec)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local previous = spec.before
     local write
     if spec.build then

@@ -412,7 +412,7 @@ local function applyPreset(context, catalog, selectedPreset, photo, reserved, ad
                 string.format(
                     "Preset %s changed while photo %s waited for the catalog, so nothing was applied to it; call again",
                     tostring(selectedPreset.name),
-                    tostring(photo.localIdentifier)
+                    PhotoRecord.idOf(photo)
                 )
             )
         end
@@ -612,7 +612,7 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
         local reading = DevelopReadBack.readIn(catalog, entry.photo)
         local target = targetOf(entry.photo, reading.settings)
         local names = DevelopReadBack.unavailableNames(reading, target.scope or target.plan.keys)
-        local photoId = tostring(entry.photo.localIdentifier)
+        local photoId = PhotoRecord.idOf(entry.photo)
         target.unavailable = #names > 0 and { photo_id = photoId, keys = names } or nil
         if list(photoId, target) then
             countTarget(entry, reading, target)
@@ -735,7 +735,7 @@ function DevelopHandler.applyDevelopPreset(args, context)
         for _, result in ipairs(results) do
             if result.replaced and #result.replaced > 0 then
                 replacedMasks[#replacedMasks + 1] =
-                    { photo_id = tostring(result.written.photo.localIdentifier), masks = result.replaced }
+                    { photo_id = PhotoRecord.idOf(result.written.photo), masks = result.replaced }
             end
         end
         return {
@@ -781,7 +781,7 @@ local function profilePhoto(context, catalog, photo, args)
     else
         ProfileLook.requireAmount(before, after, amount)
     end
-    SettingsChanges.warn(context, SettingsChanges.availability(before, after), photo.localIdentifier)
+    SettingsChanges.warn(context, SettingsChanges.availability(before, after), PhotoRecord.idOf(photo))
     return ProfileLook.answer(after.settings)
 end
 
@@ -1064,12 +1064,12 @@ function DevelopHandler.copyDevelopSettings(args, context)
         local ordinary, ordinaryIds = {}, {}
         local otherLens, skipped, guidedTargets = nil, {}, {}
         for _, entry in ipairs(entries) do
-            if guided then guidedTargets[#guidedTargets + 1] = tostring(entry.photo.localIdentifier) end
+            if guided then guidedTargets[#guidedTargets + 1] = PhotoRecord.idOf(entry.photo) end
             local identity = identityOf(entry.photo)
             local lens = identity.lens
             if #lensKeys > 0 and (not lens or lens ~= sourceIdentity.lens) then
                 otherLens = otherLens or payloads(true)
-                skipped[#skipped + 1] = tostring(entry.photo.localIdentifier)
+                skipped[#skipped + 1] = PhotoRecord.idOf(entry.photo)
                 planned[entry.photo] = otherLens
             else
                 planned[entry.photo] = all
@@ -1079,7 +1079,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
             whiteBalance[entry.photo] = decision
             if decision.disposition == "ordinary" then
                 ordinary[#ordinary + 1] = entry.photo
-                ordinaryIds[#ordinaryIds + 1] = tostring(entry.photo.localIdentifier)
+                ordinaryIds[#ordinaryIds + 1] = PhotoRecord.idOf(entry.photo)
             end
         end
         if guided then
@@ -1176,7 +1176,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
 
     local function copyOne(photo)
         if whiteBalance[photo].disposition == "refused" then Reply.refuse(whiteBalance[photo].reason) end
-        local photoId = tostring(photo.localIdentifier)
+        local photoId = PhotoRecord.idOf(photo)
         local before = DevelopReadBack.readIn(catalog, photo)
         local settings = before.settings
         local decision, payload = balancePlan(photo, settings)
@@ -1334,7 +1334,7 @@ function DevelopHandler.matchPhotoStyle(args, context)
         if (current.settings.ConvertToGrayscale == true) ~= grayscale then
             Reply.refuse("treatment differs from the reference; convert it with set_treatment, then match")
         end
-        local photoId = tostring(photo.localIdentifier)
+        local photoId = PhotoRecord.idOf(photo)
         local comparison = SettingsChanges.compare(
             current,
             DevelopReadBack.fromValues(settings),
@@ -1347,7 +1347,7 @@ function DevelopHandler.matchPhotoStyle(args, context)
         styleMatchSerial = styleMatchSerial + 1
         local name = string.format(
             "Style match from %s at %.3f #%d",
-            tostring(source.localIdentifier),
+            PhotoRecord.idOf(source),
             LrDate.currentTime(),
             styleMatchSerial
         )
@@ -1389,7 +1389,7 @@ function DevelopHandler.matchPhotoStyle(args, context)
         for index, result in ipairs(results) do
             matched[index] = result.match
         end
-        return { reference_id = tostring(source.localIdentifier), matched = #matched, results = matched }
+        return { reference_id = PhotoRecord.idOf(source), matched = #matched, results = matched }
     end)
 end
 
@@ -1418,7 +1418,7 @@ end
 
 local function writeSettings(context, catalog, photo, plan, companions, sourcePhotoId)
     local settings, written = plan.settings, plan.written
-    local warningPhotoId = sourcePhotoId or tostring(photo.localIdentifier)
+    local warningPhotoId = sourcePhotoId or PhotoRecord.idOf(photo)
     local before, compare
     local from = context.ledger:mark()
     local function check(reading)
@@ -1447,7 +1447,7 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
             return written
         end)
     end
-    Log.info(string.format("Set develop settings on photo %s", tostring(photo.localIdentifier)))
+    Log.info(string.format("Set develop settings on photo %s", PhotoRecord.idOf(photo)))
     local entry = DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
     entry.compare = compare
     entry.warningOf = function(reading) return LensProfile.scaleWarning(settings, reading, warningPhotoId) end

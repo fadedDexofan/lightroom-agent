@@ -6,6 +6,7 @@ local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 
 local MaskCombineHandler = {}
 
@@ -25,7 +26,7 @@ function MaskCombineHandler.combineMask(args, context)
     local operation, typeName = args.operation, args.type
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
 
     local verb = VERB_OF_OPERATION[operation]
     local result = AIMaskCompute.run(context, catalog, photo, {

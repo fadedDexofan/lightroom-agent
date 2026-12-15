@@ -7,6 +7,7 @@ local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local HandlerEnhance = {}
@@ -129,7 +130,7 @@ function HandlerEnhance.set(args, context)
     return DevelopSession.withPhoto(context, catalog, photo, function()
         local panel, before = HandlerEnhance.panelEnabling(context, catalog, photo, panelName)
         local reply = {
-            photo_id = tostring(photo.localIdentifier),
+            photo_id = PhotoRecord.idOf(photo),
             mode = args.mode,
             on = args.on,
             before = stateOf(before),

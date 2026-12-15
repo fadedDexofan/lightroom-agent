@@ -6,6 +6,7 @@ local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local AIMaskData = PluginLoader.load "masks/AIMaskData"
 local AiMaskParts = PluginLoader.load "masks/AiMaskParts"
 local Log = PluginLoader.load "shared/Log"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 
 local AiMaskHandler = {}
 
@@ -54,7 +55,7 @@ end
 local function createAiMasks(context, args, request)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
 
     local fresh = AIMaskCompute.run(context, catalog, photo, {
         description = "Create AI masks",

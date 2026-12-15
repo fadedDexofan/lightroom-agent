@@ -5,6 +5,7 @@ local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local JSON = PluginLoader.load "shared/JSON"
 local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local SavedSettingsBatch = {}
@@ -29,7 +30,7 @@ function SavedSettingsBatch.run(context, catalog, operation)
                     row = operation.project(DevelopReadBack.readIn(catalog, photo))
                 end
             end
-            row.photo_id = tostring(photo.localIdentifier)
+            row.photo_id = PhotoRecord.idOf(photo)
             local size = #JSON:encode(row)
             if wrapper + size > MAX_DATA_BYTES then
                 Reply.refuse(string.format(operation.tooLarge, wrapper + size, MAX_DATA_BYTES))

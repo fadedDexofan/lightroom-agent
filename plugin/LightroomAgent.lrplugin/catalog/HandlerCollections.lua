@@ -5,6 +5,7 @@ local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Paging = PluginLoader.load "catalog/Paging"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local Log = PluginLoader.load "shared/Log"
 local PhotoSummary = PluginLoader.load "catalog/PhotoSummary"
@@ -229,7 +230,7 @@ local function changeMembership(args, context, change)
             if (members[entry.photo] == true) == change.members then
                 changed[#changed + 1] = entry.photo
             else
-                skipped[#skipped + 1] = tostring(entry.photo.localIdentifier)
+                skipped[#skipped + 1] = PhotoRecord.idOf(entry.photo)
             end
         end
         if #changed > 0 then CatalogWrite.call(context, targetCollection, change.method, changed) end

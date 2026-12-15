@@ -132,9 +132,8 @@ local warnedUnavailable = setmetatable({}, { __mode = "k" })
 local function unwarned(context, photoId, keys)
     local byPhoto = warnedUnavailable[context] or {}
     warnedUnavailable[context] = byPhoto
-    local id = tostring(photoId)
-    local warned = byPhoto[id] or {}
-    byPhoto[id] = warned
+    local warned = byPhoto[photoId] or {}
+    byPhoto[photoId] = warned
     local fresh = {}
     for _, key in ipairs(keys) do
         if not warned[key] then
@@ -168,7 +167,7 @@ function SettingsChanges.warn(context, result, photoId)
 end
 
 function SettingsChanges.unavailableText(names, id)
-    return table.concat(names, ", ") .. (#names == 1 and " is" or " are") .. " unavailable for photo " .. tostring(id)
+    return table.concat(names, ", ") .. (#names == 1 and " is" or " are") .. " unavailable for photo " .. id
 end
 
 function SettingsChanges.listed(changes, limit)

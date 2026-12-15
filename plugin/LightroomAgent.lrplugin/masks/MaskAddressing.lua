@@ -1,6 +1,7 @@
 local PluginLoader = require "PluginLoader"
 local LocalSliders = PluginLoader.load "masks/LocalSliders"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local MaskAddressing = {}
@@ -65,7 +66,7 @@ local function unknownClause(kind, photo, entries, unknown)
         #unknown == 1 and kind.one or kind.many,
         table.concat(unknown, ", "),
         #unknown == 1 and "is" or "are",
-        tostring(photo.localIdentifier),
+        PhotoRecord.idOf(photo),
         kind.saved,
         #saved > 0 and table.concat(saved, ", ") or "none"
     )

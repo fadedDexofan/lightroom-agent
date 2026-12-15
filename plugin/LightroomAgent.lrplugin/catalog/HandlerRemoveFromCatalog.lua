@@ -6,6 +6,7 @@ local LrTasks = import "LrTasks"
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PhotoSources = PluginLoader.load "catalog/PhotoSources"
 local Log = PluginLoader.load "shared/Log"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
@@ -64,9 +65,9 @@ local function checkedPhotos(catalog, entries, resolved)
                 local top = info.topOfStackInFolderContainingPhoto
                 Reply.refuse(
                     "Photo "
-                        .. tostring(photo.localIdentifier)
+                        .. PhotoRecord.idOf(photo)
                         .. " is in a collapsed stack whose top photo is "
-                        .. tostring(top and top.localIdentifier)
+                        .. tostring(PhotoRecord.idOf(top))
                         .. "; expand the stack in Lightroom first, then call again"
                         .. " (Lightroom cannot select a collapsed stack's hidden photos, and removing its top alone"
                         .. " could remove the whole stack)"
@@ -224,9 +225,9 @@ end
 local function verifiedMaster(copy, identity)
     local master = PhotoLookup.copyMaster(copy)
     if
-        tostring(copy.localIdentifier) ~= identity.copy_photo_id
+        PhotoRecord.idOf(copy) ~= identity.copy_photo_id
         or not master
-        or tostring(master.localIdentifier) ~= identity.master_photo_id
+        or PhotoRecord.idOf(master) ~= identity.master_photo_id
     then
         Reply.refuse("The temporary copy could not be identified")
     end
@@ -241,7 +242,7 @@ function Handler.removeTemporary(context, catalog, state, copy, identity)
     local verified, result = LrTasks.pcall(verifiedMaster, copy, identity)
     if not verified then
         for _, photo in ipairs(catalog:getAllPhotos()) do
-            if tostring(photo.localIdentifier) == identity.copy_photo_id then error(result, 0) end
+            if PhotoRecord.idOf(photo) == identity.copy_photo_id then error(result, 0) end
         end
         return
     end

@@ -9,6 +9,7 @@ local Contract = PluginLoader.load "Contract"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PhotoSources = PluginLoader.load "catalog/PhotoSources"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -122,11 +123,11 @@ local function describeSelection(active, photos)
     if active == nil then return "no photo active" end
     local ids = {}
     for index = 1, math.min(#photos, DESCRIBED_IDS) do
-        ids[#ids + 1] = tostring(photos[index].localIdentifier)
+        ids[#ids + 1] = PhotoRecord.idOf(photos[index])
     end
     local listed = #ids > 0 and table.concat(ids, ", ") or "none"
     if #photos > DESCRIBED_IDS then listed = string.format("%s and %d more", listed, #photos - DESCRIBED_IDS) end
-    return string.format("photo %s active with %s selected", tostring(active.localIdentifier), listed)
+    return string.format("photo %s active with %s selected", PhotoRecord.idOf(active), listed)
 end
 
 function DevelopSession.selectionMatches(catalog, photo, selection) return shows(observe(catalog), photo, selection) end
@@ -134,7 +135,7 @@ function DevelopSession.selectionMatches(catalog, photo, selection) return shows
 function DevelopSession.requireSelectedAlone(catalog, photo, step)
     if not DevelopSession.selectionMatches(catalog, photo) then
         Reply.refuse(
-            "photo " .. tostring(photo.localIdentifier) .. " was no longer the only one selected before " .. step,
+            "photo " .. PhotoRecord.idOf(photo) .. " was no longer the only one selected before " .. step,
             PHOTO_SWITCHED
         )
     end
@@ -168,7 +169,7 @@ end
 local function switchTo(catalog, state, step, sources, photos)
     local ids = {}
     for _, photo in ipairs(photos) do
-        ids[#ids + 1] = tostring(photo.localIdentifier)
+        ids[#ids + 1] = PhotoRecord.idOf(photo)
     end
     Log.info(string.format("Showing photos %s through %s", table.concat(ids, ", "), step))
     return DevelopSession.showSources(catalog, state, sources)
@@ -201,7 +202,7 @@ function DevelopSession.selectTogether(catalog, photos, state) return withSource
 
 function DevelopSession.requireAlone(catalog, photo, state)
     if not selectAlone(catalog, photo, state) then
-        Reply.refuse("Could not select photo " .. tostring(photo.localIdentifier) .. " alone")
+        Reply.refuse("Could not select photo " .. PhotoRecord.idOf(photo) .. " alone")
     end
 end
 
@@ -379,16 +380,16 @@ end
 local function openPhoto(catalog, photo, state)
     openDevelop()
     if not selectAlone(catalog, photo, state) then
-        Reply.refuse("Could not open photo " .. tostring(photo.localIdentifier) .. " in Develop")
+        Reply.refuse("Could not open photo " .. PhotoRecord.idOf(photo) .. " in Develop")
     end
     LrTasks.sleep(PHOTO_SETTLE_SECONDS)
     if not isActive(catalog, photo) then
-        Reply.refuse("Another photo became active in Develop while opening photo " .. tostring(photo.localIdentifier))
+        Reply.refuse("Another photo became active in Develop while opening photo " .. PhotoRecord.idOf(photo))
     end
 end
 
 function DevelopSession.openPhoto(context, catalog, photo, state)
-    context:timed("photo_open", "photo " .. tostring(photo.localIdentifier), openPhoto, catalog, photo, state)
+    context:timed("photo_open", "photo " .. PhotoRecord.idOf(photo), openPhoto, catalog, photo, state)
 end
 
 function DevelopSession.withPhoto(context, catalog, photo, fn)
@@ -418,7 +419,7 @@ function DevelopSession.admitPanel(context, photo, panel)
             string.format(
                 "too little time is left to wait for Lightroom's %s panel to settle on photo %s",
                 panel.name,
-                tostring(photo.localIdentifier)
+                PhotoRecord.idOf(photo)
             )
         )
     end
@@ -443,7 +444,7 @@ function DevelopSession.admitPanel(context, photo, panel)
             string.format(
                 "Lightroom's %s panel did not settle on photo %s within %.0f s",
                 panel.name,
-                tostring(photo.localIdentifier),
+                PhotoRecord.idOf(photo),
                 limit
             )
         )

@@ -3,6 +3,7 @@ local LrApplication = import "LrApplication"
 local PluginLoader = require "PluginLoader"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local MaskValues = PluginLoader.load "masks/MaskValues"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 
 local MaskReadHandler = {}
 
@@ -35,7 +36,7 @@ function MaskReadHandler.getMask(args, context)
             "Mask " .. args.mask_id .. " has unreadable stored values for " .. table.concat(result.unreadable, ", ")
         )
     end
-    result.photo_id = tostring(photo.localIdentifier)
+    result.photo_id = PhotoRecord.idOf(photo)
     result.mask_id = args.mask_id
     return result
 end

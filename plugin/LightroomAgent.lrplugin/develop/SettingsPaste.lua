@@ -3,6 +3,7 @@ local LrTasks = import "LrTasks"
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
@@ -31,7 +32,7 @@ local function pasteUnit(paste, photo, target, unit)
         return { reason = "Lightroom did not paste the " .. unit.name }
     end
     if unit.requiredKeys then after:require(unit.requiredKeys) end
-    SettingsChanges.warn(paste.context, comparison, photo.localIdentifier)
+    SettingsChanges.warn(paste.context, comparison, PhotoRecord.idOf(photo))
     unit.requirePasted(target, after, paste.sourceSettings)
     if pasted == false then
         error("Lightroom refused the paste but changed " .. SettingsChanges.listed(comparison.changes), 0)
@@ -51,7 +52,7 @@ function SettingsPaste.warnOfClipboard(paste)
         "Lightroom's Develop clipboard now holds the "
             .. paste.clipboard
             .. " of photo "
-            .. tostring(paste.source.localIdentifier)
+            .. PhotoRecord.idOf(paste.source)
             .. ": Paste Settings in Lightroom pastes that "
             .. paste.clipboard
             .. " until the next Copy"

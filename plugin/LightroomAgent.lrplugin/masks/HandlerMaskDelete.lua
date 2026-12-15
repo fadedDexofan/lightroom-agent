@@ -5,6 +5,7 @@ local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 
@@ -80,7 +81,7 @@ function MaskDeleteHandler.deleteMasks(args, context)
     local target = parseTarget(args)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
 
     local plan
     local submitted = GuardedMaskWrite.submit(context, catalog, photo, {
@@ -141,9 +142,7 @@ function MaskDeleteHandler.deleteEmptyMasks(args, context)
     local changed = {}
     for _, photo in ipairs(photos) do
         local removed = groupsBefore[photo] - groupsAfter[photo]
-        if removed > 0 then
-            changed[#changed + 1] = { photo_id = tostring(photo.localIdentifier), masks_removed = removed }
-        end
+        if removed > 0 then changed[#changed + 1] = { photo_id = PhotoRecord.idOf(photo), masks_removed = removed } end
     end
 
     Log.info(

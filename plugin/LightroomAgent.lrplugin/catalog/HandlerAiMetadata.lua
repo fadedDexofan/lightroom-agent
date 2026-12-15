@@ -2,6 +2,7 @@ local LrApplication = import "LrApplication"
 local PluginLoader = require "PluginLoader"
 local DecimalText = PluginLoader.load "shared/DecimalText"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PhotoWrites = PluginLoader.load "catalog/PhotoWrites"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -44,7 +45,7 @@ function Handler.getAiMetadata(args)
     for i, photo in ipairs(photos) do
         local fields = values[photo] or {}
         results[i] = {
-            photo_id = tostring(photo.localIdentifier),
+            photo_id = PhotoRecord.idOf(photo),
             score = DecimalText.parse(fields.aiScore),
             reason = fields.aiReason,
         }

@@ -8,6 +8,7 @@ local DecimalText = PluginLoader.load "shared/DecimalText"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local Handler = {}
@@ -119,7 +120,7 @@ function Handler.get(args, context)
     local catalog, photo = target(args)
     return DevelopSession.withPhoto(context, catalog, photo, function()
         local result = readPanel(catalog, photo)
-        result.photo_id = tostring(photo.localIdentifier)
+        result.photo_id = PhotoRecord.idOf(photo)
         return result
     end)
 end
@@ -188,7 +189,7 @@ function Handler.set(args, context)
         end
         if args.active == false then setActive(context, catalog, photo, false) end
         local result = readPanel(catalog, photo)
-        result.photo_id = tostring(photo.localIdentifier)
+        result.photo_id = PhotoRecord.idOf(photo)
         return result
     end)
 end

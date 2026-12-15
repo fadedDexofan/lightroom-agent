@@ -9,6 +9,7 @@ local JSON = PluginLoader.load "shared/JSON"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PointColor = PluginLoader.load "develop/PointColor"
 local Reply = PluginLoader.load "shared/Reply"
 
@@ -203,7 +204,7 @@ end
 function PointColorsHandler.editPointColors(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local writtenList
     local result = GuardedSettingsWrite.submit(context, catalog, photo, POINT_COLORS, {
         description = STEPS[args.action],

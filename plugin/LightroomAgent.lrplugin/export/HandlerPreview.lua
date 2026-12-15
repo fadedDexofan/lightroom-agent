@@ -45,7 +45,7 @@ local function stillNoPixels(photo)
     return string.format(
         'Lightroom still had no preview pixels for photo %s (it answered "%s" until the time ran'
             .. " out); ask again later",
-        tostring(photo.localIdentifier),
+        PhotoRecord.idOf(photo),
         NO_PIXELS_ANSWER
     )
 end
@@ -61,14 +61,14 @@ local function declineOpenInDevelop(photo)
         string.format(
             "This tool takes no thumbnail of photo %s while it is the photo open in Develop:"
                 .. " Lightroom's thumbnail there can be stale or an enlarged low-resolution copy",
-            tostring(photo.localIdentifier)
+            PhotoRecord.idOf(photo)
         ),
         OPEN_IN_DEVELOP
     )
 end
 
 local function thumbnailOf(context, photo, size, deadline)
-    local detail = "photo " .. tostring(photo.localIdentifier)
+    local detail = "photo " .. PhotoRecord.idOf(photo)
     local answeredNoPixels = false
     local done, data, failure
     while true do
@@ -86,7 +86,7 @@ local function thumbnailOf(context, photo, size, deadline)
 end
 
 local function previewOf(photo, data)
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     Log.info(string.format("Rendered preview for photo %s (%d bytes)", photoId, #data))
     return {
         photo_id = photoId,
@@ -134,7 +134,7 @@ end
 
 local function preparedRow(photo, selection, preset)
     if not photo then return { not_found = true } end
-    local row = { photo_id = tostring(photo.localIdentifier) }
+    local row = { photo_id = PhotoRecord.idOf(photo) }
     local base = {}
     local saved = (selection.keys or selection.profile) and DevelopReadBack.read(photo).settings
     if selection.profile then
@@ -173,9 +173,7 @@ function PreviewHandler.prepareRenders(args)
         for index, selection in ipairs(args.developments) do
             for _, entry in ipairs(entries) do
                 local ok, row = LrTasks.pcall(preparedRow, entry.photo, selection, presets[index])
-                if not ok then
-                    row = { photo_id = tostring(entry.photo.localIdentifier), failed = Reply.messageOf(row) }
-                end
+                if not ok then row = { photo_id = PhotoRecord.idOf(entry.photo), failed = Reply.messageOf(row) } end
                 rows[#rows + 1] = row
             end
         end
@@ -269,7 +267,7 @@ local function onePhoto(render, args, context)
     return Reply.parts({
         failed = {
             {
-                photo_id = tostring(photo.localIdentifier),
+                photo_id = PhotoRecord.idOf(photo),
                 reason = Reply.messageOf(value),
                 cause = Reply.causeOf(value),
             },

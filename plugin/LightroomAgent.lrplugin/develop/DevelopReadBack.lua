@@ -5,6 +5,7 @@ local Contract = PluginLoader.load "Contract"
 local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local JSON = PluginLoader.load "shared/JSON"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local ProfileLook = PluginLoader.load "profiles/ProfileLook"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
@@ -98,7 +99,7 @@ local function readingOf(values, photo)
             available[key] = value
         end
     end
-    local photoId = photo and photo.localIdentifier
+    local photoId = PhotoRecord.idOf(photo)
     local settings = setmetatable({}, {
         __index = function(_, key)
             if unavailable[key] then error(SettingsChanges.unavailableText({ key }, photoId), 0) end
@@ -180,9 +181,7 @@ function Reading:full() return self:only(everything) end
 
 function DevelopReadBack.read(photo)
     local values = photo:getDevelopSettings()
-    if not values then
-        error("Lightroom returned no saved settings for photo " .. tostring(photo.localIdentifier), 0)
-    end
+    if not values then error("Lightroom returned no saved settings for photo " .. PhotoRecord.idOf(photo), 0) end
     return readingOf(values, photo)
 end
 
@@ -290,7 +289,7 @@ function DevelopReadBack.check(context, catalog, entries)
                 read, after = LrTasks.pcall(DevelopReadBack.read, entry.photo)
             end
             local result = {
-                photo_id = tostring(entry.photo.localIdentifier),
+                photo_id = PhotoRecord.idOf(entry.photo),
                 stored = {},
                 adjusted = {},
                 absent = {},
@@ -309,7 +308,7 @@ function DevelopReadBack.check(context, catalog, entries)
                     context,
                     SettingsChanges.availability(entry.before, after),
                     DevelopReadBack.writeScope(DevelopReadBack.writtenKeys(entry.settings), entry.pastedKeys),
-                    entry.photo.localIdentifier
+                    PhotoRecord.idOf(entry.photo)
                 )
                 if not result.error and entry.compare then result.error = entry.compare(after) end
                 checkKeys(entry, after, result)

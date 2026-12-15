@@ -4,6 +4,7 @@ local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 
 local Handler = {}
 
@@ -32,7 +33,7 @@ local function described(photo, read, crop)
         rectangle[key] = round(value)
     end
     return {
-        photo_id = tostring(photo.localIdentifier),
+        photo_id = PhotoRecord.idOf(photo),
         rectangle = rectangle,
         angle = round(crop.angle),
         size = { width = math.floor(crop.width + 0.5), height = math.floor(crop.height + 0.5) },

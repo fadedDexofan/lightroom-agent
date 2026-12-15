@@ -1,3 +1,6 @@
+local PluginLoader = require "PluginLoader"
+local PhotoId = PluginLoader.load "catalog/PhotoId"
+
 local PhotoStack = {}
 
 local RAW_KEYS =
@@ -14,19 +17,17 @@ function PhotoStack.withRawKeys(keys)
     return all
 end
 
-local function idOf(photo) return photo and tostring(photo.localIdentifier) end
-
 function PhotoStack.of(raw, members)
     if not raw.isInStackInFolder then return nil end
     local stack = {
         position = raw.stackPositionInFolder,
         is_collapsed = raw.stackInFolderIsCollapsed == true,
-        top_photo_id = idOf(raw.topOfStackInFolderContainingPhoto),
+        top_photo_id = PhotoId.of(raw.topOfStackInFolderContainingPhoto),
     }
     if members and #members > 0 then
         stack.member_photo_ids = {}
         for i, member in ipairs(members) do
-            stack.member_photo_ids[i] = idOf(member)
+            stack.member_photo_ids[i] = PhotoId.of(member)
         end
     end
     return stack

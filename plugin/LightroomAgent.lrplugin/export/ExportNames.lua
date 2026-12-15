@@ -34,7 +34,7 @@ local function candidateOf(photo, settings)
 end
 
 local function suffixesOf(photo)
-    local id = tostring(photo.localIdentifier)
+    local id = PhotoRecord.idOf(photo)
     if PhotoRecord.nonEmptyText(photo:getFormattedMetadata("copyName")) then return { COPY_NAME, id } end
     return { id }
 end

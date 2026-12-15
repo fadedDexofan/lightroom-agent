@@ -7,6 +7,7 @@ local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local Log = PluginLoader.load "shared/Log"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local BrushMaskHandler = {}
@@ -58,7 +59,7 @@ local function paint(args, context, description, place)
         end,
     })
     if frame.warning then context:warn(frame.warning) end
-    return resultFor(tostring(photo.localIdentifier), written.entries, location, #strokes)
+    return resultFor(PhotoRecord.idOf(photo), written.entries, location, #strokes)
 end
 
 function BrushMaskHandler.createBrushMask(args, context)

@@ -10,6 +10,7 @@ local CollectionsHandler = PluginLoader.load "catalog/HandlerCollections"
 local Log = PluginLoader.load "shared/Log"
 local PathForms = PluginLoader.load "shared/PathForms"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local ImportHandler = {}
@@ -425,7 +426,7 @@ function ImportHandler.importPhotos(args, context)
             if existing then
                 table.insert(collectionPhotos, existing)
                 alreadyInCatalog[#alreadyInCatalog + 1] =
-                    { path = keyOf(filePath), photo_id = tostring(existing.localIdentifier) }
+                    { path = keyOf(filePath), photo_id = PhotoRecord.idOf(existing) }
                 rememberFolders()
                 return
             end
@@ -440,7 +441,7 @@ function ImportHandler.importPhotos(args, context)
                 if catalogPhotoAt(catalog, photoPath) == nil then context.ledger:undone(beforeImport) end
                 error(addError, 0)
             end
-            imported[#imported + 1] = { path = keyOf(filePath), photo_id = tostring(photo.localIdentifier) }
+            imported[#imported + 1] = { path = keyOf(filePath), photo_id = PhotoRecord.idOf(photo) }
             rememberFolders()
         end)
         if not attempted then

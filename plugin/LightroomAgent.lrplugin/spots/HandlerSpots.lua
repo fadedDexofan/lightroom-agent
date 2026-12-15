@@ -13,6 +13,7 @@ local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local JSON = PluginLoader.load "shared/JSON"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local RemoveTool = PluginLoader.load "spots/RemoveTool"
 local Reply = PluginLoader.load "shared/Reply"
 local SpotFormats = PluginLoader.load "spots/SpotFormats"
@@ -47,7 +48,7 @@ end
 
 local function inDevelop(context, catalog, photo, body)
     local result = DevelopSession.withPhoto(context, catalog, photo, function() return body(catalog, photo) end)
-    result.photo_id = tostring(photo.localIdentifier)
+    result.photo_id = PhotoRecord.idOf(photo)
     return result
 end
 
@@ -292,7 +293,7 @@ function HandlerSpots.update(args, context)
     end
     local edited = GuardedSpotWrite.edit(context, catalog, photo, spotId, { opacity = args.params.Opacity })
     return {
-        photo_id = tostring(photo.localIdentifier),
+        photo_id = PhotoRecord.idOf(photo),
         spot_id = spotId,
         changed = edited.changed,
         params = JsonValue.of(edited.changed and edited.spots[edited.index] or edited.target),
@@ -313,7 +314,7 @@ function HandlerSpots.delete(args, context)
     end
     local edited = GuardedSpotWrite.edit(context, catalog, photo, spotId, { delete = true })
     return {
-        photo_id = tostring(photo.localIdentifier),
+        photo_id = PhotoRecord.idOf(photo),
         deleted_spot_id = spotId,
         count = #edited.spots,
         spots = listed(edited.spots),
@@ -338,7 +339,7 @@ function HandlerSpots.create(args, context)
     local frame, entry = created.frame, created.entry
     if frame.warning then context:warn(frame.warning) end
     local result = {
-        photo_id = tostring(photo.localIdentifier),
+        photo_id = PhotoRecord.idOf(photo),
         spot_id = tostring(maskIdOf(entry)),
         type = args.type,
         opacity = entry.Opacity,

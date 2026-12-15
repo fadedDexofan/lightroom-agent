@@ -4,6 +4,7 @@ local AiMaskParts = PluginLoader.load "masks/AiMaskParts"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local GuardedSettingsWrite = PluginLoader.load "develop/GuardedSettingsWrite"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 
 local PresetMasks = {}
@@ -111,7 +112,7 @@ function PresetMasks.admit(catalog, photo, settings, presetMasks, replacement)
             string.format(
                 "Photo %s holds masks %s, and this preset replaces every mask on the photo: pass replace_masks: true"
                     .. " to replace them",
-                tostring(photo.localIdentifier),
+                PhotoRecord.idOf(photo),
                 listed(replaced)
             )
         )
@@ -130,7 +131,7 @@ function PresetMasks.requireApplied(catalog, photo, masks)
             string.format(
                 "Lightroom's masks on photo %s after the preset differ from the preset's, and nothing was restored: %s;"
                     .. " check the photo's masks in Develop before writing to it",
-                tostring(photo.localIdentifier),
+                PhotoRecord.idOf(photo),
                 GuardedSettingsWrite.describeProblems(problems)
             ),
             0

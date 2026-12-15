@@ -83,11 +83,11 @@ function MetadataHandler.getFocusSources(args)
             if master then orientation = masterValues[master].orientation end
             rows[i] = {
                 input = entry.id,
-                photo_id = tostring(entry.photo.localIdentifier),
+                photo_id = PhotoRecord.idOf(entry.photo),
                 path = values.path,
                 orientation = orientation,
                 capture_seconds = values.dateTimeOriginal,
-                master_photo_id = master and tostring(master.localIdentifier) or nil,
+                master_photo_id = PhotoRecord.idOf(master),
             }
         end
     end

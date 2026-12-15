@@ -12,6 +12,7 @@ local Log = PluginLoader.load "shared/Log"
 local MaskFields = PluginLoader.load "masks/MaskFields"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local RangeMaskGeometry = PluginLoader.load "masks/RangeMaskGeometry"
 local Reply = PluginLoader.load "shared/Reply"
 local SavedSettingsBatch = PluginLoader.load "develop/SavedSettingsBatch"
@@ -30,7 +31,7 @@ local function frameOf(context, catalog, photo)
             string.format(
                 "The colour samples of photo %s could not be placed, so colour ranges are listed"
                     .. " without range: %s",
-                tostring(photo.localIdentifier),
+                PhotoRecord.idOf(photo),
                 Reply.messageOf(frame)
             )
         )
@@ -99,7 +100,7 @@ end
 function MaskHandler.listMasks(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local photoId = tostring(photo.localIdentifier)
+    local photoId = PhotoRecord.idOf(photo)
     local read, frame = false, nil
     local masks = masksOf(DevelopReadBack.readIn(catalog, photo).settings, function(tool, component)
         tool.operation = MaskTypes.operationOf(component)

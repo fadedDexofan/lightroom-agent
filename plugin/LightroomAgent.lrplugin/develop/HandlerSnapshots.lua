@@ -6,6 +6,7 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
@@ -14,7 +15,7 @@ local Handler = {}
 local function resolve(args)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    return catalog, photo, tostring(photo.localIdentifier)
+    return catalog, photo, PhotoRecord.idOf(photo)
 end
 
 local function snapshots(photo)
@@ -69,8 +70,8 @@ local function sharedMasters(catalog, entries)
             held[photo] = string.format(
                 "shares its snapshots with photo %s, listed earlier: both are photo %s or its virtual copies,"
                     .. " and snapshots are stored per master",
-                tostring(first[key].localIdentifier),
-                tostring(master.localIdentifier)
+                PhotoRecord.idOf(first[key]),
+                PhotoRecord.idOf(master)
             )
         else
             first[key] = photo
