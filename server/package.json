@@ -61,7 +61,7 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^26.0.0",
     "@vitest/coverage-v8": "5.1.2",
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "oxfmt": "0.81.0",
     "oxlint": "^1.94.0",
     "oxlint-tsgolint": "^7.0.2008",
