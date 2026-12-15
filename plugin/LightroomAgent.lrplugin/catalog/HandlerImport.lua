@@ -74,9 +74,30 @@ local function insidePackage(file)
     return false
 end
 
+local COMPARE_BLOCK_BYTES = 64 * 1024
+
+local function sameBlocks(left, right, size)
+    while true do
+        local a, leftError = left:read(COMPARE_BLOCK_BYTES)
+        local b, rightError = right:read(COMPARE_BLOCK_BYTES)
+        if leftError or rightError or a ~= b then return false end
+        if not a then return size == 0 end
+        size = size - #a
+    end
+end
+
 local function sameContent(left, right)
     local leftSize = LrFileUtils.fileAttributes(left).fileSize
     if leftSize == nil or leftSize ~= LrFileUtils.fileAttributes(right).fileSize then return false end
+    local source = io.open(left, "rb")
+    local target = source and io.open(right, "rb")
+    if target then
+        local same = sameBlocks(source, target, leftSize)
+        source:close()
+        target:close()
+        return same
+    end
+    if source then source:close() end
     local content = LrFileUtils.readFile(left)
     return content ~= nil and content == LrFileUtils.readFile(right)
 end

@@ -1,4 +1,5 @@
 local helper = require "spec_helper"
+local stub = require "luassert.stub"
 
 -- Mirrors the real SDK: LrFileUtils.exists returns 'file' / 'directory' / false,
 -- and LrFileUtils.isDirectory is intentionally absent (nil on some Lightroom
@@ -59,8 +60,13 @@ local function fakeFileUtils(opts)
             opts.directories[dir] = true
             return true
         end,
-        fileAttributes = function(p) return { fileSize = (opts.sizes or {})[p] or 1 } end,
-        readFile = function(p) return (opts.contents or {})[p] or "same" end,
+        fileAttributes = function(p) return { fileSize = #opts.contents[p] } end,
+        readFile = function(p)
+            if opts.sdkUnreadable then return nil end
+            opts.bytes[p] = #opts.contents[p]
+            opts.largest = math.max(opts.largest, #opts.contents[p])
+            return opts.contents[p]
+        end,
         chooseUniqueFileName = function(p) return (p:gsub("(%.[^.]+)$", "-2%1")) end,
         recursiveFiles = function(_)
             local i = 0
@@ -362,38 +368,118 @@ describe("HandlerImport.importPhotos", function()
             assert.are.same({ "/archive/eb_fringe.png" }, importedPaths(catalog))
         end)
 
-        it("reuses an identical copy and renames a different file in the way", function()
-            local fs = {
-                exists = { ["/card/a.jpg"] = true, ["/archive/a.jpg"] = true },
-                sizes = { ["/archive/a.jpg"] = 1 },
-            }
-            local catalog, Handler = setup({ fs = fs })
-            Handler.importPhotos({ source_path = "/card/a.jpg", copy_to = "/archive" })
-            assert.is_nil(fs.copies)
-            assert.are.same({ "/archive/a.jpg" }, importedPaths(catalog))
-
-            fs.sizes["/archive/a.jpg"] = 2
-            fs.exists["/card/b.jpg"] = true
-            fs.exists["/archive/b.jpg"] = true
-            fs.sizes["/archive/b.jpg"] = 2
-            Handler.importPhotos({ source_path = "/card/b.jpg", copy_to = "/archive" })
-            assert.are.equal("/archive/b-2.jpg", fs.copies[1][2])
-        end)
-
-        it("does not reuse a same-size file with different content", function()
+        local function existingFiles(source, target)
             local fs = {
                 exists = { ["/card/a.arw"] = true, ["/archive/a.arw"] = true },
-                contents = { ["/card/a.arw"] = "new", ["/archive/a.arw"] = "old" },
+                contents = { ["/card/a.arw"] = source, ["/archive/a.arw"] = target },
+                largest = 0,
+                bytes = {},
+                closed = {},
             }
+            local realOpen = io.open
+            local open = stub(io, "open", function(path, mode)
+                if not fs.contents[path] then return realOpen(path, mode) end
+                assert.are.equal("rb", mode)
+                if fs.unreadable == path then return nil, "permission denied" end
+                local file = assert(io.tmpfile())
+                assert(file:write(fs.contents[path]))
+                file:seek("set")
+                fs.bytes[path] = 0
+                return {
+                    read = function(_, count)
+                        if fs.truncated then return nil end
+                        local block = file:read(count)
+                        if not block and fs.readError == path then return nil, "read error" end
+                        local size = block and #block or 0
+                        fs.largest = math.max(fs.largest, size)
+                        fs.bytes[path] = fs.bytes[path] + size
+                        return block
+                    end,
+                    close = function()
+                        fs.closed[path] = true
+                        file:close()
+                    end,
+                }
+            end)
+            finally(function() open:revert() end)
+            return fs
+        end
+
+        it("renames without opening files of different sizes", function()
+            local fs = existingFiles("a", "bb")
             local _, Handler = setup({ fs = fs })
             Handler.importPhotos({ source_path = "/card/a.arw", copy_to = "/archive" })
             assert.are.equal("/archive/a-2.arw", fs.copies[1][2])
+            assert.are.same({}, fs.bytes)
         end)
 
+        for _, path in ipairs({ "/card/a.arw", "/archive/a.arw" }) do
+            for _, case in ipairs({
+                { "reuses an SDK match", "same", "/archive/a.arw" },
+                { "renames on an SDK mismatch", "else", "/archive/a-2.arw" },
+                { "renames if the SDK cannot read the files", "same", "/archive/a-2.arw", true },
+            }) do
+                it(case[1] .. " when io.open fails for " .. path, function()
+                    local fs = existingFiles("same", case[2])
+                    fs.unreadable = path
+                    fs.sdkUnreadable = case[4]
+                    local catalog, Handler = setup({ fs = fs })
+
+                    Handler.importPhotos({ source_path = "/card/a.arw", copy_to = "/archive" })
+
+                    assert.are.same({ case[3] }, importedPaths(catalog))
+                    assert.are.same(path == "/card/a.arw" and {} or { ["/card/a.arw"] = true }, fs.closed)
+                    if not fs.sdkUnreadable then
+                        assert.are.same({ ["/card/a.arw"] = 4, ["/archive/a.arw"] = 4 }, fs.bytes)
+                    end
+                end)
+            end
+        end
+
+        for _, case in ipairs({
+            { "both end early", "truncated", true },
+            { "source read fails", "readError", "/card/a.arw" },
+            { "target read fails", "readError", "/archive/a.arw" },
+        }) do
+            it("does not reuse an unverified file when " .. case[1], function()
+                local fs = existingFiles("same", "same")
+                fs[case[2]] = case[3]
+                local catalog, Handler = setup({ fs = fs })
+
+                Handler.importPhotos({ source_path = "/card/a.arw", copy_to = "/archive" })
+
+                assert.are.same({ "/archive/a-2.arw" }, importedPaths(catalog))
+                assert.are.same({ ["/card/a.arw"] = true, ["/archive/a.arw"] = true }, fs.closed)
+            end)
+        end
+
+        local prefix = string.rep("\0", 131072)
+        for _, case in ipairs({
+            { "reuses an identical file", prefix .. "a", "/archive/a.arw", 131073 },
+            { "detects a difference in the last block", prefix .. "b", "/archive/a-2.arw", 131073 },
+            { "stops at the first differing block", "b" .. prefix, "/archive/a-2.arw", 65536 },
+        }) do
+            it(case[1] .. " with bounded reads", function()
+                local fs = existingFiles(prefix .. "a", case[2])
+                local catalog, Handler = setup({ fs = fs })
+
+                Handler.importPhotos({ source_path = "/card/a.arw", copy_to = "/archive" })
+
+                assert.are.same({ case[3] }, importedPaths(catalog))
+                if case[3] == "/archive/a.arw" then
+                    assert.is_nil(fs.copies)
+                else
+                    assert.are.same({ { "/card/a.arw", "/archive/a-2.arw" } }, fs.copies)
+                end
+                assert.are.same({ ["/card/a.arw"] = case[4], ["/archive/a.arw"] = case[4] }, fs.bytes)
+                assert.are.equal(65536, fs.largest)
+                assert.are.same({ ["/card/a.arw"] = true, ["/archive/a.arw"] = true }, fs.closed)
+            end)
+        end
+
         it("still copies a missing companion when reusing the main file", function()
-            local fs = {
-                exists = { ["/card/a.arw"] = true, ["/card/a.xmp"] = true, ["/archive/a.arw"] = true },
-            }
+            local fs = existingFiles("same", "same")
+            fs.exists["/card/a.xmp"] = true
             local _, Handler = setup({ fs = fs })
             Handler.importPhotos({ source_path = "/card/a.arw", copy_to = "/archive" })
             assert.are.same({ { "/card/a.xmp", "/archive/a.xmp" } }, fs.copies)
