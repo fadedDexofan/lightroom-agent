@@ -236,7 +236,10 @@ fn sharpest_eye(
             eye.x + radius,
             eye.y + radius,
         )?;
-        let score = blur_on_edges_half(&luma.crop(window)?)?;
+        let score = match blur_on_edges_half(&luma.crop(window)?) {
+            Err(Degenerate::NoEdges) => return Ok(best),
+            result => result?,
+        };
         Ok(match best {
             Some((_, previous)) if previous <= score => best,
             _ => Some((eye, score)),

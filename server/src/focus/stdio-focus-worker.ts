@@ -117,9 +117,6 @@ async function startSession(launch: WorkerLaunch, timeoutMs: number): Promise<Fo
     }
   } catch (error) {
     worker.close();
-    if (error instanceof FocusWorkerLost) {
-      throw new FocusUnavailable(`The focus worker did not start: ${error.message}`, "reinstall");
-    }
     throw error;
   }
   return {
