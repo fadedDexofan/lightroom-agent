@@ -909,6 +909,68 @@ describe("HandlerDevelop.applyDevelopPreset", function()
         end)
     end
 
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        for _, case in ipairs({
+            { "a mask-only preset", { MaskGroupBasedCorrections = AI_MASK_SETTINGS.MaskGroupBasedCorrections } },
+            { "a preset that also sets Exposure2012", AI_MASK_SETTINGS },
+        }) do
+            it("warns on " .. route .. " of " .. case[1] .. " about what Update AI Settings refreshed", function()
+                local photo = helper.fakePhoto({
+                    id = "1",
+                    path = "/a.jpg",
+                    aiUpdate = "ok",
+                    aiAlso = { LensBlur = { Active = true, Depth = 2 } },
+                    developSettings = { Exposure2012 = 0, LensBlur = { Active = true, Depth = 1 } },
+                })
+                local preset = fakePreset("Subject", { settings = case[2] })
+                local catalog, Handler = setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
+                local context = helper.requestContext()
+                if route == "apply" then
+                    local r = Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Subject" }, context)
+                    assert.is_nil(r.unknown)
+                    assert.are.equal(1, r.data.applied)
+                else
+                    local apply =
+                        Handler.temporaryDevelopment(context, catalog, { preset = { preset_name = "Subject" } })
+                    apply(photo, {}, 0)
+                end
+                assert.are.same({
+                    "Photo 1: Update AI Settings also changed LensBlur (was a table, now a table) on the photo, which"
+                        .. " is not rolled back",
+                }, context.warnings)
+            end)
+        end
+    end
+
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        it("warns once on " .. route .. " about a key Update AI Settings left unavailable", function()
+            local photo = helper.fakePhoto({
+                id = "1",
+                path = "/a.jpg",
+                aiUpdate = "ok",
+                aiAlso = { IncrementalTint = -999999 },
+                developSettings = { Exposure2012 = 0, IncrementalTint = 0 },
+            })
+            local preset = fakePreset("Subject", { settings = AI_MASK_SETTINGS })
+            local catalog, Handler = setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
+            local context = helper.requestContext()
+            local warnings = {}
+            if route == "apply" then
+                local r = Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Subject" }, context)
+                assert.are.equal(1, r.data.applied)
+                warnings = r.warnings or {}
+            else
+                Handler.temporaryDevelopment(context, catalog, { preset = { preset_name = "Subject" } })(photo, {}, 0)
+            end
+            for _, warning in ipairs(context.warnings) do
+                warnings[#warnings + 1] = warning
+            end
+            assert.are.same({
+                "IncrementalTint is unavailable for photo 1. Open the photo in Develop and read it again.",
+            }, warnings)
+        end)
+    end
+
     it("resolves photos OUTSIDE the write-access gate", function()
         local p1 = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local preset = fakePreset("Vibrant")
@@ -3568,23 +3630,75 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
         assert.are.equal(30, target:getDevelopSettings().GrayMixerRed)
     end)
 
-    it("names the settings Update AI Settings refreshed on a target, apart from the copy's own", function()
-        local source = landscapeSource({ MaskGroupBasedCorrections = AI_MASK_SETTINGS.MaskGroupBasedCorrections })
-        local target = colorTarget("11", {
-            aiUpdate = "ok",
-            aiAlso = { FilterList = { Filters = { { Name = "Enhance", CompressedSettings = "fresh" } } } },
-        }, { FilterList = { Filters = { { Name = "Enhance", CompressedSettings = "stale" } } } })
-        local _, Handler = setup({ photos = { source, target } })
+    it(
+        "copies a target and warns about the settings Update AI Settings refreshed, apart from the copy's own",
+        function()
+            local source = landscapeSource({ MaskGroupBasedCorrections = AI_MASK_SETTINGS.MaskGroupBasedCorrections })
+            local target = colorTarget("11", {
+                aiUpdate = "ok",
+                aiAlso = {
+                    FilterList = { Filters = { { Name = "Enhance", CompressedSettings = "fresh" } } },
+                    Exposure2012 = 0.7,
+                },
+            }, { FilterList = { Filters = { { Name = "Enhance", CompressedSettings = "stale" } } } })
+            local _, Handler = setup({ photos = { source, target } })
+            local context = helper.requestContext()
 
-        local r = copy(Handler)
+            local r = copy(Handler, nil, nil, nil, context)
 
-        assert.are.equal("11", r.unknown[1].photo_id)
-        assert.matches(
-            "Update AI Settings also changed FilterList %(was a table, now a table%) on the photo, which is not rolled back",
-            r.unknown[1].reason
+            assert.is_nil(r.unknown)
+            assert.are.equal(1, r.data.copied)
+            assert.are.same({ "11" }, r.data.computed)
+            assert.are.equal(1, target:getDevelopSettings().Exposure2012)
+            local refreshed = {}
+            for _, warning in ipairs(context.warnings) do
+                if warning:find("Update AI Settings", 1, true) then refreshed[#refreshed + 1] = warning end
+            end
+            assert.are.same({
+                "Photo 11: Update AI Settings also changed FilterList (was a table, now a table) on the photo, which is"
+                    .. " not rolled back",
+            }, refreshed)
+        end
+    )
+
+    for _, case in ipairs({
+        { name = "removes", value = nil, now = "absent" },
+        {
+            name = "replaces",
+            value = { Filters = { { Name = "Enhance", CompressedSettings = "user" } } },
+            now = "a table",
+        },
+    }) do
+        it(
+            "makes a target unknown when a later change " .. case.name .. " a key Update AI Settings refreshed",
+            function()
+                local masks = AI_MASK_SETTINGS.MaskGroupBasedCorrections
+                local fresh = { Filters = { { Name = "Enhance", CompressedSettings = "fresh" } } }
+                local stale = { Filters = { { Name = "Enhance", CompressedSettings = "stale" } } }
+                local first = colorTarget(
+                    "11",
+                    { aiUpdate = "ok", aiAlso = { FilterList = fresh } },
+                    { FilterList = stale }
+                )
+                local second = colorTarget("12", { aiUpdate = "ok" })
+                local compute = second.updateAISettings
+                second.updateAISettings = function(...)
+                    compute(...)
+                    first:getDevelopSettings().FilterList = case.value
+                end
+                local _, Handler =
+                    setup({ photos = { landscapeSource({ MaskGroupBasedCorrections = masks }), first, second } })
+
+                local r = copy(Handler, nil, { "11", "12" })
+
+                assert.are.same({ "12" }, r.data.computed)
+                assert.are.equal(1, r.data.copied)
+                assert.are.equal(1, #r.unknown)
+                assert.are.equal("11", r.unknown[1].photo_id)
+                assert.matches("FilterList (was a table, now " .. case.now .. ")", r.unknown[1].reason, 1, true)
+            end
         )
-        assert.is_falsy(r.unknown[1].reason:find("did not write", 1, true))
-    end)
+    end
 
     it("copy_and_ai_compute_ignore_as_shot_materialisation: confirms a full copy onto an untouched raw", function()
         local filled, outcomes = { Temperature = 5750, Tint = 12 }, {}

@@ -441,10 +441,9 @@ local function requireNothingComputing(catalog, photo, state, reason)
     end
 end
 
-local function changedText(state, changes)
-    if state.computed then return AIMaskCompute.changedMoreText(changes) end
-    return AIMaskCompute.changedByText("Lightroom", changes)
-end
+local function changerOf(state) return state.computed and AIMaskCompute.UPDATE or "Lightroom" end
+
+local function changedText(state, changes) return AIMaskCompute.changedByText(changerOf(state), changes) end
 
 local function earlierSpots(areas)
     local names = spotNames(areas, function() return true end)
@@ -793,10 +792,7 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
     else
         updated, spots, collateral = settleHeal(context, catalog, photo, request, state)
     end
-    SettingsChanges.warn(context, collateral, photoId)
-    if collateral.changeCount > 0 then
-        context:warn("Photo " .. photoId .. ": " .. changedText(state, collateral.changes))
-    end
+    AIMaskCompute.warnChanged(context, photoId, collateral, changerOf(state))
     local generative
     if request.generative then
         generative, spots = convert(context, catalog, photo, state, spots)

@@ -285,3 +285,83 @@ describe("HandlerMaskCombine.combineMask judging the target mask", function()
         assert.are.same(before, store.entries)
     end)
 end)
+
+describe("every AI mask writer warns about what Update AI Settings also changed", function()
+    local WARNING = "Photo 1: Update AI Settings also changed LensBlur (was a table, now a table) on the photo, which"
+        .. " is not rolled back"
+
+    local function writer(handlerName, modules, entries)
+        local Handler, stores, _, _, photos = Store.guardedHandler(handlerName, modules, {
+            photos = { { id = "1", entries = entries, settings = { LensBlur = { Active = true, Depth = 1 } } } },
+            developController = {},
+        })
+        local store = stores["1"]
+        photos[1].updateAISettings = function()
+            store.settings.LensBlur = { Active = true, Depth = 2 }
+            Store.computeAI(store)
+        end
+        return Handler, store
+    end
+
+    for _, case in ipairs({
+        {
+            "combine",
+            function()
+                local Handler =
+                    writer("masks/HandlerMaskCombine", { "masks/AIMaskCompute", "masks/MaskTypes" }, existing())
+                return function(context)
+                    local r = Handler.combineMask(
+                        { photo_ids = { "1" }, mask_id = "mask-b", operation = "add", type = "subject" },
+                        context
+                    )
+                    return r.tool_id ~= nil
+                end
+            end,
+        },
+        {
+            "People",
+            function()
+                local Handler = writer("masks/HandlerAiMasks", { "masks/AIMaskCompute", "masks/AiMaskParts" }, {})
+                return function(context)
+                    local r = Handler.createMask({ type = "people", photo_ids = { "1" }, parts = { "hair" } }, context)
+                    return #r.masks == 1
+                end
+            end,
+        },
+        {
+            "Landscape",
+            function()
+                local Handler = writer("masks/HandlerAiMasks", { "masks/AIMaskCompute", "masks/AiMaskParts" }, {})
+                return function(context)
+                    local r = Handler.createMask(
+                        { type = "landscape", photo_ids = { "1" }, categories = { "sky", "water" } },
+                        context
+                    )
+                    return #r.masks == 2
+                end
+            end,
+        },
+        {
+            "create_mask_batch",
+            function()
+                local Handler = writer(
+                    "masks/HandlerMaskBatch",
+                    { "masks/HandlerMaskCreate", "masks/AIMaskCompute", "masks/MaskTypes", "develop/DevelopBatch" },
+                    {}
+                )
+                return function(context)
+                    local r = Handler.createMaskBatch({ type = "subject", photo_ids = { "1" } }, context)
+                    return r.data.results[1].status == "created"
+                end
+            end,
+        },
+    }) do
+        it(case[1] .. " answers created and names the refreshed key", function()
+            local run = case[2]()
+            local context = helper.requestContext(nil, { title = case[1] })
+
+            assert.is_true(run(context))
+            assert.are.same({ WARNING }, context.warnings)
+        end)
+    end
+end)

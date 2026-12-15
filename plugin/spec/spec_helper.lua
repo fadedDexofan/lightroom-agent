@@ -1135,7 +1135,7 @@ function M.temporaryRender(develop, opts)
         smartPreviewInfo = opts.smartPreviewInfo,
         fileFormat = "RAW",
         developSettings = opts.saved or { CameraProfile = "Adobe Standard", Exposure2012 = 0 },
-        __aiSettings = {},
+        __aiSettings = { stale = opts.sourceStaleAI },
     }
     local original = M.fakePhoto(source)
     source.masterPhoto = original

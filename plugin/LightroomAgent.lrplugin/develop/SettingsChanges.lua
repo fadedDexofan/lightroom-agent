@@ -127,7 +127,25 @@ function SettingsChanges.availability(before, after)
     return SettingsChanges.compare(before, after, { scope = function(key) return after.unavailable[key] end })
 end
 
-function SettingsChanges.confirm(result, written, photoId)
+local warnedUnavailable = setmetatable({}, { __mode = "k" })
+
+local function unwarned(context, photoId, keys)
+    local byPhoto = warnedUnavailable[context] or {}
+    warnedUnavailable[context] = byPhoto
+    local id = tostring(photoId)
+    local warned = byPhoto[id] or {}
+    byPhoto[id] = warned
+    local fresh = {}
+    for _, key in ipairs(keys) do
+        if not warned[key] then
+            warned[key] = true
+            fresh[#fresh + 1] = key
+        end
+    end
+    return fresh
+end
+
+function SettingsChanges.confirm(context, result, written, photoId)
     local missing, warnings = {}, {}
     for _, item in ipairs(result.unavailable) do
         if item.side ~= "before" and written(item.key) then
@@ -137,6 +155,7 @@ function SettingsChanges.confirm(result, written, photoId)
         end
     end
     local problem = #missing > 0 and SettingsChanges.unavailableText(missing, photoId) or nil
+    warnings = unwarned(context, photoId, warnings)
     local warning = #warnings > 0
             and SettingsChanges.unavailableText(warnings, photoId) .. ". Open the photo in Develop and read it again."
         or nil
@@ -144,7 +163,7 @@ function SettingsChanges.confirm(result, written, photoId)
 end
 
 function SettingsChanges.warn(context, result, photoId)
-    local _, warning = SettingsChanges.confirm(result, function() return false end, photoId)
+    local _, warning = SettingsChanges.confirm(context, result, function() return false end, photoId)
     if warning then context:warn(warning) end
 end
 

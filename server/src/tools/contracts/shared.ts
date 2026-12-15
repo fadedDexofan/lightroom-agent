@@ -183,7 +183,7 @@ export const DEVELOP_READ_BACK =
   "After about a second the tool reads the written settings back. It compares values for keys in the develop settings schema and checks only presence for other keys. A different value appears in adjusted ({photo_id, key, requested, stored}) and makes the outcome partial. A point curve written with its Extended companion is checked once, using the Extended value when present. Losing a key the photo held before makes it unknown, and the reply names that loss alongside other comparison problems. A key absent both before and after appears in not_stored ({photo_id, keys}) with a warning and leaves the outcome unchanged. A written or derived key that is unavailable at read-back leaves the photo unknown. A warning names other keys that became unavailable.";
 
 export const AI_COMPUTE_CHANGED_MORE =
-  "unless Update AI Settings also changed other settings of the photo (it can refresh stale Lens Blur depth, Enhance filters, Remove areas or an adaptive profile, which are not rolled back): then it is unknown and names them";
+  "Update AI Settings covers the whole photo and can also refresh stale Lens Blur depth, Enhance filters, Remove areas or an adaptive profile, which are not rolled back: when the computed masks stay, a warning names the other settings it changed; when the new masks are removed again, such changes make the photo unknown and are named.";
 
 export const FILLED_IN_WHITE_BALANCE =
   'the Temperature and Tint Lightroom fills in where the photo had none (WhiteBalance "As Shot" or absent before and after)';
