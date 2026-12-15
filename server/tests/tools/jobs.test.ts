@@ -17,13 +17,13 @@ type Frame = {
   reportProgress: boolean;
 };
 
-function leader() {
+function leader(send = true) {
   const frames: Frame[] = [];
   let generation: number | null = 1;
   const dispatcher = new Dispatcher({
     send: (line) => {
       frames.push(JSON.parse(line) as Frame);
-      return true;
+      return send;
     },
     getToken: () => 'token',
     connectionGeneration: () => generation ?? 0,
@@ -214,6 +214,39 @@ describe('background jobs', () => {
         unknown: [{ photo_id: '2', reason: 'in flight' }],
         remaining: [3],
       },
+    });
+  });
+
+  it('keeps every export input remaining when the folder read cannot be sent', async () => {
+    const { start, call, frames } = leader(false);
+    const job = await start('export_photos', { photo_ids: [1, 2], destination: '/out', on_existing: 'overwrite' });
+    expect(frames.map(({ action }) => action)).toEqual(['read_export_folders']);
+    expect(dataOf(await call('get_job', job))).toEqual({
+      ...job,
+      state: 'finished',
+      result: {
+        outcome: 'failed',
+        remaining: [1, 2],
+        error:
+          '2 still to process (resend remaining); Failed to send request to plugin (socket dropped); nothing was written',
+      },
+    });
+  });
+
+  it('does not mark a rejected overwrite preset as an unsent export', async () => {
+    const { start, call, frames, dispatcher, turn } = leader();
+    const job = await start('export_photos', {
+      photo_ids: [1, 2],
+      export_preset: 'Delivery',
+      on_existing: 'overwrite',
+    });
+    dispatcher.handleResponseLine(JSON.stringify({ id: frames[0].id, effect: 'none', error: 'Invalid preset' }));
+    await turn();
+    expect(frames.map(({ action }) => action)).toEqual(['read_export_folders']);
+    expect(dataOf(await call('get_job', job))).toEqual({
+      ...job,
+      state: 'finished',
+      result: { outcome: 'failed', error: 'Invalid preset; nothing was written' },
     });
   });
 

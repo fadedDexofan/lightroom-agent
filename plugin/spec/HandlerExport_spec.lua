@@ -58,6 +58,13 @@ local function requestFor(photos, args)
     for key, value in pairs(args or {}) do
         request[key] = value
     end
+    if request.on_existing == "overwrite" then
+        request.overwrite_checks = {}
+        for _, id in ipairs(request.photo_ids) do
+            request.overwrite_checks[tostring(id)] = { destination = request.destination }
+        end
+        request.checked_catalog_folders = {}
+    end
     return request
 end
 
@@ -1144,7 +1151,13 @@ describe("HandlerExport.exportPhotos", function()
         Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out" })
         assert.are.equal("rename", calls[1].exportSettings.LR_collisionHandling)
 
-        Handler.exportPhotos({ photo_ids = { "1" }, destination = "/out", on_existing = "overwrite" })
+        Handler.exportPhotos({
+            photo_ids = { "1" },
+            destination = "/out",
+            on_existing = "overwrite",
+            overwrite_checks = { ["1"] = { destination = "/out" } },
+            checked_catalog_folders = {},
+        })
         assert.are.equal("overwrite", calls[2].exportSettings.LR_collisionHandling)
 
         Handler.exportPhotos({ photo_ids = { "1" }, destination = "/elsewhere", on_existing = "skip" })
@@ -1152,6 +1165,8 @@ describe("HandlerExport.exportPhotos", function()
     end)
 
     describe("overwriting into a catalog folder", function()
+        local checked = { "/archive/2025", "/archive/2026", "/fo\204\136to" }
+
         local function catalogSetup(extra)
             local opts = {
                 photos = { helper.fakePhoto({ id = "2", path = "/archive/2025/IMG_1234.CR2" }) },
@@ -1171,15 +1186,15 @@ describe("HandlerExport.exportPhotos", function()
         it("refuses any catalog folder before rendering or creating anything, naming it and the ways out", function()
             for _, destination in ipairs({ "/archive/2026", "/archive/2025", "/ARCHIVE/2026", "/f\195\182to", "/link" }) do
                 local _, Handler, calls, createdDirs = catalogSetup({ paths = { [destination] = false } })
-                local err = helper.failedOf(
-                    function()
-                        Handler.exportPhotos({
-                            photo_ids = { "2" },
-                            destination = destination,
-                            on_existing = "overwrite",
-                        })
-                    end
-                )
+                local reply = Handler.exportPhotos({
+                    photo_ids = { "2" },
+                    destination = destination,
+                    on_existing = "overwrite",
+                    overwrite_checks = { ["2"] = { destination = destination } },
+                    checked_catalog_folders = checked,
+                })
+                assert.are.equal("2", reply.failed[1].photo_id)
+                local err = reply.failed[1].reason
                 assert.truthy(err:find("a folder of this catalog", 1, true), err)
                 assert.truthy(err:find(destination, 1, true), err)
                 assert.truthy(err:find("outside the catalog or on_existing rename or skip", 1, true))
@@ -1188,9 +1203,280 @@ describe("HandlerExport.exportPhotos", function()
             end
         end)
 
+        it("creates a new child of a catalog folder through either spelling", function()
+            for _, destination in ipairs({ "/archive/2026/new", "/link/new" }) do
+                local _, handler, exported, created = catalogSetup({
+                    paths = { [destination] = false },
+                    links = { ["/link/new"] = "/archive/2026/new" },
+                })
+                local reply = handler.exportPhotos({
+                    photo_ids = { "2" },
+                    destination = destination,
+                    on_existing = "overwrite",
+                    overwrite_checks = { ["2"] = { destination = destination } },
+                    checked_catalog_folders = checked,
+                })
+                assert.are.same({ destination }, created)
+                assert.are.equal(1, #exported)
+                assert.are.equal("2", reply.data.files[1].photo_id)
+            end
+        end)
+
+        local function prints(destinationType, folders)
+            local files = FakeExportPresets.defaultFiles()
+            local preset = FakeExportPresets.ROOT .. "/User Presets/To Prints.lrtemplate"
+            files[preset] = files[preset]:gsub("specificFolder", destinationType)
+            local _, handler, _, sessions = FakeExportPresets.setup({
+                files = files,
+                photos = { photoOf("1", nil, "/a/a.jpg"), photoOf("2", nil, "/b/b.jpg") },
+                folders = folders or { helper.fakeFolder("/catalog/Batch") },
+            })
+            local request = { photo_ids = { "1", "2" }, export_preset = "To Prints", on_existing = "overwrite" }
+            return handler, request, sessions, function() files[preset] = files[preset]:gsub("/prints", "/alias") end
+        end
+
+        for _, case in ipairs({
+            { "specificFolder", { "/prints/Batch" } },
+            { "desktop", { "/Users/someone/Desktop/Batch" } },
+            { "sourceFolder", { "/a/Batch", "/b/Batch" } },
+            { "sourceFolder", { "/override" }, "/override" },
+        }) do
+            it("reads overwrite folders for " .. (case[3] or case[1]) .. " without a session", function()
+                local handler, request, sessions = prints(case[1])
+                request.destination = case[3]
+                local folders = handler.readExportFolders(request)
+                assert.are.same({ ["1"] = case[2][1], ["2"] = case[2][2] or case[2][1] }, folders.destinations)
+                assert.are.same({ "/catalog/Batch" }, folders.catalog_folders)
+                assert.are.same({}, sessions)
+                assert.is_false((import "LrFileUtils").exists(case[2][1]))
+            end)
+        end
+
+        for _, hdr in ipairs({ false, true }) do
+            for _, changed in ipairs({ false, true }) do
+                it(
+                    (changed and "refuses a changed" or "accepts an unchanged")
+                        .. " overwrite preset"
+                        .. (hdr and " after the HDR read" or " on the first write"),
+                    function()
+                        local handler, request, sessions, change = prints("specificFolder")
+                        request.checked_catalog_folders = { "/catalog/Batch" }
+                        request.overwrite_checks =
+                            { ["1"] = { destination = "/prints/Batch" }, ["2"] = { destination = "/prints/Batch" } }
+                        if hdr then
+                            request.settings = { enableHDRDisplay = true }
+                            assert.are.same({ needs_hdr_modes = true }, handler.exportPhotos(request))
+                            request.hdr_modes = {
+                                { photo_id = "1", settings = { HDREditMode = 1 } },
+                                { photo_id = "2", settings = { HDREditMode = 1 } },
+                            }
+                        end
+                        if changed then
+                            change()
+                            local err = helper.failedOf(function() handler.exportPhotos(request) end)
+                            assert.truthy(err:find("destination", 1, true), err)
+                            assert.are.same({}, sessions)
+                            assert.is_false((import "LrFileUtils").exists("/alias/Batch"))
+                        else
+                            assert.are.equal(2, #handler.exportPhotos(request).data.files)
+                        end
+                    end
+                )
+            end
+        end
+
+        it("refuses an unchanged alias after its target joins the catalog during the HDR read", function()
+            local folders = { helper.fakeFolder("/source") }
+            local _, handler, exported, created, sessions = setup({
+                photos = { photoOf("1", nil, "/source/a.jpg") },
+                folders = folders,
+            })
+            local request = {
+                photo_ids = { "1" },
+                on_existing = "overwrite",
+                destination = "/alias",
+                settings = { enableHDRDisplay = true },
+            }
+            local read = handler.readExportFolders(request)
+            request.checked_catalog_folders = read.catalog_folders
+            request.overwrite_checks = { ["1"] = { destination = "/alias" } }
+            assert.are.same({ needs_hdr_modes = true }, handler.exportPhotos(request))
+            folders[2] = helper.fakeFolder("/delivery")
+            request.hdr_modes = { { photo_id = "1", settings = { HDREditMode = 1 } } }
+            local err = helper.failedOf(function() handler.exportPhotos(request) end)
+            assert.are.equal("the catalog changed since the folder check; retry export_photos", err)
+            assert.are.same({}, exported)
+            assert.are.same({}, created)
+            assert.are.same({}, sessions)
+        end)
+
+        for _, hdr in ipairs({ false, true }) do
+            it("fails only the conflicting source folder" .. (hdr and " after HDR" or " without HDR"), function()
+                local handler, request = prints("sourceFolder")
+                request.checked_catalog_folders = { "/catalog/Batch" }
+                local reason = "on_existing overwrite would export into /b/Batch, a folder of this catalog"
+                request.overwrite_checks = { ["1"] = { destination = "/a/Batch" }, ["2"] = { reason = reason } }
+                if hdr then
+                    request.settings = { enableHDRDisplay = true }
+                    request.hdr_modes = {
+                        { photo_id = "1", settings = { HDREditMode = 1 } },
+                        { photo_id = "2", settings = { HDREditMode = 1 } },
+                    }
+                end
+                local reply = handler.exportPhotos(request)
+                assert.are.equal(1, #reply.data.files)
+                assert.are.equal("1", reply.data.files[1].photo_id)
+                assert.are.same({ { photo_id = "2", reason = reason } }, reply.failed)
+            end)
+        end
+
+        local function groupedOverwrite(ids, onFirstExport)
+            local files = FakeExportPresets.defaultFiles()
+            local preset = FakeExportPresets.ROOT .. "/User Presets/To Prints.lrtemplate"
+            files[preset] = files[preset]:gsub("specificFolder", "sourceFolder")
+            files["/c/Batch/c.jpg"] = "original"
+            local photos = {
+                photoOf("1", nil, "/a/a.jpg"),
+                photoOf("2", nil, "/b/b.jpg"),
+                photoOf("3", nil, "/c/c.jpg"),
+                photoOf("4", nil, "/d/d.jpg"),
+                photoOf("5", nil, "/b/Batch/c.jpg"),
+            }
+            local folders = {
+                helper.fakeFolder("/a", { photos[1] }),
+                helper.fakeFolder("/b", { photos[2] }),
+                helper.fakeFolder("/c", { photos[3] }),
+                helper.fakeFolder("/d", { photos[4] }),
+                helper.fakeFolder("/b/Batch", { photos[5] }),
+            }
+            local _, handler, exported, sessions = FakeExportPresets.setup({
+                files = files,
+                folders = folders,
+                photos = photos,
+                onExport = function(photo)
+                    if photo == photos[1] then onFirstExport(folders, photos, files) end
+                end,
+            })
+            local request = {
+                photo_ids = ids,
+                export_preset = "To Prints",
+                on_existing = "overwrite",
+            }
+            request.checked_catalog_folders = handler.readExportFolders(request).catalog_folders
+            request.overwrite_checks = {
+                ["1"] = { destination = "/a/Batch" },
+                ["2"] = { reason = "conflict" },
+                ["3"] = { destination = "/c/Batch" },
+                ["4"] = { destination = "/d/Batch" },
+            }
+            return handler.exportPhotos(request), files, exported, sessions
+        end
+
+        it("stops before planning another overwrite group after an import into its destination", function()
+            local reply, files, exported, sessions = groupedOverwrite({ "1", "2", "3", "4" }, function(folders)
+                local imported = (import "LrApplication").activeCatalog():addPhoto("/c/Batch/c.jpg")
+                folders[#folders + 1] = helper.fakeFolder("/c/Batch", { imported })
+            end)
+            assert.are.equal("original", files["/c/Batch/c.jpg"])
+            assert.are.same({ { "1" } }, sessionPhotos(exported))
+            assert.are.same({ { "1" }, { "1" } }, sessionPhotos(sessions))
+            assert.are.same({ { photo_id = "1", path = "/a/Batch/a.jpg" } }, reply.data.files)
+            local retry = "the catalog changed since the folder check; retry export_photos"
+            assert.are.same({
+                { photo_id = "2", reason = "conflict" },
+                { photo_id = "3", reason = retry },
+                { photo_id = "4", reason = retry },
+            }, reply.failed)
+        end)
+
+        for _, ids in ipairs({ { "1", "2", "3", "4" }, { "1", "2", "4", "3" } }) do
+            it("refuses a moved photo before planning its overwrite in order " .. table.concat(ids), function()
+                local reply, files, exported, sessions = groupedOverwrite(ids, function(folders, photos, disk)
+                    photos[3]:setRawMetadata("path", "/b/c.jpg")
+                    disk["/b/c.jpg"], disk["/c/c.jpg"] = disk["/c/c.jpg"], nil
+                    folders[2] = helper.fakeFolder("/b", { photos[2], photos[3] })
+                    folders[3] = helper.fakeFolder("/c")
+                end)
+                assert.are.equal("original", files["/b/Batch/c.jpg"])
+                assert.are.same({ { "1" }, { "4" } }, sessionPhotos(exported))
+                assert.are.same({ { "1" }, { "1" }, { "4" }, { "4" } }, sessionPhotos(sessions))
+                assert.are.same({
+                    { photo_id = "1", path = "/a/Batch/a.jpg" },
+                    { photo_id = "4", path = "/d/Batch/d.jpg" },
+                }, reply.data.files)
+                assert.are.same({
+                    { photo_id = "2", reason = "conflict" },
+                    {
+                        photo_id = "3",
+                        reason = "its export folder changed since the folder check; retry export_photos",
+                    },
+                }, reply.failed)
+            end)
+        end
+
+        it("keeps HDR failures and remaining inputs ahead of destination conflicts", function()
+            local handler, request = prints("sourceFolder")
+            request.settings = { enableHDRDisplay = true }
+            request.hdr_modes = { { photo_id = "1", settings = { HDREditMode = 0 } }, { remaining = true } }
+            request.overwrite_checks = { ["1"] = { reason = "conflict" }, ["2"] = { reason = "conflict" } }
+            local reply = handler.exportPhotos(request)
+            assert.are.same({ "2" }, reply.remaining)
+            assert.are.equal("1", reply.failed[1].photo_id)
+            assert.matches("HDR output needs an HDR edit", reply.failed[1].reason)
+        end)
+
+        it("applies the offline spelling check only to the affected photo", function()
+            local handler, request = prints("sourceFolder", { helper.fakeFolder("/B/Batch") })
+            request.checked_catalog_folders = { "/B/Batch" }
+            request.overwrite_checks = { ["1"] = { destination = "/a/Batch" }, ["2"] = { destination = "/b/Batch" } }
+            local reply = handler.exportPhotos(request)
+            assert.are.equal(1, #reply.data.files)
+            assert.are.equal("1", reply.data.files[1].photo_id)
+            assert.are.equal("2", reply.failed[1].photo_id)
+            assert.matches("/b/Batch, a folder of this catalog", reply.failed[1].reason)
+        end)
+
+        it("refuses an unapproved second source folder before creating a session", function()
+            local handler, request, sessions = prints("sourceFolder")
+            request.checked_catalog_folders = { "/catalog/Batch" }
+            request.overwrite_checks = { ["1"] = { destination = "/a/Batch" } }
+            local err = helper.failedOf(function() handler.exportPhotos(request) end)
+            assert.truthy(err:find("destination", 1, true), err)
+            assert.are.same({}, sessions)
+        end)
+
+        it("exports the eligible source folder alongside a held HDR photo in a different folder", function()
+            local handler, request = prints("sourceFolder")
+            request.checked_catalog_folders = { "/catalog/Batch" }
+            request.overwrite_checks = { ["1"] = { destination = "/a/Batch" }, ["2"] = { reason = "conflict" } }
+            request.settings = { enableHDRDisplay = true }
+            request.hdr_modes = {
+                { photo_id = "1", settings = { HDREditMode = 1 } },
+                { photo_id = "2", settings = { HDREditMode = 0 } },
+            }
+            local reply = handler.exportPhotos(request)
+            assert.is_nil(reply.problem)
+            assert.are.equal("1", reply.data.files[1].photo_id)
+            assert.are.equal("2", reply.failed[1].photo_id)
+            assert.matches("HDR output needs an HDR edit", reply.failed[1].reason)
+        end)
+
+        it("refuses an overwrite without server approval", function()
+            local handler, request, sessions = prints("specificFolder")
+            local err = helper.failedOf(function() handler.exportPhotos(request) end)
+            assert.truthy(err:find("destination", 1, true), err)
+            assert.are.same({}, sessions)
+        end)
+
         it("still overwrites outside the catalog, and renames into a catalog folder", function()
             local _, Handler, calls = catalogSetup()
-            Handler.exportPhotos({ photo_ids = { "2" }, destination = "/elsewhere", on_existing = "overwrite" })
+            Handler.exportPhotos({
+                photo_ids = { "2" },
+                destination = "/elsewhere",
+                on_existing = "overwrite",
+                checked_catalog_folders = checked,
+                overwrite_checks = { ["2"] = { destination = "/elsewhere" } },
+            })
             Handler.exportPhotos({ photo_ids = { "2" }, destination = "/archive/2026", on_existing = "rename" })
             assert.are.equal(2, #calls)
         end)
@@ -2259,7 +2545,7 @@ describe("HandlerExport.exportPhotos file names in one call", function()
     it("names_end_with_the_call: lets the next call use the same names", function()
         local photos = { master(), photoOf("50000", nil, "/p/IMG_2.CR2") }
         local _, Handler = setup({ photos = photos })
-        local request = { photo_ids = { "46891", "50000" }, destination = "/out", on_existing = "overwrite" }
+        local request = requestFor(photos, { on_existing = "overwrite" })
         local first = pathsOf(Handler.exportPhotos(request))
         assert.are.same({ "/out/IMG_1.jpg", "/out/IMG_2.jpg" }, first)
         assert.are.same(first, pathsOf(Handler.exportPhotos(request)))

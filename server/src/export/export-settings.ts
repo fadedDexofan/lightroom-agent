@@ -45,6 +45,9 @@ export const EXPORT_SETTINGS: readonly ExportSetting[] = [
   { name: "extensionCase", type: "string", values: ["lowercase", "uppercase"] },
 ];
 
+export const CATALOG_OVERWRITE_REFUSAL =
+  "on_existing overwrite would export into %s, a folder of this catalog, and could replace a cataloged photo's file; choose a folder outside the catalog or on_existing rename or skip";
+
 interface ExportFormat {
   readonly name: string;
   readonly session: string;

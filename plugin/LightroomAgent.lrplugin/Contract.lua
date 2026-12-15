@@ -59,6 +59,7 @@ return {
         prepare_renders = { "export/HandlerPreview", "prepareRenders" },
         project_focus_subjects = { "catalog/HandlerMetadata", "projectFocusSubjects" },
         read_develop_ranges = { "develop/HandlerDevelopKeys", "ranges" },
+        read_export_folders = { "export/HandlerExport", "readExportFolders" },
         read_focus_sources = { "catalog/HandlerMetadata", "getFocusSources" },
         read_lens_profiles = { "develop/HandlerLensProfile", "read" },
         read_photo_metadata = { "catalog/HandlerMetadata", "getPhotoMetadata" },
@@ -379,6 +380,7 @@ return {
             values = { "lowercase", "uppercase" },
         },
     },
+    CATALOG_OVERWRITE_REFUSAL = "on_existing overwrite would export into %s, a folder of this catalog, and could replace a cataloged photo's file; choose a folder outside the catalog or on_existing rename or skip",
     EXPORT_FORMATS = {
         { name = "jpeg", session = "JPEG" },
         { name = "png", session = "PNG" },
@@ -518,5 +520,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.1",
-    BUILD = "4c3013248437e76f",
+    BUILD = "4c81d02c8d129e16",
 }
