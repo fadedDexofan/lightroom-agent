@@ -312,6 +312,7 @@ dependencies = [
  "num-traits",
  "ort",
  "rawler",
+ "rayon",
  "serde",
  "serde_json",
 ]
