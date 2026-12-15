@@ -7,7 +7,7 @@ local SWATCH = "1.000000, 0.900000, 0.400000, 0.100000, -0.200000, 0.300000, 0.6
 local function setup(entries)
     local Handler, stores, calls, catalog = Store.guardedHandler(
         "masks/HandlerMaskRead",
-        { "masks/MaskCurves", "masks/MaskPointColors" },
+        { "masks/MaskCurves", "masks/MaskPointColors", "masks/HandlerMasks" },
         {
             photos = {
                 {
@@ -45,6 +45,8 @@ describe("HandlerMaskRead.getMask", function()
 
         assert.are.equal("1", r.photo_id)
         assert.are.equal("mask-a", r.mask_id)
+        assert.is_nil(r.unreadable)
+        assert.is_nil(r.swatch_count)
         assert.are.equal(0.5, r.adjustments.local_Exposure)
         assert.are.equal(10, r.adjustments.local_Contrast)
         assert.are.equal(62, r.adjustments.local_colorgradeMidtoneHue)
@@ -94,24 +96,115 @@ describe("HandlerMaskRead.getMask", function()
         assert.are.same({}, r.swatches)
     end)
 
-    it("refuses point_colors naming a swatch Lightroom stored unreadably, and still reads the other kinds", function()
-        local Handler = setup({
-            Store.correction("A", { Store.linearComponent({ MaskID = "C1T1" }) }, {
-                CorrectionID = "mask-a",
-                LocalExposure2012 = 0.125,
-                LocalPointColors = { "1.0, 0.5" },
-            }),
-        })
-        local err = helper.failedOf(
-            function() Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-a", kinds = { "point_colors" } }) end
-        )
-        assert.truthy(err:find("Lightroom stored an unreadable Point Color swatch at index 1", 1, true), err)
-
-        local r = Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-a", kinds = { "adjustments", "curves" } })
-
-        assert.are.equal(0.5, r.adjustments.local_Exposure)
-        assert.are.same({ 0, 0, 255, 255 }, r.curves.main)
+    it("lists masks with and without stored curves and reads every absent channel as linear", function()
+        local Handler, ctx = setup()
+        ctx.store.entries[2].MainCurve = nil
+        local context = helper.requestContext()
+        local listed = require("masks/HandlerMasks").listMasks({ photo_ids = { "1" } }, context)
+        assert.are.same({
+            photo_id = "1",
+            count = 2,
+            masks = {
+                {
+                    id = "mask-b",
+                    name = "B",
+                    hidden = false,
+                    tools = { { id = "C2T1", type = "gradient", operation = "add", inverted = false } },
+                },
+                {
+                    id = "mask-a",
+                    name = "A",
+                    hidden = false,
+                    tools = { { id = "C1T1", type = "gradient", operation = "add", inverted = false } },
+                },
+            },
+        }, listed)
+        local line = { 0, 0, 255, 255 }
+        assert.are.same({
+            photo_id = "1",
+            mask_id = "mask-b",
+            curves = { main = line, red = line, green = line, blue = line },
+        }, Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-b", kinds = { "curves" } }, context))
+        assert.are.same({}, context.warnings)
     end)
+
+    for _, case in ipairs({
+        {
+            name = "a malformed swatch",
+            colors = { SWATCH, "1.0, 0.5" },
+            variances = { "0", "0" },
+            count = 2,
+            field = "swatches[2]",
+        },
+        { name = "a swatch with an empty field", colors = { SWATCH .. "," }, count = 1, field = "swatches[1]" },
+        { name = "a keyed color table", colors = { item = SWATCH }, field = "swatches" },
+        {
+            name = "a sparse variance list",
+            colors = { SWATCH },
+            variances = { [2] = "0" },
+            count = 1,
+            field = "swatches",
+        },
+        { name = "a non-list of colors", colors = "bad", field = "swatches" },
+        { name = "a non-list of variances", colors = { SWATCH }, variances = false, count = 1, field = "swatches" },
+        {
+            name = "a short variance list",
+            colors = { SWATCH, SWATCH },
+            variances = { "0" },
+            count = 2,
+            field = "swatches",
+        },
+    }) do
+        it("reports " .. case.name .. " without losing the other kinds", function()
+            local Handler, ctx = setup()
+            ctx.store.entries[1].LocalPointColors = case.colors
+            ctx.store.entries[1].LocalColorVariance = case.variances
+            local context = helper.requestContext()
+            local r = Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-a" }, context)
+
+            assert.are.equal(0.5, r.adjustments.local_Exposure)
+            assert.are.same({ 0, 10, 255, 240 }, r.curves.blue)
+            assert.are.same({ case.field }, r.unreadable)
+            assert.is_nil(r.swatches)
+            assert.are.equal(case.count or require("shared/JSON").null, r.swatch_count)
+            assert.are.same({ "Mask mask-a has unreadable stored values for " .. case.field }, context.warnings)
+        end)
+    end
+
+    it("defaults variance only when its list is absent", function()
+        local Handler, ctx = setup()
+        ctx.store.entries[1].LocalColorVariance = nil
+        local r = Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-a" })
+        assert.are.equal(0, r.swatches[1].Variance)
+        assert.is_nil(r.unreadable)
+    end)
+
+    for _, invalid in ipairs({ "bad", "NaN", "1e999" }) do
+        it("reports only requested unreadable fields for a swatch containing " .. invalid, function()
+            local Handler, ctx = setup()
+            ctx.store.entries[1].LocalPointColors = { (SWATCH:gsub("0%.900000", invalid)) }
+            ctx.store.entries[1].RedCurve = { "0,0", "invalid" }
+            local context = helper.requestContext()
+            local r = Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-a", kinds = { "point_colors" } }, context)
+            assert.are.same({ photo_id = "1", mask_id = "mask-a", swatch_count = 1, unreadable = { "swatches[1]" } }, r)
+            assert.are.same({ "Mask mask-a has unreadable stored values for swatches[1]" }, context.warnings)
+        end)
+
+        it("reports a swatch variance of " .. invalid .. " alongside an unreadable curve", function()
+            local Handler, ctx = setup()
+            ctx.store.entries[1].LocalColorVariance = { invalid }
+            ctx.store.entries[1].RedCurve = { "0,0", "invalid" }
+            local context = helper.requestContext()
+            local r = Handler.getMask({ photo_ids = { "1" }, mask_id = "mask-a" }, context)
+            assert.is_nil(r.swatches)
+            assert.are.equal(1, r.swatch_count)
+            assert.are.same({ "curves.red", "swatches[1]" }, r.unreadable)
+            assert.are.same(
+                { "Mask mask-a has unreadable stored values for curves.red, swatches[1]" },
+                context.warnings
+            )
+        end)
+    end
 
     it("answers an unknown photo with not_found", function()
         local Handler = setup()

@@ -97,20 +97,15 @@ end
 
 local function clampUnit(value) return math.min(1, math.max(0, value)) end
 
-local function finiteValue(token)
-    local value = DecimalText.parse(token)
-    if value and math.abs(value) < math.huge then return value end
-end
-
 function BrushStrokes.positionsOf(paint)
     local radius = paint.Radius
     local flow, centerWeight = tokenValue(paint.Flow), tokenValue(paint.CenterWeight or 0)
     local mode, points = false, {}
     for _, command in ipairs(paint.Dabs) do
         local tag, first, second = tostring(command):match("^(%S+)%s*(%S*)%s*(%S*)")
-        local value = finiteValue(first)
+        local value = DecimalText.parseFinite(first)
         if tag == "d" or tag == "M" then
-            local y = finiteValue(second)
+            local y = DecimalText.parseFinite(second)
             if value and y then
                 if tag == "M" then mode = true end
                 points[#points + 1] = {

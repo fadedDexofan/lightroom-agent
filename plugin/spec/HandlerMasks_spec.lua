@@ -374,6 +374,38 @@ describe("HandlerMasks.listMasks", function()
         end
     )
 
+    for _, case in ipairs({
+        { kind = "luminance", range = { Type = 2, LumRange = "0.2 bad 0.6 0.7" } },
+        { kind = "luminance", name = "a malformed suffix", range = { Type = 2, LumRange = "0.2 0.3 0.6 0.7 ." } },
+        { kind = "depth", range = { Type = -1, DepthRange = "0 0 1" } },
+        { kind = "color", range = { Type = 1, ColorAmount = 0.5, PointModels = { "0 0 bad 0 1 0" } } },
+        {
+            kind = "color",
+            name = "non-finite sample",
+            range = { Type = 1, ColorAmount = 0.5, PointModels = { "1e999 0 0 0 1 0" } },
+        },
+    }) do
+        it("marks only the unreadable range on its tool for " .. (case.name or case.kind), function()
+            local context = helper.requestContext()
+            local tool = { What = "Mask/RangeMask", MaskID = "t-bad", CorrectionRangeMask = case.range }
+            local tools = listed({ correction("m-1", { tool, LUMINANCE }) }, { context = context }).masks[1].tools
+            assert.are.equal(case.kind, tools[1].subtype)
+            assert.are.equal(require("shared/JSON").null, tools[1].range)
+            assert.are.same({ "range" }, tools[1].unreadable)
+            assert.are.same({ min = 0.6, max = 0.9, lower_falloff = 0.1, upper_falloff = 0.1 }, tools[2].range)
+            assert.is_nil(tools[2].unreadable)
+            assert.are.same({ "Tool t-bad has unreadable stored values for range" }, context.warnings)
+        end)
+    end
+
+    it("warns for an unreadable range even before Lightroom names its tool", function()
+        local context = helper.requestContext()
+        local tool = { What = "Mask/RangeMask", CorrectionRangeMask = { Type = 2, LumRange = "bad" } }
+        local result = listed({ correction("m-1", { tool }) }, { context = context })
+        assert.are.equal(require("shared/JSON").null, result.masks[1].tools[1].range)
+        assert.are.same({ "An unnamed tool has unreadable stored values for range" }, context.warnings)
+    end)
+
     it("reports a colour sample pin in the displayed frame of a cropped, rotated photo", function()
         local Handler = setup({
             photos = {

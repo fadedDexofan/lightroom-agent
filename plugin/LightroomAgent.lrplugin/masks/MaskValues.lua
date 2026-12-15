@@ -6,6 +6,7 @@ local JsonValue = PluginLoader.load "shared/JsonValue"
 local LocalSliders = PluginLoader.load "masks/LocalSliders"
 local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local MaskCurves = PluginLoader.load "masks/MaskCurves"
+local MaskFields = PluginLoader.load "masks/MaskFields"
 local MaskPointColors = PluginLoader.load "masks/MaskPointColors"
 local PointColor = PluginLoader.load "develop/PointColor"
 local Reply = PluginLoader.load "shared/Reply"
@@ -34,15 +35,21 @@ local DECODERS = {
         end
         return adjustments
     end,
-    curves = function(entry)
+    curves = function(entry, values)
         local curves = {}
         for _, channel in ipairs(MaskCurves.channels) do
-            curves[channel.name] = MaskCurves.ofEntry(entry, channel)
+            local points = MaskCurves.ofEntry(entry, channel)
+            curves[channel.name] = points or MaskFields.unreadable(values, "curves." .. channel.name)
         end
         return curves
     end,
-    swatches = function(entry)
-        return PointColor.indexed(MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY]))
+    swatches = function(entry, values)
+        local read = MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY])
+        if read.swatches then return PointColor.indexed(read.swatches) end
+        local index = read.unreadableIndex
+        local missing = MaskFields.unreadable(values, index and ("swatches[" .. index .. "]") or "swatches")
+        values.swatch_count = read.count or missing
+        return nil
     end,
 }
 local ALL_KINDS = { "adjustments", "curves", "swatches" }
@@ -50,19 +57,7 @@ local ALL_KINDS = { "adjustments", "curves", "swatches" }
 local function decode(entry, kinds)
     local values = {}
     for _, kind in ipairs(kinds) do
-        values[kind] = DECODERS[kind](entry)
-    end
-    return values
-end
-
-local function writtenValues(entry, kinds)
-    local values = {}
-    for _, kind in ipairs(kinds) do
-        if kind == "swatches" and MaskPointColors.unreadableIndex(entry[COLORS_KEY]) then
-            values.swatch_count = #entry[COLORS_KEY]
-        else
-            values[kind] = DECODERS[kind](entry)
-        end
+        values[kind] = DECODERS[kind](entry, values)
     end
     return values
 end
@@ -150,32 +145,55 @@ local function describeSwatchList(field, actual)
     )
 end
 
+local function requireSwatchLists(entry)
+    local read = MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY])
+    if not read.swatches and not read.unreadableIndex then
+        Reply.refuse("Lightroom stored unreadable Point Color lists")
+    end
+    return read
+end
+
+local function requireReadableSwatches(entry)
+    local read = requireSwatchLists(entry)
+    if read.unreadableIndex then
+        Reply.refuse("Lightroom stored an unreadable Point Color swatch at index " .. read.unreadableIndex)
+    end
+    return read.swatches
+end
+
+local function copySwatchLists(entry)
+    local colors, variances = {}, {}
+    for position, text in ipairs(entry[COLORS_KEY] or {}) do
+        colors[position] = text
+        variances[position] = MaskPointColors.storedVariance(entry[VARIANCE_KEY], position)
+    end
+    return colors, variances
+end
+
+local function swatchFields(colors, variances)
+    return { { key = COLORS_KEY, value = colors }, { key = VARIANCE_KEY, value = variances } }
+end
+
 local function swatchUpdate(maskId, swatch)
     local index, patch = swatch.index, swatch.fields
-    local function swatchesOf(entry)
-        local swatches = MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY])
-        requireSwatch(maskId, index, #swatches)
-        return swatches
-    end
-    local function storedOf(entry)
-        local merged = PointColor.merge(swatchesOf(entry)[index], patch)
+    local function storedOf(current)
+        local merged = PointColor.merge(current, patch)
         PointColor.requireOrderedRanges(merged, index, UNORDERED_RANGE_CONSEQUENCE)
         return MaskPointColors.toStored(merged)
     end
     return {
         name = "Point Color swatch " .. index,
         fieldsFor = function(entry)
-            local colors, variances = {}, {}
-            for position, text in ipairs(entry[COLORS_KEY]) do
-                colors[position] = text
-                variances[position] = MaskPointColors.storedVariance(entry[VARIANCE_KEY], position)
-            end
-            colors[index], variances[index] = storedOf(entry)
-            return { { key = COLORS_KEY, value = colors }, { key = VARIANCE_KEY, value = variances } }
+            local colors, variances = copySwatchLists(entry)
+            local current = requireReadableSwatches(entry)[index]
+            colors[index], variances[index] = storedOf(current)
+            return swatchFields(colors, variances)
         end,
         holds = function(entry)
-            local color, variance = storedOf(entry)
-            return JsonValue.equal(swatchesOf(entry)[index], MaskPointColors.fromStored({ color }, { variance })[1])
+            local swatches = requireReadableSwatches(entry)
+            requireSwatch(maskId, index, #swatches)
+            local color, variance = storedOf(swatches[index])
+            return JsonValue.equal(swatches[index], MaskPointColors.fromStored({ color }, { variance }).swatches[1])
         end,
         describe = function(field, actual)
             return string.format(
@@ -193,18 +211,14 @@ local function swatchDelete(maskId, swatch)
     return {
         name = "the deletion of Point Color swatch " .. index,
         fieldsFor = function(entry)
-            local colors, variances = {}, {}
-            for position, text in ipairs(entry[COLORS_KEY]) do
-                if position ~= index then
-                    colors[#colors + 1] = text
-                    variances[#variances + 1] = MaskPointColors.storedVariance(entry[VARIANCE_KEY], position)
-                end
-            end
-            if #colors == 0 then return { { key = COLORS_KEY }, { key = VARIANCE_KEY } } end
-            return { { key = COLORS_KEY, value = colors }, { key = VARIANCE_KEY, value = variances } }
+            local colors, variances = copySwatchLists(entry)
+            table.remove(colors, index)
+            table.remove(variances, index)
+            if #colors == 0 then return swatchFields() end
+            return swatchFields(colors, variances)
         end,
         holds = function(entry)
-            requireSwatch(maskId, index, type(entry[COLORS_KEY]) == "table" and #entry[COLORS_KEY] or 0)
+            requireSwatch(maskId, index, requireSwatchLists(entry).count)
             return false
         end,
         describe = describeSwatchList,
@@ -214,42 +228,41 @@ end
 local function swatchesClear()
     return {
         name = "clearing the Point Color swatches",
-        fieldsFor = function() return { { key = COLORS_KEY }, { key = VARIANCE_KEY } } end,
-        holds = function(entry) return entry[COLORS_KEY] == nil and entry[VARIANCE_KEY] == nil end,
+        fieldsFor = function() return swatchFields() end,
+        holds = function(entry)
+            requireSwatchLists(entry)
+            return entry[COLORS_KEY] == nil and entry[VARIANCE_KEY] == nil
+        end,
         describe = describeSwatchList,
     }
 end
 
 local function swatchAdd(maskId, swatch)
     local added = PointColor.newSwatch(swatch.fields)
-    local function existing(entry)
-        local swatches = MaskPointColors.fromStored(entry[COLORS_KEY], entry[VARIANCE_KEY])
-        if #swatches >= Contract.POINT_COLOR.max_swatches then
-            Reply.refuse(
-                string.format(
-                    "Mask %s already holds %d Point Color swatches, the most Lightroom allows",
-                    tostring(maskId),
-                    Contract.POINT_COLOR.max_swatches
-                )
-            )
-        end
-        PointColor.requireNewSource(swatches, added, "Mask " .. tostring(maskId), Contract.STORED_MASK_DECIMAL_PLACES)
-        return swatches
-    end
     return {
         name = "the new Point Color swatch",
         fieldsFor = function(entry)
-            local count = #existing(entry)
-            local colors, variances = {}, {}
-            for position = 1, count do
-                colors[position] = entry[COLORS_KEY][position]
-                variances[position] = MaskPointColors.storedVariance(entry[VARIANCE_KEY], position)
-            end
-            colors[count + 1], variances[count + 1] = MaskPointColors.toStored(added)
-            return { { key = COLORS_KEY, value = colors }, { key = VARIANCE_KEY, value = variances } }
+            local colors, variances = copySwatchLists(entry)
+            colors[#colors + 1], variances[#variances + 1] = MaskPointColors.toStored(added)
+            return swatchFields(colors, variances)
         end,
         holds = function(entry)
-            existing(entry)
+            local swatches = requireReadableSwatches(entry)
+            if #swatches >= Contract.POINT_COLOR.max_swatches then
+                Reply.refuse(
+                    string.format(
+                        "Mask %s already holds %d Point Color swatches, the most Lightroom allows",
+                        tostring(maskId),
+                        Contract.POINT_COLOR.max_swatches
+                    )
+                )
+            end
+            PointColor.requireNewSource(
+                swatches,
+                added,
+                "Mask " .. tostring(maskId),
+                Contract.STORED_MASK_DECIMAL_PLACES
+            )
             return false
         end,
         describe = describeSwatchList,
@@ -359,7 +372,7 @@ local function submitEdits(context, catalog, photo, maskId, description, kinds, 
     })
     if plan == nil then
         local _, current = MaskAddressing.mask(photo, submitted.entries, maskId)
-        local values = writtenValues(current, kinds)
+        local values = decode(current, kinds)
         return { before = values, after = values, written = {} }
     end
     if #plan > 0 and before.CorrectionActive == false then
@@ -372,8 +385,8 @@ local function submitEdits(context, catalog, photo, maskId, description, kinds, 
         )
     end
     return {
-        before = writtenValues(before, kinds),
-        after = writtenValues(submitted.entries[index], kinds),
+        before = decode(before, kinds),
+        after = decode(submitted.entries[index], kinds),
         written = keysOf(plan),
     }
 end

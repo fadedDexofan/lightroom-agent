@@ -348,22 +348,14 @@ local function planConstruction(before, proposed)
     return plan
 end
 
-local function numbersIn(text)
-    local numbers = {}
-    for token in text:gmatch("%S+") do
-        numbers[#numbers + 1] = DecimalText.parse(token)
-    end
-    return numbers
-end
-
 local function isNumberList(text) return text:match("^[%d%.%-%s]+$") ~= nil end
 
 local function sameNumberList(expected, actual)
     if not (isNumberList(expected) and isNumberList(actual)) then return false end
-    local left, right = numbersIn(expected), numbersIn(actual)
-    if #left == 0 or #left ~= #right then return false end
+    local left, right = DecimalText.parseList(expected), DecimalText.parseList(actual)
+    if not left or not right or #left == 0 or #left ~= #right then return false end
     for index = 1, #left do
-        if left[index] == nil or right[index] == nil or not closeEnough(left[index], right[index]) then return false end
+        if not closeEnough(left[index], right[index]) then return false end
     end
     return true
 end
@@ -620,6 +612,7 @@ function GuardedMaskWrite.apply(context, catalog, photo, spec)
             MaskWriteAdmission.requireAdmitted(admission, settings.ProcessVersion, "masks")
             local read = deepClone(entries)
             local proposed = spec.build(entries)
+            if proposed == CatalogWrite.NOTHING then return nil end
             if type(proposed) ~= "table" then error("mask change produced no mask list", 0) end
             plan = planConstruction(read, proposed)
             return proposed

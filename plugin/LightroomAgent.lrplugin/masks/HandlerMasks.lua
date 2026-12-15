@@ -9,6 +9,7 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local GradientGeometry = PluginLoader.load "masks/GradientGeometry"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local Log = PluginLoader.load "shared/Log"
+local MaskFields = PluginLoader.load "masks/MaskFields"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local RangeMaskGeometry = PluginLoader.load "masks/RangeMaskGeometry"
@@ -110,7 +111,8 @@ function MaskHandler.listMasks(args, context)
             end
             if not frame then return end
         end
-        tool.range = select(2, RangeMaskGeometry.rangeOf(component, frame))
+        local _, range = RangeMaskGeometry.rangeOf(component, frame)
+        tool.range = MaskFields.toolValue(context, tool, "range", range)
     end)
     Log.info(string.format("Listed %d masks on photo %s", #masks, photoId))
     return { photo_id = photoId, count = #masks, masks = masks }

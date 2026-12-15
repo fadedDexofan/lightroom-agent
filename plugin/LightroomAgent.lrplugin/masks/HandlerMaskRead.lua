@@ -22,7 +22,7 @@ local function kindsOf(value)
     return ordered
 end
 
-function MaskReadHandler.getMask(args)
+function MaskReadHandler.getMask(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
     local fields = {}
@@ -30,6 +30,11 @@ function MaskReadHandler.getMask(args)
         fields[#fields + 1] = RESULT_FIELD[kind]
     end
     local result = MaskValues.read(catalog, photo, args.mask_id, fields)
+    if result.unreadable then
+        context:warn(
+            "Mask " .. args.mask_id .. " has unreadable stored values for " .. table.concat(result.unreadable, ", ")
+        )
+    end
     result.photo_id = tostring(photo.localIdentifier)
     result.mask_id = args.mask_id
     return result

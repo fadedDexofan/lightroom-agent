@@ -35,6 +35,39 @@ local function savedSetup()
     return Handler, stores["1"], calls.modules
 end
 
+describe("unreadable Point Color lists", function()
+    for _, case in ipairs({
+        {
+            action = "add",
+            key = "LocalPointColors",
+            value = "bad",
+            swatch = { SrcHue = 4, SrcSat = 0.5, SrcLum = 0.5 },
+        },
+        { action = "update", key = "LocalColorVariance", value = "bad", index = 1, swatch = { HueShift = 0.25 } },
+        { action = "delete", key = "LocalColorVariance", value = { "0.25" }, index = 1 },
+        { action = "clear", key = "LocalPointColors", value = false },
+    }) do
+        it("refuses " .. case.action .. " before writing over malformed " .. case.key, function()
+            local Handler, store = savedSetup()
+            store.entries[1][case.key] = case.value
+            local refusal = helper.failedOf(
+                function()
+                    Handler.editMaskPointColors({
+                        photo_ids = { "1" },
+                        mask_id = "mask-a",
+                        action = case.action,
+                        index = case.index,
+                        swatch = case.swatch,
+                    })
+                end
+            )
+            assert.matches("unreadable Point Color", refusal, 1, true)
+            assert.are.equal(0, store.attempts)
+            assert.are.same(case.value, store.entries[1][case.key])
+        end)
+    end
+end)
+
 describe("HandlerMaskPointColors.editMaskPointColors add in the saved settings", function()
     local DEFAULT_AT_HUE_4 = "4.000000, 0.500000, 0.500000, 0.000000, 0.000000, 0.000000, 0.500000, 0.000000, 0.333333,"
         .. " 0.666667, 1.000000, 0.000000, 0.320000, 0.680000, 1.000000, 0.005357, 0.555357, 0.915357, 1.000000"
@@ -231,6 +264,26 @@ describe("HandlerMaskPointColors.editMaskPointColors add beside a held source co
 end)
 
 describe("HandlerMaskPointColors.editMaskPointColors update", function()
+    it("does not replace an unreadable variance with zero when updating another field", function()
+        local Handler, store = savedSetup()
+        store.entries[1].LocalColorVariance[2] = "bad"
+        local outcome, refusal = helper.outcomeOf(
+            function(context)
+                Handler.editMaskPointColors({
+                    photo_ids = { "1" },
+                    mask_id = "mask-a",
+                    action = "update",
+                    index = 2,
+                    swatch = { HueShift = 0.25 },
+                }, context)
+            end
+        )
+        assert.are.equal("bad", store.entries[1].LocalColorVariance[2])
+        assert.are.equal("failed", outcome)
+        assert.matches("Lightroom stored an unreadable Point Color swatch at index 2", refusal, 1, true)
+        assert.are.equal(0, store.attempts)
+    end)
+
     it("changes only the given fields of the numbered swatch in the saved settings, without Develop", function()
         local Handler, store, modules = savedSetup()
         local otherMask = Store.clone(store.entries[2])
