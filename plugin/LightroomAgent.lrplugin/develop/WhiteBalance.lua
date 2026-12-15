@@ -1,3 +1,5 @@
+local LrTasks = import "LrTasks"
+
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local Contract = PluginLoader.load "Contract"
@@ -117,13 +119,23 @@ local function valuePair(kind, stored)
     if FileKind.of(kind) == "raw" then return ABSOLUTE end
 end
 
-local function modeOf(settings)
+function WhiteBalance.modeOf(settings)
     local label = settings[LABEL.key]
     if label == "Auto" or label == "As Shot" then return label end
 end
 
+function WhiteBalance.takeMode(settings)
+    local mode = WhiteBalance.modeOf(settings)
+    if mode then
+        for _, key in ipairs(WhiteBalance.KEYS) do
+            settings[key] = nil
+        end
+    end
+    return mode
+end
+
 function WhiteBalance.derivedMode(settings)
-    local mode = modeOf(settings)
+    local mode = WhiteBalance.modeOf(settings)
     if not mode then return nil end
     for key in pairs(SLIDERS) do
         if settings[key] ~= nil then
@@ -138,8 +150,7 @@ function WhiteBalance.refusal(kind, saved, written, merged)
     local temperature, tint = written.IncrementalTemperature, written.IncrementalTint
     local label = written[LABEL.key]
     local increments = temperature ~= nil or tint ~= nil
-    local mode = modeOf(written)
-    if #given == 0 and not increments and not mode and label ~= LABEL.value then return nil end
+    if #given == 0 and not increments and label ~= LABEL.value then return nil end
     local pair = valuePair(kind, saved)
     if kind == "DNG" and not pair then
         return "this DNG's WhiteBalance type is unknown: expected either Temperature and Tint or"
@@ -164,11 +175,6 @@ function WhiteBalance.refusal(kind, saved, written, merged)
         if #given == 0 then return nil end
         if kind == "DNG" then return "this DNG uses IncrementalTemperature and IncrementalTint" end
         return outsideRawReason(FileKind.of(kind) and kind)
-    end
-    if #given == 0 and mode then
-        if label == "As Shot" then return nil end
-        return 'WhiteBalance "Auto" alone may leave the current values unchanged.'
-            .. " Use apply_auto_adjustments with white_balance true"
     end
     if #missing == 0 or #missingAndGiven(stored) == 0 then return nil end
     return unpairedReason(missing, given)
@@ -200,43 +206,54 @@ local function modeProblems(mode, pair, before, after)
         end
         return {}
     end
+    if not before then return {} end
     for key in pairs(actual) do
         if before[key] ~= after[key] then return {} end
     end
-    return { "the white balance sliders still have their previous values" }
+    return {
+        "the slider values equal those stored before the write. The photo may already be at As Shot, so read the photo before any retry",
+    }
 end
 
-function WhiteBalance.writeMode(context, catalog, photo, mode, check, warningPhotoId)
-    local before, pair
-    local result = GuardedSettingsWrite.submit(context, catalog, photo, MODE_PART, {
-        description = "Set White Balance " .. mode,
-        write = CatalogWrite.nativeDevelopSettings,
-        build = function(previous, _, reading)
-            check(reading)
-            if previous.WhiteBalance == mode then return nil end
-            before = previous
-            local kind = photo:getRawMetadata("fileFormat")
-            pair = FileKind.of(kind) == "rendered" and INCREMENTAL or valuePair(kind, previous)
-            return { WhiteBalance = mode }
-        end,
-        mismatches = function(actual) return modeProblems(mode, pair, before, actual) end,
-    })
-    if #result.problems > 0 then
-        Reply.refuse("Lightroom did not confirm " .. mode .. " white balance. " .. table.concat(result.problems, ", "))
-    end
-    if not result.written then
-        context:warn(
-            string.format(
-                "The white balance on photo %s was unchanged. The label already reads %s.",
-                warningPhotoId,
-                mode
+function WhiteBalance.writeMode(context, catalog, photo, mode, check)
+    local function submit(label, build, mismatches)
+        local result = GuardedSettingsWrite.submit(context, catalog, photo, MODE_PART, {
+            description = "Set White Balance " .. label,
+            write = CatalogWrite.nativeDevelopSettings,
+            build = function(previous, _, reading)
+                if check then check(reading) end
+                return build(previous)
+            end,
+            mismatches = mismatches,
+        })
+        if #result.problems > 0 then
+            Reply.refuse(
+                "Lightroom did not confirm " .. label .. " white balance. " .. table.concat(result.problems, ", ")
             )
-        )
+        end
+        return result
+    end
+
+    local custom = submit(LABEL.value, function(previous)
+        if previous.WhiteBalance == mode then return { WhiteBalance = LABEL.value } end
+    end, function(actual) return actual.WhiteBalance == LABEL.value and {} or { "expected WhiteBalance Custom" } end)
+    local before, pair
+    local ok, result = LrTasks.pcall(submit, mode, function(previous)
+        if not custom.written then before = previous end
+        local kind = photo:getRawMetadata("fileFormat")
+        pair = FileKind.of(kind) == "rendered" and INCREMENTAL or valuePair(kind, before or custom.previous)
+        return { WhiteBalance = mode }
+    end, function(actual) return modeProblems(mode, pair, before, actual) end)
+    if not ok then
+        if not custom.written then error(result, 0) end
+        local advice = #context.ledger:since(custom.written) == 0
+                and "The photo is at Custom. Please request " .. mode .. " again"
+            or "The mode may have landed. Please read the photo before any retry"
+        Reply.refuse(Reply.messageOf(result) .. ". " .. advice)
     end
     local balance = DevelopReadBack.fromValues(result.actual)
     return function(stored)
-        local resultOfMode =
-            SettingsChanges.compare(balance, stored, { scope = WhiteBalance.inFamily, fillIn = not result.written })
+        local resultOfMode = SettingsChanges.compare(balance, stored, { scope = WhiteBalance.inFamily })
         if resultOfMode.unavailableCount > 0 then return SettingsChanges.unverified(resultOfMode) end
         if resultOfMode.changeCount > 0 then
             return "The white balance changed after the mode check. " .. SettingsChanges.listed(resultOfMode.changes)

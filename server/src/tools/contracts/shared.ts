@@ -173,6 +173,9 @@ export const CATALOG_WRITE_WAIT_SECONDS = 10;
 
 export const AI_MASK_COMPUTE_WAIT_SECONDS = 30;
 
+export const WHITE_BALANCE_MODE =
+  "Lightroom derives the values in a separate history step before the ordinary keys. If the label already matches, the tool writes Custom and then the mode in two history steps to refresh the values. An unconfirmed mode or pair stops the write and makes the photo unknown. Read the photo before retrying.";
+
 export const WHITE_BALANCE_LIMITS =
   'on a raw photo, Temperature, Tint or WhiteBalance "Custom" needs both values in the write or both already stored. On a DNG the saved pair decides the rule. A DNG storing only Temperature and Tint follows the raw rules. A DNG storing only IncrementalTemperature and IncrementalTint follows the rendered rules. If the DNG pair is missing, incomplete or mixed, the tool refuses white balance values and the Custom label. Temperature and Tint are refused on rendered photos and unknown file kinds';
 

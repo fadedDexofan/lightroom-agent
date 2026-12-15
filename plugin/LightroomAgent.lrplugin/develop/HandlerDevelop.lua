@@ -39,12 +39,15 @@ local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 
 local DevelopHandler = {}
 
-local SETTINGS_BATCH_RESERVE_SECONDS = 10
+local SETTINGS_BATCH_SECONDS = Contract.SETTINGS_BATCH_SECONDS
 
-local function batchReserve(gates, computesAIMasks)
-    return SETTINGS_BATCH_RESERVE_SECONDS
-        + gates * CatalogWrite.WAIT_SECONDS
-        + (computesAIMasks and Contract.AI_MASK_COMPUTE_WAIT_SECONDS or 0)
+local function settingsReserve(mode, rest)
+    if not mode then return SETTINGS_BATCH_SECONDS.oneGate end
+    return next(rest) and SETTINGS_BATCH_SECONDS.threeGates or SETTINGS_BATCH_SECONDS.twoGates
+end
+
+local function maskReserve(gates, computesAIMasks)
+    return gates * CatalogWrite.WAIT_SECONDS + (computesAIMasks and Contract.AI_MASK_COMPUTE_WAIT_SECONDS or 0)
 end
 
 local STYLE_KEYS = {}
@@ -305,6 +308,8 @@ local function settingsOfSource(args)
         if value == nil then Reply.refuse("Source photo has no develop setting: " .. key) end
         captured[key] = value
     end
+    local mode = WhiteBalance.takeMode(captured)
+    if mode then captured.WhiteBalance = mode end
     if args.masks then captured.MaskGroupBasedCorrections = PresetMasks.capture(sourceSettings) end
     return captured
 end
@@ -434,16 +439,18 @@ local function previewValue(value)
     return value
 end
 
-local function previewPlan(settings, masks)
+local function previewPlan(settings, masks, mode)
     local planned = {}
     for key, value in pairs(settings) do
         planned[key] = value
     end
+    if mode then planned.WhiteBalance = mode end
     if masks then planned.MaskGroupBasedCorrections = masks end
     return {
         keys = JsonValue.sortedKeys(planned),
         values = DevelopReadBack.fromValues(planned),
         masks = masks ~= nil,
+        mode = mode,
     }
 end
 
@@ -524,7 +531,8 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
             changes[change.key] = true
         end
         local detail = { id = tostring(entry.id), changes = {} }
-        local changed = target.whiteBalance ~= nil and target.whiteBalance.disposition == "pasted"
+        if plan.mode then detail.derived_on_write = { "Temperature", "Tint" } end
+        local changed = plan.mode ~= nil or target.whiteBalance ~= nil and target.whiteBalance.disposition == "pasted"
         for _, key in ipairs(plan.keys) do
             if declaredPresetOnly and reading:state(key) ~= "settled" then
                 result.unknown_current_totals[key] = (result.unknown_current_totals[key] or 0) + 1
@@ -647,7 +655,7 @@ local function presetOperation(context, catalog, selectedPreset, presetSettings,
         end
     return {
         apply = applyOne,
-        reserve = batchReserve(computes and 2 or 1, computes),
+        reserve = SETTINGS_BATCH_SECONDS.oneGate + maskReserve(computes and 1 or 0, computes),
         ai = aiPreset,
         preflight = preflight,
     }
@@ -749,7 +757,7 @@ function DevelopHandler.setProfile(args, context)
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
         progress = "Setting profiles",
-        reserveSeconds = batchReserve(1) + DevelopReadBack.WRITE_SETTLE_SECONDS,
+        reserveSeconds = SETTINGS_BATCH_SECONDS.oneGate + DevelopReadBack.WRITE_SETTLE_SECONDS,
         each = function(photo) return profilePhoto(context, catalog, photo, args) end,
     })
     return PhotoBatch.reply(batch, function(results) return { results = results } end)
@@ -792,7 +800,8 @@ local function identitiesOf(catalog, photos)
     end
 end
 
-local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks, refusalInGate)
+local function copyKeys(context, catalog, photo, settings, payload, masks, aiMasks, refusalInGate)
+    local rest = payload.rest
     local existing = settings.MaskGroupBasedCorrections
     local target = {
         processVersion = settings.ProcessVersion,
@@ -805,12 +814,15 @@ local function copyKeys(context, catalog, photo, settings, rest, masks, aiMasks,
             LrTasks.pcall(replaceMasks, context, catalog, photo, target, masks, aiMasks, rest.ProcessVersion)
         if not masked then error("the masks could not be copied: " .. Reply.messageOf(previous), 0) end
     end
+    local compare = payload.mode and WhiteBalance.writeMode(context, catalog, photo, payload.mode)
     local refusal
-    CatalogWrite.developSettings(context, catalog, photo, "Copy Develop Settings", function()
-        refusal = refusalInGate()
-        return not refusal and rest or nil
-    end)
-    return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}, refusal
+    if next(rest) then
+        CatalogWrite.developSettings(context, catalog, photo, "Copy Develop Settings", function()
+            refusal = refusalInGate()
+            return not refusal and rest or nil
+        end)
+    end
+    return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}, refusal, compare
 end
 
 local function masksOf(settings)
@@ -842,9 +854,21 @@ end
 
 local function copyPayload(sourceSettings, names, masks, skip)
     local rest, absent = copiedSettings(sourceSettings, names, skip)
+    local mode = WhiteBalance.takeMode(rest)
     local requested = DevelopReadBack.writtenKeys(rest)
+    if mode then
+        for _, key in ipairs(WhiteBalance.KEYS) do
+            requested[key] = true
+        end
+    end
     if masks then requested.MaskGroupBasedCorrections = true end
-    return { rest = rest, absent = absent, requested = requested, empty = masks == nil and next(rest) == nil }
+    return {
+        rest = rest,
+        mode = mode,
+        absent = absent,
+        requested = requested,
+        empty = not mode and masks == nil and next(rest) == nil,
+    }
 end
 
 local function maskRefusal(catalog, photo, settings, masks, processVersion)
@@ -1009,8 +1033,10 @@ function DevelopHandler.copyDevelopSettings(args, context)
         if not named and balanceProblem then
             context:warn("A full copy leaves the white balance on each target. " .. balanceProblem)
         end
-        local plans =
-            { [whole] = previewPlan(whole.rest, masks), [withoutBalance] = previewPlan(withoutBalance.rest, masks) }
+        local plans = {
+            [whole] = previewPlan(whole.rest, masks, whole.mode),
+            [withoutBalance] = previewPlan(withoutBalance.rest, masks),
+        }
         local unwritten = previewPlan({})
         local preview, remaining = previewDevelopSettings(context, catalog, entries, resolved, function(photo, current)
             local decision, payload = balancePlan(photo, current)
@@ -1073,15 +1099,15 @@ function DevelopHandler.copyDevelopSettings(args, context)
             entry.settings = payload.rest
             entry.pastedKeys = result.requiredKeys
             entry.unchanged = payload.empty and result.changedNothing
-            local changes = {}
+            local changes, compareMode = {}, nil
             if not payload.empty then
                 local refused
-                entry.masksRemoved, changes, refused = copyKeys(
+                entry.masksRemoved, changes, refused, compareMode = copyKeys(
                     context,
                     catalog,
                     photo,
                     settings,
-                    payload.rest,
+                    payload,
                     masks,
                     aiMasks,
                     function() return balanceRefusal(photo, payload) end
@@ -1101,6 +1127,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
             local baseline = result.reading or before
             entry.compare = function(stored)
                 local problem = ProfileLook.finalProblem(baseline, stored, skipped, entry.unchanged)
+                local drift = compareMode and compareMode(stored)
+                if drift then problem = problem and problem .. "; " .. drift or drift end
                 if #refreshed == 0 then return problem end
                 local refresh = AIMaskCompute.changedMoreText(refreshed)
                 return problem and problem .. "; " .. refresh or refresh
@@ -1114,7 +1142,11 @@ function DevelopHandler.copyDevelopSettings(args, context)
 
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
-        reserveSeconds = batchReserve(masks == nil and 1 or aiMasks and 4 or 3, aiMasks),
+        reserveSeconds = function(_, entry)
+            local payload = whiteBalance[entry.photo].disposition == "ordinary" and whole or withoutBalance
+            local maskGates = masks == nil and 0 or aiMasks and 3 or 2
+            return settingsReserve(payload.mode, payload.rest) + maskReserve(maskGates, aiMasks)
+        end,
         progress = "Copying develop settings",
         around = function(body, entries)
             prepare(entries)
@@ -1230,7 +1262,7 @@ function DevelopHandler.matchPhotoStyle(args, context)
 
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
-        reserveSeconds = batchReserve(2, false),
+        reserveSeconds = SETTINGS_BATCH_SECONDS.twoGates,
         progress = "Matching photo style",
         around = function(body, entries)
             for _, entry in ipairs(entries) do
@@ -1272,7 +1304,7 @@ local function settingsPlan(requested)
         settings = settings,
         written = written,
         mode = mode,
-        reserve = batchReserve(mode and next(written) and 2 or 1),
+        reserve = settingsReserve(mode, written),
     }
 end
 
@@ -1285,7 +1317,7 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
         DevelopHandler.checkCompanions(reading.settings, companions)
         before = before or reading
     end
-    if plan.mode then compare = WhiteBalance.writeMode(context, catalog, photo, plan.mode, check, warningPhotoId) end
+    if plan.mode then compare = WhiteBalance.writeMode(context, catalog, photo, plan.mode, check) end
     if next(written) then
         CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
             local reading
