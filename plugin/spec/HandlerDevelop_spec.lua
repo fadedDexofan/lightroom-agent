@@ -2063,9 +2063,17 @@ describe("HandlerDevelop presets that carry masks", function()
         end
     end
 
-    local function everyStepOnCopy(seconds, lightroom)
+    local function everyStepOnCopy(seconds, lightroom, more)
         local preset = { MaskGroupBasedCorrections = { SUBJECT_SEED } }
         preset.LensProfileEnable, preset.LensProfileDistortionScale = 1, 150
+        local options = {
+            preset = preset,
+            seconds = seconds,
+            copyThumbnail = lensThumbnail({ resolves = true, renderSeconds = lightroom and lightroom.renderSeconds }),
+        }
+        for key, value in pairs(more or {}) do
+            options[key] = value
+        end
         return helper.temporaryRender({
             profile = {
                 candidates = {
@@ -2082,11 +2090,7 @@ describe("HandlerDevelop presets that carry masks", function()
             preset = { preset_name = "Trial" },
             settings = { Clarity2012 = 10 },
             auto_tone = true,
-        }, {
-            preset = preset,
-            seconds = seconds,
-            copyThumbnail = lensThumbnail({ resolves = true, renderSeconds = lightroom and lightroom.renderSeconds }),
-        })
+        }, options)
     end
 
     it(
@@ -2124,6 +2128,61 @@ describe("HandlerDevelop presets that carry masks", function()
             assert.matches("export the copy and finish cleanup", trial.answer, 1, true)
             assert.is_nil(trial.auto)
             assert.is_nil(trial.exported)
+            assert.are.same({ "9" }, trial.removed)
+        end
+    )
+
+    it(
+        "temporary_lens_preset_over_a_resolved_profile: a copy whose profile was resolved keeps the scale of a lens"
+            .. " mask preset developed with a profile, settings and Auto Tone",
+        function()
+            local LENS = { "LensProfileDistortionScale", "LensProfileVignettingScale" }
+            local function render(stored)
+                if stored.LensProfileEnable ~= 1 then return end
+                if stored.LensProfileName == nil then
+                    stored.LensProfileName, stored.LensProfileSetup = "Adobe (zoom lens)", "LensDefaults"
+                    for _, key in ipairs(LENS) do
+                        stored[key] = stored[key] or 100
+                    end
+                end
+                for _, key in ipairs(LENS) do
+                    if stored[key] ~= 100 then stored.LensProfileSetup = "Custom" end
+                end
+            end
+            local trial = everyStepOnCopy(280, nil, {
+                saved = {
+                    CameraProfile = "Adobe Standard",
+                    Exposure2012 = 0,
+                    LensProfileEnable = 1,
+                    LensProfileSetup = "LensDefaults",
+                    LensProfileName = "Adobe (zoom lens)",
+                    LensProfileDistortionScale = 100,
+                    LensProfileVignettingScale = 100,
+                },
+                afterPreset = function(stored)
+                    for _, key in ipairs({ "LensProfileSetup", "LensProfileName", LENS[1], LENS[2] }) do
+                        stored[key] = nil
+                    end
+                end,
+                afterAI = render,
+                copyThumbnail = function(photo, _, _, callback)
+                    render(photo:getDevelopSettings())
+                    callback("jpeg")
+                    return {
+                        requestSet = { hasLivePreviewData = function() return false end },
+                        preview = { validated = true, quality = "final" },
+                    }
+                end,
+            })
+
+            assert.are.equal("answered", trial.class, tostring(trial.answer))
+            assert.is_nil(trial.answer.warnings)
+            assert.are.equal(150, trial.rendered.LensProfileDistortionScale)
+            assert.are.equal("Custom", trial.rendered.LensProfileSetup)
+            assert.are.equal("Adobe (zoom lens)", trial.rendered.LensProfileName)
+            assert.are.equal("digest-9", trial.rendered.MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskDigest)
+            assert.are.equal(10, trial.rendered.Clarity2012)
+            assert.are.equal(2, trial.rendered.Exposure2012)
             assert.are.same({ "9" }, trial.removed)
         end
     )
@@ -11614,6 +11673,9 @@ describe("a write that turns a lens profile on resolves it before it is judged",
     local function unrenderedPhoto(meta, resolves, lightroom)
         lightroom = lightroom or {}
         meta.fileFormat = "RAW"
+        if lightroom.ai then
+            meta.aiUpdate, meta.__aiSettings = "ok", {}
+        end
         meta.developSettings = meta.developSettings
             or {
                 LensProfileEnable = 0,
@@ -11656,15 +11718,29 @@ describe("a write that turns a lens profile on resolves it before it is judged",
             end
         end
         local applyPreset = photo.applyDevelopPreset
-        photo.applyDevelopPreset = function(self, ...)
-            local wasOn = self:getDevelopSettings().LensProfileEnable == 1
-            applyPreset(self, ...)
+        photo.applyDevelopPreset = function(self, preset, ...)
+            applyPreset(self, preset, ...)
             local stored = self:getDevelopSettings()
-            if stored.LensProfileEnable == 1 and not wasOn then
+            if preset:getSetting().LensProfileEnable == 1 then
                 presetApplied = true
-                for _, key in ipairs({ "LensProfileSetup", "LensProfileDistortionScale", "LensProfileVignettingScale" }) do
+                for _, key in ipairs({
+                    "LensProfileSetup",
+                    "LensProfileDistortionScale",
+                    "LensProfileVignettingScale",
+                    "LensProfileName",
+                    "LensProfileFilename",
+                    "LensProfileDigest",
+                    "LensProfileIsEmbedded",
+                }) do
                     stored[key] = nil
                 end
+            end
+        end
+        if lightroom.ai then
+            local compute = photo.updateAISettings
+            photo.updateAISettings = function(...)
+                compute(...)
+                render()
             end
         end
         local live = false
@@ -12230,11 +12306,11 @@ describe("a write that turns a lens profile on resolves it before it is judged",
         local catalog, Handler = lensPreset(photo, settings)
         local context = helper.requestContext(budgetSeconds)
         if route == "apply" then
-            return Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Lens dose" }, context)
+            return Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Lens dose" }, context), context
         end
         local apply = Handler.temporaryDevelopment(context, catalog, { preset = { preset_name = "Lens dose" } }, "7")
         apply(photo, {}, 0)
-        return { warnings = #context.warnings > 0 and context.warnings or nil }
+        return { warnings = #context.warnings > 0 and context.warnings or nil }, context
     end
 
     for _, route in ipairs({ "apply", "temporary copy" }) do
@@ -12261,6 +12337,122 @@ describe("a write that turns a lens profile on resolves it before it is judged",
                 assert.are.equal(2, thumbnails.count)
             end
         )
+    end
+
+    local RESOLVED = {
+        LensProfileEnable = 1,
+        LensProfileSetup = "LensDefaults",
+        LensProfileName = PROFILE,
+        LensProfileDistortionScale = 100,
+        LensProfileVignettingScale = 100,
+    }
+
+    local SUBJECT_MASKS = { { CorrectionMasks = { { What = "Mask/Image", MaskSubType = 1 } } } }
+
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        for _, masks in ipairs({ "no mask", "a Subject mask" }) do
+            it(
+                "lens_preset_over_a_resolved_profile: a preset with "
+                    .. masks
+                    .. " that turns the profile on keeps its scale on "
+                    .. route,
+                function()
+                    local ai = masks ~= "no mask"
+                    local photo, writes, thumbnails = unrenderedPhoto(
+                        { id = "1", developSettings = deepCopy(RESOLVED) },
+                        true,
+                        { ai = ai }
+                    )
+                    local settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 }
+                    if ai then settings.MaskGroupBasedCorrections = deepCopy(SUBJECT_MASKS) end
+
+                    local reply, context = presetOnRoute(route, photo, settings)
+
+                    assert.is_nil(reply.problem)
+                    assert.is_nil(reply.unknown)
+                    assert.is_nil(reply.warnings)
+                    assert.are.same({}, context.warnings)
+                    if route == "apply" then
+                        assert.are.equal(1, reply.data.applied)
+                        assert.are.equal(ai and 1 or 0, reply.data.ai_updated)
+                        assert.is_nil(reply.data.not_stored)
+                    end
+                    assert.are.same({ { LensProfileDistortionScale = 150 } }, writes)
+                    local stored = photo:getDevelopSettings()
+                    assert.are.equal(PROFILE, stored.LensProfileName)
+                    assert.are.equal(150, stored.LensProfileDistortionScale)
+                    assert.are.equal("Custom", stored.LensProfileSetup)
+                    assert.are.equal(2, thumbnails.count)
+                end
+            )
+        end
+    end
+
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        it(
+            "lens_preset_unconfirmed_render_keeps_the_compute_warning: the AI compute reports the Setup it switched"
+                .. " after the held scale's render was not confirmed on "
+                .. route,
+            function()
+                local photo, writes, thumbnails = unrenderedPhoto(
+                    { id = "1", developSettings = deepCopy(RESOLVED) },
+                    true,
+                    { ai = true, deliveries = { "fresh", "error" } }
+                )
+                local settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 }
+                settings.MaskGroupBasedCorrections = deepCopy(SUBJECT_MASKS)
+
+                local reply, context = presetOnRoute(route, photo, settings)
+
+                assert.is_nil(reply.problem)
+                assert.is_nil(reply.unknown)
+                assert.are.same({
+                    "Photo 1: Update AI Settings also changed LensProfileSetup (was LensDefaults, now Custom)"
+                        .. " on the photo, which is not rolled back",
+                }, context.warnings)
+                assert.are.same({ { LensProfileDistortionScale = 150 } }, writes)
+                assert.are.equal(2, thumbnails.count)
+                local stored = photo:getDevelopSettings()
+                assert.are.equal(150, stored.LensProfileDistortionScale)
+                assert.are.equal("Custom", stored.LensProfileSetup)
+            end
+        )
+    end
+
+    for _, route in ipairs({ { "apply", "1" }, { "temporary copy", "7" } }) do
+        for _, case in ipairs({
+            { "an enabled unresolved profile that resolves", ENABLED_UNRESOLVED, true, 1 },
+            { "an enabled profile that never resolves", ENABLED_UNRESOLVED, false, 1 },
+            { "a resolved profile", RESOLVED, true, 0 },
+        }) do
+            it(
+                "lens_preset_scale_alone: a preset that only sets a scale over " .. case[1] .. " on " .. route[1],
+                function()
+                    local photo, writes, thumbnails =
+                        unrenderedPhoto({ id = "1", developSettings = deepCopy(case[2]) }, case[3])
+
+                    local reply = presetOnRoute(route[1], photo, { LensProfileDistortionScale = 150 })
+
+                    assert.is_nil(reply.problem)
+                    assert.is_nil(reply.unknown)
+                    if case[3] then
+                        assert.is_nil(reply.warnings)
+                    else
+                        assert.are.same({
+                            "LensProfileDistortionScale on photo "
+                                .. route[2]
+                                .. " has no effect until a lens profile resolves:"
+                                .. " Lightroom resolved no lens profile for it, even after Lightroom rendered it",
+                        }, reply.warnings)
+                    end
+                    assert.are.same({}, writes)
+                    assert.are.equal(case[4], thumbnails.count)
+                    local stored = photo:getDevelopSettings()
+                    assert.are.equal(150, stored.LensProfileDistortionScale)
+                    assert.are.equal(case[3] and PROFILE or nil, stored.LensProfileName)
+                end
+            )
+        end
     end
 
     for _, route in ipairs({

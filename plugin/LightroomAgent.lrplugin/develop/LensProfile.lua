@@ -117,6 +117,11 @@ function LensProfile.planWrite(written, readingOf)
     return now, { held = held }
 end
 
+function LensProfile.planPreset(settings, readingOf)
+    if turnsOn(settings) then return { held = heldScales(settings) } end
+    return select(2, LensProfile.planWrite(settings, readingOf))
+end
+
 local function render(context, catalog, photo, resolvedNow)
     local deadline = LrDate.currentTime()
         + math.min(RESOLVE_SECONDS, context:timeLeft() - DevelopReadBack.REPLY_SECONDS)

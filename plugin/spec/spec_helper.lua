@@ -1201,6 +1201,13 @@ function M.temporaryRender(develop, opts)
             if opts.afterPreset then opts.afterPreset(self:getDevelopSettings()) end
             return applied
         end
+        if opts.afterAI then
+            local compute = copy.updateAISettings
+            copy.updateAISettings = function(self, ...)
+                compute(self, ...)
+                opts.afterAI(self:getDevelopSettings())
+            end
+        end
         photos[3] = copy
         source.virtualCopies = { copy }
         if opts.collapsed then source.stackInFolderIsCollapsed = false end
