@@ -5,7 +5,12 @@ import type { Dispatcher } from '../../src/bridge/dispatcher.js';
 import { SHADOW_BRIDGE } from '../../src/bridge/port-owner.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 
-type Ping = { timeoutMs: number; answer: (version?: string | null, build?: string) => void; fail: () => void };
+type Ping = {
+  timeoutMs: number;
+  answer: (version?: string | null, build?: string) => void;
+  refuse: (error: string) => void;
+  fail: () => void;
+};
 
 const SERVER_VERSION = '1.2.3';
 const SERVER_BUILD = '0123456789abcdef';
@@ -23,6 +28,7 @@ function setup(opts: { connected?: () => boolean } = {}) {
               id: 'ping',
               result: { data: version === null ? { pong: true } : { pong: true, version, build } },
             }),
+          refuse: (error) => resolve({ id: 'ping', error, effect: 'none' }),
           fail: () => reject(new Error('timeout')),
         });
       });
@@ -205,6 +211,36 @@ describe('PluginLiveness', () => {
     },
   );
 
+  it('passes a refused ping through to the tool until the next matching heartbeat', async () => {
+    const { liveness, pings, reporter } = setup();
+    const call = vi.fn(async () => ({ id: 'req_1', result: { data: { photos: [] } } }));
+    const handler = createCallToolHandler({
+      dispatcher: { call },
+      admitted: () =>
+        liveness.admitted() ?? {
+          generation: liveness.connectionGeneration(),
+          reason: liveness.incompatibility() ? 'different plug-in build' : (liveness.refusal() ?? 'silent'),
+        },
+      settleReadiness: () => liveness.settled(),
+    });
+    const message =
+      'The Lightroom Agent token does not match the running plug-in. ' +
+      'Click Stop Server, then Start Server in Plug-in Manager, and check LIGHTROOM_AGENT_TOKEN_PATH if it is set.';
+    liveness.start();
+    liveness.check();
+    pings[0].refuse(message);
+    expect(envelopeOf(await handler('get_selected_photos', {}))).toEqual({ outcome: 'failed', error: message });
+    expect(call).not.toHaveBeenCalled();
+    expect(reporter.report).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(30_000);
+    pings[1].answer();
+    await flush();
+    expect(envelopeOf(await handler('get_selected_photos', {}))).toEqual({ outcome: 'done', data: { photos: [] } });
+    expect(call).toHaveBeenCalledTimes(1);
+    liveness.stop();
+  });
+
   it('becomes usable once a later ping answers with the server version', async () => {
     const { liveness, pings } = setup();
     liveness.start();
@@ -258,8 +294,7 @@ describe('tool handler readiness message', () => {
   it('explains that another bridge owns the plugin when sockets are up but silent', async () => {
     const handler = createCallToolHandler({
       dispatcher,
-      admitted: () => null,
-      notReadyMessage: () => SHADOW_BRIDGE.message,
+      admitted: () => ({ generation: 0, reason: SHADOW_BRIDGE.message }),
     });
 
     const res = await handler('get_selected_photos', {});
@@ -275,8 +310,8 @@ describe('tool handler readiness message', () => {
     const call = vi.fn(() => Promise.resolve({ id: 'req_1', result: {} }));
     const handler = createCallToolHandler({
       dispatcher: { call },
-      admitted: () => liveness.admitted(),
-      notReadyMessage: () => SHADOW_BRIDGE.message,
+      admitted: () =>
+        liveness.admitted() ?? { generation: liveness.connectionGeneration(), reason: SHADOW_BRIDGE.message },
       settleReadiness: () => liveness.settled(),
     });
 

@@ -140,10 +140,16 @@ export class Dispatcher {
         `Only ${Math.max(0, Math.round(timeoutMs))} ms of the time budget were left, so ${action} was not sent`,
       );
     }
+    let hello: string;
+    try {
+      hello = this.getToken();
+    } catch (error) {
+      throw new PluginNotSentError(error instanceof Error ? error.message : String(error));
+    }
     const generation = this.connectionGeneration();
     const cancel = () => {
       if (this.pending.has(id) && this.connectionGeneration() === generation) {
-        this.send(JSON.stringify({ hello: this.getToken(), action: "cancel", params: { request_id: id } }));
+        this.send(JSON.stringify({ hello, action: "cancel", params: { request_id: id } }));
       }
     };
     const sentAt = Date.now();
@@ -177,7 +183,7 @@ export class Dispatcher {
     let payload: string;
     try {
       payload = JSON.stringify({
-        hello: this.getToken(),
+        hello,
         id,
         action,
         params,

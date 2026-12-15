@@ -7,6 +7,7 @@ import {
   type Dispatcher,
   type CallOptions,
 } from "../bridge/dispatcher.js";
+import type { ToolCaller, ToolCallOptions } from "../bridge/broker.js";
 import { Jobs } from "./jobs.js";
 import { timedCall } from "../bridge/timing-log.js";
 import { DevelopQueue, type DevelopTurn } from "../develop/develop-queue.js";
@@ -22,16 +23,14 @@ import {
   unknownToolResponse,
   type PluginReply,
   type Input,
-  type ToolResponse,
 } from "./tool-result.js";
 import { CHECKED_CONTRACTS, validateToolArgs } from "./validate-args.js";
 
 export interface ToolHandlerDeps {
   dispatcher: Pick<Dispatcher, "call">;
-  admitted: () => number | null;
+  admitted: (signedFor?: ToolCallOptions["signedFor"]) => number | { generation: number; reason: string };
   jobs?: Jobs;
   oneShot?: boolean;
-  notReadyMessage?: () => string;
   settleReadiness?: () => Promise<void>;
 }
 
@@ -50,11 +49,11 @@ const CONNECTION_CHANGED_MESSAGE =
   "The Lightroom connection this call arrived on was lost or replaced, so nothing more " +
   "of it was sent. Read the state before calling again.";
 
-export function createCallToolHandler(deps: ToolHandlerDeps) {
+export function createCallToolHandler(deps: ToolHandlerDeps): ToolCaller {
   const call = pluginCaller(deps.dispatcher);
   const queue = new DevelopQueue();
   const jobs = deps.jobs ?? new Jobs();
-  const handle = async (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> => {
+  const handle: ToolCaller = async (name, args, options) => {
     const checked = CHECKED_CONTRACTS.get(name);
     if (!checked) return unknownToolResponse(name);
     const { contract } = checked;
@@ -68,10 +67,15 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
     if (background && deps.oneShot) return refusedResponse(BACKGROUND_UNAVAILABLE);
 
     await deps.settleReadiness?.();
-    const notReady = () => deps.notReadyMessage?.() ?? NOT_CONNECTED_MESSAGE;
-    const generation = deps.admitted();
-    if (generation === null) return refusedResponse(notReady());
-    const withdrawn = (): string | null => (deps.admitted() === generation ? null : CONNECTION_CHANGED_MESSAGE);
+    const generation = deps.admitted(options?.signedFor);
+    if (typeof generation !== "number") return refusedResponse(generation.reason);
+    const withdrawn = (): string | null => {
+      const admitted = deps.admitted();
+      if (admitted === generation) return null;
+      return typeof admitted !== "number" && admitted.generation === generation
+        ? admitted.reason
+        : CONNECTION_CHANGED_MESSAGE;
+    };
     const readOnly = isReadOnlyContract(contract);
     const budgetMs = TIMEOUT_MS_BY_DURATION[contract.duration ?? "quick"];
     let held: DevelopTurn | null = null;
@@ -140,8 +144,7 @@ export function createCallToolHandler(deps: ToolHandlerDeps) {
       return toolResponse(lost(error));
     }
   };
-  return (name: string, args: unknown, options?: CallOptions): Promise<ToolResponse> =>
-    timedCall(name, () => handle(name, args, options));
+  return (name, args, options) => timedCall(name, () => handle(name, args, options));
 }
 
 function failureText(name: string, readOnly: boolean, error: unknown): string {

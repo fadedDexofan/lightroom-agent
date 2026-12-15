@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { midGreyJpeg } from '../helpers/jpeg.js';
 import { logTimingTo } from '../../src/bridge/timing-log.js';
-import { createCallToolHandler } from '../../src/tools/tool-handler.js';
+import { createCallToolHandler, NOT_CONNECTED_MESSAGE } from '../../src/tools/tool-handler.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -27,7 +27,7 @@ function makeHandler(
   } = {},
 ) {
   return createCallToolHandler({
-    admitted: () => ((opts.ready ?? true) ? 0 : null),
+    admitted: () => ((opts.ready ?? true) ? 0 : { generation: 0, reason: NOT_CONNECTED_MESSAGE }),
     dispatcher: {
       call: opts.call ?? (async () => ({ id: 'x', result: {} })),
     },
@@ -515,8 +515,7 @@ describe('Develop call queue', () => {
           pending.push({ action, budget, resolve });
         });
       const handler = createCallToolHandler({
-        admitted: () => (ready ? 0 : null),
-        notReadyMessage: () => 'plug-in 0.0.1',
+        admitted: () => (ready ? 0 : { generation: 1, reason: 'plug-in 0.0.1' }),
         dispatcher: { call },
       });
       const settle = async () => {
@@ -2544,8 +2543,11 @@ describe('a call bound to the connection admitted on its arrival', () => {
     });
     const handler = createCallToolHandler({
       dispatcher,
-      admitted: () => liveness.admitted(),
-      notReadyMessage: () => liveness.incompatibility()?.build ?? 'not connected',
+      admitted: () =>
+        liveness.admitted() ?? {
+          generation: liveness.connectionGeneration(),
+          reason: liveness.incompatibility()?.build ?? 'Plugin ports connected but unresponsive',
+        },
       settleReadiness: () => liveness.settled(),
     });
     const answer = (frame: Frame, result: unknown) =>
@@ -2613,26 +2615,40 @@ describe('a call bound to the connection admitted on its arrival', () => {
     await held;
   });
 
-  it('fails set_crop with nothing written when the connection changes after its plan', async () => {
-    const c = connection();
-    await c.connect();
-    const crop = c.handler('set_crop', { photo_ids: [914], aspect: { width: 2, height: 1 } });
-    await flush();
-    const plan = c.frames.find((frame) => frame.action === 'plan_crop')!;
+  it.each([
+    ['reset', CONNECTION_CHANGED_MESSAGE],
+    ['unresponsive', 'Plugin ports connected but unresponsive'],
+  ])('withdraws set_crop after its plan when the connection is %s', async (cause, message) => {
+    vi.useFakeTimers();
+    try {
+      const c = connection();
+      await c.connect();
+      const crop = c.handler('set_crop', { photo_ids: [914], aspect: { width: 2, height: 1 } });
+      await flush();
+      const plan = c.frames.find((frame) => frame.action === 'plan_crop')!;
 
-    c.liveness.reset();
-    c.answer(plan, {
-      data: {
-        photo_id: '914',
-        settings: { CropLeft: 0.1, CropTop: 0.1, CropRight: 0.9, CropBottom: 0.9, CropAngle: 0 },
-        rectangle: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 },
-        angle: 0,
-        size: { width: 100, height: 50 },
-      },
-    });
+      if (cause === 'reset') c.liveness.reset();
+      else {
+        c.liveness.check();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      c.answer(plan, {
+        data: {
+          photo_id: '914',
+          settings: { CropLeft: 0.1, CropTop: 0.1, CropRight: 0.9, CropBottom: 0.9, CropAngle: 0 },
+          rectangle: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 },
+          angle: 0,
+          size: { width: 100, height: 50 },
+        },
+      });
 
-    expect(envelopeOf(await crop).outcome).toBe('failed');
-    expect(c.frames.map((frame) => frame.action)).not.toContain('write_develop_settings');
+      const result = envelopeOf(await crop);
+      expect(result.outcome).toBe('failed');
+      expect(result.error).toContain(message);
+      expect(c.frames.map((frame) => frame.action)).not.toContain('write_develop_settings');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('answers a call the plug-in restart cut short unknown, releases its turn, replays nothing and ignores its old id', async () => {

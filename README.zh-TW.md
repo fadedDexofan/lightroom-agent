@@ -116,8 +116,8 @@ Claude Code 與 Codex 外掛會載入它。對於已啟用 MCP 技能的互動�
 | --- | --- |
 | 工具回覆 "Lightroom plugin not connected" | 伺服器與增效模組的一個或兩個 socket 之間沒有連線。Lightroom 要等視窗切換到最前面後才會啟動增效模組，所以在背景啟動的 Lightroom 還沒有任何增效模組在執行：切換到 Lightroom，或按一下 **Start Server**。否則請依照[無法正常運作？](#something-not-working)中的步驟檢查。 |
 | 伺服器記錄中出現 `ECONNREFUSED`，或按下「重新載入增效模組」（Reload Plug-in）後，增效模組記錄中出現 `failed to open localhost:58763` | 先前的增效模組工作尚未釋放連接埠。請結束 Lightroom 再重新開啟。 |
-| "Lightroom Agent token file not found" | 尚未執行 **Start Server**，或 `LIGHTROOM_AGENT_TOKEN_PATH` 指向增效模組從不寫入的位置。 |
-| "The Lightroom Agent token does not match the running plug-in" | 伺服器每次連線都會重新讀取權杖檔，當 `LIGHTROOM_AGENT_TOKEN_PATH` 指向舊的權杖檔時，就會出現這個錯誤。按一下 **Stop Server**，再按 **Start Server**，並檢查該變數。 |
+| "Lightroom Agent token file not found" / "Token file … is empty" | 按一下 **Start Server**，並檢查 `LIGHTROOM_AGENT_TOKEN_PATH`。如果檔案不存在或為空，伺服器會在下次 ping 或呼叫時重新讀取。 |
+| "The Lightroom Agent token does not match the running plug-in" | 伺服器會在連線期間沿用同一個權杖。確認 `LIGHTROOM_AGENT_TOKEN_PATH` 指向最新的檔案後，依序按一下 **Stop Server** 和 **Start Server**。 |
 | "Lightroom has loaded a different plug-in build" | Lightroom 載入的增效模組不是這個伺服器的組建。如果 `Modules` 和 `Plugins` 各有一份，請比對 **增效模組管理員** 中已啟用的路徑與安裝位置（`Modules`）。訊息會列出兩個組建，並根據安裝位置的副本建議處理方式。若安裝位置的副本與伺服器組建相符，請確認已啟用該副本後再重新啟動 Lightroom。已安裝的增效模組較新時，請更新這個用戶端中的 lightroom-agent；其他情況下，請結束用戶端，執行這個組建的 `install-plugin`。請依照它回報的結果處理：只有在它安裝了增效模組之後，才重新啟動 Lightroom 並重新啟動用戶端；若有它無法取代的資料夾，例如 `LightroomMCP.lrplugin`，不一致的情況會持續。 |
 | "Lightroom's installed plug-in is version …, newer than this server's" | 這個用戶端的 lightroom-agent 比已安裝的增效模組舊，所以它的伺服器不會更動增效模組，也不會連線。請更新這個用戶端中的 lightroom-agent，或移除過時的伺服器設定項目，然後重新啟動用戶端。 |
 | "Lightroom's installed plug-in is another build" | 已安裝的增效模組與伺服器版本相同，但組建不同。例如，伺服器是從原始碼建置的，而增效模組來自發行版。如果組建不同，而且伺服器無法比較兩者的版本，也會出現這個訊息。訊息中會列出雙方的版本和組建。若要使用伺服器的組建，請先結束 lightroom-agent 的用戶端，執行該伺服器隨附的 `install-plugin`，重新啟動 Lightroom，再重新啟動用戶端。 |

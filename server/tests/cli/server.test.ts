@@ -9,7 +9,7 @@ import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import { createMcpServer, serveMcp } from '../../src/cli/create-server.js';
 import { servedSkills } from '../../src/cli/skill-catalog.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
-import { createCallToolHandler } from '../../src/tools/tool-handler.js';
+import { createCallToolHandler, NOT_CONNECTED_MESSAGE } from '../../src/tools/tool-handler.js';
 import { parseToolsets } from '../../src/tools/toolsets.js';
 import { TOOL_CONTRACTS, toolsetsOf } from '../../src/tools/tool-contracts.js';
 import { publishedDescription } from '../../src/tools/list-tools-handler.js';
@@ -253,7 +253,7 @@ async function connect(
 ): Promise<Pair> {
   const server = createMcpServer(
     createCallToolHandler({
-      admitted: () => ((opts.ready ?? true) ? 0 : null),
+      admitted: () => ((opts.ready ?? true) ? 0 : { generation: 0, reason: NOT_CONNECTED_MESSAGE }),
       dispatcher: {
         call: opts.call ?? (async () => ({ id: 'x', result: {} })),
       },
