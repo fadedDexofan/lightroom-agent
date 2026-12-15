@@ -4,13 +4,19 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+const trees = [];
+after(() => {
+  for (const root of trees) fs.rmSync(root, { recursive: true, force: true });
+});
+
 function tree({ version, notes }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-"));
+  trees.push(root);
   fs.mkdirSync(path.join(root, "scripts"));
   fs.mkdirSync(path.join(root, "server"));
   fs.copyFileSync(path.join(repoRoot, "scripts", "release.mjs"), path.join(root, "scripts", "release.mjs"));
