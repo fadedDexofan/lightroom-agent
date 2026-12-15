@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 
 use num_traits::ToPrimitive;
+use rayon::prelude::*;
 
 use crate::grid::{Degenerate, Grid, extent, index, rounded_half_even, truncated};
 
@@ -205,23 +206,14 @@ fn zoom_half(image: &Grid<f32>) -> Result<Grid<f32>, Degenerate> {
 }
 
 fn quantile(values: &[f32], q: f64) -> Result<f32, Degenerate> {
-    let sorted = {
-        let mut sorted = values.to_vec();
-        sorted.sort_unstable_by(f32::total_cmp);
-        sorted
-    };
-    let last = sorted.len().checked_sub(1).ok_or(Degenerate::Empty)?;
+    let last = values.len().checked_sub(1).ok_or(Degenerate::Empty)?;
     let position = f64::from(u32::try_from(last).map_err(|_| Degenerate::OutOfRange)?) * q;
     let below = position.floor();
     let lower = index(truncated(below)?)?;
-    let at = |i: usize| {
-        sorted
-            .get(i)
-            .copied()
-            .map(f64::from)
-            .ok_or(Degenerate::OutOfRange)
-    };
-    let (a, b) = (at(lower)?, at((lower + 1).min(last))?);
+    let mut partition = values.to_vec();
+    let (_, a, above) = partition.select_nth_unstable_by(lower, f32::total_cmp);
+    let b = above.iter().min_by(|a, b| a.total_cmp(b)).unwrap_or(a);
+    let (a, b) = (f64::from(*a), f64::from(*b));
     let gamma = position - below;
     let difference = b - a;
     narrowed(if gamma >= 0.5 {
@@ -246,20 +238,26 @@ fn median(image: &Grid<f32>) -> Result<Grid<f32>, Degenerate> {
             .collect()
     };
     let (across, down) = (neighbours(image.width())?, neighbours(image.height())?);
-    let middle = usize::from(MEDIAN_SIZE) * usize::from(MEDIAN_SIZE) / 2;
-    let cells = down
-        .iter()
-        .flat_map(|ys| across.iter().map(move |xs| (ys, xs)))
-        .map(|(ys, xs)| {
-            let mut block = ys
-                .iter()
-                .flat_map(|&y| xs.iter().map(move |&x| image.at(x, y)))
-                .collect::<Option<Vec<f32>>>()
-                .ok_or(Degenerate::OutOfRange)?;
-            let (_, value, _) = block.select_nth_unstable_by(middle, f32::total_cmp);
-            Ok(*value)
-        })
-        .collect::<Result<Vec<f32>, Degenerate>>()?;
+    let width = image.width() as usize;
+    let mut cells = vec![0.0; image.cells().len()];
+    cells
+        .par_chunks_exact_mut(width)
+        .zip(&down)
+        .try_for_each_init(
+            || [0.0; MEDIAN_SIZE as usize * MEDIAN_SIZE as usize],
+            |block, (output, ys)| {
+                for (pixel, xs) in output.iter_mut().zip(&across) {
+                    for (row, &y) in block.chunks_exact_mut(xs.len()).zip(ys) {
+                        for (value, &x) in row.iter_mut().zip(xs) {
+                            *value = image.at(x, y).ok_or(Degenerate::OutOfRange)?;
+                        }
+                    }
+                    let middle = block.len() / 2;
+                    *pixel = *block.select_nth_unstable_by(middle, f32::total_cmp).1;
+                }
+                Ok::<_, Degenerate>(())
+            },
+        )?;
     image.reshaped(cells)
 }
 
@@ -331,4 +329,31 @@ pub(crate) fn blur_on_edges_half(window: &Grid<f32>) -> Result<f64, Degenerate> 
         &without_highlights(window)?,
         HALF_SCALE_SIGMA,
     )?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Grid, blur_on_edges_half, extent};
+    use crate::test_support::Outcome;
+
+    #[test]
+    #[ignore = "time a frame-filling window on the release host with --release"]
+    fn a_large_window_fits_the_scoring_budget() -> Outcome {
+        let mut state = 1_u32;
+        let window = Grid::new(
+            extent(6000)?,
+            extent(4000)?,
+            Vec::from_fn(24_000_000, |_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                f32::from(state.to_be_bytes()[0]) / 255.0
+            }),
+        )?;
+        let start = std::time::Instant::now();
+        let score = blur_on_edges_half(&window)?;
+        let elapsed = start.elapsed().as_secs_f64();
+        assert!(score > 0.0 && score <= 1.0, "{score}");
+        assert!(elapsed < 5.0, "6000 × 4000 took {elapsed} s");
+        Ok(())
+    }
+
 }
