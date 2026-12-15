@@ -19,7 +19,7 @@ async function run(fault, probe, { rows = new Map(), calls = [] } = {}) {
     ["2", raw],
     ["3", { ...raw, Temperature: 6000, Tint: 5 }],
     ["4", rendered],
-    ["5", rendered],
+    ["5", fault === "used DNG" ? { WhiteBalance: "Custom", IncrementalTemperature: 3, IncrementalTint: -1 } : rendered],
   ]);
   const removed = new Set();
   const history = new Map();
@@ -104,6 +104,7 @@ async function run(fault, probe, { rows = new Map(), calls = [] } = {}) {
                   changes: [
                     { key: "WhiteBalance", before: "Custom", after: source.WhiteBalance },
                     ...(fault === "predicted" ? [{ key: "Tint", after: 15 }] : []),
+                    ...(fault === "foreign source" ? [{ key: "AutoLateralCA", after: 1 }] : []),
                   ],
                 },
               ],
@@ -210,6 +211,24 @@ for (const [fault, label] of [
     assert.equal(row.passed, false, label);
     for (const id of row.detail.copies) assert.ok(!removed.has(id));
     if (label === "preset") assert.equal(presetRemoved, false);
+  });
+}
+
+for (const [fault, label, reason] of [
+  ["foreign source", "full", /^fixture: a full copy from --source would also change AutoLateralCA;/],
+  [
+    "used DNG",
+    "incremental DNG",
+    /^fixture: --dng must be an increment-storing DNG still at As Shot 0\/0.*reads Custom 3\/-1$/,
+  ],
+]) {
+  test("names the fixture the " + label + " row needs before writing to its copy", async () => {
+    const { rows, removed } = await run(fault);
+    const row = rows.get(label);
+    assert.equal(row.passed, false);
+    assert.match(row.detail.error, reason);
+    for (const id of row.detail.copies) assert.ok(!removed.has(id));
+    assert.equal(row.detail[label === "full" ? "result" : "after"], undefined);
   });
 }
 

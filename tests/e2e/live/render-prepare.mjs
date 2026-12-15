@@ -12,6 +12,9 @@ function expectedFailure(failing, cause) {
     const reason = `${cause.unavailable} is unavailable for photo ${failing}`;
     return { names: `its unavailable ${cause.unavailable}`, shown: reason, holds: (given) => given === reason };
   }
+  if (cause.breaks) {
+    return { names: "a broken develop rule", shown: cause.breaks, holds: (given) => given === cause.breaks };
+  }
   const prefix = `No profile of that name is listed for photo ${failing} (`;
   return {
     names: "a profile that does not fit it",
@@ -66,6 +69,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       photo: { type: "string", multiple: true },
       failing: { type: "string" },
       unavailable: { type: "string" },
+      breaks: { type: "string" },
       misfit: { type: "boolean" },
       develop: { type: "string" },
       evidence: { type: "string" },
@@ -77,12 +81,17 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   assert.ok(photos.includes(values.failing), "--failing must be one of the --photo ids");
   assert.ok(values.develop, "give --develop the development as JSON");
   const develop = JSON.parse(values.develop);
-  assert.ok(
-    Boolean(values.unavailable) !== Boolean(values.misfit),
-    "give exactly one of --unavailable <key> and --misfit",
+  assert.equal(
+    [values.unavailable, values.breaks, values.misfit].filter(Boolean).length,
+    1,
+    "give exactly one of --unavailable <key>, --breaks <reason> and --misfit",
   );
   if (values.misfit) assert.ok(develop.profile, "--misfit needs a profile in --develop");
-  const cause = values.misfit ? { misfit: true } : { unavailable: values.unavailable };
+  const cause = values.misfit
+    ? { misfit: true }
+    : values.breaks
+      ? { breaks: values.breaks }
+      : { unavailable: values.unavailable };
   const report = createReport("render_photo prepare per photo");
   const { session } = await openLiveSession();
   try {
