@@ -20,7 +20,7 @@ const RECOVERABLE_STATES = [
 ];
 
 export class PluginNotReady extends Error {}
-class RpcTimeout extends Error {}
+export class RpcTimeout extends Error {}
 class RpcErrorReply extends Error {}
 
 function recoverableState(text) {
