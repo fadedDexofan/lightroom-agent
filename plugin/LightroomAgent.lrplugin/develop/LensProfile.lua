@@ -95,9 +95,20 @@ local function awaits(written, reading)
     return not resolvedIn(reading)
 end
 
+local FULL_CORRECTION = 100
+
+local function heldScales(written)
+    if not turnsOn(written) then return nil end
+    local held = {}
+    for _, key in ipairs(SCALES) do
+        if written[key] ~= nil and written[key] ~= FULL_CORRECTION then held[key] = written[key] end
+    end
+    return next(held) and held or nil
+end
+
 function LensProfile.planWrite(written, readingOf)
     if not LensProfile.mayResolve(written) or not awaits(written, readingOf()) then return written, nil end
-    local held = turnsOn(written) and scalesOf(written) or nil
+    local held = heldScales(written)
     if not held then return written, {} end
     local now = {}
     for key, value in pairs(written) do

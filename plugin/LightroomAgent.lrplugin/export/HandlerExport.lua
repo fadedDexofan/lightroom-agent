@@ -809,7 +809,7 @@ local function temporaryRender(context, catalog, state, photo, args, run, apply,
     local photoId = PhotoRecord.idOf(photo)
     local beforeFolder, afterFolder
     local ok, value = LrTasks.pcall(function()
-        apply(copy, state, CLEANUP_RESERVE)
+        apply(copy, state, COPY_EXPORT_RESERVE)
         beforeFolder = ledger:mark()
         local render, problem, _, _, folderEnd = ExportHandler.render(
             context,
@@ -854,9 +854,9 @@ end
 function ExportHandler.renderCopy(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local apply, developmentSeconds =
+    local apply, longestStep =
         DevelopHandler.temporaryDevelopment(context, catalog, args.develop, PhotoRecord.idOf(photo))
-    local reserve = developmentSeconds + COPY_EXPORT_RESERVE
+    local reserve = longestStep + COPY_EXPORT_RESERVE
     if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end

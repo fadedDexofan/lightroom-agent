@@ -1801,10 +1801,10 @@ local function confirmTemporary(context, catalog, written)
     local issue = verdict.failed[1] or verdict.unknown[1]
     if issue then Reply.refuse(issue.reason) end
     local report = verdict.report()
-    if report.problem then Reply.refuse(report.problem) end
     for _, warning in ipairs(report.warnings or {}) do
         context:warn(warning)
     end
+    if report.problem then Reply.refuse(report.problem) end
 end
 
 function DevelopHandler.temporaryDevelopment(context, catalog, develop, sourcePhotoId)
@@ -1814,38 +1814,54 @@ function DevelopHandler.temporaryDevelopment(context, catalog, develop, sourcePh
         local selected, settings = DevelopHandler.resolvePreset(develop.preset)
         preset = presetOperation(context, catalog, selected, settings, "temporary_copy", sourcePhotoId)
     end
-    local reserve = (preset and preset.reserve or 0)
-        + (develop.profile and CatalogWrite.WAIT_SECONDS + DevelopReadBack.WRITE_SETTLE_SECONDS or 0)
-        + (plan and plan.reserve or 0)
-        + (develop.auto_tone and AUTO_PHOTO_AND_RESTORE_SECONDS or 0)
+    local steps = {}
+    if develop.profile then
+        steps[#steps + 1] = {
+            reserve = CatalogWrite.WAIT_SECONDS + DevelopReadBack.WRITE_SETTLE_SECONDS,
+            run = function(photo)
+                if preset and preset.preflight then preset.preflight(photo) end
+                local _, removal = profilePhoto(context, catalog, photo, develop.profile)
+                SettingsChanges.warnRemoved(context, { removal })
+            end,
+        }
+    end
+    if preset then
+        steps[#steps + 1] = {
+            reserve = preset.reserve,
+            run = function(photo) confirmTemporary(context, catalog, preset.apply(photo).written) end,
+        }
+    end
+    if plan then
+        steps[#steps + 1] = {
+            reserve = plan.reserve,
+            run = function(photo)
+                local written = writeSettings(context, catalog, photo, plan, develop.companions, sourcePhotoId)
+                confirmTemporary(context, catalog, written)
+            end,
+        }
+    end
+    if develop.auto_tone then
+        steps[#steps + 1] = {
+            reserve = AUTO_PHOTO_AND_RESTORE_SECONDS,
+            run = function(photo, state)
+                DevelopSession.openPhoto(context, catalog, photo, state)
+                autoPhoto(context, catalog, photo, { tone = true, temporary = true })
+            end,
+        }
+    end
+    local longest = 0
+    for _, step in ipairs(steps) do
+        longest = math.max(longest, step.reserve)
+    end
     local function apply(photo, state, held)
-        local function requireRoom()
-            if context:timeLeft() < held then
-                Reply.refuse("Too little time to continue development and finish cleanup")
+        for _, step in ipairs(steps) do
+            if context:timeLeft() < step.reserve + held then
+                Reply.refuse("Too little time to continue development, export the copy and finish cleanup")
             end
-        end
-        if develop.profile then
-            requireRoom()
-            if preset and preset.preflight then preset.preflight(photo) end
-            local _, removal = profilePhoto(context, catalog, photo, develop.profile)
-            SettingsChanges.warnRemoved(context, { removal })
-        end
-        if preset then
-            requireRoom()
-            confirmTemporary(context, catalog, preset.apply(photo).written)
-        end
-        if plan then
-            requireRoom()
-            local written = writeSettings(context, catalog, photo, plan, develop.companions, sourcePhotoId)
-            confirmTemporary(context, catalog, written)
-        end
-        if develop.auto_tone then
-            requireRoom()
-            DevelopSession.openPhoto(context, catalog, photo, state)
-            autoPhoto(context, catalog, photo, { tone = true, temporary = true })
+            step.run(photo, state)
         end
     end
-    return apply, reserve
+    return apply, longest
 end
 
 local RESET_PHOTO_AND_RESTORE_SECONDS = 60

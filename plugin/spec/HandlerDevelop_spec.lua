@@ -2044,6 +2044,117 @@ describe("HandlerDevelop presets that carry masks", function()
         assert.are.same({}, trial.written)
     end)
 
+    local function lensThumbnail(lightroom)
+        return function(photo, _, _, callback)
+            local stored = photo:getDevelopSettings()
+            if stored.LensProfileEnable == 1 then
+                if lightroom.resolves then
+                    stored.LensProfileName = "Adobe (zoom lens)"
+                else
+                    stored.LensProfileDistortionScale = 100
+                end
+            end
+            callback("jpeg")
+            helper.clock = helper.clock + (lightroom.renderSeconds or 0)
+            return {
+                requestSet = { hasLivePreviewData = function() return false end },
+                preview = { validated = true, quality = "final" },
+            }
+        end
+    end
+
+    local function everyStepOnCopy(seconds, lightroom)
+        local preset = { MaskGroupBasedCorrections = { SUBJECT_SEED } }
+        preset.LensProfileEnable, preset.LensProfileDistortionScale = 1, 150
+        return helper.temporaryRender({
+            profile = {
+                candidates = {
+                    {
+                        kind = "look",
+                        raw = true,
+                        name = "Adobe Color",
+                        group = "Adobe",
+                        settings = { Look = { Name = "Adobe Color", UUID = "COLOR" } },
+                    },
+                },
+                bases = {},
+            },
+            preset = { preset_name = "Trial" },
+            settings = { Clarity2012 = 10 },
+            auto_tone = true,
+        }, {
+            preset = preset,
+            seconds = seconds,
+            copyThumbnail = lensThumbnail({ resolves = true, renderSeconds = lightroom and lightroom.renderSeconds }),
+        })
+    end
+
+    it(
+        "temporary_admission_per_step: develops a profile, a lens mask preset, settings and Auto Tone left after preparation",
+        function()
+            local trial = everyStepOnCopy(280)
+
+            assert.are.equal("answered", trial.class, tostring(trial.answer))
+            assert.is_nil(trial.answer.remaining)
+            assert.are.equal("temporary_copy", trial.answer.data.route)
+            assert.are.same({ Name = "Adobe Color", UUID = "COLOR" }, trial.rendered.Look)
+            assert.are.equal("digest-9", trial.rendered.MaskGroupBasedCorrections[1].CorrectionMasks[1].MaskDigest)
+            assert.are.equal(150, trial.rendered.LensProfileDistortionScale)
+            assert.are.equal(10, trial.rendered.Clarity2012)
+            assert.are.equal(2, trial.rendered.Exposure2012)
+            assert.are.same({ "9" }, trial.removed)
+        end
+    )
+
+    it("temporary_admission_per_step: starts no copy when its longest step, export and cleanup cannot fit", function()
+        local trial = everyStepOnCopy(219)
+
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.same({ "7" }, trial.answer.remaining)
+        assert.are.equal(0, trial.created)
+    end)
+
+    it(
+        "temporary_step_rechecks_the_time_left: a slow lens render leaves no room for Auto Tone and the copy goes",
+        function()
+            local trial = everyStepOnCopy(280, { renderSeconds = 70 })
+
+            assert.are.equal("failed", trial.class)
+            assert.matches("Temporary copy 9 was removed", trial.answer, 1, true)
+            assert.matches("export the copy and finish cleanup", trial.answer, 1, true)
+            assert.is_nil(trial.auto)
+            assert.is_nil(trial.exported)
+            assert.are.same({ "9" }, trial.removed)
+        end
+    )
+
+    for _, route in ipairs({
+        { "preset", { preset = { preset_name = "Trial" } } },
+        { "settings", { settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } } },
+    }) do
+        it(
+            "temporary_adjusted_keeps_warnings: names the source photo's lens warning on the " .. route[1] .. " route",
+            function()
+                local trial = helper.temporaryRender(route[2], {
+                    preset = { LensProfileEnable = 1, LensProfileDistortionScale = 150 },
+                    copyThumbnail = lensThumbnail({ resolves = false }),
+                })
+
+                assert.are.equal("failed", trial.class)
+                assert.matches("Temporary copy 9 was removed", trial.answer, 1, true)
+                assert.matches("LensProfileDistortionScale 100 on photo 9 (written 150)", trial.answer, 1, true)
+                assert.matches(
+                    "LensProfileDistortionScale on photo 7 has no effect until a lens profile resolves:"
+                        .. " Lightroom resolved no lens profile for it, even after Lightroom rendered it",
+                    trial.answer,
+                    1,
+                    true
+                )
+                assert.are.same({ "9" }, trial.removed)
+            end
+        )
+    end
+
     it("keeps inherited masks unless replacement was authorized on the temporary copy", function()
         local trial = helper.temporaryRender({ preset = { preset_name = "Trial" } }, {
             preset = { MaskGroupBasedCorrections = { SUBJECT_SEED } },
@@ -12148,6 +12259,39 @@ describe("a write that turns a lens profile on resolves it before it is judged",
                 assert.are.equal(150, stored.LensProfileDistortionScale)
                 assert.are.equal("Custom", stored.LensProfileSetup)
                 assert.are.equal(2, thumbnails.count)
+            end
+        )
+    end
+
+    for _, route in ipairs({
+        { "apply", {} },
+        { "set", { { LensProfileEnable = 1, LensProfileDistortionScale = 100 } } },
+    }) do
+        it(
+            "lens_full_correction_is_not_held: a scale of 100 turned on with the profile is written once on "
+                .. route[1],
+            function()
+                local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true)
+                local settings = { LensProfileEnable = 1, LensProfileDistortionScale = 100 }
+
+                local reply
+                if route[1] == "apply" then
+                    reply = presetOnRoute("apply", photo, settings)
+                    assert.are.equal(1, reply.data.applied)
+                else
+                    local _, Handler = setup({ photos = { photo } })
+                    reply = Handler.setDevelopSettings({ photo_id = "1", settings = settings }, helper.requestContext())
+                end
+
+                assert.is_nil(reply.problem)
+                assert.is_nil(reply.unknown)
+                assert.is_nil(reply.warnings)
+                assert.are.same(route[2], writes)
+                assert.are.equal(1, thumbnails.count)
+                local stored = photo:getDevelopSettings()
+                assert.are.equal(PROFILE, stored.LensProfileName)
+                assert.are.equal(100, stored.LensProfileDistortionScale)
+                assert.are.equal("LensDefaults", stored.LensProfileSetup)
             end
         )
     end
