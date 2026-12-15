@@ -2733,6 +2733,26 @@ describe("HandlerDevelop.setProfile", function()
 
     local function setColor(Handler) return setProfile(Handler, { candidate("Adobe Color") }) end
 
+    it("lists and sets the one camera profile made for a model another model's name extends by a suffix", function()
+        local photo = photoOf(
+            { CameraProfile = "Adobe Standard", ConvertToGrayscale = false, Look = deepCopy(COLOR) },
+            { make = "Phase One", model = "P45+" }
+        )
+        local candidates = {}
+        for index, camera in ipairs({ "Phase One P45", "Phase One P45+" }) do
+            candidates[index] = candidate("Camera Standard", "Canon EOS R7")
+            candidates[index].camera = camera
+        end
+        local _, Handler = setup({ photos = { photo } })
+
+        local listed = Handler.profileChoices({ photo_ids = { "1" }, profiles = candidates })
+        local reply = setProfile(Handler, candidates)
+
+        assert.are.same({ { index = 2, treatment = "color", settable = true } }, listed.choices)
+        assert.are.same({ photo_id = "1", treatment = "color", profile = "Camera Standard" }, reply)
+        assert.are.equal("Camera Standard", photo:getDevelopSettings().CameraProfile)
+    end)
+
     it("confirms a profile with a warning when unrelated increments become unavailable", function()
         local photo = colorRaw({ IncrementalTemperature = 0, IncrementalTint = 0 })
         local apply = photo.applyDevelopSettings
@@ -3448,6 +3468,142 @@ describe("HandlerDevelop.copyDevelopSettings profile unit", function()
 
         assert.matches("X%-T4", r.failed[1].reason)
         assert.is_nil(target:getRawMetadata("__pastedFrom"))
+    end)
+
+    describe("a Look's camera restriction", function()
+        local MATCHED = {
+            kind = "look",
+            group = "Camera Matching",
+            name = "Matched",
+            uuid = "5E1F0A2B3C4D5E6F708192A3B4C5D6E7",
+            raw = true,
+            rendered = false,
+            monochrome = false,
+            adaptive = false,
+        }
+        local function camera(make, model) return { cameraMake = make, cameraModel = model } end
+
+        for _, case in ipairs({
+            {
+                "a formatted model without the make's brand",
+                camera("SONY", "ILCE-7M3"),
+                "Sony ILCE-7M3",
+                "SONY ILCE-7M3",
+            },
+            { "a restriction differing only in case", camera("Canon", "Canon EOS 6D"), "CANON EOS 6D", "Canon EOS 6D" },
+            {
+                "a restriction naming the model's own brand, not the make",
+                camera("Ricoh", "Pentax K-3 Mark III"),
+                "PENTAX K-3 Mark III",
+                "Ricoh Pentax K-3 Mark III",
+            },
+            {
+                "a model written without the restriction's spaces",
+                camera("Olympus", "E-M1MarkIII"),
+                "Olympus E-M1 Mark III",
+                "Olympus E-M1MarkIII",
+            },
+            {
+                "a model with an underscore where the restriction has a space",
+                camera("Nikon", "Z 6_2"),
+                "Nikon Z 6 2",
+                "Nikon Z 6_2",
+            },
+            {
+                "a model that starts with the make in another case, punctuated differently",
+                camera("NIKON CORPORATION", "NIKON Z 6_2"),
+                "Nikon Z 6 2",
+                "NIKON Z 6_2",
+            },
+            {
+                "a restriction naming the make in full",
+                camera("OM Digital Solutions", "OM-1"),
+                "OM Digital Solutions OM-1",
+                "OM-1",
+            },
+            { "a model that starts with the make", camera("Canon", "Canon EOS R7"), "Canon EOS R7", "Canon EOS R7" },
+            { "an upper-case make", camera("FUJIFILM", "X-T4"), "Fujifilm X-T4", "FUJIFILM X-T4" },
+            { "a hyphenated model", camera("Panasonic", "DC-S5"), "Panasonic DC-S5", "Panasonic DC-S5" },
+            {
+                "two raws whose makes differ in case",
+                camera("Sony", "ILCE-7M3"),
+                "Sony ILCE-7M3",
+                "Sony ILCE-7M3",
+                source = camera("SONY", "ILCE-7M3"),
+            },
+            {
+                "another body of the same line",
+                camera("Nikon", "Z 6_2"),
+                "Nikon Z 6 3",
+                "Nikon Z 6_2",
+                left = "the profile was left: the profile is made for Nikon Z 6 3 only",
+            },
+            {
+                "a model whose suffix the restriction lacks",
+                camera("Phase One", "P45+"),
+                "Phase One P45",
+                "Phase P45+",
+                left = "the profile was left: the profile is made for Phase One P45 only",
+            },
+        }) do
+            local verb = case.left and "leaves " or "fits "
+            it(verb .. case[1] .. " alike in the copy and in list_profiles", function()
+                local look = deepCopy(LANDSCAPE)
+                look.CameraModelRestriction = case[3]
+                local source = photo("10", { CameraProfile = "Adobe Standard", Look = look }, case.source or case[2])
+                local target = photo("11", { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) }, case[2])
+                local _, Handler = setup({ photos = { source, target } })
+
+                local r = copy(Handler, { "profile" })
+                local restricted = deepCopy(MATCHED)
+                restricted.restriction = case[3]
+                local dcp = { kind = "dcp", group = "Camera Matching", name = "Camera Standard", camera = case[3] }
+                local listed = Handler.profileChoices({ photo_ids = { "11" }, profiles = { restricted, dcp } })
+
+                local listedIndices = {}
+                for _, choice in ipairs(listed.choices) do
+                    listedIndices[#listedIndices + 1] = choice.index
+                end
+
+                assert.are.equal(case[4], listed.camera)
+                assert.are.same(case.left and {} or { 1, 2 }, listedIndices)
+                if case.left then
+                    assert.are.equal(case.left, r.failed[1].reason)
+                    assert.is_nil(target:getRawMetadata("__pastedFrom"))
+                else
+                    assert.is_nil(r.failed)
+                    assert.are.equal(1, r.data.copied)
+                    assert.are.equal(case[3], target:getDevelopSettings().Look.CameraModelRestriction)
+                end
+            end)
+        end
+
+        for _, case in ipairs({
+            {
+                "of two lines",
+                camera("Ricoh", "Pentax K-3 Mark III"),
+                camera("Olympus", "E-M1MarkIII"),
+                "another camera body (Ricoh Pentax K-3 Mark III, Olympus E-M1MarkIII)",
+            },
+            {
+                "whose models differ only by a suffix",
+                camera("Phase One", "P45"),
+                camera("Phase One", "P45+"),
+                "another camera body (Phase P45, Phase P45+)",
+            },
+        }) do
+            it("leaves a raw profile on two camera bodies " .. case[1] .. ", naming each by its camera name", function()
+                local source = photo("10", { CameraProfile = "Adobe Standard", Look = deepCopy(LANDSCAPE) }, case[2])
+                local target = photo("11", { CameraProfile = "Adobe Standard", Look = deepCopy(COLOR) }, case[3])
+                local _, Handler = setup({ photos = { source, target } })
+
+                local r = copy(Handler, { "profile" })
+
+                assert.is_table(r.failed)
+                assert.matches(case[4], r.failed[1].reason, 1, true)
+                assert.is_nil(target:getRawMetadata("__pastedFrom"))
+            end)
+        end
     end)
 
     it("confirms the other keys of a target it leaves the profile on, listing why, as a partial copy", function()

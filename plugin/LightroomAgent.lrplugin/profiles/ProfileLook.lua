@@ -160,6 +160,21 @@ function ProfileLook.requireAmount(before, after, amount)
     settle(problems)
 end
 
+local function folded(text) return (text:lower():gsub("[%s_]", "")) end
+
+function ProfileLook.camera(make, model)
+    model = PhotoRecord.nonEmptyText(model)
+    if type(model) ~= "string" then return nil end
+    local brand = type(make) == "string" and make:match("^%s*(%S+)") or nil
+    local name = model
+    if brand and model:lower():sub(1, #brand) ~= brand:lower() then name = brand .. " " .. model end
+    local spellings = { [folded(name)] = true, [folded(model)] = true }
+    if type(make) == "string" then spellings[folded(make .. model)] = true end
+    return { name = name, spellings = spellings }
+end
+
+function ProfileLook.sameCamera(text, camera) return camera ~= nil and camera.spellings[folded(text)] == true end
+
 function ProfileLook.leftReason(source, target)
     local relation, unknown = FileKind.relation(source.kind, target.kind)
     if not relation then return unknown end
@@ -167,15 +182,15 @@ function ProfileLook.leftReason(source, target)
         return "a DNG's profile is not copied: whether it holds raw data is not established"
     end
     if relation == "across" then return "a profile moves only between two raw or two non-raw photos" end
-    local sourceModel = PhotoRecord.nonEmptyText(source.model)
-    local targetModel = PhotoRecord.nonEmptyText(target.model)
     if relation == "raw" then
-        if sourceModel == nil or targetModel == nil then return "the camera model of one of the photos is unknown" end
-        if sourceModel ~= targetModel then
+        if source.camera == nil or target.camera == nil then
+            return "the camera model of one of the photos is unknown"
+        end
+        if not ProfileLook.sameCamera(source.camera.name, target.camera) then
             return "another camera body ("
-                .. sourceModel
+                .. source.camera.name
                 .. ", "
-                .. targetModel
+                .. target.camera.name
                 .. "): a raw profile is copied only within one camera model"
         end
     end
@@ -187,7 +202,7 @@ function ProfileLook.leftReason(source, target)
     end
     local restriction = type(source.settings.Look) == "table"
         and PhotoRecord.nonEmptyText(source.settings.Look.CameraModelRestriction)
-    if restriction and restriction ~= targetModel then
+    if restriction and not ProfileLook.sameCamera(restriction, target.camera) then
         return "the profile is made for " .. tostring(restriction) .. " only"
     end
     return nil
