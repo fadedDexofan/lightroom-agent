@@ -105,6 +105,7 @@ function M.installImport(modules)
     package.loaded["catalog/CatalogWrite"] = nil
     package.loaded["export/ExportNames"] = nil
     package.loaded["export/DetailFolders"] = nil
+    package.loaded["export/FreshThumbnail"] = nil
     M.clock = 0
     local tasks = clockedTasks(modules.LrTasks)
     if modules.LrDate and modules.LrDate.timeFromPosixDate == nil then
@@ -1192,6 +1193,7 @@ function M.temporaryRender(develop, opts)
         }
         trial.copy = meta
         local copy = M.fakePhoto(meta)
+        copy.requestJpegThumbnail = opts.copyThumbnail
         local applyPreset = copy.applyDevelopPreset
         copy.applyDevelopPreset = function(self, ...)
             trial.beforePreset = copiedValue(self:getDevelopSettings())

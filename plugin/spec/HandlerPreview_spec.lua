@@ -33,6 +33,7 @@ local function setup(photos, onSleep, view)
             end,
         },
     })
+    package.loaded["develop/DevelopSession"] = nil
     package.loaded["export/HandlerPreview"] = nil
     return catalog, require "export/HandlerPreview", sleeps
 end
@@ -1280,6 +1281,23 @@ describe("rendering a photo with its saved settings", function()
         assert.is_nil(trial.source.developSettings.LensProfileDistortionScale)
         assert.are.same({ "9" }, trial.removed)
         assert.matches("LensProfileDistortionScale on photo 7 has no effect", trial.answer.warnings[1])
+    end)
+
+    it("names the original photo and never its temporary copy when a lens profile there does not resolve", function()
+        local trial = helper.temporaryRender(
+            { settings = { LensProfileEnable = 1 } },
+            { copyThumbnail = function(_, _, _, cb) cb(nil, "error loading thumb") end }
+        )
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.equal("temporary_copy", trial.answer.data.route)
+        assert.are.equal(1, trial.rendered.LensProfileEnable)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({
+            "LensProfileEnable on photo 7 corrects nothing until a lens profile resolves:"
+                .. " Lightroom resolved no lens profile for it, and its render was not confirmed:"
+                .. ' Lightroom still had no preview pixels for the photo (it answered "error loading thumb"'
+                .. " until the time ran out); ask again later",
+        }, trial.answer.warnings)
     end)
 
     it("refuses mixed white balance inputs before private acquisition", function()

@@ -13,6 +13,7 @@ local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 local DevelopReadBack = {}
 
 local NORMALISE_SECONDS = 1
+DevelopReadBack.NORMALISE_SECONDS = NORMALISE_SECONDS
 DevelopReadBack.WRITE_SETTLE_SECONDS = Contract.WRITE_SETTLE_SECONDS
 DevelopReadBack.REPLY_SECONDS = 2
 local NAMED_IN_PROBLEM = 10

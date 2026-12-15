@@ -42,9 +42,12 @@ local DevelopHandler = {}
 
 local SETTINGS_BATCH_SECONDS = Contract.SETTINGS_BATCH_SECONDS
 
+local function lensReserve(written) return LensProfile.mayResolve(written) and SETTINGS_BATCH_SECONDS.lensProfile or 0 end
+
 local function settingsReserve(mode, rest)
-    if not mode then return SETTINGS_BATCH_SECONDS.oneGate end
-    return next(rest) and SETTINGS_BATCH_SECONDS.threeGates or SETTINGS_BATCH_SECONDS.twoGates
+    local lens = lensReserve(rest)
+    if not mode then return SETTINGS_BATCH_SECONDS.oneGate + lens end
+    return (next(rest) and SETTINGS_BATCH_SECONDS.threeGates or SETTINGS_BATCH_SECONDS.twoGates) + lens
 end
 
 local function maskReserve(gates, computesAIMasks)
@@ -406,11 +409,14 @@ local withoutComputedAIMaskData = AIMaskData.withoutComputedData
 
 local PRESET_AI_MASKS = "the preset's AI masks"
 
+local APPLY_PRESET = "Apply Develop Preset"
+
 local function applyPreset(context, catalog, selectedPreset, photo, reserved, admit, stage)
-    local held, admitted
-    CatalogWrite.run(context, catalog, "Apply Develop Preset", function()
+    local held, admitted, lens
+    CatalogWrite.run(context, catalog, APPLY_PRESET, function()
         stage.entered = true
-        local settings = DevelopReadBack.read(photo).settings
+        local reading = DevelopReadBack.read(photo)
+        local settings = reading.settings
         local current = normalizedPresetSettings(selectedPreset.preset)
         if not JsonValue.equal(withoutVolatileIds(current), withoutVolatileIds(reserved)) then
             Reply.refuse(
@@ -426,6 +432,7 @@ local function applyPreset(context, catalog, selectedPreset, photo, reserved, ad
             admitted = admit(photo, settings, current.MaskGroupBasedCorrections)
             stage.admitted(admitted)
         end
+        lens = select(2, LensProfile.planWrite(current, function() return reading end))
         stage.sent = true
         if selectedPreset.scope == "plugin" then
             CatalogWrite.call(context, photo, "applyDevelopPreset", selectedPreset.preset, _PLUGIN)
@@ -433,7 +440,7 @@ local function applyPreset(context, catalog, selectedPreset, photo, reserved, ad
             CatalogWrite.call(context, photo, "applyDevelopPreset", selectedPreset.preset)
         end
     end)
-    return held, admitted
+    return held, admitted, lens
 end
 
 local DRY_RUN = Contract.DRY_RUN_LIMITS
@@ -644,7 +651,7 @@ function DevelopHandler.resolvePreset(args)
     return selected, normalizedPresetSettings(selected.preset)
 end
 
-local function presetOperation(context, catalog, selectedPreset, presetSettings, replaceMasks)
+local function presetOperation(context, catalog, selectedPreset, presetSettings, replaceMasks, sourcePhotoId)
     local aiPreset = containsAIMasks(presetSettings)
     local replacesMasks = selectedPreset.scope == "plugin" and PresetMasks.carried(presetSettings)
     local computes = aiPreset or replacesMasks
@@ -675,12 +682,18 @@ local function presetOperation(context, catalog, selectedPreset, presetSettings,
     local function applyOne(photo)
         local before = DevelopReadBack.readIn(catalog, photo)
         local stage, replaced = {}, nil
+        local warningPhotoId = sourcePhotoId or PhotoRecord.idOf(photo)
         local written = DevelopReadBack.attempt(context, photo, presetSettings, before, function(entry)
             stage.admitted = function(admitted)
                 replaced = admitted.replaced
                 entry.replaced = PresetMasks.replacedText(admitted.replaced, false)
             end
-            local held, admitted = applyPreset(context, catalog, selectedPreset, photo, presetSettings, admit, stage)
+            local held, admitted, lens =
+                applyPreset(context, catalog, selectedPreset, photo, presetSettings, admit, stage)
+            local resolution = LensProfile.resolve(context, catalog, photo, lens, APPLY_PRESET)
+            entry.warningOf = function(reading)
+                return LensProfile.warning(presetSettings, reading, warningPhotoId, resolution)
+            end
             settle(photo, held, admitted, entry)
         end)
         if written.error and stage.entered and not stage.sent then error(written.error, 0) end
@@ -691,9 +704,12 @@ local function presetOperation(context, catalog, selectedPreset, presetSettings,
         and function(photo)
             admit(photo, DevelopReadBack.readIn(catalog, photo).settings, presetSettings.MaskGroupBasedCorrections)
         end
+    local reserve = SETTINGS_BATCH_SECONDS.oneGate
+        + maskReserve(computes and 1 or 0, computes)
+        + lensReserve(presetSettings)
     return {
         apply = applyOne,
-        reserve = SETTINGS_BATCH_SECONDS.oneGate + maskReserve(computes and 1 or 0, computes),
+        reserve = reserve,
         ai = aiPreset,
         preflight = preflight,
     }
@@ -871,21 +887,27 @@ local function copyKeys(context, catalog, photo, settings, payload, masks, aiMas
         if not masked then error("the masks could not be copied: " .. Reply.messageOf(previous), 0) end
     end
     local compare = payload.mode and WhiteBalance.writeMode(context, catalog, photo, payload.mode)
-    local refusal
+    local refusal, lens, resolution
     if next(payload.rest) then
         CatalogWrite.developSettings(context, catalog, photo, "Copy Develop Settings", function()
             local reading, written
-            refusal, written = inGate(function()
+            local function readingOf()
                 reading = reading or DevelopReadBack.read(photo)
                 return reading
-            end)
+            end
+            refusal, written = inGate(readingOf)
+            if written then
+                written, lens = LensProfile.planWrite(written, readingOf)
+            end
             return written
         end)
+        resolution = LensProfile.resolve(context, catalog, photo, lens, "Copy Develop Settings")
     end
     return masks and #masks == 0 and previous and #previous > 0 and #previous or nil,
         refreshed or { changes = {} },
         refusal,
-        compare
+        compare,
+        resolution
 end
 
 local function masksOf(settings)
@@ -895,11 +917,10 @@ end
 
 local FULL_COPY_SKIPS = { orientation = true, FilterList = true, MaskGroupBasedCorrections = true }
 
-local LENS_IDENTITY = { LensProfileName = true, LensProfileFilename = true, LensProfileDigest = true }
+local LENS_IDENTITY = LensProfile.IDENTITY
 
-local function derivedByCopy(written, resulting, key)
-    if LENS_IDENTITY[key] then return written.LensProfileEnable ~= nil or written.LensProfileSetup ~= nil end
-    return UprightMode.isDerived(key, resulting)
+local function derivedByCopy(written, resulting, key, resolution)
+    return LensProfile.derivedBy(written, key, resolution) or UprightMode.isDerived(key, resulting)
 end
 
 local function copiedSettings(sourceSettings, names, skip)
@@ -1223,10 +1244,10 @@ function DevelopHandler.copyDevelopSettings(args, context)
             entry.settings = payload.rest
             entry.pastedKeys = result.requiredKeys
             entry.unchanged = payload.empty and result.changedNothing
-            local refresh, compareMode = { changes = {} }, nil
+            local refresh, compareMode, resolution = { changes = {} }, nil, nil
             if not payload.empty then
                 local refused
-                entry.masksRemoved, refresh, refused, compareMode = copyKeys(
+                entry.masksRemoved, refresh, refused, compareMode, resolution = copyKeys(
                     context,
                     catalog,
                     photo,
@@ -1244,6 +1265,9 @@ function DevelopHandler.copyDevelopSettings(args, context)
                     end
                 )
                 if refused then return { refused = refused } end
+                entry.warningOf = function(reading)
+                    return LensProfile.warning(entry.settings, reading, photoId, resolution)
+                end
             end
             local refreshed = {}
             for _, change in ipairs(refresh.changes) do
@@ -1251,7 +1275,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
             end
             local baseline = result.reading or before
             entry.compare = function(stored, removable)
-                local function derived(key) return derivedByCopy(entry.settings, stored, key) end
+                local function derived(key) return derivedByCopy(entry.settings, stored, key, resolution) end
                 local removes = removable and removable.named or {}
                 local function removed(key) return removes[key] and stored:state(key) == "absent" end
                 local function permitted(key)
@@ -1447,7 +1471,7 @@ end
 local function writeSettings(context, catalog, photo, plan, companions, sourcePhotoId)
     local settings = plan.settings
     local warningPhotoId = sourcePhotoId or PhotoRecord.idOf(photo)
-    local before, compare
+    local before, compare, lens
     local from = context.ledger:mark()
     local function check(reading)
         DevelopHandler.checkCompanions(reading.settings, companions)
@@ -1472,13 +1496,15 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
             local written = plan.writtenOn(reading)
             local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), reading.settings, written)
             if refusal then Reply.refuse(refusal) end
+            written, lens = LensProfile.planWrite(written, function() return reading end)
             return written
         end)
     end
+    local resolution = LensProfile.resolve(context, catalog, photo, lens, "Set Develop Settings")
     Log.info(string.format("Set develop settings on photo %s", PhotoRecord.idOf(photo)))
     local entry = DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
     entry.compare = compare
-    entry.warningOf = function(reading) return LensProfile.scaleWarning(settings, reading, warningPhotoId) end
+    entry.warningOf = function(reading) return LensProfile.warning(settings, reading, warningPhotoId, resolution) end
     return entry
 end
 
@@ -1786,7 +1812,7 @@ function DevelopHandler.temporaryDevelopment(context, catalog, develop, sourcePh
     local preset
     if develop.preset then
         local selected, settings = DevelopHandler.resolvePreset(develop.preset)
-        preset = presetOperation(context, catalog, selected, settings, "temporary_copy")
+        preset = presetOperation(context, catalog, selected, settings, "temporary_copy", sourcePhotoId)
     end
     local reserve = (preset and preset.reserve or 0)
         + (develop.profile and CatalogWrite.WAIT_SECONDS + DevelopReadBack.WRITE_SETTLE_SECONDS or 0)
