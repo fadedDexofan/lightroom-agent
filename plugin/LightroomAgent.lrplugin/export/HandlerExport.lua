@@ -32,7 +32,6 @@ local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 local ExportHandler = {}
 
 local DEFAULT_COLLISION_HANDLING = "rename"
-local DEFAULT_JPEG_QUALITY = 90
 local MAX_EXPORT_EDGE = 65000
 
 local STANDARD_FOLDER_DESTINATIONS = { desktop = true, home = true, documents = true, pictures = true }
@@ -85,7 +84,7 @@ local function defaultSettings(args)
     local format = ExportOutput.session(args.format)
     local settings = { LR_format = format }
     if ExportOutput.takesQuality(format) then
-        settings.LR_jpeg_quality = jpegQuality(args.quality or DEFAULT_JPEG_QUALITY)
+        settings.LR_jpeg_quality = jpegQuality(args.quality or Contract.EXPORT_JPEG_QUALITY_DEFAULT)
     end
     if format == "TIFF" then settings.LR_tiff_compressionMethod = "compressionMethod_LZW" end
     return settings
@@ -93,7 +92,7 @@ end
 
 local function fillDefaultColorSpace(settings)
     if settings.LR_format == "JPEG" and settings.LR_export_colorSpace == nil and not ExportOutput.isHdr(settings) then
-        settings.LR_export_colorSpace = "sRGB"
+        settings.LR_export_colorSpace = Contract.SDR_JPEG_COLOR_SPACE
     end
 end
 
@@ -305,7 +304,7 @@ local function preparePhotoFolder(context, plan, photo)
     if not plan.fixedFolder then CatalogWrite.trackFolders(context, plan.pendingFolders, folder) end
 end
 
-ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
+ExportHandler.LEFT_BY_EXPORT = Contract.LEFT_BY_EXPORT
 
 local function versionMismatch(plan, name, path)
     if plan.version and PathForms.fileKey(path) ~= name.key then
@@ -609,11 +608,10 @@ local function runExport(args, plan, context, run)
 end
 
 local currentRun = nil
-local STALE_PHOTO_SECONDS = 300
 
 local function refuseWhileRunning(now)
     if not currentRun then return end
-    local allowance = STALE_PHOTO_SECONDS + (currentRun.size - 1) * ExportHandler.PHOTO_RESERVE_SECONDS
+    local allowance = Contract.EXPORT_LOCK_STALE_SECONDS + (currentRun.size - 1) * ExportHandler.PHOTO_RESERVE_SECONDS
     if now - currentRun.startedAt < allowance then
         Reply.refuse(currentRun.tool .. " is already running; wait for it to finish, then call again")
     end
@@ -658,10 +656,10 @@ end
 local function detailSettings(directory)
     return {
         LR_format = RENDITION_FORMAT,
-        LR_jpeg_quality = 1,
-        LR_export_colorSpace = "sRGB",
+        LR_jpeg_quality = jpegQuality(Contract.DETAIL_RENDER.jpeg_quality),
+        LR_export_colorSpace = Contract.DETAIL_RENDER.color_space,
         LR_size_doConstrain = false,
-        LR_outputSharpeningOn = false,
+        LR_outputSharpeningOn = Contract.DETAIL_RENDER.output_sharpening ~= "off",
         LR_embeddedMetadataOption = "copyrightOnly",
         LR_removeLocationMetadata = true,
         LR_reimportExportedPhoto = false,
@@ -973,7 +971,7 @@ function ExportHandler.exportPhotoMetadata(args, context)
 
     local records = PhotoRecord.rows(catalog, photos)
 
-    local text = JSON:encode({ version = 3, count = #records, photos = records })
+    local text = JSON:encode({ version = Contract.METADATA_FILE_VERSION, count = #records, photos = records })
     local checked, existedBefore = LrTasks.pcall(checkDestination)
     if not checked then Reply.refuse(Reply.messageOf(existedBefore)) end
     local parent = LrPathUtils.parent(destination)

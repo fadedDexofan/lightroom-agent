@@ -19,7 +19,7 @@ local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 
 local PreviewHandler = {}
 
-local DUPLICATE_SIZE = 64
+local DUPLICATE_SIZE = Contract.DUPLICATE_PREVIEW_EDGE
 local REPLY_RESERVE_SECONDS = Contract.PREVIEW_REPLY_RESERVE_SECONDS
 local POLL_SECONDS = 0.05
 local NO_PIXELS_ANSWER = "error loading thumb"
@@ -225,7 +225,7 @@ function PreviewHandler.privateRender(photo, edge, quality, develop)
             orientation = frame.orientation,
             width = edge,
             height = edge,
-            colorSpace = "sRGB",
+            colorSpace = Contract.RENDER_COLOR_SPACE,
             bitDepth = 8,
             quality = quality,
             includeMetadata = false,

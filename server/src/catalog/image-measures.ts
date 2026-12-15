@@ -6,14 +6,16 @@ export const CAST_LIGHTNESS = { min: 20, max: 90 } as const;
 export const CAST_CHROMA_BOUND = 10;
 export const CAST_MIN_FRACTION = 0.01;
 export const MAX_REGIONS = 8;
+export const LOG_AVERAGE_OFFSET = 0.0001;
+export const LIGHTNESS_PERCENTILE_STEPS = 10;
 
 export interface NamedRegion extends NormalizedRegion {
   name: string;
 }
 
-const BINS = 64;
-const SHADOW_LUMA = 1;
-const HIGHLIGHT_LUMA = 254;
+export const BINS = 64;
+export const SHADOW_LUMA = 1;
+export const HIGHLIGHT_LUMA = 254;
 const CHANNELS = ["red", "green", "blue"] as const;
 const LUMA = [0.2126, 0.7152, 0.0722] as const;
 const rounded = (value: number) => Math.round(value * 1e6) / 1e6;
@@ -77,6 +79,7 @@ export async function measures(image: RgbaImage, regions: readonly NormalizedReg
   const values = await colourMeasures(image.data, {
     width: image.width,
     boxes,
+    log_offset: LOG_AVERAGE_OFFSET,
     mode: { grid: { ...CAST_LIGHTNESS, chroma: CAST_CHROMA_BOUND, min_fraction: CAST_MIN_FRACTION } },
   });
   return values.map((value, index) => {
@@ -89,7 +92,15 @@ export async function fullResolutionMeasures(image: RgbaImage, regions: readonly
   const values = await colourMeasures(image.data, {
     width: image.width,
     boxes: boxesOf(image, regions),
-    mode: { native: { near_clip: NEAR_CLIP_LEVEL, crushed: CRUSHED_LEVEL, chroma: GAMUT_CHROMA } },
+    log_offset: LOG_AVERAGE_OFFSET,
+    mode: {
+      native: {
+        near_clip: NEAR_CLIP_LEVEL,
+        crushed: CRUSHED_LEVEL,
+        chroma: GAMUT_CHROMA,
+        percentile_steps: LIGHTNESS_PERCENTILE_STEPS,
+      },
+    },
   });
   return values.map((value) => {
     if (!("lightness_percentiles" in value))

@@ -3,13 +3,24 @@ import { LATE_REPLY_GRACE_MS } from "../../bridge/dispatcher.js";
 import { profileNameSchema, profileSelectorSchema } from "./develop-operations.js";
 import { nestedPresetSelectorSchema } from "./develop-presets.js";
 import { developSettingsProperty, developSettingsRules } from "./develop-settings.js";
-import { findDuplicateGroups } from "../../catalog/duplicate-groups.js";
 import {
+  DUPLICATE_DEFAULTS,
+  DUPLICATE_PREVIEW_EDGE,
+  HASH_BITS,
+  MAX_DUPLICATE_PHOTO_IDS,
+  findDuplicateGroups,
+} from "../../catalog/duplicate-groups.js";
+import {
+  BINS,
+  HIGHLIGHT_LUMA,
+  SHADOW_LUMA,
   CAST_CHROMA_BOUND,
   CAST_LIGHTNESS,
   CAST_MIN_FRACTION,
   CRUSHED_LEVEL,
   GAMUT_CHROMA,
+  LIGHTNESS_PERCENTILE_STEPS,
+  LOG_AVERAGE_OFFSET,
   MAX_REGIONS,
   MEASURE_EDGE,
   NEAR_CLIP_LEVEL,
@@ -24,6 +35,7 @@ import {
   MAX_DETAIL_REGIONS,
 } from "../../export/photo-detail.js";
 import { JPEG_QUALITY } from "../../catalog/image-codec.js";
+import { rangeOf } from "../../develop/develop-keys.js";
 import {
   BATCH_BUDGET_BYTES,
   DEFAULT_BATCH_SIZE,
@@ -31,7 +43,8 @@ import {
   getPhotoPreviews,
   renderPreview,
 } from "../../export/photo-preview.js";
-import { RENDITION_JPEG_QUALITY, renderPhoto } from "../../export/photo-render.js";
+import { EXPORT_PHOTO_RESERVE_SECONDS, RENDITION_JPEG_QUALITY, renderPhoto } from "../../export/photo-render.js";
+import { EXPORT_LOCK_STALE_SECONDS, LEFT_BY_EXPORT_QUOTED, RENDER_COLOR_SPACE } from "../../export/export-settings.js";
 import { batchStartLimitMs } from "../input-batch.js";
 import { IMAGE_LIMIT, MAX_SERVER_EDGE, PREVIEW_SIZES, previewSizeSchema } from "../../export/preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
@@ -48,6 +61,7 @@ import { installedFocusWorker } from "../../focus/focus-component.js";
 import { INSTALL_FOCUS_COMMAND } from "../../focus/focus-worker.js";
 import { type ArgumentRule, localTool, type ToolArgs, type ToolContract, serverTool } from "./contract.js";
 import {
+  DISPLAYED_BOX_DECIMAL_PLACES,
   MAX_BULK_PHOTO_IDS,
   MAX_METADATA_PHOTO_IDS,
   photoIdSchema,
@@ -60,6 +74,8 @@ import {
   BULK_PHOTOS_ONCE,
   BULK_FILES,
 } from "./shared.js";
+
+const LENS_PROFILE_SCALE_RANGE = rangeOf("LensProfileDistortionScale");
 
 const development = {
   profile: { anyOf: [profileNameSchema, profileSelectorSchema] },
@@ -121,10 +137,18 @@ const REGION_NAMES_UNIQUE: ArgumentRule = {
   },
 };
 
-const MEASURES_TEXT = `histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction luma <=1, highlight_fraction >=254. channels: red, green and blue, each a 64-bin histogram and fraction_at_0/fraction_at_255, the share of pixels at that level, so a channel clipping on a saturated subject shows while luma looks fine. cast: {a, b, pixels}, the mean CIELAB a*/b* (D65; a<0 green, a>0 magenta, b<0 blue, b>0 yellow) over near-neutral pixels (L* ${CAST_LIGHTNESS.min}-${CAST_LIGHTNESS.max}, chroma below ${CAST_CHROMA_BOUND}), pixels their share; below ${CAST_MIN_FRACTION * 100}% of pixels (an all-black or all-white frame, a clipped rectangle, a cast so strong only its fringe qualifies) a and b are null: too few near-neutral pixels to judge, not neutral. colourfulness measures colour strength and variation in 8-bit sRGB (Hasler–Süsstrunk). log_average_lightness is the CIELAB L* (0–100) of the geometric mean of linear luminance Y (0–1) with 0.0001 added before averaging and subtracted afterwards.`;
+const MEASURES_TEXT = `histogram: ${BINS} normalized Rec.709 luma bins (0-255, ${256 / BINS} levels/bin); mean_luminance same scale; shadow_fraction luma <=${SHADOW_LUMA}, highlight_fraction >=${HIGHLIGHT_LUMA}. channels: red, green and blue, each a ${BINS}-bin histogram and fraction_at_0/fraction_at_255, the share of pixels at that level, so a channel clipping on a saturated subject shows while luma looks fine. cast: {a, b, pixels}, the mean CIELAB a*/b* (D65; a<0 green, a>0 magenta, b<0 blue, b>0 yellow) over near-neutral pixels (L* ${CAST_LIGHTNESS.min}-${CAST_LIGHTNESS.max}, chroma below ${CAST_CHROMA_BOUND}), pixels their share; below ${CAST_MIN_FRACTION * 100}% of pixels (an all-black or all-white frame, a clipped rectangle, a cast so strong only its fringe qualifies) a and b are null: too few near-neutral pixels to judge, not neutral. colourfulness measures colour strength and variation in 8-bit sRGB (Hasler–Süsstrunk). log_average_lightness is the CIELAB L* (0–100) of the geometric mean of linear luminance Y (0–1) with ${LOG_AVERAGE_OFFSET} added before averaging and subtracted afterwards.`;
 
 const SHARPNESS_TEXT =
   "sharpness: four-neighbor Laplacian variance of the whole frame's resampled luma; higher=sharper.";
+
+const MAX_RENDER_PHOTOS = 20;
+
+const RENDER_VARIANTS = { min: 2, max: 8 } as const;
+
+const MAX_BATCH_PREVIEW_PHOTOS = 20;
+
+const MAX_PHOTO_STATS_PHOTOS = 20;
 
 const LEFTOVER_RENDERS =
   "A temporary render folder that a lost or late reply leaves behind is removed by the plug-in when its server next starts, once the folder is older than the longest call plus the late-reply grace.";
@@ -141,6 +165,8 @@ const NO_THUMBNAIL_IN_DEVELOP =
 const PREVIEW_CACHE_ENLARGES =
   "Lightroom's preview cache can answer with an enlargement of a smaller cached preview, most often on a cropped photo, without saying so; judge fine sharpness with get_photo_detail.";
 
+export const SUBJECT_BOX_SIDECAR_WAIT_SECONDS = 2;
+
 export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
   {
     name: "get_photo_metadata",
@@ -148,22 +174,20 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get photo metadata",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoMetadata) },
-    description:
-      "Read 1-100 photos, field names in snake_case: uuid, path, filename, file_format, file_size, rating (0 = unrated), flag and color_label in the set_rating_and_flag/set_color_label values, keywords/nested keyword_paths, EXIF, capture_time (ISO 8601 as the file gives it) beside Lightroom's formatted date_time_original/date_time_digitized, dimensions and cropped_dimensions as width/height numbers, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/state_province/country/iso_country_code, copyright and accessibility alt_text/extended_description (omitted when empty); export_photo_metadata writes the same row. Develop settings are read with get_develop_settings. photo_id and related ids are catalog-local strings. is_virtual_copy marks copies; optional virtual_copy holds master_photo_id and copy_name, or a master's copy_photo_ids. Optional folder stack holds position (top=1), is_collapsed, top_photo_id and ordered member_photo_ids.",
+    description: `Read 1-${MAX_METADATA_PHOTO_IDS} photos, field names in snake_case: uuid, path, filename, file_format, file_size, rating (0 = unrated), flag and color_label in the set_rating_and_flag/set_color_label values, keywords/nested keyword_paths, EXIF, capture_time (ISO 8601 as the file gives it) beside Lightroom's formatted date_time_original/date_time_digitized, dimensions and cropped_dimensions as width/height numbers, title/caption/headline, GPS latitude/longitude/altitude, IPTC sublocation/city/state_province/country/iso_country_code, copyright and accessibility alt_text/extended_description (omitted when empty); export_photo_metadata writes the same row. Develop settings are read with get_develop_settings. photo_id and related ids are catalog-local strings. is_virtual_copy marks copies; optional virtual_copy holds master_photo_id and copy_name, or a master's copy_photo_ids. Optional folder stack holds position (top=1), is_collapsed, top_photo_id and ordered member_photo_ids.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: {
           ...photoIdArray(
-            "1 to 100 photo IDs or file paths; returns photos in request order; unknown identifiers are not_found. Repeated identifiers produce repeated entries.",
+            `1 to ${MAX_METADATA_PHOTO_IDS} photo IDs or file paths; returns photos in request order; unknown identifiers are not_found. Repeated identifiers produce repeated entries.`,
           ),
           maxItems: MAX_METADATA_PHOTO_IDS,
         },
         lens_profile: {
           type: "boolean",
-          description:
-            "Add lens_profile to each found photo: the lens profile in its saved develop settings, as Lightroom stores it: enabled (a boolean here; get_develop_settings returns the stored LensProfileEnable 0/1), setup (LensDefaults, Auto or Custom), name, filename, embedded, distortion_scale and vignetting_scale (0-200, 100 is the profile's own amount); a key the photo does not carry is left out; a photo with none of them gets {}. A photo whose group could not be read (the read failed, the photo left the catalog meanwhile, or the call got no Develop turn) keeps its metadata and is listed in failed, so the outcome is partial. Reading develop settings waits for the Develop calls before it, as every read of a photo's develop state does; without lens_profile this tool does not wait.",
+          description: `Add lens_profile to each found photo: the lens profile in its saved develop settings, as Lightroom stores it: enabled (a boolean here; get_develop_settings returns the stored LensProfileEnable 0/1), setup (LensDefaults, Auto or Custom), name, filename, embedded, distortion_scale and vignetting_scale (${LENS_PROFILE_SCALE_RANGE[0]}-${LENS_PROFILE_SCALE_RANGE[1]}, 100 is the profile's own amount); a key the photo does not carry is left out; a photo with none of them gets {}. A photo whose group could not be read (the read failed, the photo left the catalog meanwhile, or the call got no Develop turn) keeps its metadata and is listed in failed, so the outcome is partial. Reading develop settings waits for the Develop calls before it, as every read of a photo's develop state does; without lens_profile this tool does not wait.`,
         },
       },
       required: ["photo_ids"],
@@ -214,7 +238,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     duration: "long",
     run: { server: serverTool(getPhotoDetail) },
-    description: `Cut 1-${MAX_DETAIL_REGIONS} regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. Requires the original file. A Smart Preview cannot supply full resolution. The render is a temporary export (JPEG quality ${DETAIL_RENDER.jpeg_quality}, ${DETAIL_RENDER.color_space}, output sharpening ${DETAIL_RENDER.output_sharpening}, no catalog add). The server tries to remove the JPEG and its own temporary folder when Lightroom replies, including after cancellation. After a timeout it can still clean up if the matching reply arrives within ${LATE_REPLY_GRACE_MS / 1000} s. ${LEFTOVER_RENDERS} Rendering takes seconds. A render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, per region its pixel box in the render, its jpeg_quality and the image (full-chroma 4:4:4 JPEG), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases ("one Export history step", "the exported mark"). Each region image starts at JPEG quality ${JPEG_QUALITY} and is lowered step by step only as far as that image needs to fit ${IMAGE_LIMIT}, so a small region keeps ${JPEG_QUALITY} beside a large one that is lowered; a region that does not fit at the lowest quality fails the call, naming the region and that quality. A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
+    description: `Cut 1-${MAX_DETAIL_REGIONS} regions from a full-resolution render of a photo with its current Develop settings, one rendered pixel per returned pixel, to judge sharpness of a detail such as the nearest eye. Requires the original file. A Smart Preview cannot supply full resolution. The render is a temporary export (JPEG quality ${DETAIL_RENDER.jpeg_quality}, ${DETAIL_RENDER.color_space}, output sharpening ${DETAIL_RENDER.output_sharpening}, no catalog add). The server tries to remove the JPEG and its own temporary folder when Lightroom replies, including after cancellation. After a timeout it can still clean up if the matching reply arrives within ${LATE_REPLY_GRACE_MS / 1000} s. ${LEFTOVER_RENDERS} Rendering takes seconds. A render that starts while another export or detail render or apply_guided_upright (from before it opens the photo until it ends) runs is refused, not queued. Its first step reads the cropped frame and waits for the Develop calls before it, as every read of a photo's develop state does; the render runs alongside them. Each export adds one Export history step to the photo and marks it exported (a refused call adds neither), so summarize_develop_settings' exported_only counts it; Develop settings and pixels stay unchanged unless the AI Updates Recommended dialog updates the photo (below), and no cached preview, selection or module changes. Returns photo_id, per region its pixel box in the render, its jpeg_quality and the image (full-chroma 4:4:4 JPEG), plus render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}: source says how the render was made, a string ("export" today); left_on_photo says what the render left on the photo, a list of phrases (${LEFT_BY_EXPORT_QUOTED.join(", ")}). Each region image starts at JPEG quality ${JPEG_QUALITY} and is lowered step by step only as far as that image needs to fit ${IMAGE_LIMIT}, so a small region keeps ${JPEG_QUALITY} beside a large one that is lowered; a region that does not fit at the lowest quality fails the call, naming the region and that quality. A region larger than max_edge, measured against the cropped frame get_crop reports, is refused before the render with the largest normalized size this photo allows; with fit clamp it is instead shrunk to that size around its own centre, and its entry carries clamped_region, the normalized rectangle cut. Nothing is scaled. ${OUTDATED_AI_SETTINGS} A call refused before the render for another reason (such as an unknown photo, the cropped frame not read, a region over max_edge or a running export) is failed with nothing left; an error once the render started is unknown and names the export and what it leaves on the photo.`,
     rules: [
       {
         text: "every region must fit within the rendered frame (x + width and y + height at most 1)",
@@ -263,12 +287,12 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     run: { server: serverTool(renderPhoto) },
     rules: renderRules,
-    description: `Render whole frames after crop and rotation, including the photo open in Develop. Give 1-20 photo_ids with saved settings or one temporary develop for all, or give one photo and 2-8 variants instead of develop. A variant with only a label renders saved settings. Each render waits for its Develop turn and commits a pending slider change. Temporary changes start from saved settings, then apply the profile (including its treatment), the preset (apply_develop_preset selector, e.g. {preset_name: "Film"}) then settings (set_develop_settings keys) and finally Auto Tone. Give a profile name or a set_profile selector such as {profile: "Camera Standard", group: "Camera Matching"} or {uuid: "…"}. The same profile restrictions apply. Profiles including black and white, auto_tone true, WhiteBalance "As Shot" or "Auto" in settings, presets with masks, AI settings or profiles, and failed private renders of temporary developments use route "temporary_copy". Lightroom Agent develops and exports one named virtual copy, attempts removal even on cancellation or failure and restores the view after confirmed removal. left_on_photo is empty for the original. The tool warns if creating the copy expands a collapsed stack, which can remain expanded. A plug-in preset carrying masks needs mask-write admission before any profile write and again at preset application. A preset's AI masks are computed on the temporary copy with one Update AI Settings, and a warning names the settings outside the preset that compute changed on the copy. It cannot replace inherited masks. If removal was refused, partial names the copy left in the catalog in failed[].copy_photo_id. An unknown row names copy_photo_id and says whether the copy was removed but the survivor check failed or removal itself was unconfirmed. If removal is unconfirmed, Lightroom may still remove the selected photo, so the view stays on the removal selection. Check the catalog before changing the selection or taking another action. Selectors and rounded setting combinations are checked before any render. A slider still moving or an AI update still pending may be missing. When eligible, tries once to render in memory from a final-quality negative Lightroom already holds. The server decodes the JPEG and checks its size. On success route is "private" and left_on_photo is empty. For saved settings only, on a miss or error route is "export" and a temporary export adds one Export history step and marks the photo exported (left_on_photo lists "one Export history step" and "the exported mark"). ${LEFTOVER_RENDERS} Unavailable settings prevent a private render. A warning names the keys and the render uses export for saved settings or temporary_copy for a development. A photo or variant fails alone, and the others still render, when its saved settings cannot be read, when a companion value needed to validate a setting is unavailable or breaks that setting's rule (GlowStyle needs Glow above 0, GrayMixer keys need a black and white photo), or when the profile does not fit it. Any other private miss, including a JPEG the server rejects, warns that Lightroom may fill in default settings shortly after the call. For the photo open in Develop, take one look before editing and one after. With sheet true, the server fits all renders into one numbered JPEG up to ${IMAGE_LIMIT} and returns cells in input order. By default one photo without variants returns a single render. Separate images in a batch appear in results in input order with image_index (from 1) and, for variants, label. Check remaining for unstarted photo inputs or variant labels when time or reply space runs low. Seven maximum-size images fit. Each separate render returns photo_id, route, left_on_photo, width, height, bytes, jpeg_quality and Lightroom's unchanged sRGB JPEG (quality ${RENDITION_JPEG_QUALITY}) at the requested long edge, never enlarged. An export over ${IMAGE_LIMIT} is not re-encoded. Ask for a smaller size. Both export paths warn when the original is missing and Lightroom renders from a Smart Preview. Both need the export lock. It is refused while another plug-in export holds the lock, which lapses 300 s after the running export last started a photo or a group, plus 60 s for each further photo in that group. An export from Lightroom's own menu takes no lock. ${OUTDATED_AI_SETTINGS} An error after export of the original starts is unknown and names what the export may have left on the photo. Cancelling the export of a temporary copy is failed if removal is confirmed and no other writes remain.`,
+    description: `Render whole frames after crop and rotation, including the photo open in Develop. Give 1-${MAX_RENDER_PHOTOS} photo_ids with saved settings or one temporary develop for all, or give one photo and ${RENDER_VARIANTS.min}-${RENDER_VARIANTS.max} variants instead of develop. A variant with only a label renders saved settings. Each render waits for its Develop turn and commits a pending slider change. Temporary changes start from saved settings, then apply the profile (including its treatment), the preset (apply_develop_preset selector, e.g. {preset_name: "Film"}) then settings (set_develop_settings keys) and finally Auto Tone. Give a profile name or a set_profile selector such as {profile: "Camera Standard", group: "Camera Matching"} or {uuid: "…"}. The same profile restrictions apply. Profiles including black and white, auto_tone true, WhiteBalance "As Shot" or "Auto" in settings, presets with masks, AI settings or profiles, and failed private renders of temporary developments use route "temporary_copy". Lightroom Agent develops and exports one named virtual copy, attempts removal even on cancellation or failure and restores the view after confirmed removal. left_on_photo is empty for the original. The tool warns if creating the copy expands a collapsed stack, which can remain expanded. A plug-in preset carrying masks needs mask-write admission before any profile write and again at preset application. A preset's AI masks are computed on the temporary copy with one Update AI Settings, and a warning names the settings outside the preset that compute changed on the copy. It cannot replace inherited masks. If removal was refused, partial names the copy left in the catalog in failed[].copy_photo_id. An unknown row names copy_photo_id and says whether the copy was removed but the survivor check failed or removal itself was unconfirmed. If removal is unconfirmed, Lightroom may still remove the selected photo, so the view stays on the removal selection. Check the catalog before changing the selection or taking another action. Selectors and rounded setting combinations are checked before any render. A slider still moving or an AI update still pending may be missing. When eligible, tries once to render in memory from a final-quality negative Lightroom already holds. The server decodes the JPEG and checks its size. On success route is "private" and left_on_photo is empty. For saved settings only, on a miss or error route is "export" and a temporary export adds one Export history step and marks the photo exported (left_on_photo lists ${LEFT_BY_EXPORT_QUOTED.join(" and ")}). ${LEFTOVER_RENDERS} Unavailable settings prevent a private render. A warning names the keys and the render uses export for saved settings or temporary_copy for a development. A photo or variant fails alone, and the others still render, when its saved settings cannot be read, when a companion value needed to validate a setting is unavailable or breaks that setting's rule (GlowStyle needs Glow above 0, GrayMixer keys need a black and white photo), or when the profile does not fit it. Any other private miss, including a JPEG the server rejects, warns that Lightroom may fill in default settings shortly after the call. For the photo open in Develop, take one look before editing and one after. With sheet true, the server fits all renders into one numbered JPEG up to ${IMAGE_LIMIT} and returns cells in input order. By default one photo without variants returns a single render. Separate images in a batch appear in results in input order with image_index (from 1) and, for variants, label. Check remaining for unstarted photo inputs or variant labels when time or reply space runs low. Seven maximum-size images fit. Each separate render returns photo_id, route, left_on_photo, width, height, bytes, jpeg_quality and Lightroom's unchanged ${RENDER_COLOR_SPACE} JPEG (quality ${RENDITION_JPEG_QUALITY}) at the requested long edge, never enlarged. An export over ${IMAGE_LIMIT} is not re-encoded. Ask for a smaller size. Both export paths warn when the original is missing and Lightroom renders from a Smart Preview. Both need the export lock. It is refused while another plug-in export holds the lock, which lapses ${EXPORT_LOCK_STALE_SECONDS} s after the running export last started a photo or a group, plus ${EXPORT_PHOTO_RESERVE_SECONDS} s for each further photo in that group. An export from Lightroom's own menu takes no lock. ${OUTDATED_AI_SETTINGS} An error after export of the original starts is unknown and names what the export may have left on the photo. Cancelling the export of a temporary copy is failed if removal is confirmed and no other writes remain.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { ...photoIdArray("Photo IDs or file paths in render order"), maxItems: 20 },
+        photo_ids: { ...photoIdArray("Photo IDs or file paths in render order"), maxItems: MAX_RENDER_PHOTOS },
         sheet: {
           type: "boolean",
           description:
@@ -277,8 +301,8 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
         develop: { type: "object", additionalProperties: false, minProperties: 1, properties: development },
         variants: {
           type: "array",
-          minItems: 2,
-          maxItems: 8,
+          minItems: RENDER_VARIANTS.min,
+          maxItems: RENDER_VARIANTS.max,
           items: {
             type: "object",
             additionalProperties: false,
@@ -302,7 +326,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     develop: "reads",
     run: { plugin: "masks/HandlerSubjectBox.read" },
-    description: `Locate the subject Lightroom's Subject mask found on one photo, as box {x, y, width, height}: normalized in the displayed frame after develop crop and rotation, origin top-left, rounded outward to 0.0001. Pass it with a name added as a get_photo_stats region, or as a measure_image region of an export of the photo made after the same Develop state; for get_photo_detail pass only its x, y, width and height as a region, which must fit that tool's max_edge (or ask for fit clamp). The box is the rectangle of Lightroom's soft mask backing, not the subject's outline: most of it can be background (on one bird about two thirds), so a bright sky behind a small subject lands inside it. With a crop angle it is the axis-aligned box around the turned rectangle and holds background at its corners. Every Subject component counts, in any mask, whatever its operation, inversion or the mask's other components; computed ones with the same rectangle give one box. It reads the saved settings, then makes a temporary Original export to read the size Lightroom writes into the export's .acr sidecar, and deletes it before the call returns. The whole call holds one turn of the Develop queue: it waits for the Develop calls before it, and Develop calls after it, a second get_subject_box included, wait until its export, the wait of up to 2 s for the sidecar and the cleanup have finished. A call that reaches the export lock while another holds it is refused, not queued. The saved-settings read of render_photo, the crop read of get_photo_detail and apply_guided_upright wait for their Develop turn behind this call. The export adds one Export history step to the photo and marks it exported; left_on_photo lists that ("one Export history step", "the exported mark") whenever the export ran. ${OUTDATED_AI_SETTINGS} Without a box the reply has absent and detail instead: no_subject (no Subject component: create_mask subject), not_computed (Subject components that are pending or failed, with Lightroom's ErrorReason; "ErrorReason 1, no result" means Lightroom found no subject), both decided before any export; subjects_disagree (computed Subjects cover different rectangles, each named by tool id: delete the stale one), no_sidecar (the export wrote no .acr), digest_not_in_sidecar (the sidecar lacks the mask's block, for example after a recompute: call again), undecodable (the stored numbers or the sidecar fail a check, which detail names) and outside_frame (the subject lies outside the crop). An active Upright, Transform or manual distortion adds a warning: the box can be off by about 0.05 of the frame near the edges, and an export applies the same correction. An unknown photo or a running export is failed with nothing left; an error once the export started is unknown and names the export and what it leaves on the photo.`,
+    description: `Locate the subject Lightroom's Subject mask found on one photo, as box {x, y, width, height}: normalized in the displayed frame after develop crop and rotation, origin top-left, rounded outward to ${10 ** -DISPLAYED_BOX_DECIMAL_PLACES}. Pass it with a name added as a get_photo_stats region, or as a measure_image region of an export of the photo made after the same Develop state; for get_photo_detail pass only its x, y, width and height as a region, which must fit that tool's max_edge (or ask for fit clamp). The box is the rectangle of Lightroom's soft mask backing, not the subject's outline: most of it can be background (on one bird about two thirds), so a bright sky behind a small subject lands inside it. With a crop angle it is the axis-aligned box around the turned rectangle and holds background at its corners. Every Subject component counts, in any mask, whatever its operation, inversion or the mask's other components; computed ones with the same rectangle give one box. It reads the saved settings, then makes a temporary Original export to read the size Lightroom writes into the export's .acr sidecar, and deletes it before the call returns. The whole call holds one turn of the Develop queue: it waits for the Develop calls before it, and Develop calls after it, a second get_subject_box included, wait until its export, the wait of up to ${SUBJECT_BOX_SIDECAR_WAIT_SECONDS} s for the sidecar and the cleanup have finished. A call that reaches the export lock while another holds it is refused, not queued. The saved-settings read of render_photo, the crop read of get_photo_detail and apply_guided_upright wait for their Develop turn behind this call. The export adds one Export history step to the photo and marks it exported; left_on_photo lists that (${LEFT_BY_EXPORT_QUOTED.join(", ")}) whenever the export ran. ${OUTDATED_AI_SETTINGS} Without a box the reply has absent and detail instead: no_subject (no Subject component: create_mask subject), not_computed (Subject components that are pending or failed, with Lightroom's ErrorReason; "ErrorReason 1, no result" means Lightroom found no subject), both decided before any export; subjects_disagree (computed Subjects cover different rectangles, each named by tool id: delete the stale one), no_sidecar (the export wrote no .acr), digest_not_in_sidecar (the sidecar lacks the mask's block, for example after a recompute: call again), undecodable (the stored numbers or the sidecar fail a check, which detail names) and outside_frame (the subject lies outside the crop). An active Upright, Transform or manual distortion adds a warning: the box can be off by about 0.05 of the frame near the edges, and an export applies the same correction. An unknown photo or a running export is failed with nothing left; an error once the export started is unknown and names the export and what it leaves on the photo.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -318,7 +342,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get batch photo previews",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoPreviews) },
-    description: `Get JPEG thumbnails for 1–20 photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget ${BATCH_BUDGET_BYTES / 1024 / 1024} MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    description: `Get JPEG thumbnails for 1–${MAX_BATCH_PREVIEW_PHOTOS} photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget ${BATCH_BUDGET_BYTES / 1024 / 1024} MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -327,8 +351,8 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           type: "array",
           items: photoIdSchema("Photo ID or file path"),
           minItems: 1,
-          maxItems: 20,
-          description: "Between 1 and 20 IDs or paths, in image order",
+          maxItems: MAX_BATCH_PREVIEW_PHOTOS,
+          description: `Between 1 and ${MAX_BATCH_PREVIEW_PHOTOS} IDs or paths, in image order`,
         },
         size: BATCH_PREVIEW_SIZE,
       },
@@ -360,7 +384,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Find duplicate groups",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(findDuplicateGroups) },
-    description: `Group near-duplicates/bursts from up to 100 IDs/paths using 64-bit dHash of current JPEG previews (minimum edge 64) and raw capture time. Every pair must meet inclusive time_window_seconds (default 5) and max_hamming_distance (default 10). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives each photo's capture_time as get_photo_metadata does (ISO 8601 as the file gives it). No hash cache or catalog changes. At ${BATCH_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
+    description: `Group near-duplicates/bursts from up to ${MAX_DUPLICATE_PHOTO_IDS} IDs/paths using ${HASH_BITS}-bit dHash of current JPEG previews (minimum edge ${DUPLICATE_PREVIEW_EDGE}) and raw capture time. Every pair must meet inclusive time_window_seconds (default ${DUPLICATE_DEFAULTS.time_window_seconds}) and max_hamming_distance (default ${DUPLICATE_DEFAULTS.max_hamming_distance}). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives each photo's capture_time as get_photo_metadata does (ISO 8601 as the file gives it). No hash cache or catalog changes. At ${BATCH_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -369,20 +393,20 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           type: "array",
           items: photoIdSchema("Photo ID or file path"),
           minItems: 1,
-          maxItems: 100,
-          description: "Between 1 and 100 IDs or paths",
+          maxItems: MAX_DUPLICATE_PHOTO_IDS,
+          description: `Between 1 and ${MAX_DUPLICATE_PHOTO_IDS} IDs or paths`,
         },
         time_window_seconds: {
           type: "number",
           minimum: 0,
           maximum: 86400,
-          description: "Maximum capture gap in seconds (default 5)",
+          description: `Maximum capture gap in seconds (default ${DUPLICATE_DEFAULTS.time_window_seconds})`,
         },
         max_hamming_distance: {
           type: "integer",
           minimum: 0,
-          maximum: 64,
-          description: "Maximum differing dHash bits (default 10)",
+          maximum: HASH_BITS,
+          description: `Maximum differing dHash bits (default ${DUPLICATE_DEFAULTS.max_hamming_distance})`,
         },
       },
       required: ["photo_ids"],
@@ -418,7 +442,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get photo statistics",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoStats) },
-    description: `Measure current rendered JPEG previews for up to 20 photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to at most ${MEASURE_EDGE} px on the long edge, never enlarged, not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same measures. ${SHARPNESS_TEXT} These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
+    description: `Measure current rendered JPEG previews for up to ${MAX_PHOTO_STATS_PHOTOS} photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to at most ${MEASURE_EDGE} px on the long edge, never enlarged, not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same measures. ${SHARPNESS_TEXT} These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
     rules: [
       {
         text: "regions name places in one picture, so they need a single photo in photo_ids",
@@ -435,8 +459,8 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           type: "array",
           items: photoIdSchema("Photo ID or file path"),
           minItems: 1,
-          maxItems: 20,
-          description: "Between 1 and 20 photo IDs or file paths, in result order",
+          maxItems: MAX_PHOTO_STATS_PHOTOS,
+          description: `Between 1 and ${MAX_PHOTO_STATS_PHOTOS} photo IDs or file paths, in result order`,
         },
         regions: {
           type: "array",
@@ -455,7 +479,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Measure an image file",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { local: localTool(measureImage) },
-    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match or a file export_photos wrote, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation and converted to sRGB; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. A CMYK JPEG fails: export the reference as an sRGB JPEG or PNG. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. These measures are taken after area resampling to at most ${MEASURE_EDGE} px on the long edge, never enlarged, as get_photo_stats measures Lightroom's preview, so the two compare: ${MEASURES_TEXT} ${SHARPNESS_TEXT} bands: top_third and bottom_third carry luma, channels and cast. full_resolution is measured on every pixel at the file's own size, where clipping too narrow to survive the ${MEASURE_EDGE}px average (specular highlights, blown feather edges) still counts: near_clip_any_channel, the share of pixels with any channel >=${NEAR_CLIP_LEVEL}; full_clip_all_channels, all three at 255; crushed, all three <=${CRUSHED_LEVEL}; gamut_clip, CIELAB chroma above ${GAMUT_CHROMA} with a channel at 0 or 255; lightness_percentiles {p1, p50, p99}, CIELAB L* to 0.1; colourfulness and log_average_lightness. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures and its own full_resolution; the bands carry none. Compare them with get_photo_stats, then edit the photo and measure again.`,
+    description: `Measure a JPEG or PNG outside the catalog, such as a reference picture to match or a file export_photos wrote, with the measures get_photo_stats takes of a photo, so the two compare: Lightroom and the catalog are not touched, so it works while Lightroom is closed. The image is turned upright by its EXIF orientation and converted to sRGB; width/height are its upright size. profile: {name, space, assumed, conversion}. An embedded sRGB profile (JPEG ICC_PROFILE, PNG iCCP or sRGB chunk) is measured as is; Display P3 and Adobe RGB (1998), recognised by their primaries and curves, are converted to sRGB, out-of-gamut values clipped, and conversion names it; a camera JPEG without a profile whose EXIF says Adobe RGB (ColorSpace uncalibrated, InteropIndex R03) is converted as Adobe RGB; otherwise, without a profile, the image is measured as sRGB and assumed is true. Any other profile (ProPhoto, a printer or camera profile) fails the call, naming it: export the reference as sRGB. PNG: 8- and 16-bit grey, grey with alpha, RGB, RGBA and 8-bit palette, alpha ignored; an interlaced or damaged PNG fails. A CMYK JPEG fails: export the reference as an sRGB JPEG or PNG. TIFF and other formats fail: export a JPEG or PNG. A path that is not a regular file, a file over ${MAX_FILE_MIB} MiB and an image over ${MAX_MEGAPIXELS} megapixels fail: export it smaller. These measures are taken after area resampling to at most ${MEASURE_EDGE} px on the long edge, never enlarged, as get_photo_stats measures Lightroom's preview, so the two compare: ${MEASURES_TEXT} ${SHARPNESS_TEXT} bands: top_third and bottom_third carry luma, channels and cast. full_resolution is measured on every pixel at the file's own size, where clipping too narrow to survive the ${MEASURE_EDGE}px average (specular highlights, blown feather edges) still counts: near_clip_any_channel, the share of pixels with any channel >=${NEAR_CLIP_LEVEL}; full_clip_all_channels, all three at 255; crushed, all three <=${CRUSHED_LEVEL}; gamut_clip, CIELAB chroma above ${GAMUT_CHROMA} with a channel at 0 or 255; lightness_percentiles {p1, p50, p99}, CIELAB L* to ${1 / LIGHTNESS_PERCENTILE_STEPS}; colourfulness and log_average_lightness. regions: up to ${MAX_REGIONS} named rectangles of the upright frame, each answered by name with the same measures and its own full_resolution; the bands carry none. Compare them with get_photo_stats, then edit the photo and measure again.`,
     rules: [
       { text: "path must be an absolute path", holds: (args) => path.isAbsolute(args.path as string) },
       REGIONS_FIT_FRAME,

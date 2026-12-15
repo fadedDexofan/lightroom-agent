@@ -8,23 +8,25 @@ local Handler = {}
 
 local function bucket(iso)
     if type(iso) ~= "number" or iso ~= iso or iso <= 0 or iso == math.huge then return "unknown" end
-    if iso <= 400 then return "1-400" end
-    if iso <= 1600 then return "401-1600" end
-    if iso <= 6400 then return "1601-6400" end
-    return "6401+"
+    for _, band in ipairs(Contract.STYLE_SUMMARY_ISO_BANDS) do
+        if band.max == nil or iso <= band.max then return band.label end
+    end
 end
 
 local function summarize(group)
     local values = group.values
     group.values = nil
-    group.settings = {}
-    group.settings_omitted = 0
-    if #JSON:encode(group) > 5900 then error("Camera model exceeds the summary size limit", 0) end
     local keys = {}
     for key in pairs(values) do
         keys[#keys + 1] = key
     end
     table.sort(keys)
+    group.settings = {}
+    group.settings_omitted = #keys
+    if #JSON:encode(group) > Contract.STYLE_SUMMARY_GROUP_BYTES then
+        error("Camera model exceeds the summary size limit", 0)
+    end
+    local omitted = 0
     for _, key in ipairs(keys) do
         local list = values[key]
         table.sort(list)
@@ -35,12 +37,13 @@ local function summarize(group)
             local median = list[middle]
             if count % 2 == 0 then median = median / 2 + list[middle + 1] / 2 end
             group.settings[key] = { median = median, min = low, max = high }
-            if #JSON:encode(group) > 5900 then
+            if #JSON:encode(group) > Contract.STYLE_SUMMARY_GROUP_BYTES then
                 group.settings[key] = nil
-                group.settings_omitted = group.settings_omitted + 1
+                omitted = omitted + 1
             end
         end
     end
+    group.settings_omitted = omitted
     return group
 end
 

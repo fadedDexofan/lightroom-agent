@@ -245,6 +245,17 @@ describe("BrushStrokes.toStoredFrame", function()
         )
     end)
 
+    it("allows a stroke of 2000 dabs and refuses one of 2001, naming the limit", function()
+        local function path(length) return { radius = 0.5, points = { { x = 0, y = 0 }, { x = length, y = 0 } } } end
+
+        assert.is_true(pcall(BrushStrokes.requirePaintable, path(499.75), "stroke", "size"))
+        assert.are.equal(
+            "stroke would need 2001 dabs along its path at radius 0.5; at most 2000 are allowed (use a larger radius"
+                .. " or a shorter path)",
+            helper.failedOf(function() BrushStrokes.requirePaintable(path(500), "stroke", "size") end)
+        )
+    end)
+
     it("budgets dabs on the stored path, so a stroke across a portrait crop counts the dabs it writes", function()
         local portrait = frameOf("AB", { CropLeft = 1 / 3, CropRight = 2 / 3 })
         local across = { stroke({ points = { point(0, 0.5), point(1, 0.5) }, radius = 0.0019, feather = 0 }) }

@@ -1,6 +1,7 @@
 local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 
@@ -14,7 +15,7 @@ local function round(value) return math.floor(value * DECIMALS + 0.5) / DECIMALS
 local function stated(frame, args)
     if args.rectangle ~= nil then return ImageFrame.cropOfRectangle(frame, args.rectangle, args.angle) end
     local crop = ImageFrame.largestCrop(frame, args.aspect, args.center or CENTER, args.angle)
-    local scale = args.scale or 1
+    local scale = args.scale or Contract.CROP_ARGUMENT_DEFAULTS.scale
     return { center = crop.center, width = crop.width * scale, height = crop.height * scale, angle = crop.angle }
 end
 

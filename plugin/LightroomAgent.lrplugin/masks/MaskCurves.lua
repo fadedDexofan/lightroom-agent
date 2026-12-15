@@ -4,11 +4,11 @@ local DecimalText = PluginLoader.load "shared/DecimalText"
 
 local MaskCurves = {}
 
-local MIN_PAIRS = 2
+local MIN_PAIRS = Contract.POINT_CURVE_MIN_PAIRS
 
 MaskCurves.channels = Contract.MASK_CURVE_CHANNELS
 
-local LINEAR = { 0, 0, 255, 255 }
+local LINEAR = Contract.STRAIGHT_CURVE
 
 local function isLinear(points)
     if #points ~= #LINEAR then return false end

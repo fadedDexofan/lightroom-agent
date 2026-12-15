@@ -7,15 +7,28 @@ import {
   CATALOG_WRITE_WAIT_SECONDS,
   AI_MASK_COMPUTE_WAIT_SECONDS,
   FILLED_IN_WHITE_BALANCE,
+  WRITE_SETTLE_SECONDS,
 } from "./shared.js";
 
 const MAX_DENOISE_PHOTO_IDS = 100;
+
+const MAX_VIRTUAL_COPY_PHOTO_IDS = 25;
+
+const MAX_AUTO_PHOTO_IDS = 100;
+
+const MAX_RESET_PHOTO_IDS = 100;
+
+const PROFILE_AMOUNT = { minimum: 0, maximum: 200 } as const;
 
 export const AUTO_CHANGE_WAIT_SECONDS = 8;
 
 export const RESET_LANDING_WAIT_SECONDS = 4;
 
 export const ENHANCE_SETTLE_WAIT_SECONDS = 40;
+
+export const PANEL_STEADY_SECONDS = 4;
+
+export const CROP_CLOSE_SECONDS = { landing: 4, steady: 1, limit: 7 } as const;
 
 export const profileNameSchema = {
   type: "string",
@@ -46,13 +59,12 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "catalog/HandlerVirtualCopies.create" },
-    description:
-      "Create one virtual copy per distinct photo (max 25), named copy_name if given. Creating a copy can leave a collapsed stack expanded. The warning names the source photo. Returns copies (photo_id/master_photo_id/copy_photo_id); copies made before a failure stay in data. A photo whose new copy has another master, or whose copy cannot be read back, is unknown, and its reason names every copy Lightroom created for it. Edit via copy_photo_id; repeats add more. Stops starting photos when one more would not fit its time budget; resend remaining.",
+    description: `Create one virtual copy per distinct photo (max ${MAX_VIRTUAL_COPY_PHOTO_IDS}), named copy_name if given. Creating a copy can leave a collapsed stack expanded. The warning names the source photo. Returns copies (photo_id/master_photo_id/copy_photo_id); copies made before a failure stay in data. A photo whose new copy has another master, or whose copy cannot be read back, is unknown, and its reason names every copy Lightroom created for it. Edit via copy_photo_id; repeats add more. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 25 },
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: MAX_VIRTUAL_COPY_PHOTO_IDS },
         copy_name: { type: "string", pattern: "\\S", description: "Name for each new virtual copy" },
       },
       required: ["photo_ids"],
@@ -80,7 +92,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     duration: "long",
     run: { server: serverTool(setProfile) },
-    description: `Set raw photos' profile, or the amount of the profile each has, photo by photo. A warning names unrelated settings that become unavailable during the write. profile names a profile list_profiles lists for the photos, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses a photo when no profile of that name fits it (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. One write per photo makes one history step. A Look writes its base CameraProfile if specified and the whole Look with its tables. A camera profile writes CameraProfile and removes the photo's Look. A black and white profile also sets ConvertToGrayscale true in that write. To return to colour, use set_treatment color before choosing a colour profile. Adaptive profiles require per-photo AI data and cannot be set or replaced. amount (0-200, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About 2 s after its write each photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the requested treatment and every setting outside the profile unchanged, except that on conversion to black and white, Saturation, Vibrance and the HSL sliders can disappear and GrayMixer sliders can appear; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is ${FILLED_IN_WHITE_BALANCE}. Any other difference makes that photo unknown and names it; a refused photo is failed; each photo has its own outcome. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns results, one per photo set: photo_id, profile, treatment (black_and_white or color) and amount (none for a camera profile). A photo listed twice, also by id and path, is set once. Stops starting photos when one more would not fit its time budget; resend remaining.`,
+    description: `Set raw photos' profile, or the amount of the profile each has, photo by photo. A warning names unrelated settings that become unavailable during the write. profile names a profile list_profiles lists for the photos, with group when two groups use the name; uuid names a Look profile. The server reads the profile from its file; inside the write gate, on the settings read there and before writing anything, the plug-in refuses a photo when no profile of that name fits it (a camera profile for another camera, a Look made for another camera or input), when more than one fits, and when list_profiles would list it as not settable, with that reason. One write per photo makes one history step. A Look writes its base CameraProfile if specified and the whole Look with its tables. A camera profile writes CameraProfile and removes the photo's Look. A black and white profile also sets ConvertToGrayscale true in that write. To return to colour, use set_treatment color before choosing a colour profile. Adaptive profiles require per-photo AI data and cannot be set or replaced. amount (${PROFILE_AMOUNT.minimum}-${PROFILE_AMOUNT.maximum}, 100 = as the profile was made) rewrites the photo's profile Look with that amount; refused when the photo has no active profile Look (a stub, or one without its id, name, parameters or a non-negative amount), when its profile has no amount (the Adobe Raw profiles) and on an Adaptive profile. About ${WRITE_SETTLE_SECONDS} s after its write each photo is read back: for a profile, CameraProfile as written (as before for a Look without a base camera profile), no missing camera profile, the Look's name and id (no Look after a camera profile), the requested treatment and every setting outside the profile unchanged, except that on conversion to black and white, Saturation, Vibrance and the HSL sliders can disappear and GrayMixer sliders can appear; for an amount, everything but the profile's amount unchanged; Lightroom's writer stamp Version is not compared, nor is ${FILLED_IN_WHITE_BALANCE}. Any other difference makes that photo unknown and names it; a refused photo is failed; each photo has its own outcome. Fails, writing nothing, when no installed profile has that name or uuid, or Lightroom Classic's folder is missing. Returns results, one per photo set: photo_id, profile, treatment (black_and_white or color) and amount (none for a camera profile). A photo listed twice, also by id and path, is set once. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -89,8 +101,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
         ...profileSelectorProperties,
         amount: {
           type: "integer",
-          minimum: 0,
-          maximum: 200,
+          ...PROFILE_AMOUNT,
           description: "Amount of each photo's profile, 100 = as made",
         },
       },
@@ -136,8 +147,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     closesCropTool: true,
     run: { plugin: "develop/HandlerRotate.rotate" },
-    description:
-      "Turn photos 90° left (counter-clockwise) or right (clockwise) with Lightroom's own rotate command. When Develop's crop tool is open as the call starts, on whichever photo, and the time left covers it, the tool closes it once, which may save a pending crop on that photo, then watches the saved crop for 5 to 7 s from Lightroom's confirmation of the close. A reply with data carries crop_tool_closed [{photo_id, crop_changed}]: false when the crop stayed as it was, true when the close saved a changed crop (a warning gives the crop before and after), null when the close was not confirmed, the crop could not be read or it had not settled within 7 s (a warning: read its crop before relying on it). The tool is left open, with a warning naming each crop the commit of pending edits may have saved, when the active photo or tool changed while it was being closed, the call was cancelled or too little time was left. A crop that may have been saved counts as written: when every photo fails, the call is unknown naming it, and failed with a warning naming the close only when the crop read back unchanged. Whether closing commits a person's unfinished drag is not established. Each photo that would start is failed with nothing written when the crop tool opens again while it is being selected, or when Lightroom does not report which Develop tool is open. The tool selects each photo alone while it turns, sends the command once and reads the orientation for several seconds; it restores the module, view source and selection afterwards. A photo whose read is not the expected orientation, an unchanged one included, is unknown, naming the command; nothing more is sent for it and the next photo starts. It may still have turned or turn later: look at a fresh render before retrying, because a second call turns it again. Returns per photo orientation {before, after}, Lightroom's codes (AB is the photo as stored). A photo listed twice, also by id and path, is turned once. Observed on Lightroom Classic 16.0.1 (macOS): turning a virtual copy left its master as it was, and turning a master left its copies. One left turn each: on a raw virtual copy with a crop, a straighten angle and a linear mask, the stored crop keys and the values the mask had stayed the same, and get_crop showed the rectangle turned with the photo at the same angle (five mask fields appeared; whether the turn added them is unknown); on a PNG virtual copy in Guided Upright, the guides and every other setting but the orientation stayed the same (how straight the turned render is was not measured). Not checked: other masks, spots, Lens Blur, a profile's lens correction, videos, photos whose file is missing, modules other than Library and Develop, and whether turning the top of a collapsed stack also turns its hidden photos. Positions read off an earlier preview no longer fit: read them from a fresh one. Stops starting photos when one more would not fit its time budget; resend remaining.",
+    description: `Turn photos 90° left (counter-clockwise) or right (clockwise) with Lightroom's own rotate command. When Develop's crop tool is open as the call starts, on whichever photo, and the time left covers it, the tool closes it once, which may save a pending crop on that photo, then watches the saved crop for ${CROP_CLOSE_SECONDS.landing + CROP_CLOSE_SECONDS.steady} to ${CROP_CLOSE_SECONDS.limit} s from Lightroom's confirmation of the close. A reply with data carries crop_tool_closed [{photo_id, crop_changed}]: false when the crop stayed as it was, true when the close saved a changed crop (a warning gives the crop before and after), null when the close was not confirmed, the crop could not be read or it had not settled within ${CROP_CLOSE_SECONDS.limit} s (a warning: read its crop before relying on it). The tool is left open, with a warning naming each crop the commit of pending edits may have saved, when the active photo or tool changed while it was being closed, the call was cancelled or too little time was left. A crop that may have been saved counts as written: when every photo fails, the call is unknown naming it, and failed with a warning naming the close only when the crop read back unchanged. Whether closing commits a person's unfinished drag is not established. Each photo that would start is failed with nothing written when the crop tool opens again while it is being selected, or when Lightroom does not report which Develop tool is open. The tool selects each photo alone while it turns, sends the command once and reads the orientation for several seconds; it restores the module, view source and selection afterwards. A photo whose read is not the expected orientation, an unchanged one included, is unknown, naming the command; nothing more is sent for it and the next photo starts. It may still have turned or turn later: look at a fresh render before retrying, because a second call turns it again. Returns per photo orientation {before, after}, Lightroom's codes (AB is the photo as stored). A photo listed twice, also by id and path, is turned once. Observed on Lightroom Classic 16.0.1 (macOS): turning a virtual copy left its master as it was, and turning a master left its copies. One left turn each: on a raw virtual copy with a crop, a straighten angle and a linear mask, the stored crop keys and the values the mask had stayed the same, and get_crop showed the rectangle turned with the photo at the same angle (five mask fields appeared; whether the turn added them is unknown); on a PNG virtual copy in Guided Upright, the guides and every other setting but the orientation stayed the same (how straight the turned render is was not measured). Not checked: other masks, spots, Lens Blur, a profile's lens correction, videos, photos whose file is missing, modules other than Library and Develop, and whether turning the top of a collapsed stack also turns its hidden photos. Positions read off an earlier preview no longer fit: read them from a fresh one. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -232,7 +242,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "develop/HandlerDevelop.applyAutoAdjustments" },
-    description: `Apply Auto Tone, Auto White Balance or both to up to 100 photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Before each Auto command the tool waits up to ${AUTO_CHANGE_WAIT_SECONDS} s for its sliders to become available. If any stay unavailable, that photo is failed before the first command or unknown if Auto Tone already ran. Auto Tone runs first when requested. If no tone change settles in time, the tool reports that photo as unknown and skips Auto White Balance. When the tool reaches the white_balance step, it runs Auto White Balance even if the saved settings already show Auto with AutoWhiteVersion. These markers can appear without any change to the sliders. Returns results per photo with status applied and each requested field (tone or white_balance) set to applied once the changed slider values hold for a second. White balance checks both absolute and incremental sliders. Lightroom gives no completion signal for Auto. If no slider change is seen within ${AUTO_CHANGE_WAIT_SECONDS} s, the photo is unknown. Its values may already equal the Auto result or the write may still land. Read its settings before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining.`,
+    description: `Apply Auto Tone, Auto White Balance or both to up to ${MAX_AUTO_PHOTO_IDS} photos. Set tone or white_balance true (omitted=false). Opens each in Develop and waits for settled settings; shared restoration rules apply. Before each Auto command the tool waits up to ${AUTO_CHANGE_WAIT_SECONDS} s for its sliders to become available. If any stay unavailable, that photo is failed before the first command or unknown if Auto Tone already ran. Auto Tone runs first when requested. If no tone change settles in time, the tool reports that photo as unknown and skips Auto White Balance. When the tool reaches the white_balance step, it runs Auto White Balance even if the saved settings already show Auto with AutoWhiteVersion. These markers can appear without any change to the sliders. Returns results per photo with status applied and each requested field (tone or white_balance) set to applied once the changed slider values hold for a second. White balance checks both absolute and incremental sliders. Lightroom gives no completion signal for Auto. If no slider change is seen within ${AUTO_CHANGE_WAIT_SECONDS} s, the photo is unknown. Its values may already equal the Auto result or the write may still land. Read its settings before writing to it. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     rules: [
       {
         text: "tone or white_balance must be true",
@@ -244,7 +254,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
       additionalProperties: false,
       properties: {
         background: developBackground,
-        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: MAX_AUTO_PHOTO_IDS },
         tone: { type: "boolean", description: "Apply Lightroom Auto Tone (default false)" },
         white_balance: { type: "boolean", description: "Apply Lightroom Auto White Balance (default false)" },
       },
@@ -277,12 +287,12 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "develop/HandlerDevelop.resetDevelopAdjustments" },
-    description: `Reset all Develop edits, including crop/masks, on up to 100 photos (confirm:true); recover through Lightroom History. Opens each in Develop; shared restoration rules apply. Returns results per photo, status reset, only when a read of the saved settings ${RESET_LANDING_WAIT_SECONDS} s after the reset (none sooner: a read while Lightroom applies a reset can void it) shows at least one of the photo's edits changed: a develop slider, the crop, Upright, the camera profile or Look, or fewer masks, spots or Enhance filters. A value becoming available or unavailable does not count as a change. Otherwise the photo is unknown: it may have had nothing to reset, since an unedited photo reads the same before and after, or Lightroom may not have reset it; read it before retrying or writing to it. A photo that stopped being the active one in Develop before the reset is failed and nothing is reset. Stops starting photos when one more would not fit its time budget; resend remaining.`,
+    description: `Reset all Develop edits, including crop/masks, on up to ${MAX_RESET_PHOTO_IDS} photos (confirm:true); recover through Lightroom History. Opens each in Develop; shared restoration rules apply. Returns results per photo, status reset, only when a read of the saved settings ${RESET_LANDING_WAIT_SECONDS} s after the reset (none sooner: a read while Lightroom applies a reset can void it) shows at least one of the photo's edits changed: a develop slider, the crop, Upright, the camera profile or Look, or fewer masks, spots or Enhance filters. A value becoming available or unavailable does not count as a change. Otherwise the photo is unknown: it may have had nothing to reset, since an unedited photo reads the same before and after, or Lightroom may not have reset it; read it before retrying or writing to it. A photo that stopped being the active one in Develop before the reset is failed and nothing is reset. Stops starting photos when one more would not fit its time budget; resend remaining.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: 100 },
+        photo_ids: { ...photoIdArray("Photo IDs or file paths"), maxItems: MAX_RESET_PHOTO_IDS },
         confirm: { type: "boolean", enum: [true], description: "Confirm discarding all develop adjustments" },
       },
       required: ["photo_ids", "confirm"],
@@ -296,8 +306,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "develop/HandlerDevelop.applyDenoise" },
-    description:
-      "Enable/change AI Denoise through Develop, not a develop key. Activates each photo; shared restoration rules apply. Activity Center computes in background. Same amount leaves the photo unchanged; other settings stay. Max 100 photos; stops starting photos when one more would not fit its time budget; resend remaining. Returns results per photo, status applied, amount_changed with previous_amount, or unchanged. A change Lightroom shows but does not save in time makes the photo unknown, naming the amount writes, even when the amount is set back and the panel shows it: read its Denoise state before retrying.",
+    description: `Enable/change AI Denoise through Develop, not a develop key. Activates each photo; shared restoration rules apply. Activity Center computes in background. Same amount leaves the photo unchanged; other settings stay. Max ${MAX_DENOISE_PHOTO_IDS} photos; stops starting photos when one more would not fit its time budget; resend remaining. Returns results per photo, status applied, amount_changed with previous_amount, or unchanged. A change Lightroom shows but does not save in time makes the photo unknown, naming the amount writes, even when the amount is set back and the panel shows it: read its Denoise state before retrying.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

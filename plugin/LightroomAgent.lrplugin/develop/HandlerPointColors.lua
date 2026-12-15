@@ -18,7 +18,7 @@ local KEY = "PointColors"
 local RANGES = Contract.POINT_COLOR.ranges
 local RANGE_EDGES = Contract.POINT_COLOR.range_edges
 local SOURCE_PLACES = 6
-local FULL_BAND_WIDTH = 0.01
+local FULL_BAND_WIDTH = Contract.POINT_COLOR.full_band_width
 local FULL_BAND_EPSILON = 0.00001
 local DROPPED = "Lightroom drops that swatch"
 local STEPS = {
@@ -32,7 +32,7 @@ local deepClone = GuardedSettingsWrite.deepClone
 
 local POINT_COLORS = {
     noun = "Point Color swatches",
-    settleSeconds = 2.5,
+    settleSeconds = Contract.POINT_COLORS_SETTLE_SECONDS,
     readBackSeconds = 0,
     read = function(settings) return deepClone(settings[KEY] or {}) end,
 }

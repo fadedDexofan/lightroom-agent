@@ -1,3 +1,6 @@
+local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
+
 local Reply = {}
 
 local PARTS = {}
@@ -60,7 +63,7 @@ end
 function Reply.stopped(value, written)
     local reason = Reply.messageOf(value)
     if #written == 0 then return "failed", reason end
-    return "unknown", reason .. "; written before this stopped: " .. table.concat(written, ", ")
+    return "unknown", reason .. "; " .. Contract.WRITTEN_BEFORE_STOP .. ": " .. table.concat(written, ", ")
 end
 
 function Reply.item(item, reason, written)

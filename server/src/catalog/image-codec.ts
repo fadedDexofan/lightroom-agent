@@ -66,9 +66,10 @@ interface FullResolution extends Colour {
 type ColourRequest = {
   width: number;
   boxes: PixelBox[];
+  log_offset: number;
   mode:
     | { grid: { min: number; max: number; chroma: number; min_fraction: number } }
-    | { native: { near_clip: number; crushed: number; chroma: number } };
+    | { native: { near_clip: number; crushed: number; chroma: number; percentile_steps: number } };
 };
 
 type Request =

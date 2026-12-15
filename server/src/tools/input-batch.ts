@@ -7,6 +7,7 @@ export type Read<T> = (input: Input, timeoutMs: number) => Promise<BatchItem<T> 
 
 export const BATCH_REPLY_RESERVE_MS = 10_000;
 export const SAVED_SETTINGS_REPLY_RESERVE_MS = 5_000;
+export const SAVED_SETTINGS_DATA_BYTES = 1_000_000;
 
 export const batchStartLimitMs = (budgetMs: number) => budgetMs - BATCH_REPLY_RESERVE_MS;
 

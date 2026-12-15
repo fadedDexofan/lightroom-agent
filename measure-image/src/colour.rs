@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU16, NonZeroUsize};
 
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
@@ -7,14 +7,12 @@ use crate::crop::PixelBox;
 use crate::profile::{D65, Space, applied, srgb_decode, to_xyz, xyz_of};
 use crate::refusal::Refusal;
 
-const EPSILON: f64 = 0.0001;
-const STEPS: u16 = 10;
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
     width: NonZeroUsize,
     boxes: Vec<PixelBox>,
+    log_offset: f64,
     mode: Mode,
 }
 
@@ -31,7 +29,32 @@ enum Mode {
         near_clip: u8,
         crushed: u8,
         chroma: f64,
+        percentile_steps: NonZeroU16,
     },
+}
+
+impl Mode {
+    fn histogram(&self) -> Vec<u32> {
+        match self {
+            Self::Grid { .. } => Vec::new(),
+            Self::Native {
+                percentile_steps, ..
+            } => vec![0; 100 * usize::from(percentile_steps.get()) + 1],
+        }
+    }
+}
+
+fn percentile(histogram: &[u32], steps: NonZeroU16, percent: f64, count: f64) -> f64 {
+    let mut total = 0;
+    let mut bin = 0.0;
+    for &n in histogram {
+        total += n;
+        if f64::from(total) * 100.0 >= percent * count {
+            break;
+        }
+        bin += 1.0;
+    }
+    bin / f64::from(steps.get())
 }
 
 #[derive(Debug, Serialize)]
@@ -88,8 +111,9 @@ fn l_star(fy: f64) -> f64 {
     116.0 * fy - 16.0
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Colour {
+    offset: f64,
     rg: f64,
     yb: f64,
     squares: f64,
@@ -98,13 +122,24 @@ struct Colour {
 }
 
 impl Colour {
+    const fn new(offset: f64) -> Self {
+        Self {
+            offset,
+            rg: 0.0,
+            yb: 0.0,
+            squares: 0.0,
+            logs: 0.0,
+            log_error: 0.0,
+        }
+    }
+
     fn add(&mut self, [red, green, blue]: [u8; 3], luminance: f64) {
         let rg = f64::from(red) - f64::from(green);
         let yb = f64::from(red).midpoint(f64::from(green)) - f64::from(blue);
         self.rg += rg;
         self.yb += yb;
         self.squares += rg * rg + yb * yb;
-        let log = (luminance + EPSILON).ln() - self.log_error;
+        let log = (luminance + self.offset).ln() - self.log_error;
         let sum = self.logs + log;
         self.log_error = (sum - self.logs) - log;
         self.logs = sum;
@@ -113,7 +148,7 @@ impl Colour {
     fn finish(self, count: f64, detail: Detail) -> Measures {
         let means_squared = (self.rg / count).powi(2) + (self.yb / count).powi(2);
         let spread = (self.squares / count - means_squared).sqrt();
-        let log_average_y = (self.logs / count).exp() - EPSILON;
+        let log_average_y = (self.logs / count).exp() - self.offset;
         Measures {
             colourfulness: rounded(spread + 0.3 * means_squared.sqrt()),
             log_average_lightness: rounded(l_star(lab_curve(log_average_y))),
@@ -153,10 +188,10 @@ impl Request {
     ) -> Result<Measures, Refusal> {
         let srgb_to_xyz = to_xyz(Space::Srgb);
         let [white_x, _, white_z] = xyz_of(D65);
-        let mut colour = Colour::default();
+        let mut colour = Colour::new(self.log_offset);
         let (mut neutral, mut a_sum, mut b_sum) = (0.0, 0.0, 0.0);
         let (mut near, mut full, mut dark, mut gamut) = (0.0, 0.0, 0.0, 0.0);
-        let mut histogram = [0_u32; 100 * STEPS as usize + 1];
+        let mut histogram = self.mode.histogram();
         for &[red, green, blue, _] in pixels {
             let rgb = [red, green, blue];
             let [Some(&linear_red), Some(&linear_green), Some(&linear_blue)] =
@@ -190,6 +225,7 @@ impl Request {
                     near_clip,
                     crushed,
                     chroma,
+                    percentile_steps,
                 } => {
                     let low = red.min(green).min(blue);
                     let high = red.max(green).max(blue);
@@ -200,7 +236,7 @@ impl Request {
                         let (a, b) = opponents();
                         gamut += f64::from(u8::from(a.hypot(b) > chroma));
                     }
-                    let bin = (lightness * f64::from(STEPS))
+                    let bin = (lightness * f64::from(percentile_steps.get()))
                         .round()
                         .to_usize()
                         .and_then(|i| histogram.get_mut(i))
@@ -222,19 +258,11 @@ impl Request {
                     },
                 }
             }
-            Mode::Native { .. } => {
-                let percentile = |percent: f64| {
-                    let mut total = 0;
-                    let mut bin = 0.0;
-                    for &n in &histogram {
-                        total += n;
-                        if f64::from(total) * 100.0 >= percent * count {
-                            break;
-                        }
-                        bin += 1.0;
-                    }
-                    bin / f64::from(STEPS)
-                };
+            Mode::Native {
+                percentile_steps, ..
+            } => {
+                let percentile =
+                    |percent: f64| percentile(&histogram, percentile_steps, percent, count);
                 Detail::Native {
                     near_clip_any_channel: fraction(near),
                     full_clip_all_channels: fraction(full),
@@ -261,6 +289,7 @@ mod tests {
         let request: Request = serde_json::from_value(serde_json::json!({
             "width": 2,
             "boxes": [{"x":0,"y":0,"width":1,"height":1}, {"x":1,"y":0,"width":1,"height":1}],
+            "log_offset": 0.0001,
             "mode": {"grid": {"min":0, "max":101, "chroma":10, "min_fraction":0}}
         }))?;
         let measures = request
@@ -277,6 +306,53 @@ mod tests {
                     "{name} {opponent}*: {casts}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_request_names_the_offset_of_the_log_average() -> Result<(), Box<dyn std::error::Error>> {
+        for (offset, lightness) in [(0.0001, 8.908_278), (0.01, 36.080_146)] {
+            let request: Request = serde_json::from_value(serde_json::json!({
+                "width": 2,
+                "boxes": [{"x":0,"y":0,"width":2,"height":1}],
+                "log_offset": offset,
+                "mode": {"grid": {"min":20, "max":90, "chroma":10, "min_fraction":0.01}}
+            }))?;
+            let measures = request
+                .measure(&[0, 0, 0, 255, 255, 255, 255, 255])
+                .map_err(|refusal| format!("{refusal:?}"))?;
+            assert_eq!(
+                Some(lightness),
+                serde_json::to_value(&measures)?
+                    .pointer("/0/log_average_lightness")
+                    .and_then(serde_json::Value::as_f64),
+                "offset {offset}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_request_names_the_steps_of_the_lightness_percentiles()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (steps, median) in [(1, 54.0), (10, 53.6)] {
+            let request: Request = serde_json::from_value(serde_json::json!({
+                "width": 1,
+                "boxes": [{"x":0,"y":0,"width":1,"height":1}],
+                "log_offset": 0.0001,
+                "mode": {"native": {"near_clip":250, "crushed":3, "chroma":50, "percentile_steps": steps}}
+            }))?;
+            let measures = request
+                .measure(&[128, 128, 128, 255])
+                .map_err(|refusal| format!("{refusal:?}"))?;
+            assert_eq!(
+                Some(median),
+                serde_json::to_value(&measures)?
+                    .pointer("/0/lightness_percentiles/p50")
+                    .and_then(serde_json::Value::as_f64),
+                "steps {steps}"
+            );
         }
         Ok(())
     }

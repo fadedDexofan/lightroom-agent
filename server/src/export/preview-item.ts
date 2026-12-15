@@ -1,6 +1,7 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { batchItemOf, inputBatch, type Accept, type BatchItem, type InputBatch } from "../tools/input-batch.js";
 import type { Input, ItemFailure, PluginReply } from "../tools/tool-result.js";
+import { LEFT_BY_EXPORT_TEXT } from "./export-settings.js";
 
 export interface RenderedPreview {
   photo_id: string;
@@ -22,7 +23,7 @@ export interface PreviewRequest {
 
 const WAY_OUT =
   " To see the photo now, call render_photo, which tries a private render first." +
-  " Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode)." +
+  ` Its export fallback leaves ${LEFT_BY_EXPORT_TEXT} on the photo (not available in read-only mode).` +
   " For the photo open in Develop, take one look before editing and one after, not one per step.";
 
 export function jpegOf(preview: RenderedPreview): Buffer {

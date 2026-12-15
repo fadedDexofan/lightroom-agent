@@ -1,6 +1,7 @@
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local JSON = PluginLoader.load "shared/JSON"
@@ -11,7 +12,7 @@ local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 local DevelopReadBack = {}
 
 local NORMALISE_SECONDS = 1
-DevelopReadBack.WRITE_SETTLE_SECONDS = 2
+DevelopReadBack.WRITE_SETTLE_SECONDS = Contract.WRITE_SETTLE_SECONDS
 DevelopReadBack.REPLY_SECONDS = 2
 local NAMED_IN_PROBLEM = 10
 

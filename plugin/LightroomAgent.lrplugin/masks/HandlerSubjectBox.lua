@@ -6,6 +6,7 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local AcrSidecar = PluginLoader.load "masks/AcrSidecar"
+local Contract = PluginLoader.load "Contract"
 local AIMaskData = PluginLoader.load "masks/AIMaskData"
 local HandlerExport = PluginLoader.load "export/HandlerExport"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
@@ -16,7 +17,7 @@ local Reply = PluginLoader.load "shared/Reply"
 local HandlerSubjectBox = {}
 
 local SUBJECT = "subject"
-local SIDECAR_WAIT_SECONDS = 2
+local SIDECAR_WAIT_SECONDS = Contract.SUBJECT_BOX_SIDECAR_WAIT_SECONDS
 local SIDECAR_POLL_SECONDS = 0.1
 
 local function subjectComponents(settings)

@@ -1,10 +1,13 @@
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local Reply = PluginLoader.load "shared/Reply"
+
+local MODES = Contract.UPRIGHT_MODES
 
 local UprightMode = {
     KEY = "PerspectiveUpright",
-    OFF = 0,
-    GUIDED = 5,
+    OFF = MODES.off,
+    GUIDED = MODES.guided,
     GUIDE_COUNT = "UprightFourSegmentsCount",
     GUIDE_PREFIX = "UprightFourSegments_",
 }
@@ -18,7 +21,10 @@ function UprightMode.isDerived(key, resulting)
     if key ~= PREVIEW and not UprightMode.isTransform(key) then return false end
     if resulting:state(UprightMode.KEY) ~= "settled" then return false end
     local mode = resulting.settings[UprightMode.KEY]
-    return mode == 1 or mode == 2 or mode == 3 or mode == 4
+    for _, automatic in ipairs(MODES.automatic) do
+        if mode == automatic then return true end
+    end
+    return false
 end
 
 function UprightMode.isGuide(key)

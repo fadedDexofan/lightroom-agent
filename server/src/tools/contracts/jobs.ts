@@ -1,4 +1,5 @@
 import type { ToolContract } from "./contract.js";
+import { FINISHED_JOBS } from "../jobs.js";
 
 const start =
   "Return a job_id immediately on a long-lived MCP server. Poll get_job for the result or use cancel_job to stop.";
@@ -29,8 +30,7 @@ export const JOB_TOOLS: readonly ToolContract[] = [
     title: "Get background job",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { job: "get" },
-    description:
-      "Read a background job by job_id. Returns state queued, running with optional progress {done, total, message}, or finished with the original tool's result envelope in result. Progress counts attempts, not confirmed writes. The leader keeps the last 50 finished jobs for 30 minutes. A missing, expired or lost job is not_found and says nothing about what changed. Check the photos before retrying.",
+    description: `Read a background job by job_id. Returns state queued, running with optional progress {done, total, message}, or finished with the original tool's result envelope in result. Progress counts attempts, not confirmed writes. The leader keeps the last ${FINISHED_JOBS.kept} finished jobs for ${FINISHED_JOBS.minutes} minutes. A missing, expired or lost job is not_found and says nothing about what changed. Check the photos before retrying.`,
     inputSchema,
   },
   {

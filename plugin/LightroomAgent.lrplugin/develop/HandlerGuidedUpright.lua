@@ -27,7 +27,10 @@ local TRANSFORM = "UprightTransform_5"
 local IDENTITY = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }
 local MATRIX_TOLERANCE = 1e-7
 
-local ADMITTED_WARPS = { [MODE] = true, PerspectiveVertical = true }
+local ADMITTED_WARPS = {}
+for _, warp in ipairs(Contract.WARP_NEUTRALS) do
+    ADMITTED_WARPS[warp.key] = warp.guidedUpright == "admitted"
+end
 local RESET_KEYS = { "CropAngle", "PerspectiveVertical" }
 
 local GUIDES_TITLE = "Write Guided Upright guides"
@@ -44,7 +47,7 @@ local RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS
     + HandlerExport.PHOTO_RESERVE_SECONDS
     + RESTORE_SECONDS
 local NAMED_CHANGES = 10
-local EXPORTS = 2
+local EXPORTS = Contract.GUIDED_UPRIGHT_EXPORTS
 
 local READ_FIRST = ": read the photo before retrying"
 

@@ -5,6 +5,7 @@ local LrSelection = import "LrSelection"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local JsonValue = PluginLoader.load "shared/JsonValue"
 local Log = PluginLoader.load "shared/Log"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
@@ -18,7 +19,7 @@ local READ_BACK = "the result was read back"
 
 local SELECT_TIMEOUT_SECONDS = 10
 local PANEL_READY_SECONDS = 12
-local PANEL_STEADY_SECONDS = 4
+local PANEL_STEADY_SECONDS = Contract.PANEL_STEADY_SECONDS
 local FIRST_TRY_SECONDS = 2
 local RESELECT_SECONDS = 1
 local POLL_SECONDS = 0.1

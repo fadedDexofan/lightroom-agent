@@ -2,6 +2,7 @@ import { rm, rmdir } from "node:fs/promises";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
 
 export const DETAIL_RENDER_FOLDER = "lightroom-agent-detail";
+export const WRITTEN_BEFORE_STOP = "written before this stopped";
 
 export type Input = string | number;
 
@@ -111,7 +112,7 @@ function summary(present: Lists, parts: ReplyParts): string {
     present.not_found && `${present.not_found.length} not found`,
     present.remaining && `${present.remaining.length} still to process (resend remaining)`,
   ].filter(Boolean);
-  const written = parts.written?.length ? `written before this stopped: ${parts.written.join(", ")}` : undefined;
+  const written = parts.written?.length ? `${WRITTEN_BEFORE_STOP}: ${parts.written.join(", ")}` : undefined;
   return [counts.join(", "), parts.problem, written].filter(Boolean).join("; ");
 }
 

@@ -1,7 +1,9 @@
-import { COLOR_LABEL_NAMES, PHOTO_FLAG_NAMES } from "../lightroom-tables.js";
+import { COLOR_LABEL_NAMES, PHOTO_FLAG_NAMES, STAR_RATING } from "../lightroom-tables.js";
 import type { ToolContract } from "./contract.js";
 import { aiReasonProperty } from "./metadata.js";
 import { anyGiven, stringArray, photoIdArray, pagingProperties } from "./shared.js";
+
+const MAX_REMOVE_PHOTO_IDS = 100;
 
 const MAX_KEYWORDS = 1000;
 
@@ -190,9 +192,8 @@ export const ORGANIZATION_TOOLS: readonly ToolContract[] = [
         photo_ids: photoIdArray("Array of photo IDs or file paths"),
         rating: {
           type: "integer",
-          description: "Star rating (0-5); supply rating, flag, or both",
-          minimum: 0,
-          maximum: 5,
+          description: `Star rating (${STAR_RATING.minimum}-${STAR_RATING.maximum}); supply rating, flag, or both`,
+          ...STAR_RATING,
         },
         flag: {
           type: "string",
@@ -237,13 +238,15 @@ export const ORGANIZATION_TOOLS: readonly ToolContract[] = [
     duration: "long",
     develop: "drives",
     run: { plugin: "catalog/HandlerRemoveFromCatalog.removePhotos" },
-    description:
-      "Remove up to 100 IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (confirm:true). Include every virtual copy with its master; a photo in a collapsed stack is refused until the stack is expanded in Lightroom; a path shared with copies is refused; use numeric IDs. Deduplicates; returns removed; unknown IDs are not_found. Opens Library grid on the photos' folders (else All Photographs), then restores the module, sources and surviving selection. Library stays in grid view. If removal is unconfirmed, the view stays on the removal selection because Lightroom may still act on it. Check the catalog before changing the selection or taking another action. An unknown result names any missing master, sibling copy or previously selected photo outside the removal.",
+    description: `Remove up to ${MAX_REMOVE_PHOTO_IDS} IDs/paths from catalog, losing catalog edits/metadata; files remain on disk (confirm:true). Include every virtual copy with its master; a photo in a collapsed stack is refused until the stack is expanded in Lightroom; a path shared with copies is refused; use numeric IDs. Deduplicates; returns removed; unknown IDs are not_found. Opens Library grid on the photos' folders (else All Photographs), then restores the module, sources and surviving selection. Library stays in grid view. If removal is unconfirmed, the view stays on the removal selection because Lightroom may still act on it. Check the catalog before changing the selection or taking another action. An unknown result names any missing master, sibling copy or previously selected photo outside the removal.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
-        photo_ids: { ...photoIdArray("Photo IDs or file paths to remove from the catalog"), maxItems: 100 },
+        photo_ids: {
+          ...photoIdArray("Photo IDs or file paths to remove from the catalog"),
+          maxItems: MAX_REMOVE_PHOTO_IDS,
+        },
         confirm: {
           type: "boolean",
           enum: [true],

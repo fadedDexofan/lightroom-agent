@@ -212,7 +212,7 @@ The Hasler–Süsstrunk measure of colour intensity and variation in 8-bit sRGB.
 
 ### Log-average lightness
 
-`log_average_lightness` expresses Reinhard’s log-average luminance on the CIELAB L\* scale (0–100). Each pixel contributes its linear sRGB luminance Y (0–1) plus 0.0001. The tool takes the geometric mean, subtracts 0.0001 and converts the result to L\*.
+`log_average_lightness` expresses Reinhard’s log-average luminance on the CIELAB L\* scale (0–100). Each pixel contributes its linear sRGB luminance Y (0–1) plus the offset `LOG_AVERAGE_OFFSET`, whose value `get_photo_stats` and `measure_image` state. The tool takes the geometric mean, subtracts the offset and converts the result to L\*.
 
 ### Upright guide
 

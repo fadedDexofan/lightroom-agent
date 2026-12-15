@@ -3,6 +3,7 @@ local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
@@ -14,9 +15,9 @@ local CropTool = {}
 
 local CROP_TOOL = DevelopSession.CROP_TOOL
 local CLOSED_TOOL = "loupe"
-local LANDING_SECONDS = 4
-local STEADY_SECONDS = 1
-local LIMIT_SECONDS = 7
+local LANDING_SECONDS = Contract.CROP_CLOSE_SECONDS.landing
+local STEADY_SECONDS = Contract.CROP_CLOSE_SECONDS.steady
+local LIMIT_SECONDS = Contract.CROP_CLOSE_SECONDS.limit
 local POLL_SECONDS = 0.25
 local CONFIRM_SECONDS = 2
 local REPLY_SECONDS = DevelopReadBack.REPLY_SECONDS

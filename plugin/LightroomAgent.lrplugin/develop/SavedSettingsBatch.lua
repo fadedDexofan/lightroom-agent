@@ -9,7 +9,7 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local SavedSettingsBatch = {}
 
-local MAX_DATA_BYTES = 1000000
+local MAX_DATA_BYTES = Contract.SAVED_SETTINGS_DATA_BYTES
 local RETRY_SECONDS = 0.25
 SavedSettingsBatch.REPLY_RESERVE_SECONDS = Contract.SAVED_SETTINGS_REPLY_RESERVE_SECONDS
 

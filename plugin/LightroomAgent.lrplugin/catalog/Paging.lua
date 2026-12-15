@@ -13,7 +13,7 @@ function Window:over(total)
 end
 
 function Paging.window(args)
-    local offset = args.offset or 0
+    local offset = args.offset or Contract.DEFAULT_PAGE_OFFSET
     return setmetatable({ first = offset + 1, last = offset + (args.limit or Contract.DEFAULT_PAGE_LIMIT) }, Window)
 end
 

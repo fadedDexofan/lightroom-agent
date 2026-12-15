@@ -205,7 +205,10 @@ describe('read-only mode', () => {
     const call = vi.fn<CallFn>();
     pair = await connect({ readOnly: true, call });
     const refused = asToolResult(
-      await pair.client.callTool({ name: 'get_photo_preview', arguments: { photo_id: 914, open_in_develop: 'fail' } }),
+      await pair.client.callTool({
+        name: 'get_photo_preview',
+        arguments: { photo_id: 914, open_in_develop: 'fail' },
+      }),
     );
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain('unknown property \\"open_in_develop\\"');
@@ -223,7 +226,10 @@ describe('read-only mode', () => {
     const before = await client.listTools();
     options.readOnly = false;
     const blocked = asToolResult(
-      await client.callTool({ name: 'set_rating_and_flag', arguments: { photo_ids: [914], rating: 3 } }),
+      await client.callTool({
+        name: 'set_rating_and_flag',
+        arguments: { photo_ids: [914], rating: 3 },
+      }),
     );
     expect(blocked.isError).toBe(true);
     expect(callTool).not.toHaveBeenCalled();
@@ -240,7 +246,10 @@ describe('read-only mode', () => {
     const enabled = new Set(parseToolsets(toolsets));
     const { listToolsHandler } = await import('../../src/tools/list-tools-handler.js');
     expect(listed).toEqual(listToolsHandler(enabled, false));
-    await pair.client.callTool({ name: 'set_rating_and_flag', arguments: { photo_ids: [914], rating: 3 } });
+    await pair.client.callTool({
+      name: 'set_rating_and_flag',
+      arguments: { photo_ids: [914], rating: 3 },
+    });
     expect(call).toHaveBeenCalledTimes(1);
     await pair.client.close();
     await pair.server.close();
@@ -250,7 +259,12 @@ describe('read-only mode', () => {
 });
 
 async function connect(
-  opts: { ready?: boolean; call?: CallFn; toolsets?: string; readOnly?: boolean } = {},
+  opts: {
+    ready?: boolean;
+    call?: CallFn;
+    toolsets?: string;
+    readOnly?: boolean;
+  } = {},
 ): Promise<Pair> {
   const server = createMcpServer(
     createCallToolHandler({
@@ -259,7 +273,10 @@ async function connect(
         call: opts.call ?? (async () => ({ id: 'x', result: {} })),
       },
     }),
-    createToolAccess({ toolsets: parseToolsets(opts.toolsets), readOnly: opts.readOnly ?? false }),
+    createToolAccess({
+      toolsets: parseToolsets(opts.toolsets),
+      readOnly: opts.readOnly ?? false,
+    }),
   );
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -289,9 +306,14 @@ async function serve(
   const handle = serveMcp({
     callTool: createCallToolHandler({
       admitted: () => 0,
-      dispatcher: { call: opts.call ?? (async () => ({ id: 'x', result: {} })) },
+      dispatcher: {
+        call: opts.call ?? (async () => ({ id: 'x', result: {} })),
+      },
     }),
-    access: createToolAccess({ toolsets: parseToolsets(undefined), readOnly: false }),
+    access: createToolAccess({
+      toolsets: parseToolsets(undefined),
+      readOnly: false,
+    }),
     skills: await servedSkills(opts.serveSkill),
     onConnect: connected,
     transport: serverTransport,
@@ -352,8 +374,12 @@ describe('serveMcp', () => {
     served = await serve('modern', { sent });
     await served.close();
     const discover = sent.find(
-      (message): message is JSONRPCMessage & { id: number; params: { _meta: Record<string, unknown> } } =>
-        'method' in message && message.method === 'server/discover',
+      (
+        message,
+      ): message is JSONRPCMessage & {
+        id: number;
+        params: { _meta: Record<string, unknown> };
+      } => 'method' in message && message.method === 'server/discover',
     );
     expect(discover).toBeDefined();
     const meta = discover!.params._meta;
@@ -365,7 +391,10 @@ describe('serveMcp', () => {
         admitted: () => 0,
         dispatcher: { call: async () => ({ id: 'x', result: {} }) },
       }),
-      access: createToolAccess({ toolsets: parseToolsets(undefined), readOnly: false }),
+      access: createToolAccess({
+        toolsets: parseToolsets(undefined),
+        readOnly: false,
+      }),
       skills: null,
       onConnect: connected,
       transport: serverTransport,
@@ -376,7 +405,9 @@ describe('serveMcp', () => {
     await probe.send(discover!);
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     expect(answers[0]).toMatchObject({
-      result: { supportedVersions: expect.arrayContaining(['2026-07-28']) as unknown },
+      result: {
+        supportedVersions: expect.arrayContaining(['2026-07-28']) as unknown,
+      },
     });
     await probe.send({
       jsonrpc: '2.0',
@@ -386,9 +417,16 @@ describe('serveMcp', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(connected).not.toHaveBeenCalled();
 
-    await probe.send({ jsonrpc: '2.0', id: discover!.id + 1, method: 'tools/list', params: { _meta: meta } });
+    await probe.send({
+      jsonrpc: '2.0',
+      id: discover!.id + 1,
+      method: 'tools/list',
+      params: { _meta: meta },
+    });
     await vi.waitFor(() => expect(answers).toHaveLength(2));
-    expect(answers[1]).toMatchObject({ result: { tools: expect.any(Array) as unknown } });
+    expect(answers[1]).toMatchObject({
+      result: { tools: expect.any(Array) as unknown },
+    });
     expect(connected).toHaveBeenCalledTimes(1);
     await probe.close();
     await handle.close();
@@ -415,7 +453,9 @@ describe('serveMcp', () => {
   );
 
   it.each<Era>(['legacy', 'modern'])('serves no skill to a %s client under the plugin launch value', async (era) => {
-    served = await serve(era, { serveSkill: pluginLaunchEnv().LIGHTROOM_AGENT_SERVE_SKILL });
+    served = await serve(era, {
+      serveSkill: pluginLaunchEnv().LIGHTROOM_AGENT_SERVE_SKILL,
+    });
     expect(new SkillsClient(served.client).supported).toBe(false);
     expect((await served.client.listTools()).tools.length).toBeGreaterThan(0);
   });
@@ -431,7 +471,10 @@ describe('serveMcp', () => {
     const progress: unknown[] = [];
     const result = asToolResult(
       await served.client.callTool(
-        { name: 'export_photos', arguments: { photo_ids: ['1', '2'], destination: '/out' } },
+        {
+          name: 'export_photos',
+          arguments: { photo_ids: ['1', '2'], destination: '/out' },
+        },
         { onprogress: (value) => progress.push(value) },
       ),
     );
@@ -469,7 +512,10 @@ describe('serveMcp', () => {
     });
     const controller = new AbortController();
     const pending = served.client.callTool(
-      { name: 'export_photos', arguments: { photo_ids: ['1', '2'], destination: '/out' } },
+      {
+        name: 'export_photos',
+        arguments: { photo_ids: ['1', '2'], destination: '/out' },
+      },
       { signal: controller.signal },
     );
     const rejection = expect(pending).rejects.toThrow();
@@ -488,7 +534,10 @@ describe('createMcpServer', () => {
     async (name) => {
       const callTool = vi.fn<ToolCaller>().mockResolvedValue({ content: [{ type: 'text', text: 'forwarded' }] });
       const server = createMcpServer(callTool, createToolAccess({ toolsets: parseToolsets('all'), readOnly: false }));
-      const client = new Client({ name: 'unpublished-tool-test', version: '1.0.0' });
+      const client = new Client({
+        name: 'unpublished-tool-test',
+        version: '1.0.0',
+      });
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
       pair = { server, client };
       await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -609,6 +658,33 @@ describe('createMcpServer', () => {
         'one look before editing and one after',
         'lapses 300 s',
       ],
+      create_brush_mask: ['more than 2,000 dabs'],
+      add_brush_strokes: ['more than 2,000 dabs'],
+      summarize_develop_settings: ['bytes of UTF-8 JSON as the plug-in encodes it', '(1e-05 for 0.00001)'],
+      create_spot: ['more than 2,000 dabs'],
+      apply_develop_preset: [
+        'at most 5 targets within a 12,000-byte detail budget',
+        'a 4,000-byte budget',
+        'within 20,000 bytes',
+        'its rows take a 6,000-byte listing budget',
+        'is counted nowhere (not in targets, changed_targets or setting_totals)',
+        'a string over 128 characters by its length in characters',
+        "the detail and missing budgets sum their entries, without the list's brackets and commas",
+        'Budgets count bytes of UTF-8 JSON as the plug-in encodes it',
+        '(1e-05 for 0.00001)',
+      ],
+      copy_develop_settings: [
+        'at most 5 targets within a 12,000-byte detail budget',
+        'a 4,000-byte budget',
+        'within 20,000 bytes',
+        'its rows take a 6,000-byte listing budget',
+        'is counted nowhere (not in targets, changed_targets or setting_totals)',
+        'a string over 128 characters by its length in characters',
+        "the detail and missing budgets sum their entries, without the list's brackets and commas",
+        'Budgets count bytes of UTF-8 JSON as the plug-in encodes it',
+        '(1e-05 for 0.00001)',
+        'profiles_left and white_balance take the same listing budget as unavailable',
+      ],
       set_mask_adjustments: [
         'saved settings by mask_id',
         'six decimal places',
@@ -623,7 +699,7 @@ describe('createMcpServer', () => {
         'naming what Lightroom stored',
       ],
       edit_mask_point_colors: [
-        'stores the source rounded to two decimals',
+        'stores the source rounded to 2 decimals',
         'centred on the rounded source',
         'already holds',
         'six decimals',
@@ -788,7 +864,12 @@ describe('createMcpServer', () => {
 
     it('toolset default names every toolset that lists a hidden preflight', async () => {
       pair = await connect();
-      const result = asToolResult(await pair.client.callTool({ name: 'get_mask_write_admission', arguments: {} }));
+      const result = asToolResult(
+        await pair.client.callTool({
+          name: 'get_mask_write_admission',
+          arguments: {},
+        }),
+      );
       expect(result.isError).toBe(true);
       expect(JSON.parse(result.content[0].text).error).toContain(
         'Enable "masks" or "develop" in LIGHTROOM_AGENT_TOOLSETS',
@@ -828,7 +909,10 @@ describe('createMcpServer', () => {
         },
         createToolAccess({ toolsets: ['core'], readOnly: false }),
       );
-      const client = new Client({ name: 'forwarding-toolsets', version: '1.0.0' });
+      const client = new Client({
+        name: 'forwarding-toolsets',
+        version: '1.0.0',
+      });
       const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
       await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
       try {
@@ -929,11 +1013,19 @@ describe('createMcpServer', () => {
     pair = await connect({
       call: async () => ({
         id: '1',
-        result: { data: { photo_id: 914, image: { mime_type: 'image/jpeg', data: image } } },
+        result: {
+          data: {
+            photo_id: 914,
+            image: { mime_type: 'image/jpeg', data: image },
+          },
+        },
       }),
     });
 
-    const result = await pair.client.callTool({ name: 'get_photo_preview', arguments: { photo_ids: [914] } });
+    const result = await pair.client.callTool({
+      name: 'get_photo_preview',
+      arguments: { photo_ids: [914] },
+    });
 
     expect(result.isError).toBeUndefined();
     expect(result.content).toEqual([
@@ -968,7 +1060,10 @@ describe('createMcpServer', () => {
         },
       }),
     });
-    const result = await pair.client.callTool({ name: 'get_photo_previews', arguments: { photo_ids: [1, 2, 3] } });
+    const result = await pair.client.callTool({
+      name: 'get_photo_previews',
+      arguments: { photo_ids: [1, 2, 3] },
+    });
     expect(result.isError).toBeUndefined();
     expect(result.content).toEqual([
       {
@@ -988,16 +1083,26 @@ describe('createMcpServer', () => {
           },
         }),
       },
-      ...[1, 2, 3].map(() => ({ type: 'image', data: image, mimeType: 'image/jpeg' })),
+      ...[1, 2, 3].map(() => ({
+        type: 'image',
+        data: image,
+        mimeType: 'image/jpeg',
+      })),
     ]);
   });
 
   it('serves the bundled skill prompt with its references and links between their sections', async () => {
     pair = await connect({ ready: false });
-    expect(pair.client.getServerCapabilities()).toMatchObject({ prompts: {}, tools: {} });
+    expect(pair.client.getServerCapabilities()).toMatchObject({
+      prompts: {},
+      tools: {},
+    });
     const { prompts } = await pair.client.listPrompts();
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toMatchObject({ name: 'guide', title: 'Lightroom agent' });
+    expect(prompts[0]).toMatchObject({
+      name: 'guide',
+      title: 'Lightroom agent',
+    });
     const result = await pair.client.getPrompt({ name: prompts[0].name });
     expect(result.messages).toEqual([
       {

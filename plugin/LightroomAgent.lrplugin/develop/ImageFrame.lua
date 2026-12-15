@@ -5,7 +5,6 @@ local JsonValue = PluginLoader.load "shared/JsonValue"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
 local Reply = PluginLoader.load "shared/Reply"
-local UprightMode = PluginLoader.load "develop/UprightMode"
 
 local ImageFrame = {}
 
@@ -26,7 +25,7 @@ local AB_TURNED = { left = "DA", right = "BC" }
 
 local CORNERS = { { 0, 0 }, { 1, 0 } }
 
-local STEPS = 10000
+local STEPS = 10 ^ Contract.DISPLAYED_BOX_DECIMAL_PLACES
 local STEP_TOLERANCE = 1e-6
 
 local FIT_TOLERANCE = 1e-9
@@ -34,17 +33,6 @@ local FIT_TOLERANCE = 1e-9
 local CROP_DEFAULTS = { CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0 }
 
 local MANUAL_DISTORTION = "LensManualDistortionAmount"
-local WARPS = {
-    { key = UprightMode.KEY, neutral = UprightMode.OFF },
-    { key = "PerspectiveVertical", neutral = 0 },
-    { key = "PerspectiveHorizontal", neutral = 0 },
-    { key = "PerspectiveRotate", neutral = 0 },
-    { key = "PerspectiveScale", neutral = 100 },
-    { key = "PerspectiveAspect", neutral = 0 },
-    { key = "PerspectiveX", neutral = 0 },
-    { key = "PerspectiveY", neutral = 0 },
-    { key = MANUAL_DISTORTION, neutral = 0 },
-}
 
 local function orientationMapOf(orientation)
     local map = type(orientation) == "string" and CROPPED_FROM_DISPLAYED[orientation] or nil
@@ -117,7 +105,7 @@ end
 
 function ImageFrame.activeWarps(settings)
     local active = {}
-    for _, warp in ipairs(WARPS) do
+    for _, warp in ipairs(Contract.WARP_NEUTRALS) do
         local value = tonumber(settings[warp.key])
         if value ~= nil and value ~= warp.neutral then active[#active + 1] = { key = warp.key, value = value } end
     end

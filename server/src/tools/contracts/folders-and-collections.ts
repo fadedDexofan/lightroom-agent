@@ -1,5 +1,6 @@
 import type { ToolContract } from "./contract.js";
 import {
+  DEFAULT_PAGE_LIMIT,
   anyGiven,
   searchDateRules,
   photoIdArray,
@@ -16,8 +17,7 @@ export const FOLDER_AND_COLLECTION_TOOLS: readonly ToolContract[] = [
     title: "List folders",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { plugin: "catalog/HandlerFolders.listFolders" },
-    description:
-      "List catalog folders in tree order as a paginated flat list of full paths, names and photo_count (direct photos only, excluding subfolders). Default limit 100.",
+    description: `List catalog folders in tree order as a paginated flat list of full paths, names and photo_count (direct photos only, excluding subfolders). Default limit ${DEFAULT_PAGE_LIMIT}.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

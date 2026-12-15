@@ -304,6 +304,24 @@ describe("HandlerSubjectBox.read", function()
         assert.are.equal(3, polls)
     end)
 
+    for _, case in ipairs({ { after = 1.85, absent = nil }, { after = 2.25, absent = "no_sidecar" } }) do
+        it("sidecar_wait: an .acr that appears " .. case.after .. " s into the wait", function()
+            local started
+            local state = readWith({
+                sidecar = BIRD_SIDECAR,
+                sidecarLater = true,
+                onExists = function(path, files)
+                    if path:match("%.acr$") then
+                        started = started or helper.clock
+                        if helper.clock - started >= case.after then files[path] = BIRD_SIDECAR end
+                    end
+                end,
+            })
+            assert.are.equal(case.absent, state.reply.data.absent)
+            assert.are.equal(case.absent == nil, state.reply.data.box ~= nil)
+        end)
+    end
+
     local frames = {
         {
             what = "orientation BC without a crop",

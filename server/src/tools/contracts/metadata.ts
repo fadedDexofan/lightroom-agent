@@ -3,6 +3,8 @@ import { anyGiven, atLeastOneOf, MAX_BULK_PHOTO_IDS, photoIdArray } from "./shar
 
 const AI_REASON_MAX_LENGTH = 1024;
 
+const AI_SCORE = { minimum: 0, maximum: 100 } as const;
+
 export const aiReasonProperty = { type: "string", maxLength: AI_REASON_MAX_LENGTH };
 
 const locationProperties = {
@@ -122,14 +124,14 @@ export const METADATA_TOOLS: readonly ToolContract[] = [
     title: "Set AI metadata",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     run: { plugin: "catalog/HandlerAiMetadata.setAiMetadata" },
-    description: `Store an AI score and reason in private per-photo plug-in metadata in this catalog. Provide score, reason or both. Score is an integer from 0 to 100; reason is at most ${AI_REASON_MAX_LENGTH} characters. Omitted fields stay unchanged; an empty string clears a field. Does not change IPTC, XMP, keywords, or export metadata. Returns updated (photos written); unknown IDs are not_found.`,
+    description: `Store an AI score and reason in private per-photo plug-in metadata in this catalog. Provide score, reason or both. Score is an integer from ${AI_SCORE.minimum} to ${AI_SCORE.maximum}; reason is at most ${AI_REASON_MAX_LENGTH} characters. Omitted fields stay unchanged; an empty string clears a field. Does not change IPTC, XMP, keywords, or export metadata. Returns updated (photos written); unknown IDs are not_found.`,
     rules: [{ text: "give score or reason", holds: anyGiven("score", "reason") }],
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Array of photo IDs or file paths"),
-        score: { oneOf: [{ type: "integer", minimum: 0, maximum: 100 }, { const: "" }] },
+        score: { oneOf: [{ type: "integer", ...AI_SCORE }, { const: "" }] },
         reason: aiReasonProperty,
       },
       required: ["photo_ids"],
