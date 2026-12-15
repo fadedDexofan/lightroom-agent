@@ -6,7 +6,7 @@ import { Bridge, type BridgeOptions } from '../../src/bridge/bridge.js';
 import { acquireInstanceLock } from '../../src/bridge/instance-lock.js';
 import { Dispatcher } from '../../src/bridge/dispatcher.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
-import { createCallToolHandler } from '../../src/tools/tool-handler.js';
+import { createCallToolHandler, NOT_CONNECTED_MESSAGE } from '../../src/tools/tool-handler.js';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
 
 type Frame = {
@@ -28,7 +28,10 @@ function leader() {
     getToken: () => 'token',
     connectionGeneration: () => generation ?? 0,
   });
-  const call = createCallToolHandler({ dispatcher, admitted: () => generation });
+  const call = createCallToolHandler({
+    dispatcher,
+    admitted: () => generation ?? { generation: 0, reason: NOT_CONNECTED_MESSAGE },
+  });
   const receive = (message: unknown) => dispatcher.handleResponseLine(JSON.stringify(message));
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
   return {

@@ -24,7 +24,13 @@ import { CHECKED_CONTRACTS } from "../tools/validate-args.js";
 import { finishLost, refusedResponse, toolResponse, type ToolResponse } from "../tools/tool-result.js";
 import { MAX_REPLY_BYTES } from "../tools/reply-limit.js";
 
-export type ToolCaller = (name: string, args: unknown, options?: CallOptions) => Promise<ToolResponse>;
+export interface ToolCallOptions extends CallOptions {
+  signedFor?: (token: string | null) => boolean;
+}
+
+export type ToolCaller = (name: string, args: unknown, options?: ToolCallOptions) => Promise<ToolResponse>;
+
+type FollowerCalls = Map<number, { controller: AbortController; proof: string }>;
 
 interface BrokerRequest {
   id: number;
@@ -75,11 +81,11 @@ function parseObject(line: string): Record<string, unknown> | null {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
 }
 
-function authMatches(expected: string | null, actual: string | null): boolean {
-  if (expected === null || actual === null) return false;
+function verifiedProof(expected: string | null, actual: unknown): string | null {
+  if (expected === null || typeof actual !== "string") return null;
   const a = Buffer.from(expected);
   const b = Buffer.from(actual);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  return a.length === b.length && crypto.timingSafeEqual(a, b) ? actual : null;
 }
 
 function parseRequest(line: string): BrokerRequest | null {
@@ -169,9 +175,9 @@ export class BrokerServer {
     this.clients.add(sock);
     sock.on("error", () => {});
     sock.on("close", () => this.clients.delete(sock));
-    const calls = new Map<number, AbortController>();
+    const calls: FollowerCalls = new Map();
     sock.on("close", () => {
-      for (const controller of calls.values()) controller.abort();
+      for (const { controller } of calls.values()) controller.abort();
     });
     const nonce = newNonce();
     let greeted = false;
@@ -210,14 +216,13 @@ export class BrokerServer {
     sock: net.Socket,
     nonce: string,
     line: string,
-    calls: Map<number, AbortController>,
+    calls: FollowerCalls,
     refusal: string | null,
   ): Promise<void> {
     const control = parseObject(line);
     if (typeof control?.cancelFor === "number") {
-      const auth = typeof control.auth === "string" ? control.auth : null;
-      if (authMatches(signNonce(this.opts.readToken(), `follower:${nonce}`), auth))
-        calls.get(control.cancelFor)?.abort();
+      const call = calls.get(control.cancelFor);
+      if (call && verifiedProof(call.proof, control.auth) !== null) call.controller.abort();
       return;
     }
     const req = parseRequest(line);
@@ -225,7 +230,9 @@ export class BrokerServer {
       console.error(`[broker] malformed request from follower: ${line.slice(0, 200)}`);
       return;
     }
-    if (!authMatches(signNonce(this.opts.readToken(), `follower:${nonce}`), req.auth)) {
+    const verify = (token: string | null) => verifiedProof(signNonce(token, `follower:${nonce}`), req.auth);
+    const proof = verify(this.opts.readToken());
+    if (proof === null) {
       this.reply(sock, req.id, refusedResponse("Rejected by the Lightroom Agent bridge: token mismatch."));
       return;
     }
@@ -242,11 +249,12 @@ export class BrokerServer {
       }
     }
     const controller = new AbortController();
-    calls.set(req.id, controller);
+    calls.set(req.id, { controller, proof });
     this.inFlight++;
     let result: ToolResponse;
     try {
       result = await this.opts.callTool(req.name, req.args, {
+        signedFor: (held) => verify(held) !== null,
         signal: controller.signal,
         onProgress: req.reportProgress
           ? (progress) => {
@@ -388,8 +396,7 @@ export class BrokerClient {
           resolve(msg);
         });
       });
-      const proof = typeof greeting.proof === "string" ? greeting.proof : null;
-      if (!authMatches(signNonce(this.opts.readToken(), `owner:${challenge}`), proof)) {
+      if (verifiedProof(signNonce(this.opts.readToken(), `owner:${challenge}`), greeting.proof) === null) {
         throw new Error("owning bridge could not prove it holds the plugin token");
       }
       this.nonce = greeting.nonce as string;

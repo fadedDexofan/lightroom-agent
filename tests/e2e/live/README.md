@@ -180,6 +180,7 @@ Each script checks one area in the open throwaway catalog, prints a pass or FAIL
 
 ## Other checks
 
+- `token-causes.mjs [--evidence <file>]` requires the throwaway catalog and no other lightroom-agent server holding the plug-in connection. Each one-shot CLI `call get_catalog_info` must own the connection so its `LIGHTROOM_AGENT_TOKEN_PATH` override tests the plug-in's token mismatch and the server's missing-file message. By default the report stays in the temporary directory. With `--evidence`, the script writes the report to the supplied path and removes the directory only if both checks pass.
 - `duplicate-groups.mjs`: `find_duplicate_groups` reports the two raw samples' `capture_time` as `get_photo_metadata` does, groups them at their capture gap and leaves `wide_plain` out; ratings, flags, keywords and collections stay unchanged.
 - `photo-stats.mjs [ramp id] [plain id]`: `get_photo_stats` on `ramp256` (each quarter holds 25 % of the histogram within 5 points) and `wide_plain` (mean 110 within 4, no clipping). Pass your own ramp and grey photos when the shared fixtures have edits.
 - `ai-metadata.mjs write`, then `verify` after Reload Plug-in and again after a Lightroom restart, then `clear`. Keywords, title and caption must stay unchanged. The metadata provider registers a schema in the catalog, so run it only in the throwaway catalog, and restore the original plug-in with Lightroom closed before reopening your own catalog.

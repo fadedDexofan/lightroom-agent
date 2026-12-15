@@ -183,7 +183,7 @@ async function main() {
           server: serverIdentity(here, pairing.plugin.build),
           acquireLock: () => acquireInstanceLock(REQUEST_PORT, RESPONSE_PORT),
           startLeader: (jobs) => startLeader(pairing, REQUEST_PORT, RESPONSE_PORT, cli.command === "stdio", jobs),
-          readToken: tryReadToken,
+          readToken: () => tryReadToken().token,
           holderUnresponsive: () => lockHolderUnresponsive(REQUEST_PORT, RESPONSE_PORT),
           lockHolder: () => lockHolder(REQUEST_PORT, RESPONSE_PORT),
         });
@@ -230,11 +230,11 @@ async function main() {
   console.error(`Token file: ${tokenFilePath()}`);
 }
 
-function tryReadToken(): string | null {
+function tryReadToken(): { token: string } | { token: null; error: unknown } {
   try {
-    return readToken();
-  } catch {
-    return null;
+    return { token: readToken() };
+  } catch (error) {
+    return { token: null, error };
   }
 }
 
@@ -253,10 +253,14 @@ function startLeader(
   const connectionLoss = new ConnectionLossDeadline(PENDING_AFTER_DISCONNECT_MS, () =>
     dispatcher.rejectPending(PLUGIN_CONNECTION_LOST_MESSAGE),
   );
-  let connectedToken: string | null = null;
+  let connectedToken: ReturnType<typeof tryReadToken> | undefined;
   const dispatcher: Dispatcher = new Dispatcher({
     send: (line) => requestSocket.send(line),
-    getToken: () => readToken(),
+    getToken: () => {
+      if (!connectedToken?.token) connectedToken = tryReadToken();
+      if (connectedToken.token === null) throw connectedToken.error;
+      return connectedToken.token;
+    },
     connectionGeneration: () => liveness.connectionGeneration(),
   });
   const unresponsive = new UnresponsiveReporter({
@@ -303,11 +307,11 @@ function startLeader(
     port: REQUEST_PORT,
     label: "request",
     onConnect: () => {
-      const token = tryReadToken();
-      if (connectedToken !== null && token !== connectedToken) {
+      const next = tryReadToken();
+      if (connectedToken?.token && next.token !== connectedToken.token) {
         dispatcher.rejectPending(PLUGIN_RESTARTED_MESSAGE);
       }
-      connectedToken = token;
+      connectedToken = next;
       if (responseConnectTimer) clearTimeout(responseConnectTimer);
       responseConnectTimer = setTimeout(() => {
         responseConnectTimer = null;
@@ -326,22 +330,36 @@ function startLeader(
   liveness.start();
   let loggedIncompatibility: string | null = null;
 
+  const notReadyMessage = () => {
+    const reason = liveness.refusal();
+    if (reason !== null) return reason;
+    const loaded = liveness.incompatibility();
+    if (loaded !== null) {
+      const refusal = loadedBuildRefusal(pairing, loaded);
+      if (refusal !== loggedIncompatibility) console.error(`[plugin] ${refusal}`);
+      loggedIncompatibility = refusal;
+      return refusal;
+    }
+    if (socketsConnected()) return unresponsive.current();
+    console.error(`[plugin] ${NOT_CONNECTED_DETAILS}`);
+    return NOT_CONNECTED_MESSAGE;
+  };
+
   const callTool = createCallToolHandler({
     jobs,
     oneShot: !longLived,
     dispatcher,
-    admitted: () => (socketsConnected() ? liveness.admitted() : null),
-    notReadyMessage: () => {
-      const loaded = liveness.incompatibility();
-      if (loaded !== null) {
-        const refusal = loadedBuildRefusal(pairing, loaded);
-        if (refusal !== loggedIncompatibility) console.error(`[plugin] ${refusal}`);
-        loggedIncompatibility = refusal;
-        return refusal;
+    admitted: (signedFor) => {
+      const generation = socketsConnected() ? liveness.admitted() : null;
+      if (generation === null) return { generation: liveness.connectionGeneration(), reason: notReadyMessage() };
+      if (signedFor && !signedFor(connectedToken?.token ?? null)) {
+        return {
+          generation,
+          reason:
+            "The Lightroom plug-in instance this call was signed for is not connected. Nothing was sent. Retry in a few seconds.",
+        };
       }
-      if (socketsConnected()) return unresponsive.current();
-      console.error(`[plugin] ${NOT_CONNECTED_DETAILS}`);
-      return NOT_CONNECTED_MESSAGE;
+      return generation;
     },
     settleReadiness: async () => {
       const deadline = Date.now() + STARTUP_GRACE_MS;

@@ -1,4 +1,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { FakePlugin } from '../helpers/fake-plugin.js';
+import { expectedIdentity } from '../../src/bridge/contract-lua.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
 import { envelopeOf } from '../helpers/envelope.js';
@@ -120,6 +124,106 @@ afterEach(() => {
   while (tmpDirs.length > 0) {
     fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
   }
+});
+
+describe('leader connection token', () => {
+  function transport(home: string, plugin: FakePlugin) {
+    return new StdioClientTransport({
+      command: process.execPath,
+      args: [path.resolve('dist/index.js')],
+      env: {
+        HOME: home,
+        USERPROFILE: home,
+        APPDATA: home,
+        LIGHTROOM_AGENT_REQUEST_PORT: String(plugin.requestPort),
+        LIGHTROOM_AGENT_RESPONSE_PORT: String(plugin.responsePort),
+        LIGHTROOM_AGENT_TOKEN_PATH: path.join(home, 'token'),
+      },
+      stderr: 'pipe',
+    });
+  }
+
+  function catalogPlugin(token: string) {
+    const identity = expectedIdentity(path.resolve('../plugin/LightroomAgent.lrplugin'));
+    const calls: string[] = [];
+    const plugin = new FakePlugin({
+      token,
+      handler: (action, _params, request) => {
+        calls.push(`${request.hello}:${action}`);
+        return action === 'ping' ? { pong: true, ...identity } : { collections: [] };
+      },
+    });
+    return { plugin, calls };
+  }
+
+  const collections = async (client: Client) =>
+    envelopeOf(await client.callTool({ name: 'list_collections', arguments: {} }));
+
+  it('refuses a follower signed for another instance until that instance is paired', async () => {
+    const home = tmpDir();
+    const file = path.join(home, 'token');
+    fs.writeFileSync(file, 'A');
+    const { plugin, calls } = catalogPlugin('A');
+    const leader = new Client({ name: 'leader', version: '1.0.0' });
+    const follower = new Client({ name: 'follower', version: '1.0.0' });
+    const done = { outcome: 'done', data: { collections: [] } };
+    await plugin.start();
+    try {
+      await leader.connect(transport(home, plugin));
+      expect(await collections(leader)).toEqual(done);
+      await follower.connect(transport(home, plugin));
+      expect(await collections(follower)).toEqual(done);
+      fs.writeFileSync(file, 'B');
+      expect.soft(await collections(follower)).toEqual({
+        outcome: 'failed',
+        error:
+          'The Lightroom plug-in instance this call was signed for is not connected. Nothing was sent. Retry in a few seconds.',
+      });
+      expect(calls).toEqual(['A:ping', 'A:list_collections', 'A:list_collections']);
+      expect(plugin.events.some((event) => event.kind === 'auth_fail')).toBe(false);
+      plugin.restart('B');
+      await waitFor(() => calls.includes('B:ping'), 5_000);
+      expect(await collections(follower)).toEqual(done);
+      expect(calls.slice(3)).toEqual(['B:ping', 'B:list_collections']);
+    } finally {
+      await follower.close();
+      await leader.close();
+      await plugin.stop();
+    }
+  }, 15_000);
+
+  it.each(['missing', 'empty'])(
+    'reports the %s token file, then reacquires and holds the token on the same socket',
+    async (initial) => {
+      const home = tmpDir();
+      const file = path.join(home, 'token');
+      const { plugin, calls } = catalogPlugin('restored');
+      const client = new Client({ name: 'bridge-test', version: '1.0.0' });
+      if (initial === 'empty') fs.writeFileSync(file, '  ');
+      await plugin.start();
+      try {
+        await client.connect(transport(home, plugin));
+        const call = () => collections(client);
+        const missing = `Lightroom Agent token file not found at ${file}. Open Lightroom and click 'Start Server' in Plug-in Manager to generate one.`;
+        const empty = `Token file ${file} is empty`;
+        expect.soft(await call()).toEqual({ outcome: 'failed', error: initial === 'missing' ? missing : empty });
+        if (initial === 'missing') fs.writeFileSync(file, '\n');
+        else fs.unlinkSync(file);
+        expect.soft(await call()).toEqual({ outcome: 'failed', error: initial === 'missing' ? empty : missing });
+        expect(calls).toEqual([]);
+        fs.writeFileSync(file, 'restored');
+        expect.soft(await call()).toEqual({ outcome: 'done', data: { collections: [] } });
+        fs.unlinkSync(file);
+        expect.soft(await call()).toEqual({ outcome: 'done', data: { collections: [] } });
+        expect(calls).toEqual(['restored:ping', 'restored:list_collections', 'restored:list_collections']);
+        expect(plugin.events.filter((event) => event.kind === 'request_connected')).toHaveLength(1);
+      } finally {
+        await client.close();
+        await plugin.stop();
+      }
+    },
+    15_000,
+  );
 });
 
 describe('brokerPath', () => {
@@ -396,6 +500,40 @@ describe('broker', () => {
     expect(calls).toEqual([]);
   });
 
+  it('ignores a cancel signed with the replacement token and accepts the original proof', async () => {
+    const p = ipcPath(tmpDir());
+    let token = 'A';
+    let running: AbortSignal | undefined;
+    const server = new BrokerServer({
+      server: SERVER,
+      path: p,
+      readToken: () => token,
+      callTool: async (name, _args, options) => {
+        if (name === 'get_catalog_info') {
+          running = options?.signal;
+          await new Promise<void>((resolve) => running?.addEventListener('abort', () => resolve()));
+        }
+        return ok('done');
+      },
+    });
+    await server.listen();
+    closers.push(() => server.close());
+    const { sock, hello, lines } = await rawHandshake(p, 'A', SERVER);
+    const original = signNonce('A', `follower:${hello.nonce}`);
+    const replacement = signNonce('B', `follower:${hello.nonce}`);
+    const send = (frame: object) => sock.write(JSON.stringify(frame) + '\n');
+    send({ id: 1, auth: original, name: 'get_catalog_info', args: {} });
+    await waitFor(() => running !== undefined);
+    token = 'B';
+    send({ cancelFor: 1, auth: replacement });
+    send({ id: 2, auth: replacement, name: 'list_collections', args: {} });
+    await waitFor(() => lines.length > 0);
+    expect(running?.aborted).toBe(false);
+    send({ cancelFor: 1, auth: original });
+    await waitFor(() => lines.length === 2);
+    expect(running?.aborted).toBe(true);
+  });
+
   it('fails in-flight calls when the owner goes away', async () => {
     let release: (() => void) | undefined;
     const { p, server } = await serve(
@@ -553,7 +691,14 @@ describe('Bridge', () => {
     while (bridges.length > 0) bridges.pop()!.stop();
   });
 
-  function makeBridge(dir: string, label: string, started: string[], stopped: string[] = [], call?: ToolCaller) {
+  function makeBridge(
+    dir: string,
+    label: string,
+    started: string[],
+    stopped: string[] = [],
+    call?: ToolCaller,
+    readToken: () => string | null = () => 'tok',
+  ) {
     const bridge = new Bridge({
       server: SERVER,
       ipcPath: ipcPath(dir),
@@ -565,7 +710,7 @@ describe('Bridge', () => {
           stop: () => stopped.push(label),
         };
       },
-      readToken: () => 'tok',
+      readToken,
       holderUnresponsive: () => false,
       lockHolder: () => null,
     });
@@ -573,24 +718,33 @@ describe('Bridge', () => {
     return bridge;
   }
 
-  it('forwards progress and cancel from a follower across the broker', async () => {
+  it('forwards progress and cancel from a follower even after the token file disappears', async () => {
+    let token: string | null = 'tok';
+    const readToken = () => token;
     const dir = tmpDir();
     let cancelled = false;
-    const a = makeBridge(dir, 'a', [], [], async (_name, _args, options) => {
-      options?.onProgress?.({ progress: 1, total: 2, message: 'a.jpg' });
-      await new Promise<void>((resolve) =>
-        options?.signal?.addEventListener(
-          'abort',
-          () => {
-            cancelled = true;
-            resolve();
-          },
-          { once: true },
-        ),
-      );
-      return ok('stopped after first photo');
-    });
-    const b = makeBridge(dir, 'b', []);
+    const a = makeBridge(
+      dir,
+      'a',
+      [],
+      [],
+      async (_name, _args, options) => {
+        options?.onProgress?.({ progress: 1, total: 2, message: 'a.jpg' });
+        await new Promise<void>((resolve) =>
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              cancelled = true;
+              resolve();
+            },
+            { once: true },
+          ),
+        );
+        return ok('stopped after first photo');
+      },
+      readToken,
+    );
+    const b = makeBridge(dir, 'b', [], [], undefined, readToken);
     await a.start();
     await b.start();
     const controller = new AbortController();
@@ -603,13 +757,14 @@ describe('Bridge', () => {
         signal: controller.signal,
         onProgress: (value) => {
           progress.push(value);
+          token = null;
           controller.abort();
         },
       },
     );
 
+    await vi.waitFor(() => expect(cancelled).toBe(true));
     expect(text(await pending)).toBe('stopped after first photo');
-    expect(cancelled).toBe(true);
     expect(progress).toEqual([{ progress: 1, total: 2, message: 'a.jpg' }]);
   });
 

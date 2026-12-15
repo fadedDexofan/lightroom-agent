@@ -6,7 +6,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createMcpServer } from '../../src/cli/create-server.js';
 import { createToolAccess } from '../../src/tools/tool-access.js';
-import { createCallToolHandler } from '../../src/tools/tool-handler.js';
+import { createCallToolHandler, NOT_CONNECTED_MESSAGE } from '../../src/tools/tool-handler.js';
 import { TOOL_DEFINITIONS } from '../../src/tools/list-tools-handler.js';
 import { SERVER_INSTRUCTIONS } from '../../src/cli/server-instructions.js';
 
@@ -26,7 +26,7 @@ function readManifestPrompts(): ManifestPrompt[] {
 async function connect(): Promise<Client> {
   const server = createMcpServer(
     createCallToolHandler({
-      admitted: () => null,
+      admitted: () => ({ generation: 0, reason: NOT_CONNECTED_MESSAGE }),
       dispatcher: { call: async () => ({ id: 'x', result: {} }) },
     }),
     createToolAccess({ toolsets: ['core'], readOnly: false }),

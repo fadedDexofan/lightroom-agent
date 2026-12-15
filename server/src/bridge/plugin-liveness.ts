@@ -1,4 +1,4 @@
-import type { Dispatcher } from "./dispatcher.js";
+import { type Dispatcher, PluginNotSentError } from "./dispatcher.js";
 import { BUILD_FIELDS, identityIn, sameIdentity, type BuildIdentity } from "./build-identity.js";
 import type { PluginIdentity } from "./contract-lua.js";
 
@@ -14,14 +14,22 @@ import type { PluginIdentity } from "./contract-lua.js";
  *   unknown      no ping has settled yet. A tool call waits for the in-flight
  *                probe rather than racing it, so no call is ever dispatched
  *                into a connection nobody is reading.
- *   responsive   a ping came back.
+ *   responsive   a ping came back with the paired identity.
+ *   refused      a ping returned an error. Calls get the plug-in's message
+ *                until a later ping changes the verdict.
+ *   unsent       a ping could not be sent, for example because the token
+ *                was missing. Calls get the send error. The recovery timer
+ *                and settled() retry the probe.
  *   unresponsive a ping timed out. Tool calls fail immediately with an
  *                explanation instead of burning the full request timeout each.
  *   incompatible a ping came back from a plug-in of another version or build
  *                than the server's bundled one. Tool calls fail immediately,
  *                naming both.
  */
-export type PluginLivenessState = "unknown" | "responsive" | "unresponsive" | "incompatible";
+export type PluginLivenessState =
+  | { kind: "unknown" | "responsive" | "unresponsive" }
+  | { kind: "incompatible"; identity: BuildIdentity }
+  | { kind: "refused" | "unsent"; reason: string };
 
 export const HEARTBEAT_INTERVAL_SECONDS = 30;
 
@@ -36,11 +44,13 @@ export interface LivenessOptions {
   plugin: PluginIdentity;
 }
 
-type PingAnswer = { answered: false } | { answered: true; identity: BuildIdentity };
+type PingAnswer =
+  | { answered: false; unsent?: string }
+  | { answered: true; refused: string }
+  | { answered: true; identity: BuildIdentity };
 
 export class PluginLiveness {
-  private state: PluginLivenessState = "unknown";
-  private plugin: BuildIdentity = { version: null, build: null };
+  private state: PluginLivenessState = { kind: "unknown" };
   private pending: Promise<void> | null = null;
   private resolvePending: (() => void) | null = null;
   private generation = 0;
@@ -71,7 +81,7 @@ export class PluginLiveness {
   }
 
   reset(): void {
-    this.state = "unknown";
+    this.state = { kind: "unknown" };
     this.generation += 1;
     this.release();
     this.opts.reporter.clear();
@@ -79,12 +89,13 @@ export class PluginLiveness {
   }
 
   async settled(): Promise<void> {
-    if (this.state !== "unknown" || !this.pending) return;
+    if (this.state.kind === "unsent") this.check();
+    else if (this.state.kind !== "unknown") return;
     await this.pending;
   }
 
   admitted(): number | null {
-    return this.state === "responsive" ? this.generation : null;
+    return this.state.kind === "responsive" ? this.generation : null;
   }
 
   connectionGeneration(): number {
@@ -92,7 +103,11 @@ export class PluginLiveness {
   }
 
   incompatibility(): BuildIdentity | null {
-    return this.state === "incompatible" ? this.plugin : null;
+    return this.state.kind === "incompatible" ? this.state.identity : null;
+  }
+
+  refusal(): string | null {
+    return "reason" in this.state ? this.state.reason : null;
   }
 
   private settle(token: number, answer: PingAnswer): void {
@@ -103,23 +118,32 @@ export class PluginLiveness {
     }
     this.release();
     if (answer.answered) {
-      this.plugin = answer.identity;
-      this.state = sameIdentity(answer.identity, this.opts.plugin) ? "responsive" : "incompatible";
+      if ("refused" in answer) this.state = { kind: "refused", reason: answer.refused };
+      else
+        this.state = sameIdentity(answer.identity, this.opts.plugin)
+          ? { kind: "responsive" }
+          : { kind: "incompatible", identity: answer.identity };
       this.opts.reporter.clear();
       this.stopRecovery();
       return;
     }
-    this.state = "unresponsive";
-    this.opts.reporter.report();
+    if (answer.unsent !== undefined) {
+      this.state = { kind: "unsent", reason: answer.unsent };
+    } else {
+      this.state = { kind: "unresponsive" };
+      this.opts.reporter.report();
+    }
     this.recovery ??= setInterval(() => this.check(), this.opts.recoveryIntervalMs);
   }
 
   private ping(timeoutMs: number): Promise<PingAnswer> {
     return this.opts.dispatcher.call("ping", {}, timeoutMs).then(
       (reply) => {
+        if (reply.error !== undefined) return { answered: true, refused: reply.error };
         return { answered: true, identity: identityIn(reply.result?.data, BUILD_FIELDS) };
       },
-      () => ({ answered: false }),
+      (error: unknown) =>
+        error instanceof PluginNotSentError ? { answered: false, unsent: error.message } : { answered: false },
     );
   }
 

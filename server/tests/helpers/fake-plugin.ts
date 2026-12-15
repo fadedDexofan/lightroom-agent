@@ -246,6 +246,11 @@ export class FakePlugin {
     this.event('response_sent');
   }
 
+  restart(token: string): void {
+    this.opts.token = token;
+    this.requestClient?.destroy();
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
     this.responseClient?.destroy();

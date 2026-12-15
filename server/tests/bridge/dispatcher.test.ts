@@ -9,6 +9,7 @@ import {
   PluginTimeoutError,
   pluginCaller,
 } from '../../src/bridge/dispatcher.js';
+import { readToken } from '../../src/bridge/token.js';
 import { DETAIL_RENDER_FOLDER } from '../../src/tools/tool-result.js';
 import { logTimingTo } from '../../src/bridge/timing-log.js';
 
@@ -372,7 +373,7 @@ describe('Dispatcher', () => {
 });
 
 describe('Dispatcher cancels', () => {
-  function dispatcherOn() {
+  function dispatcherOn(getToken = () => 't') {
     let generation = 0;
     const sent: SentRequest[] = [];
     const dispatcher = new Dispatcher({
@@ -380,7 +381,7 @@ describe('Dispatcher cancels', () => {
         sent.push(parseSent(line));
         return true;
       },
-      getToken: () => 't',
+      getToken,
       connectionGeneration: () => generation,
     });
     return {
@@ -391,6 +392,36 @@ describe('Dispatcher cancels', () => {
       },
     };
   }
+
+  it.each(['timeout', 'abort'])('uses the sent token after its file disappears on %s', async (cause) => {
+    const directory = mkdtempSync(join(tmpdir(), 'lragent-cancel-'));
+    const file = join(directory, 'token');
+    vi.stubEnv('LIGHTROOM_AGENT_TOKEN_PATH', file);
+    vi.useFakeTimers();
+    try {
+      writeFileSync(file, 'sent-token');
+      const { dispatcher, sent } = dispatcherOn(readToken);
+      const controller = new AbortController();
+      const pending = dispatcher.call('export_photos', {}, 1000, { signal: controller.signal });
+      expect(sent[0]).toMatchObject({ hello: 'sent-token' });
+      const { id } = sent[0];
+      rmSync(file);
+      if (cause === 'timeout') {
+        vi.advanceTimersByTime(1000);
+        await expect(pending).rejects.toBeInstanceOf(PluginTimeoutError);
+      } else {
+        controller.abort();
+        const reply = { id, error: 'the call was cancelled before dispatch', effect: 'none' };
+        dispatcher.handleResponseLine(JSON.stringify(reply));
+        await expect(pending).resolves.toEqual(reply);
+      }
+      expect(sent[1]).toEqual({ hello: 'sent-token', action: 'cancel', params: { request_id: id } });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 
   it("writes a caller's cancel to the connection its request went to, and not to a newer one", () => {
     const same = dispatcherOn();
