@@ -185,7 +185,7 @@ local function invertAsCopy(context, catalog, photo, photoId, maskId)
             entries[#entries + 1] = copy
             return entries
         end,
-        readBackProblem = function(actual) return copyProblem(copy, expectedSource, actual) end,
+        readBackProblem = function(actual) return copyProblem(copy, expectedSource, actual), true end,
     })
     local _, confirmed = MaskAddressing.findMask(written.entries, copy.CorrectionID)
     return { mode = MODE_COPY, source_mask_id = maskId, mask_id = copy.CorrectionID, mask = describeMask(confirmed) }

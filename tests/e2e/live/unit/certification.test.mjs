@@ -1106,6 +1106,73 @@ test("an expected refusal fails when the tool answered unknown without naming Up
 const versionTable = { major: 16, minor: 0, revision: 0, build: 1234567 };
 const status = { running: { version: "16.0", build: "16.0.0 build 1234567", version_table: versionTable } };
 
+for (const [name, phases, problem] of [
+  ["depth range", ["photo_open", "view_restore"], null],
+  ["luminance range", [], null],
+  ["depth range", [], /photo_open/],
+  ["luminance range", ["photo_open", "view_restore"], /photo_open/],
+  ["depth range", ["photo_open"], /view_restore/],
+  ["luminance range", null, /handler/],
+]) {
+  test(`${name} checks the current call's Develop phases: ${JSON.stringify(phases)}`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "range-log-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const rangeLog = path.join(dir, "LightroomAgent.log");
+    const line = (phase) => `[info] Phase id=1 action=create_range_mask phase=${phase} ms=5\n`;
+    fs.writeFileSync(rangeLog, line("photo_open") + line("handler"));
+    const calls = [];
+    const session = {
+      toolOrThrow: async (tool, args) => {
+        calls.push(tool);
+        if (tool === "show_module") {
+          assert.deepEqual(args, { module: "library" });
+          return { data: { switched: false } };
+        }
+        return { data: { photos: [{ photo_id: "8" }] } };
+      },
+    };
+    const observed = await observeCall(
+      session,
+      "7",
+      async () => {
+        calls.push("write");
+        if (phases) {
+          fs.appendFileSync(rangeLog, line("task_wait") + phases.map(line).join(""));
+          if (phases.length) fs.renameSync(rangeLog, rangeLog + ".1");
+          fs.appendFileSync(rangeLog, line("handler"));
+        }
+        return ok;
+      },
+      { rangeLog },
+    );
+    const step = { name, ...observed, added: 1, before: raw([]), after: raw([{}]), admission: admitted() };
+    const result = evaluateStep(step);
+    if (problem) assert.match(result.problem ?? "", problem);
+    else assert.equal(result.passed, true);
+    assert.deepEqual(calls, ["show_module", "get_selected_photos", "write", "show_module", "get_selected_photos"]);
+    assert.deepEqual(observed.rangeView.before, ["8"]);
+    assert.deepEqual(observed.rangeView.after, ["8"]);
+  });
+}
+
+for (const [damage, problem] of [
+  [{ switched: true }, /Library/],
+  [{ after: ["9"] }, /selection/],
+  [{ warning: "create_range_mask could not restore the view: the previous source was not reopened" }, /source/],
+]) {
+  test(`a depth refusal cannot hide a view restoration failure: ${JSON.stringify(damage)}`, () => {
+    const answer = answerOf({ outcome: "failed", error: "no depth map " + (damage.warning ?? "") });
+    const rangeView = {
+      before: ["8"],
+      after: damage.after ?? ["8"],
+      switched: damage.switched ?? false,
+      phases: ["photo_open", "view_restore", "handler"],
+    };
+    const step = evaluateStep({ name: "depth range", answer, rangeView });
+    assert.match(step.problem ?? "", problem);
+  });
+}
+
 test("depth range counts as exercised only when a depth photo was supplied and Lightroom read its depth map", () => {
   const depthStep = (answer, after = raw([{}])) => ({
     name: "depth range",
@@ -1127,6 +1194,7 @@ test("depth range counts as exercised only when a depth photo was supplied and L
   assert.deepEqual(judged([depthStep(ok)]), { steps: [["depth range", true]], notExercised: [] });
   assert.deepEqual(judged([depthStep(ok, raw([]))]), { steps: [["depth range", false]], notExercised: [] });
   for (const error of [
+    "Lightroom read no depth map for this photo, so a depth range would select nothing; it reads one only from a depth photo such as an iPhone Portrait HEIC",
     "Lightroom found no depth map on this photo, so a depth range would select nothing; depth range needs device depth such as an iPhone Portrait HEIC",
     "Lightroom did not keep the mask data that was written, so the photo's previous masks were restored: Lightroom read no depth map for this photo, so a depth range would select nothing; it reads one only from a depth photo such as an iPhone Portrait HEIC, and only once the photo has been open in Develop: open it there as the active photo and retry",
   ]) {

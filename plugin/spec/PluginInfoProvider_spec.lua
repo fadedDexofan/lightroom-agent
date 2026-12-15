@@ -845,6 +845,9 @@ describe("PluginInfoProvider server task", function()
             }
             package.loaded["develop/HandlerDevelop"] = { applyDenoise = handler("apply_denoise") }
             package.loaded["catalog/HandlerOrganization"] = { setRatingAndFlag = handler("set_rating_and_flag") }
+            package.loaded["masks/HandlerRangeMasks"] = nil
+            local ranges = require "masks/HandlerRangeMasks"
+            ranges.createRangeMask = handler("create_range_mask")
             local JSON = require "shared/JSON"
             return function(action, params, cancelled)
                 local RequestContext = require "bridge/RequestContext"
@@ -872,6 +875,11 @@ describe("PluginInfoProvider server task", function()
 
         for _, case in ipairs({
             {
+                what = "a depth range",
+                action = "create_range_mask",
+                params = { photo_ids = { "2" }, type = "depth", depth = { min = 0, max = 0.3 } },
+            },
+            {
                 what = "a call that opens Remove",
                 action = "create_spot",
                 params = { type = "remove", generative = true },
@@ -890,6 +898,20 @@ describe("PluginInfoProvider server task", function()
 
                 assert.are.same({ "read tool" }, events)
                 assert.are.same({ CROPPING, "none" }, { answer.error, answer.effect })
+            end)
+        end
+
+        for _, params in ipairs({
+            { photo_ids = { "2" }, type = "luminance", luminance = { min = 0.3, max = 0.6 } },
+            { photo_ids = { "2" }, type = "color", color = { sample_point = { x = 0.2, y = 0.5 } } },
+        }) do
+            it("allows a " .. params.type .. " range without checking the crop tool", function()
+                local call = calling({})
+
+                local answer, events = call("create_range_mask", params)
+
+                assert.are.same({ "commit true", "create_range_mask" }, events)
+                assert.are.same({ ran = "create_range_mask" }, answer.result.data)
             end)
         end
 

@@ -24,6 +24,8 @@ local RESELECT_SECONDS = 1
 local POLL_SECONDS = 0.1
 local PHOTO_SETTLE_SECONDS = 0.5
 
+DevelopSession.PHOTO_OPEN_SECONDS = 3 * SELECT_TIMEOUT_SECONDS + FIRST_TRY_SECONDS + PHOTO_SETTLE_SECONDS
+
 DevelopSession.VIEW_RESTORE = {
     timeoutSeconds = SELECT_TIMEOUT_SECONDS,
     reselectSeconds = RESELECT_SECONDS,
@@ -77,12 +79,16 @@ function DevelopSession.requireActive(catalog, photo, step)
     if not isActive(catalog, photo) then Reply.refuse("another photo became active before " .. step, PHOTO_SWITCHED) end
 end
 
-function DevelopSession.readBack(catalog, photo, read, ...)
-    DevelopSession.requireActive(catalog, photo, READ_BACK)
+function DevelopSession.readBackWith(requirePhoto, catalog, photo, read, ...)
+    requirePhoto(catalog, photo, READ_BACK)
     local ok, value = LrTasks.pcall(read, ...)
-    DevelopSession.requireActive(catalog, photo, READ_BACK)
+    requirePhoto(catalog, photo, READ_BACK)
     if not ok then error(value, 0) end
     return value
+end
+
+function DevelopSession.readBack(catalog, photo, read, ...)
+    return DevelopSession.readBackWith(DevelopSession.requireActive, catalog, photo, read, ...)
 end
 
 function DevelopSession.isSwitch(err) return Reply.causeOf(err) == PHOTO_SWITCHED end
@@ -294,6 +300,11 @@ function DevelopSession.warnUnrestored(context, problems)
 end
 
 local function developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
+
+function DevelopSession.requireDevelopPhoto(catalog, photo, step)
+    if not developModuleShowing() then Reply.refuse("Lightroom left Develop before " .. step, PHOTO_SWITCHED) end
+    DevelopSession.requireSelectedAlone(catalog, photo, step)
+end
 
 DevelopSession.CROP_TOOL = "crop"
 

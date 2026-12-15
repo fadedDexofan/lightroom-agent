@@ -13,6 +13,7 @@ import { createCallToolHandler, NOT_CONNECTED_MESSAGE } from '../../src/tools/to
 import { parseToolsets } from '../../src/tools/toolsets.js';
 import { TOOL_CONTRACTS, toolsetsOf } from '../../src/tools/tool-contracts.js';
 import { publishedDescription } from '../../src/tools/list-tools-handler.js';
+import { expectedIdentity, renderContractLua } from '../../src/bridge/contract-lua.js';
 import type { CallOptions, PluginResponse } from '../../src/bridge/dispatcher.js';
 import type { ToolCaller } from '../../src/bridge/broker.js';
 
@@ -545,6 +546,16 @@ describe('createMcpServer', () => {
       await second.client.close();
       await second.server.close();
     }
+  });
+
+  it('publishes the crop refusal for depth ranges and includes the action in the plug-in crop check', async () => {
+    pair = await connect({ toolsets: 'masks' });
+    const { tools } = await pair.client.listTools();
+    const range = tools.find((tool) => tool.name === 'create_range_mask');
+    expect.soft(range?.description).toContain('While Develop shows the crop tool');
+    expect.soft(range?.description).toContain('finish or cancel the crop in Lightroom');
+    const contract = renderContractLua(expectedIdentity(path.resolve('..', 'plugin', 'LightroomAgent.lrplugin')));
+    expect(contract).toMatch(/REFUSED_WHILE_CROPPING = \{[^}]*"create_range_mask"/);
   });
 
   it('keeps load-bearing tool guidance reachable alongside instructions', async () => {
