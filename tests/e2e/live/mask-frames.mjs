@@ -3,6 +3,7 @@ import timers from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { DEFAULT_FILL_WARNING } from "../../../server/dist/export/photo-render.js";
+import { showLightroomModule } from "./lib/ax.mjs";
 import { FIXTURE_BASELINE_KEYS, fixtureBaselineProblems, requireThrowaway, THRESHOLDS } from "./lib/certification.mjs";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 import { classifyOrientation, sampleCorners } from "./lib/patterns.mjs";
@@ -302,20 +303,26 @@ export function cliOf(argv) {
   return { order: [values.first, ...rows.filter((row) => row !== values.first)] };
 }
 
+export async function runRows(live, master, order) {
+  if (order[0] === "green-corner")
+    live.report.check("Library before the cold colour sample", true, await live.showModule("Library"));
+  for (const label of order) await exercise(live, master, label);
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const { order } = cliOf(process.argv);
   const report = createReport("Displayed positions on a cropped, turned and mirrored copy");
   const { session, marker } = await openLiveSession();
   const call = (name, args) => session.toolOrThrow(name, args, { timeoutMs: 300_000 });
   const data = async (name, args) => (await call(name, args)).data;
-  const live = { session, report, data, call, fetch: fetchPixels };
+  const live = { session, report, data, call, fetch: fetchPixels, showModule: showLightroomModule };
   try {
     requireThrowaway(await data("get_mask_write_admission", {}));
     const master = String(requireFixtureId(marker, "orient_5"));
     const baseline = await session.developSettings(master, FIXTURE_BASELINE_KEYS);
     const drift = fixtureBaselineProblems(baseline.settings, false);
     if (drift.length) throw new Error(`orient_5 is off its baseline: ${drift.join(", ")}`);
-    for (const label of order) await exercise(live, master, label);
+    await runRows(live, master, order);
     report.finish({ master, order });
   } finally {
     await session.stop();
