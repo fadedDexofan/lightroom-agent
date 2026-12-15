@@ -172,11 +172,27 @@ local function readBack(context, catalog, photo)
     return DevelopSession.readBack(catalog, photo, DevelopReadBack.readAfterWrite, context, catalog, photo)
 end
 
-local function confirmComputed(context, catalog, photo, run, guides, imageBefore)
+local function heldAlready(previous, reading, guides)
+    return LrTasks.pcall(requireComputed, previous.settings, guides)
+        and sameNumbers(
+            numbersOf(previous.settings[TRANSFORM]),
+            numbersOf(reading.settings[TRANSFORM]),
+            MATRIX_TOLERANCE
+        )
+end
+
+local function confirmComputed(context, catalog, photo, run, guides, imageBefore, previous)
     local reading = readBack(context, catalog, photo)
     requireComputed(reading.settings, guides)
     local image = DevelopSession.readBack(catalog, photo, renderedImage, context, photo, run)
-    if image == imageBefore then error("the rendered image did not change", 0) end
+    if image == imageBefore then
+        if not heldAlready(previous, reading, guides) then error("the rendered image did not change", 0) end
+        context:warn(
+            "Photo "
+                .. PhotoRecord.idOf(photo)
+                .. " already held these guides under Guided Upright, so its rendered image is unchanged"
+        )
+    end
     return reading
 end
 
@@ -297,7 +313,7 @@ local function applyGuides(context, catalog, photo, run, map, guides)
         error(Reply.messageOf(result) .. "; the guides stay stored and the Upright mode is unchanged" .. READ_FIRST, 0)
     end
     if set then
-        set, result = LrTasks.pcall(confirmComputed, context, catalog, photo, run, guides, imageBefore)
+        set, result = LrTasks.pcall(confirmComputed, context, catalog, photo, run, guides, imageBefore, previous)
     end
     if not set then stopRestored(context, catalog, photo, previous, payload, result) end
     return described(photo, previous, result)
