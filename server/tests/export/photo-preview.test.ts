@@ -191,6 +191,24 @@ describe('get_photo_preview', () => {
     expect(args).toEqual(size === undefined ? { photo_ids: [914] } : { photo_ids: [914], size });
   });
 
+  it('answers a thumbnail Lightroom kept from Develop as failed, pointing to render_photo', async () => {
+    const reason =
+      "Lightroom's thumbnail of photo 914 was the copy it kept from Develop, which can predate the photo's latest edits, and the call's time ran out before a fresh one arrived";
+    const { handler, call } = makeHandler({
+      id: 'preview',
+      result: { failed: [{ photo_id: '914', reason, cause: 'live_thumbnail' } as never] },
+    });
+    const envelope = envelopeOf(await handler('get_photo_preview', { photo_ids: [914] }));
+    expect(envelope.outcome).toBe('failed');
+    expect(envelope.failed).toEqual([
+      {
+        photo_id: '914',
+        reason: `${reason}. To see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode).`,
+      },
+    ]);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
   it('answers the photo open in Develop as failed with the way out, sending nothing more', async () => {
     const { handler, call } = makeHandler(blockedInDevelop(914));
     const envelope = envelopeOf(await handler('get_photo_preview', { photo_ids: [914] }));

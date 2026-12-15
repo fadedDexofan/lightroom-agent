@@ -11,8 +11,6 @@ export interface RenderedPreview {
 
 export type PreviewItem = BatchItem<RenderedPreview>;
 
-const OPEN_IN_DEVELOP = "active_in_develop";
-
 type PluginItemFailure = ItemFailure & { cause?: string };
 
 export interface PreviewRequest {
@@ -21,10 +19,17 @@ export interface PreviewRequest {
   size?: number;
 }
 
-const WAY_OUT =
+const RENDER_INSTEAD =
   " To see the photo now, call render_photo, which tries a private render first." +
-  ` Its export fallback leaves ${LEFT_BY_EXPORT_TEXT} on the photo (not available in read-only mode).` +
-  " For the photo open in Develop, take one look before editing and one after, not one per step.";
+  ` Its export fallback leaves ${LEFT_BY_EXPORT_TEXT} on the photo (not available in read-only mode).`;
+
+const WAY_OUT_BY_CAUSE = new Map([
+  [
+    "active_in_develop",
+    `${RENDER_INSTEAD} For the photo open in Develop, take one look before editing and one after, not one per step.`,
+  ],
+  ["live_thumbnail", RENDER_INSTEAD],
+]);
 
 export function jpegOf(preview: RenderedPreview): Buffer {
   if (preview.image?.mime_type !== "image/jpeg" || typeof preview.image.data !== "string") {
@@ -50,7 +55,10 @@ function itemOf(input: Input, response: PluginReply): PreviewItem {
   });
   if (!("failed" in item)) return item;
   const { cause, ...failure } = item.failed as PluginItemFailure;
-  return { failed: cause === OPEN_IN_DEVELOP ? { ...failure, reason: `${failure.reason}.${WAY_OUT}` } : failure };
+  const wayOut = cause === undefined ? undefined : WAY_OUT_BY_CAUSE.get(cause);
+  return {
+    failed: wayOut === undefined ? failure : { ...failure, reason: `${failure.reason}.${wayOut}` },
+  };
 }
 
 export function previewBatch(
