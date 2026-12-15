@@ -12,6 +12,7 @@ import {
   catalogWindowState,
   chooseModalButton,
   parseModalWindows,
+  quitRefusal,
   takeScreenshot,
   watchModalsWhile,
 } from "../lib/ax.mjs";
@@ -94,6 +95,17 @@ test("modal windows are parsed and the safe button is chosen", () => {
     .join("\u001e");
   const windows = parseModalWindows(raw);
   assert.deepEqual(windows.map(chooseModalButton), ["OK", "Not Now", null]);
+});
+
+test("an open Lightroom dialog stops the quit and is named, since the kit presses nothing", () => {
+  const raw = [["", "OK", "One Smart Preview was built.||"]].map((fields) => fields.join("\u001f")).join("\u001e");
+  assert.equal(
+    quitRefusal(parseModalWindows(raw)),
+    'Lightroom shows a dialog, so the kit does not quit it: "One Smart Preview was built." [OK]. Answer it in Lightroom, then run again.',
+  );
+  const manager = parseModalWindows(["Lightroom Plug-in Manager", "Add|Done", "Status"].join("\u001f"));
+  assert.match(quitRefusal(manager), /Lightroom Plug-in Manager: "Status" \[Add, Done\]/);
+  assert.equal(quitRefusal([]), null);
 });
 
 test("the active module is the last part of Lightroom's main window title", () => {

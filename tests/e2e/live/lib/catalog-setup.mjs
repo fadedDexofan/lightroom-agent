@@ -3,7 +3,7 @@ import path from "node:path";
 import { assertThrowawayCatalog, currentOpenCatalogs, isRealCatalog } from "./catalog-guard.mjs";
 import { dismissBlockingModals, ensureLightroomFrontmost, sleep } from "./ax.mjs";
 import { markerPathFor, writeCatalogMarker } from "./live-catalog.mjs";
-import { McpSession } from "./mcp.mjs";
+import { McpSession, PluginNotReady } from "./mcp.mjs";
 
 const PLUGIN_READY_TIMEOUT_MS = 180_000;
 
@@ -35,8 +35,9 @@ export async function startSessionWhenPluginAnswers(requireCatalog) {
     try {
       await session.start();
     } catch (error) {
-      lastError = error;
       await session.stop();
+      if (!(error instanceof PluginNotReady)) throw error;
+      lastError = error;
       await sleep(3000);
       continue;
     }

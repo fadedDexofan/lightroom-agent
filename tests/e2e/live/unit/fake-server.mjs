@@ -35,7 +35,14 @@ process.stdin.on("data", (chunk) => {
     let result = {};
     if (message.method === "tools/call") {
       if (calls) fs.appendFileSync(calls, message.params.name + "\\n");
-      result = answers
+      if (behaviour === "errors") {
+        const error = { code: -32603, message: "Internal error" };
+        process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error }) + "\\n");
+        continue;
+      }
+      result = behaviour === "refuses"
+        ? { isError: true, content: [{ type: "text", text: process.env.FAKE_SERVER_REFUSAL }] }
+        : answers
         ? { content: [{ type: "text", text: JSON.stringify({ outcome: "done", data: replyData(message.params.name) }) }] }
         : { isError: true, content: [{ type: "text", text: "Lightroom plug-in not connected" }] };
       if (answers && answered) fs.writeFileSync(answered, "yes");

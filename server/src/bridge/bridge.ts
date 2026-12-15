@@ -26,7 +26,7 @@ export interface BridgeOptions {
 }
 
 const RETRY_MS = 200;
-const READY_WAIT_MS = 10_000;
+export const READY_WAIT_MS = 10_000;
 const HOLDER_CHECK_MS = 5_000;
 
 export const NO_OWNER_MESSAGE = "No Lightroom Agent bridge owns the plugin connection yet. Retry in a few seconds.";
