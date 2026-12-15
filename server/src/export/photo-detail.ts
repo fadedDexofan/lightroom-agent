@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { beforeWrite } from "../develop/develop-write.js";
-import { pixelBox, readJpegHeader, type NormalizedRegion, type PixelBox } from "./rendered-image.js";
-import { decodedSize, encodedCrops } from "../catalog/image-codec.js";
+import { cropFrame, pixelBox, type NormalizedRegion, type PixelBox } from "./rendered-image.js";
+import { encodedCrops } from "../catalog/image-codec.js";
 import { fittedJpeg, MAX_IMAGE_BYTES } from "./preview-sizes.js";
 import { reasonOf } from "../tools/input-batch.js";
 import type { OnePhoto, PluginReply, ReplyConsumer } from "../tools/tool-result.js";
@@ -78,7 +78,7 @@ export async function getPhotoDetail(
     };
   }
   const consume = withRenderedFile(async (file, source) => {
-    const { width, height } = readJpegHeader(file).frame ?? (await decodedSize(file));
+    const { width, height } = cropFrame(file);
     const cut = fitted(width, height);
     const rendered = overLimit(cut, width, height, limit);
     if (rendered) throw new Error(`${rendered} (render ${width}x${height})`);

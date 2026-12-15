@@ -7,9 +7,7 @@ export const MAX_IMAGE_BYTES = 3.5 * 1024 * 1024;
 
 export const IMAGE_LIMIT = `${MAX_IMAGE_BYTES / 1024 / 1024} MiB`;
 
-const PREVIEW_EDGE_RANGE = { minimum: 64, maximum: 2048 } as const;
-
-export const PREVIEW_EDGES = `${PREVIEW_EDGE_RANGE.minimum}-${PREVIEW_EDGE_RANGE.maximum}`;
+export const MAX_SERVER_EDGE = 2000;
 
 export function fittedJpeg(crop: EncodedCrop, what: string): Buffer {
   if (!crop.fitted)
@@ -23,11 +21,12 @@ export function previewEdge(size: PreviewSize): number {
   return Math.floor(typeof size === "string" ? PREVIEW_SIZES[size] : size);
 }
 
-export function previewSizeSchema(description: string): JSONObject {
+export function previewSizeSchema(maximum: number, describe: (range: string) => string): JSONObject {
+  const minimum = 64;
   return {
-    description,
+    description: describe(`${minimum}-${maximum}`),
     oneOf: [
-      { type: "number", ...PREVIEW_EDGE_RANGE },
+      { type: "number", minimum, maximum },
       { type: "string", enum: Object.keys(PREVIEW_SIZES) },
     ],
   };

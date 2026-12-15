@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
+import { validateToolArgs } from '../helpers/validate.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
 import { pluginCaller, type PluginResponse } from '../../src/bridge/dispatcher.js';
@@ -15,10 +16,9 @@ import type * as WasiCommand from '../../src/catalog/wasi-command.js';
 import { measures } from '../../src/catalog/image-measures.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
 import { decodeFixture, expectFixtureWithinDecoderTolerance, LIBJPEG_TURBO } from '../helpers/decoder-tolerance.js';
-import { jpegEncodingOf, jpegOfPixels, paddedJpeg, pixelsOf } from '../helpers/jpeg.js';
+import { jpegEncodingOf, jpegOfPixels, midGreyJpeg, paddedJpeg, pixelsOf } from '../helpers/jpeg.js';
 import { png } from '../helpers/reference-files.js';
 import { MAX_IMAGE_BYTES } from '../../src/export/preview-sizes.js';
-import { MAX_SERVER_EDGE } from '../../src/export/photo-preview.js';
 import { getPhotoDetail, MAX_DETAIL_EDGE } from '../../src/export/photo-detail.js';
 
 vi.mock('../../src/catalog/image-codec.js', async (importOriginal) => {
@@ -89,7 +89,7 @@ function rendered(image: string, photoId: number | string = 914): PluginResponse
 const OPEN_IN_DEVELOP_REASON = (id: number | string) =>
   `This tool takes no thumbnail of photo ${id} while it is the photo open in Develop: Lightroom's thumbnail there can be stale or an enlarged low-resolution copy`;
 const WAY_OUT =
-  ' Switch Lightroom to Library and ask again; to see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode). For the photo open in Develop, take one look before editing and one after, not one per step.';
+  ' To see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode). For the photo open in Develop, take one look before editing and one after, not one per step.';
 function blockedInDevelop(id: number | string): PluginResponse {
   return {
     id: 'preview',
@@ -111,28 +111,21 @@ async function returnedImage(result: Awaited<ReturnType<ReturnType<typeof makeHa
   return { encoded, decoded: await pixelsOf(encoded) };
 }
 
+it.each(['get_photo_preview', 'get_photo_previews', 'get_photo_preview_files'])(
+  '%s accepts a preview up to 2000 px',
+  (tool) => {
+    expect(validateToolArgs(tool, { photo_ids: [914], size: 2000 })).toBeNull();
+    expect(validateToolArgs(tool, { photo_ids: [914], size: 2001 })).toEqual(expect.stringMatching(/size.*2000/));
+  },
+);
+
 describe('get_photo_preview', () => {
-  it('returns a preview no larger than requested unchanged, byte for byte', async () => {
+  it('passes through fitting JPEGs byte for byte and reads their size without decoding', async () => {
     const source = halves(32, 16);
     const { handler, call } = makeHandler(rendered(source));
-    const result = await handler('get_photo_preview', { photo_ids: [914], size: 1024 });
-    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1024 }, 30_000, undefined);
-    const { encoded } = await returnedImage(result);
-    expect(encoded.toString('base64')).toBe(source);
-    expect(dataOf(result)).toEqual({
-      photo_id: '914',
-      requested_size: 1024,
-      width: 32,
-      height: 16,
-      bytes: encoded.length,
-      scaled_by_server: false,
-    });
-  });
-
-  it('takes the size of a preview that fits from its JPEG header without decoding it', async () => {
-    const source = halves(32, 16);
     const before = codecCalls();
-    const single = await makeHandler(rendered(source)).handler('get_photo_preview', { photo_ids: [914], size: 1024 });
+    const single = await handler('get_photo_preview', { photo_ids: [914], size: 1024 });
+    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 1024 }, 30_000, undefined);
     const batch = await makeHandler(rendered(source)).handler('get_photo_previews', { photo_ids: [914], size: 1024 });
     expect(codecCalls()).toBe(before);
     const described = {
@@ -173,11 +166,11 @@ describe('get_photo_preview', () => {
     const source = paddedJpeg(Buffer.from(halves(2400, 160), 'base64'), MAX_IMAGE_BYTES + 1).toString('base64');
     expect(Buffer.from(source, 'base64').length).toBeGreaterThan(MAX_IMAGE_BYTES);
     const { handler } = makeHandler(rendered(source));
-    const result = await handler('get_photo_preview', { photo_ids: [914], size: 2048 });
+    const result = await handler('get_photo_preview', { photo_ids: [914], size: 2000 });
     const { encoded, decoded } = await returnedImage(result);
     expect([decoded.width, decoded.height]).toEqual([2000, 133]);
     expect(encoded.length).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
-    expect(dataOf(result)).toMatchObject({ requested_size: 2048, width: 2000, height: 133, scaled_by_server: true });
+    expect(dataOf(result)).toMatchObject({ requested_size: 2000, width: 2000, height: 133, scaled_by_server: true });
   });
 
   it.each([
@@ -187,7 +180,7 @@ describe('get_photo_preview', () => {
     [64, 64],
     [512.5, 512],
     [1024, 1024],
-    [2048, 2048],
+    [2000, 2000],
   ] as const)('asks Lightroom for size %s as edge %s and leaves the arguments as given', async (size, edge) => {
     const { handler, call } = makeHandler();
     const args = size === undefined ? { photo_ids: [914] } : { photo_ids: [914], size };
@@ -250,6 +243,37 @@ describe('a damaged preview', () => {
 });
 
 describe('get_photo_preview region', () => {
+  it('requests a 2000 px cull source and returns its 800 px crop without resampling', async () => {
+    const { handler, call } = makeHandler();
+    call.mockImplementationOnce(async (_, args) => {
+      const { size } = args as { size: number };
+      return rendered(midGreyJpeg(size, size).toString('base64'));
+    });
+    const result = await handler('get_photo_preview', {
+      photo_ids: [914],
+      size: 'cull',
+      region: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+    });
+    const { decoded } = await returnedImage(result);
+    expect([decoded.width, decoded.height]).toEqual([800, 800]);
+    expect(call).toHaveBeenCalledWith('render_preview', { photo_ids: [914], size: 2000 }, 30_000, undefined);
+    expect(dataOf(result)).toMatchObject({ requested_size: 2000, width: 800, height: 800, scaled_by_server: false });
+  });
+
+  it('refuses a JPEG without a frame header before decoding it', async () => {
+    const { handler } = makeHandler(rendered(Buffer.from([0xff, 0xd8, 0xff, 0xda, 0, 2]).toString('base64')));
+    const before = codecCalls();
+    const result = await handler('get_photo_preview', {
+      photo_ids: [914],
+      region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+    });
+    expect(envelopeOf(result)).toMatchObject({
+      outcome: 'failed',
+      failed: [{ photo_id: '914', reason: 'The JPEG has no frame header before its image data.' }],
+    });
+    expect(codecCalls()).toBe(before);
+  });
+
   it('returns only the requested pixels and reports encoded dimensions and bytes', async () => {
     const { handler, call } = makeHandler();
     const result = await handler('get_photo_preview', {
@@ -276,7 +300,7 @@ describe('get_photo_preview region', () => {
     }
   });
 
-  it('crops a source over 2000 pixels after scaling it to a 2000 pixel edge', async () => {
+  it('scales the crop once if Lightroom supplies more than 2000 pixels', async () => {
     const { handler } = makeHandler(rendered(halves(2400, 160)));
     const result = await handler('get_photo_preview', {
       photo_ids: [914],
@@ -288,9 +312,9 @@ describe('get_photo_preview region', () => {
   });
 
   it.each([
-    { size: undefined, expected: 2048 },
+    { size: undefined, expected: 2000 },
     { size: 64, expected: 640 },
-    { size: 2048, expected: 2048 },
+    { size: 2000, expected: 2000 },
   ])('requests a larger source for a small region (size=$size)', async ({ size, expected }) => {
     const { handler, call } = makeHandler();
     await handler('get_photo_preview', {
@@ -308,7 +332,7 @@ describe('get_photo_preview region', () => {
 
   it.each([
     { size: 'cull', expected: 1728 },
-    { size: 'review', expected: 2048 },
+    { size: 'review', expected: 2000 },
   ])('normalizes named size $size before applying region source scaling', async ({ size, expected }) => {
     const { handler, call } = makeHandler();
     const result = await handler('get_photo_preview', {
@@ -465,7 +489,7 @@ describe('get_photo_previews', () => {
     expect(bytes).toBeLessThanOrEqual(MAX_IMAGE_BYTES);
     expect(3 * bytes).toBeGreaterThan(8 * 1024 * 1024);
     const { handler, call } = batch((id) => rendered(source, id as number));
-    const result = await handler('get_photo_previews', { photo_ids: [1, 2, 3, 4], size: 2048 });
+    const result = await handler('get_photo_previews', { photo_ids: [1, 2, 3, 4], size: 2000 });
     const envelope = envelopeOf(result);
     expect((envelope.data as { previews: { bytes: number }[] }).previews.map((preview) => preview.bytes)).toEqual([
       bytes,
@@ -550,7 +574,7 @@ describe('get_photo_previews', () => {
   it('answers the photo open in Develop failed in input order and leaves remaining only what the byte budget stopped', async () => {
     const source = THREE_MIB_PREVIEW;
     const { handler } = batch((id) => (id === 7 ? blockedInDevelop(7) : rendered(source, id as number)));
-    const envelope = envelopeOf(await handler('get_photo_previews', { photo_ids: [1, 7, 2, 3, 4], size: 2048 }));
+    const envelope = envelopeOf(await handler('get_photo_previews', { photo_ids: [1, 7, 2, 3, 4], size: 2000 }));
     expect((envelope.data as { previews: { photo_id: string }[] }).previews.map((preview) => preview.photo_id)).toEqual(
       ['1', '2'],
     );
@@ -995,19 +1019,39 @@ describe('one JPEG codec', () => {
     }
     return { width: box.width, height: box.height, data };
   };
-  const uprightFixtures = Object.keys(LIBJPEG_TURBO.fixtures).filter((name) => name !== 'rotated-6.jpg');
+  function storedFrame(source: Buffer) {
+    const exif = source.indexOf('Exif\0\0');
+    if (exif < 0) return source;
+    const untagged = Buffer.from(source);
+    untagged[exif] = 0;
+    return untagged;
+  }
 
-  it.each(uprightFixtures)(
-    'crops %s whole for a get_photo_preview region and get_photo_detail from the pixels get_photo_stats measures, within quality 95',
+  it('cuts the red corner of rotated-6.jpg at the bottom left of its stored frame', async () => {
+    const { handler } = makeHandler(rendered(fixture('rotated-6.jpg').toString('base64')));
+    const result = await handler('get_photo_preview', {
+      photo_ids: [914],
+      region: { x: 0, y: 0.9, width: 0.1, height: 0.1 },
+    });
+    const { decoded } = await returnedImage(result);
+    expect(dataOf(result)).toMatchObject({ width: 82, height: 109, scaled_by_server: false });
+    expect([decoded.width, decoded.height]).toEqual([82, 109]);
+    expect(decoded.data[0]).toBeGreaterThan(150);
+    expect(decoded.data[1]).toBeLessThan(100);
+    expect(decoded.data[2]).toBeLessThan(100);
+  });
+
+  it.each(Object.keys(LIBJPEG_TURBO.fixtures))(
+    'crops %s in the stored frame for preview and detail within quality 95',
     async (name) => {
       const path = decodeFixture(name);
       const source = fs.readFileSync(path);
-      const decoded = await pixelsOf(source);
+      const decoded = await pixelsOf(storedFrame(source));
       const whole = { x: 0, y: 0, width: 1, height: 1 };
       const crops: { expected: RgbaImage; cropped: RgbaImage }[] = [];
-      if (Math.max(decoded.width, decoded.height) <= MAX_SERVER_EDGE) {
+      if (Math.max(decoded.width, decoded.height) <= 2000) {
         const { handler } = makeHandler(rendered(source.toString('base64')));
-        const region = await handler('get_photo_preview', { photo_ids: [914], size: 2048, region: whole });
+        const region = await handler('get_photo_preview', { photo_ids: [914], size: 2000, region: whole });
         crops.push({ expected: decoded, cropped: await pixelsOf(imageOf(region)) });
       }
       const fitting = {
@@ -1045,8 +1089,8 @@ describe('one JPEG codec', () => {
 
   const QUALITY_95_SCALED_LEVELS = 1.5;
 
-  it.each(uprightFixtures)(
-    'scales %s for get_photo_preview to the pixels get_photo_stats measures at that edge, within quality 95',
+  it.each(Object.keys(LIBJPEG_TURBO.fixtures))(
+    'scales %s in the stored frame for get_photo_preview within quality 95',
     async (name) => {
       const source = fixture(name);
       const { handler } = makeHandler(rendered(source.toString('base64')));
@@ -1054,8 +1098,9 @@ describe('one JPEG codec', () => {
       const result = await handler('get_photo_preview', { photo_ids: [914], size: 512 });
 
       const scaled = await pixelsOf(imageOf(result));
-      const expected = (await decodedGrid(source, { edge: 512 })).grid;
-      expect(dataOf(result)).toMatchObject({ scaled_by_server: true });
+      const expected = (await decodedGrid(storedFrame(source), { edge: 512 })).grid;
+      expect(dataOf(result)).toMatchObject({ width: expected.width, height: expected.height, scaled_by_server: true });
+      if (name === 'rotated-6.jpg') expect([scaled.width, scaled.height]).toEqual([384, 512]);
       expect([scaled.width, scaled.height]).toEqual([expected.width, expected.height]);
       expect(meanDifference(scaled, expected)).toBeLessThanOrEqual(QUALITY_95_SCALED_LEVELS);
     },
@@ -1066,7 +1111,7 @@ describe('one JPEG codec', () => {
     expect(source.length).toBeGreaterThan(MAX_IMAGE_BYTES);
     const { handler } = makeHandler(rendered(source.toString('base64')));
 
-    const result = await handler('get_photo_preview', { photo_ids: [914], size: 2048 });
+    const result = await handler('get_photo_preview', { photo_ids: [914], size: 2000 });
 
     const encoded = imageOf(result);
     const { quality, sampling } = jpegEncodingOf(encoded);

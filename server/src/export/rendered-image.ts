@@ -92,6 +92,12 @@ export function readJpegHeader(encoded: Buffer): JpegHeader {
   return { ...(frame ? { frame } : {}), segments, whole };
 }
 
+export function cropFrame(encoded: Buffer): JpegFrame {
+  const { frame } = readJpegHeader(encoded);
+  if (!frame) throw new Error("The JPEG has no frame header before its image data.");
+  return frame;
+}
+
 function snapped(value: number): number {
   const nearest = Math.round(value);
   return Math.abs(value - nearest) < INTEGER_TOLERANCE ? nearest : value;

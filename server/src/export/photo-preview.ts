@@ -1,10 +1,17 @@
 import { BulkFolder } from "../tools/bulk-files.js";
 import { REQUEST_CANCELLED, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
-import { fittedJpeg, MAX_IMAGE_BYTES, PREVIEW_SIZES, previewEdge, type PreviewSize } from "./preview-sizes.js";
+import {
+  fittedJpeg,
+  MAX_IMAGE_BYTES,
+  MAX_SERVER_EDGE,
+  PREVIEW_SIZES,
+  previewEdge,
+  type PreviewSize,
+} from "./preview-sizes.js";
 import { batchReply, inputBatch, oncePerPhoto, reasonOf, type InputBatch } from "../tools/input-batch.js";
 import { jpegOf, previewBatch, previewItem, type PreviewItem, type RenderedPreview } from "./preview-item.js";
-import { pixelBox, readJpegHeader, type NormalizedRegion } from "./rendered-image.js";
-import { decodedSize, encodedCrops } from "../catalog/image-codec.js";
+import { cropFrame, pixelBox, readJpegHeader, type NormalizedRegion } from "./rendered-image.js";
+import { encodedCrops } from "../catalog/image-codec.js";
 import type { Input, ItemFailure, OnePhoto, PluginReply } from "../tools/tool-result.js";
 
 export interface PreviewArgs {
@@ -34,12 +41,10 @@ interface FittedPreview {
 
 const DEFAULT_SIZE = PREVIEW_SIZES.cull;
 export const DEFAULT_BATCH_SIZE = 256;
-export const MAX_REGION_SOURCE = 2048;
-export const MAX_SERVER_EDGE = 2000;
 export const BATCH_BUDGET_BYTES = 8 * 1024 * 1024;
 
 function regionSourceEdge(edge: number, region: NormalizedRegion): number {
-  return Math.min(MAX_REGION_SOURCE, Math.ceil(edge / Math.max(region.width, region.height)));
+  return Math.min(MAX_SERVER_EDGE, Math.ceil(edge / Math.max(region.width, region.height)));
 }
 
 function fitted(
@@ -67,12 +72,11 @@ function inline({ encoded, ...preview }: FittedPreview) {
 async function fitPreview(preview: RenderedPreview, edge: number): Promise<FittedPreview> {
   const source = jpegOf(preview);
   const header = readJpegHeader(source);
-  const target = Math.min(edge, MAX_SERVER_EDGE);
   const frame = header.whole ? header.frame : undefined;
-  if (frame && Math.max(frame.width, frame.height) <= target && source.length <= MAX_IMAGE_BYTES) {
+  if (frame && Math.max(frame.width, frame.height) <= edge && source.length <= MAX_IMAGE_BYTES) {
     return fitted(preview, edge, frame, source, false);
   }
-  const encoded = await encodedCrops(source, { edge: target, maxBytes: MAX_IMAGE_BYTES });
+  const encoded = await encodedCrops(source, { edge, maxBytes: MAX_IMAGE_BYTES });
   const [crop] = encoded.crops;
   const jpeg = fittedJpeg(crop, "Preview");
   return fitted(preview, edge, crop, jpeg, crop.width !== encoded.width || crop.height !== encoded.height);
@@ -97,7 +101,7 @@ async function cropPreview(
   requestedSize: number,
 ): Promise<FittedPreview> {
   const source = jpegOf(preview);
-  const { width, height } = readJpegHeader(source).frame ?? (await decodedSize(source));
+  const { width, height } = cropFrame(source);
   const box = pixelBox(region, width, height);
   const [crop] = (await encodedCrops(source, { crops: [box], edge: MAX_SERVER_EDGE, maxBytes: MAX_IMAGE_BYTES })).crops;
   const jpeg = fittedJpeg(crop, "Region preview");

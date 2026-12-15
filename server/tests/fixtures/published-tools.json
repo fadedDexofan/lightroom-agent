@@ -317,12 +317,12 @@
             "description": "One photo ID or file path"
           },
           "size": {
-            "description": "Longest edge returned: cull is 864, review 1728, sizes Lightroom 16.0 renders itself for 3:2 raws, so they usually arrive without resampling; numeric 64-2048 means exactly that edge; default cull, the frequent call. The server scales a larger Lightroom image down to this edge, at most 2000px, within 3.5 MiB; a smaller image is returned as Lightroom made it. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
+            "description": "For a whole preview, cull is 864 px and review 1728 px (default cull). A numeric size in 64-2000 rounds down to whole pixels. Lightroom 16.0 usually renders cull and review directly for 3:2 raws. The server scales larger images down to the requested edge and passes through complete JPEGs that fit both the edge and 3.5 MiB. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.",
             "oneOf": [
               {
                 "type": "number",
                 "minimum": 64,
-                "maximum": 2048
+                "maximum": 2000
               },
               {
                 "type": "string",
@@ -336,7 +336,7 @@
           "region": {
             "type": "object",
             "additionalProperties": false,
-            "description": "Rectangle within the rendered preview, including its develop crop and displayed orientation. Region calls request a larger source by dividing size by the longest normalized side, capped at 2048; requested_size reports that source request. The region's pixel bounds round outward on that source, and the box is cut from it; when the source is over 2000px, the box is then scaled by the factor that brings the source's long edge to 2000px, otherwise its pixels are returned as Lightroom rendered them.",
+            "description": "Rectangle within the rendered preview, including its develop crop and displayed orientation. The server divides the whole-pixel edge by the longest normalized side and rounds up, requesting at most 2000px from Lightroom. requested_size reports that request. The crop rounds outward to whole pixels on the returned image. Only if Lightroom supplies more than 2000px does the server scale the crop, by the factor that brings the source's long edge to 2000px.",
             "properties": {
               "x": {
                 "type": "number",
@@ -2889,12 +2889,12 @@
             "description": "Between 1 and 20 IDs or paths, in image order"
           },
           "size": {
-            "description": "Longest edge returned: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+            "description": "Preview long edge in pixels. Choose cull (864), review (1728) or a number in 64-2000. Default 256. The server rounds down to whole pixels and scales only larger images to that edge.",
             "oneOf": [
               {
                 "type": "number",
                 "minimum": 64,
-                "maximum": 2048
+                "maximum": 2000
               },
               {
                 "type": "string",
@@ -2943,12 +2943,12 @@
             "description": "Photo IDs or file paths, in file order"
           },
           "size": {
-            "description": "Longest edge written: cull (864) or review (1728) as in get_photo_preview, or a number 64-2048; default 256. A larger Lightroom image is scaled down to it, at most 2000px",
+            "description": "Preview long edge in pixels. Choose cull (864), review (1728) or a number in 64-2000. Default 256. The server rounds down to whole pixels and scales only larger images to that edge.",
             "oneOf": [
               {
                 "type": "number",
                 "minimum": 64,
-                "maximum": 2048
+                "maximum": 2000
               },
               {
                 "type": "string",

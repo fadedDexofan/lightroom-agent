@@ -29,13 +29,11 @@ import {
   DEFAULT_BATCH_SIZE,
   getPhotoPreviewFiles,
   getPhotoPreviews,
-  MAX_REGION_SOURCE,
-  MAX_SERVER_EDGE,
   renderPreview,
 } from "../../export/photo-preview.js";
 import { RENDITION_JPEG_QUALITY, renderPhoto } from "../../export/photo-render.js";
 import { batchStartLimitMs } from "../input-batch.js";
-import { IMAGE_LIMIT, PREVIEW_EDGES, PREVIEW_SIZES, previewSizeSchema } from "../../export/preview-sizes.js";
+import { IMAGE_LIMIT, MAX_SERVER_EDGE, PREVIEW_SIZES, previewSizeSchema } from "../../export/preview-sizes.js";
 import { TIMEOUT_MS_BY_DURATION } from "../tool-durations.js";
 import { getPhotoMetadata } from "../../catalog/photo-metadata.js";
 import {
@@ -125,6 +123,12 @@ const REGION_NAMES_UNIQUE: ArgumentRule = {
 
 const MEASURES_TEXT = `histogram: 64 normalized Rec.709 luma bins (0-255, four levels/bin); mean_luminance same scale; shadow_fraction luma <=1, highlight_fraction >=254. channels: red, green and blue, each a 64-bin histogram and fraction_at_0/fraction_at_255, the share of pixels at that level, so a channel clipping on a saturated subject shows while luma looks fine. cast: {a, b, pixels}, the mean CIELAB a*/b* (D65; a<0 green, a>0 magenta, b<0 blue, b>0 yellow) over near-neutral pixels (L* ${CAST_LIGHTNESS.min}-${CAST_LIGHTNESS.max}, chroma below ${CAST_CHROMA_BOUND}), pixels their share; below ${CAST_MIN_FRACTION * 100}% of pixels (an all-black or all-white frame, a clipped rectangle, a cast so strong only its fringe qualifies) a and b are null: too few near-neutral pixels to judge, not neutral. colourfulness measures colour strength and variation in 8-bit sRGB (Hasler–Süsstrunk). log_average_lightness is the CIELAB L* (0–100) of the geometric mean of linear luminance Y (0–1) with 0.0001 added before averaging and subtracted afterwards.`;
 
+const BATCH_PREVIEW_SIZE = previewSizeSchema(
+  MAX_SERVER_EDGE,
+  (range) =>
+    `Preview long edge in pixels. Choose cull (${PREVIEW_SIZES.cull}), review (${PREVIEW_SIZES.review}) or a number in ${range}. Default ${DEFAULT_BATCH_SIZE}. The server rounds down to whole pixels and scales only larger images to that edge.`,
+);
+
 const NO_THUMBNAIL_IN_DEVELOP =
   "The photo open in Develop gets no thumbnail, since Lightroom's thumbnail there can be stale or an enlarged low-resolution copy: it fails at once, naming render_photo; for that photo take one look before editing and one after, not one per step.";
 
@@ -182,12 +186,14 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
       properties: {
         photo_ids: singlePhotoIds("One photo ID or file path"),
         size: previewSizeSchema(
-          `Longest edge returned: cull is ${PREVIEW_SIZES.cull}, review ${PREVIEW_SIZES.review}, sizes Lightroom 16.0 renders itself for 3:2 raws, so they usually arrive without resampling; numeric ${PREVIEW_EDGES} means exactly that edge; default cull, the frequent call. The server scales a larger Lightroom image down to this edge, at most ${MAX_SERVER_EDGE}px, within ${IMAGE_LIMIT}; a smaller image is returned as Lightroom made it. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
+          MAX_SERVER_EDGE,
+          (range) =>
+            `For a whole preview, cull is ${PREVIEW_SIZES.cull} px and review ${PREVIEW_SIZES.review} px (default cull). A numeric size in ${range} rounds down to whole pixels. Lightroom 16.0 usually renders cull and review directly for 3:2 raws. The server scales larger images down to the requested edge and passes through complete JPEGs that fit both the edge and ${IMAGE_LIMIT}. cull is for choosing among frames, review for a whole-frame look at rendering, tone and mask edges. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
         ),
         region: {
           type: "object",
           additionalProperties: false,
-          description: `Rectangle within the rendered preview, including its develop crop and displayed orientation. Region calls request a larger source by dividing size by the longest normalized side, capped at ${MAX_REGION_SOURCE}; requested_size reports that source request. The region's pixel bounds round outward on that source, and the box is cut from it; when the source is over ${MAX_SERVER_EDGE}px, the box is then scaled by the factor that brings the source's long edge to ${MAX_SERVER_EDGE}px, otherwise its pixels are returned as Lightroom rendered them.`,
+          description: `Rectangle within the rendered preview, including its develop crop and displayed orientation. The server divides the whole-pixel edge by the longest normalized side and rounds up, requesting at most ${MAX_SERVER_EDGE}px from Lightroom. requested_size reports that request. The crop rounds outward to whole pixels on the returned image. Only if Lightroom supplies more than ${MAX_SERVER_EDGE}px does the server scale the crop, by the factor that brings the source's long edge to ${MAX_SERVER_EDGE}px.`,
           properties: NORMALIZED_REGION_PROPERTIES,
           required: ["x", "y", "width", "height"],
         },
@@ -275,7 +281,9 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           },
         },
         size: previewSizeSchema(
-          `Long edge of the rendition: cull is ${PREVIEW_SIZES.cull}, review ${PREVIEW_SIZES.review}, the default; numeric ${PREVIEW_EDGES} means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
+          2048,
+          (range) =>
+            `Long edge of the rendition: cull is ${PREVIEW_SIZES.cull}, review ${PREVIEW_SIZES.review}, the default; numeric ${range} means that edge. A photo whose cropped frame is smaller is rendered at its own size. Image tokens grow with pixel area (Claude: about width x height / 750) and repeat each turn in history.`,
         ),
       },
       required: ["photo_ids"],
@@ -316,9 +324,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
           maxItems: 20,
           description: "Between 1 and 20 IDs or paths, in image order",
         },
-        size: previewSizeSchema(
-          `Longest edge returned: cull (${PREVIEW_SIZES.cull}) or review (${PREVIEW_SIZES.review}) as in get_photo_preview, or a number ${PREVIEW_EDGES}; default ${DEFAULT_BATCH_SIZE}. A larger Lightroom image is scaled down to it, at most ${MAX_SERVER_EDGE}px`,
-        ),
+        size: BATCH_PREVIEW_SIZE,
       },
       required: ["photo_ids"],
     },
@@ -336,9 +342,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
       additionalProperties: false,
       properties: {
         photo_ids: photoIdArray("Photo IDs or file paths, in file order"),
-        size: previewSizeSchema(
-          `Longest edge written: cull (${PREVIEW_SIZES.cull}) or review (${PREVIEW_SIZES.review}) as in get_photo_preview, or a number ${PREVIEW_EDGES}; default ${DEFAULT_BATCH_SIZE}. A larger Lightroom image is scaled down to it, at most ${MAX_SERVER_EDGE}px`,
-        ),
+        size: BATCH_PREVIEW_SIZE,
         ...BULK_FOLDER_PROPERTIES,
       },
       required: ["photo_ids"],

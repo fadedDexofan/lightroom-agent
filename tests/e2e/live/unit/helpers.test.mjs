@@ -49,6 +49,7 @@ import {
   measureChange,
   meanChroma,
   patchDeltas,
+  previewAtEdge,
   rectangleInside,
   regionDeltas,
   regionMeanChanges,
@@ -471,6 +472,28 @@ test("a proof report keeps its evidence after every check and saves the previews
     console.log = log;
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("the preview size check requires the rendered crop, its source request and matching JPEG dimensions", () => {
+  const pixels = { w: 534, h: 800 };
+  const crop = { width: 534, height: 800, requested_size: 2000, scaled_by_server: false };
+  const expected = { edge: 800, requested_size: 2000, scaled_by_server: false };
+  assert.ok(previewAtEdge(pixels, crop, expected));
+  assert.ok(!previewAtEdge(pixels, { ...crop, scaled_by_server: true }, expected));
+  assert.ok(!previewAtEdge(pixels, { ...crop, requested_size: 2048 }, expected));
+  assert.ok(!previewAtEdge(pixels, { ...crop, width: 535 }, expected));
+  assert.ok(!previewAtEdge({ w: 534, h: 801 }, { ...crop, height: 801 }, expected));
+});
+
+test("batch previews may scale a larger source but the 2048 px render must keep its own edge", () => {
+  const batch = { width: 2000, height: 1333, requested_size: 2000, scaled_by_server: true };
+  const expected = { maxEdge: 2000, requested_size: 2000 };
+  assert.ok(previewAtEdge({ w: 2000, h: 1333 }, batch, expected));
+  assert.ok(previewAtEdge({ w: 1999, h: 1333 }, { ...batch, width: 1999 }, expected));
+  assert.ok(!previewAtEdge({ w: 2001, h: 1333 }, { ...batch, width: 2001 }, expected));
+  assert.ok(!previewAtEdge({ w: 2000, h: 1333 }, { ...batch, requested_size: 1728 }, expected));
+  assert.ok(previewAtEdge({ w: 2048, h: 1365 }, { width: 2048, height: 1365 }, { edge: 2048 }));
+  assert.ok(!previewAtEdge({ w: 2000, h: 1333 }, { width: 2000, height: 1333 }, { edge: 2048 }));
 });
 
 test("JPEG quantisation tables are read from every DQT segment", () => {
