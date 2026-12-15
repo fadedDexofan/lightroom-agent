@@ -327,7 +327,18 @@ tell application "System Events" to tell process "${LIGHTROOM_PROCESS_NAME}"
 end tell`);
 }
 
+export function quitRefusal(windows) {
+  if (windows.length === 0) return null;
+  const named = windows.map((window) => {
+    const text = window.text.split("|").filter(Boolean).join(" ");
+    return `${window.title ? `${window.title}: ` : ""}"${text}" [${window.buttons.join(", ")}]`;
+  });
+  return `Lightroom shows a dialog, so the kit does not quit it: ${named.join("; ")}. Answer it in Lightroom, then run again.`;
+}
+
 export async function quitLightroom({ timeoutMs = 120_000 } = {}) {
+  const refusal = quitRefusal(listModalWindows());
+  if (refusal) throw new Error(refusal);
   await ensureLightroomFrontmost();
   spawn("osascript", ["-e", `tell application "${LIGHTROOM_PROCESS_NAME}" to quit`], {
     stdio: "ignore",

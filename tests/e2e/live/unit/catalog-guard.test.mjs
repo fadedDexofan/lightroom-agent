@@ -12,8 +12,12 @@ import {
   parseOpenCatalogs,
   lightroomPid,
 } from "../lib/catalog-guard.mjs";
+import { startSessionWhenPluginAnswers } from "../lib/catalog-setup.mjs";
+import { McpSession, PluginNotReady } from "../lib/mcp.mjs";
 import { LIGHTROOM_PROCESS_NAME, THROWAWAY_CATALOG_ENV, THROWAWAY_MARKER_FILE } from "../lib/paths.mjs";
 import { fakeServerBin } from "./fake-server.mjs";
+import { unreachableOwnerMessage } from "../../../../server/dist/bridge/bridge.js";
+import { refusedResponse } from "../../../../server/dist/tools/tool-result.js";
 
 const HOME = path.resolve("/Users/tester");
 const REAL = path.join(HOME, "Pictures", "Lightroom", "Lightroom Catalog.lrcat");
@@ -210,7 +214,10 @@ test("the runner's writing modes check the open catalog again after the plug-in 
   assert.deepEqual(sent(), ["started", "list_collections"]);
 });
 
-function adoption(t, switchWhen) {
+const BUILD_REFUSAL =
+  '{"outcome":"failed","error":"Lightroom has loaded a different plug-in build (loaded: version 0.8.1, build 1111111111111111)."}';
+
+function adoption(t, switchWhen, behaviour = "accepts") {
   const { root, bin } = fakeServerBin(t, {
     ps: `#!/bin/sh\necho "4242 /Applications/X.app/Contents/MacOS/${LIGHTROOM_PROCESS_NAME}"\n`,
     osascript: `#!/bin/sh\necho "${LIGHTROOM_PROCESS_NAME}"\n`,
@@ -247,7 +254,8 @@ function adoption(t, switchWhen) {
       env: {
         PATH: bin,
         HOME: root,
-        FAKE_SERVER_BEHAVIOUR: "accepts",
+        FAKE_SERVER_BEHAVIOUR: behaviour,
+        FAKE_SERVER_REFUSAL: BUILD_REFUSAL,
         FAKE_SERVER_CALLS: calls,
         FAKE_SERVER_REPLIES: JSON.stringify({
           search_photos: [{ photos: [] }],
@@ -285,4 +293,77 @@ test("adopting the open catalog writes the marker and imports when the catalog s
   assert.deepEqual(result.sent, ["started", "list_collections", "search_photos", "import_photos"]);
   assert.equal(result.marker.fixtures.fixture.id, "41");
   assert.equal(result.marker.fixtures.fixture.file, "fixture.jpg");
+});
+
+for (const { behaviour, refusal } of [
+  { behaviour: "refuses", refusal: "Lightroom has loaded a different plug-in build" },
+  { behaviour: "errors", refusal: "-32603" },
+]) {
+  test(`setting up a catalog stops at once when the server ${behaviour === "refuses" ? "refuses to reach the plug-in" : "answers a JSON-RPC error"}`, (t) => {
+    const result = adoption(t, "never", behaviour);
+    assert.deepEqual(result.sent, ["started", "list_collections"]);
+    assert.notEqual(result.status, 0);
+    assert.ok(result.output.includes("the server refused to reach the plugin"), result.output);
+    assert.ok(result.output.includes(refusal), result.output);
+    assert.equal(result.marker, null);
+  });
+}
+
+async function settingUp(t, start) {
+  const { bin } = fakeServerBin(t, { osascript: `#!/bin/sh\necho "${LIGHTROOM_PROCESS_NAME}"\n` });
+  const savedPath = process.env.PATH;
+  process.env.PATH = bin;
+  t.after(() => (process.env.PATH = savedPath));
+  const events = [];
+  t.mock.method(McpSession.prototype, "start", async function () {
+    events.push("start");
+    await start.call(this, events.filter((event) => event === "start").length);
+    return this;
+  });
+  t.mock.method(McpSession.prototype, "stop", async () => events.push("stop"));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let settled;
+  startSessionWhenPluginAnswers(() => events.push("catalog checked")).then(
+    (session) => (settled = { session }),
+    (error) => (settled = { error }),
+  );
+  while (!settled) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(500);
+  }
+  return { ...settled, events };
+}
+
+test("setting up a catalog starts a new session after the plug-in did not answer in time", async (t) => {
+  const { session, error, events } = await settingUp(t, async (starts) => {
+    if (starts === 1) {
+      throw new PluginNotReady("plugin did not answer within 30s; last answer: Lightroom plugin not connected");
+    }
+  });
+
+  assert.ok(session instanceof McpSession, error?.message);
+  assert.deepEqual(events, ["catalog checked", "start", "stop", "catalog checked", "start", "catalog checked"]);
+});
+
+test("setting up a catalog closes the session and stops at the owner refusal the server answers after its 10 s wait for a role", async (t) => {
+  const refusal = unreachableOwnerMessage(4242);
+  const { error, events } = await settingUp(t, async function () {
+    this.send = (message) => {
+      const reply = {
+        jsonrpc: "2.0",
+        id: message.id,
+        result: refusedResponse(refusal),
+      };
+      setTimeout(() => this.onStdout(`${JSON.stringify(reply)}\n`), 10_000);
+    };
+    await this.waitUntilPluginAnswers();
+  });
+
+  assert.ok(
+    error?.message.includes(
+      `the server refused to reach the plugin: ${JSON.stringify({ outcome: "failed", error: refusal })}`,
+    ),
+    error?.message,
+  );
+  assert.deepEqual(events, ["catalog checked", "start", "stop"]);
 });

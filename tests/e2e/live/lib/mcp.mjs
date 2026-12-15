@@ -1,11 +1,31 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { READY_WAIT_MS } from "../../../../server/dist/bridge/bridge.js";
 import { SERVER_BIN } from "./paths.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
 const READY_DEADLINE_MS = 30_000;
+const PROBE_TRANSPORT_MS = 5_000;
 const STDERR_TAIL_LINES = 50;
+const RECOVERABLE_STATES = [
+  /not connected/,
+  /No Lightroom Agent bridge owns the plugin connection yet/,
+  /unresponsive/,
+  /Plugin ports are owned by a foreign process/,
+  /Lightroom Agent token file not found at /,
+  /Token file \S.* is empty/,
+  /socket dropped/,
+  /The Lightroom Agent token does not match the running plug-in/,
+];
+
+export class PluginNotReady extends Error {}
+class RpcTimeout extends Error {}
+class RpcErrorReply extends Error {}
+
+function recoverableState(text) {
+  return RECOVERABLE_STATES.some((state) => state.test(text));
+}
 
 export class McpSession {
   constructor() {
@@ -50,16 +70,24 @@ export class McpSession {
 
   async waitUntilPluginAnswers() {
     const deadline = Date.now() + READY_DEADLINE_MS;
+    let last = "none";
     while (Date.now() < deadline) {
+      let recoverable;
       try {
-        const answer = await this.tool("list_collections", { limit: 1 }, { timeoutMs: 5000 });
-        if (!answer.isError && !answer.text.includes("not connected")) return;
-      } catch {
-        await sleep(500);
+        const timeoutMs = Math.min(READY_WAIT_MS + PROBE_TRANSPORT_MS, deadline - Date.now());
+        const answer = await this.tool("list_collections", { limit: 1 }, { timeoutMs });
+        if (!answer.isError) return;
+        last = answer.text;
+        recoverable = recoverableState(last);
+      } catch (error) {
+        if (!(error instanceof RpcTimeout || error instanceof RpcErrorReply)) throw error;
+        last = error.message;
+        recoverable = error instanceof RpcTimeout || recoverableState(last);
       }
+      if (!recoverable) throw new Error(`the server refused to reach the plugin: ${last}`);
       await sleep(500);
     }
-    throw new Error(`plugin did not answer within ${READY_DEADLINE_MS / 1000}s`);
+    throw new PluginNotReady(`plugin did not answer within ${READY_DEADLINE_MS / 1000}s; last answer: ${last}`);
   }
 
   onStdout(chunk) {
@@ -84,7 +112,7 @@ export class McpSession {
       const waiter = this.pending.get(message.id);
       if (!waiter) continue;
       this.pending.delete(message.id);
-      if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
+      if (message.error) waiter.reject(new RpcErrorReply(JSON.stringify(message.error)));
       else waiter.resolve(message.result);
     }
   }
@@ -112,7 +140,7 @@ export class McpSession {
       const timer = setTimeout(() => {
         signal?.removeEventListener("abort", cancel);
         this.pending.delete(id);
-        reject(new Error(`rpc timeout after ${timeoutMs} ms: ${method}`));
+        reject(new RpcTimeout(`rpc timeout after ${timeoutMs} ms: ${method}`));
       }, timeoutMs);
       this.pending.set(id, {
         progressToken,
