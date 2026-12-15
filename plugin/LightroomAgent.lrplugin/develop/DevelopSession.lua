@@ -274,6 +274,8 @@ end
 
 local function developModuleShowing() return LrApplicationView.getCurrentModuleName() == "develop" end
 
+function DevelopSession.showsInDevelop(catalog, photo) return developModuleShowing() and isActive(catalog, photo) end
+
 function DevelopSession.requireDevelopPhoto(catalog, photo, step)
     if not developModuleShowing() then Reply.refuse("Lightroom left Develop before " .. step, PHOTO_SWITCHED) end
     DevelopSession.requireSelectedAlone(catalog, photo, step)

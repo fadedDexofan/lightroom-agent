@@ -40,6 +40,7 @@ import {
   BATCH_LATE_FAILURE,
   BATCH_START_LIMIT,
   CATALOG_WRITE_WAIT_SECONDS,
+  LENS_PROFILE_RESOLVE_SECONDS,
   BULK_FOLDER_PROPERTIES,
   bulkFolderIsAbsolute,
   BULK_PHOTOS_ONCE,
@@ -75,6 +76,7 @@ export const SETTINGS_BATCH_SECONDS = {
   oneGate: batchReserve(1),
   twoGates: batchReserve(2),
   threeGates: batchReserve(3),
+  lensProfile: 2 * LENS_PROFILE_RESOLVE_SECONDS + CATALOG_WRITE_WAIT_SECONDS,
 };
 
 const WHITE_BALANCE_WRITE = `Set WhiteBalance to "As Shot" or "Auto" without slider values to let Lightroom derive them. ${WHITE_BALANCE_MODE} As Shot on rendered photos and incremental DNGs requires both increments at zero and no absolute values. On photos that use the absolute pair, switching to As Shot from another label requires a change in Temperature or Tint. If the values already matched the camera, check them before retrying. Auto requires AutoWhiteVersion and a complete pair, even if the values stay the same. Give IncrementalTemperature and IncrementalTint together as slider positions on JPEG, TIFF, PNG and HEIC photos or a DNG that stores this pair alone. Do not mix them with Temperature or Tint. If a JPEG, TIFF, PNG or HEIC already stores Temperature or Tint, reset its white balance first and check that both absolute keys are gone. Giving white balance values sets WhiteBalance to "Custom" in the same write, even for increments 0/0. The tool adds the label if omitted and reads it back like a key you named.`;
@@ -179,7 +181,7 @@ export const DEVELOP_SETTINGS_TOOLS: readonly ToolContract[] = [
     develop: "settings",
     duration: "long",
     run: { server: serverTool(setDevelopSettingsBatch) },
-    description: `Set each of 1-${MAX_SETTINGS_BATCH_PHOTOS} photos its own Develop settings in one call, by the keys, ranges, rounding and rules of set_develop_settings, which apply to each photo against its own file kind and stored values. ${WHITE_BALANCE_WRITE} White balance has these limits: ${WHITE_BALANCE_LIMITS}. Each entry gets its own outcome: one whose settings break a rule against its photo's kind or stored values is failed with the reason, a photo listed twice (also by id and by path) is failed for both entries, and nothing is written to either; an entry whose stored settings could not be read is failed, one not in the catalog is not_found, and one whose stored settings were not read within the time budget is remaining; the others are written. Returns results [{photo_id, settings as stored}] in request order. ${DEVELOP_READ_BACK} ${HDR_EDITING} One final read-back wait serves the whole batch; a written photo the read-back could not reach within the time budget is unknown. Allow about ${SETTINGS_BATCH_SECONDS.oneGate} s to start a photo with ordinary keys, ${SETTINGS_BATCH_SECONDS.twoGates} s for As Shot or Auto alone, or ${SETTINGS_BATCH_SECONDS.threeGates} s for either mode with other keys, plus time to read back the photos started so far. If no photo can start in the time left after waiting for other Develop calls, the batch writes nothing and lists every photo in remaining. Photos not started before the time budget ends are remaining; resend exactly those.`,
+    description: `Set each of 1-${MAX_SETTINGS_BATCH_PHOTOS} photos its own Develop settings in one call, by the keys, ranges, rounding and rules of set_develop_settings, which apply to each photo against its own file kind and stored values. ${WHITE_BALANCE_WRITE} White balance has these limits: ${WHITE_BALANCE_LIMITS}. Each entry gets its own outcome: one whose settings break a rule against its photo's kind or stored values is failed with the reason, a photo listed twice (also by id and by path) is failed for both entries, and nothing is written to either; an entry whose stored settings could not be read is failed, one not in the catalog is not_found, and one whose stored settings were not read within the time budget is remaining; the others are written. Returns results [{photo_id, settings as stored}] in request order. ${DEVELOP_READ_BACK} ${HDR_EDITING} One final read-back wait serves the whole batch; a written photo the read-back could not reach within the time budget is unknown. Allow about ${SETTINGS_BATCH_SECONDS.oneGate} s to start a photo with ordinary keys, ${SETTINGS_BATCH_SECONDS.twoGates} s for As Shot or Auto alone, or ${SETTINGS_BATCH_SECONDS.threeGates} s for either mode with other keys, ${SETTINGS_BATCH_SECONDS.lensProfile} s more when the photo's settings turn a lens profile on or set a lens profile scale, plus time to read back the photos started so far. If no photo can start in the time left after waiting for other Develop calls, the batch writes nothing and lists every photo in remaining. Photos not started before the time budget ends are remaining; resend exactly those.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,

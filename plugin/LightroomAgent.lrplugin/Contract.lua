@@ -578,7 +578,8 @@ return {
     DEFAULT_PAGE_OFFSET = 0,
     CATALOG_WRITE_WAIT_SECONDS = 10,
     WRITE_SETTLE_SECONDS = 2,
-    SETTINGS_BATCH_SECONDS = { oneGate = 20, twoGates = 30, threeGates = 40 },
+    LENS_PROFILE_RESOLVE_SECONDS = 5,
+    SETTINGS_BATCH_SECONDS = { oneGate = 20, twoGates = 30, threeGates = 40, lensProfile = 20 },
     AI_MASK_COMPUTE_WAIT_SECONDS = 30,
     AUTO_CHANGE_WAIT_SECONDS = 8,
     RESET_LANDING_WAIT_SECONDS = 4,
@@ -603,5 +604,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.1",
-    BUILD = "60d53f3e419da54f",
+    BUILD = "ca4cb04a04705219",
 }

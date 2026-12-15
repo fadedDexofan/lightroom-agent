@@ -189,6 +189,7 @@ local function setup(opts)
     package.loaded["develop/DevelopSession"] = nil
     package.loaded["develop/DevelopBatch"] = nil
     package.loaded["develop/DevelopReadBack"] = nil
+    package.loaded["develop/LensProfile"] = nil
     package.loaded["develop/SettingsPaste"] = nil
     package.loaded["develop/WhiteBalance"] = nil
     return catalog,
@@ -6793,7 +6794,7 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
                 expected.LensProfileName, expected.LensProfileFilename, expected.LensProfileDigest =
                     "profile", "wide.lcp", "digest"
             end
-            assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
+            assert.are.same(expected, target:getDevelopSettings())
             for _, key in ipairs({
                 "LensProfileName",
                 "LensProfileFilename",
@@ -11494,4 +11495,683 @@ describe("a full copy refuses, before its first write to a target, what the guar
             assert.are.equal(0, store.attempts)
         end
     )
+end)
+
+describe("a write that turns a lens profile on resolves it before it is judged", function()
+    local PROFILE = "Adobe (zoom lens)"
+
+    local function unrenderedPhoto(meta, resolves, lightroom)
+        lightroom = lightroom or {}
+        meta.fileFormat = "RAW"
+        meta.developSettings = meta.developSettings
+            or {
+                LensProfileEnable = 0,
+                LensProfileSetup = "LensDefaults",
+                LensProfileDistortionScale = 100,
+                LensProfileVignettingScale = 100,
+            }
+        local photo = helper.fakePhoto(meta)
+        local writes, thumbnails = {}, { count = 0, startedAt = {}, doneAt = {}, refreshes = 0 }
+        local apply = photo.applyDevelopSettings
+        photo.applyDevelopSettings = function(self, settings, ...)
+            local wasOn = self:getDevelopSettings().LensProfileEnable == 1
+            writes[#writes + 1] = deepCopy(settings)
+            thumbnails.startedAt[#writes] = helper.clock
+            if #writes == 1 and lightroom.firstWriteSeconds then
+                helper.clock = helper.clock + lightroom.firstWriteSeconds
+            end
+            apply(self, settings, ...)
+            local stored = self:getDevelopSettings()
+            if settings.LensProfileEnable == 1 and not wasOn then
+                for _, key in ipairs({ "LensProfileDistortionScale", "LensProfileVignettingScale" }) do
+                    if stored[key] ~= nil then stored[key] = 100 end
+                end
+            end
+            thumbnails.doneAt[#writes] = helper.clock
+        end
+        local presetApplied = false
+        local function render()
+            local stored = photo:getDevelopSettings()
+            if resolves and stored.LensProfileEnable == 1 then
+                if presetApplied then
+                    presetApplied = false
+                    stored.LensProfileSetup = "LensDefaults"
+                    stored.LensProfileDistortionScale, stored.LensProfileVignettingScale = 100, 100
+                end
+                stored.LensProfileName = PROFILE
+                if stored.LensProfileDistortionScale ~= 100 or stored.LensProfileVignettingScale ~= 100 then
+                    stored.LensProfileSetup = "Custom"
+                end
+            end
+        end
+        local applyPreset = photo.applyDevelopPreset
+        photo.applyDevelopPreset = function(self, ...)
+            local wasOn = self:getDevelopSettings().LensProfileEnable == 1
+            applyPreset(self, ...)
+            local stored = self:getDevelopSettings()
+            if stored.LensProfileEnable == 1 and not wasOn then
+                presetApplied = true
+                for _, key in ipairs({ "LensProfileSetup", "LensProfileDistortionScale", "LensProfileVignettingScale" }) do
+                    stored[key] = nil
+                end
+            end
+        end
+        local live = false
+        local set = { image = "image-" .. meta.id }
+        set.hasLivePreviewData = function() return live end
+        set.makeRequest = function()
+            thumbnails.refreshes = thumbnails.refreshes + 1
+            return {
+                getState = function()
+                    if not lightroom.refreshRenders then return "processing" end
+                    live = false
+                    render()
+                    return "done"
+                end,
+                cancelRequest = function() end,
+            }
+        end
+        photo.requestJpegThumbnail = function(_, _, _, callback)
+            thumbnails.count = thumbnails.count + 1
+            local delivery = (lightroom.deliveries or {})[thumbnails.count] or "fresh"
+            local request = { requestSet = set }
+            if delivery == "fresh" then
+                live = false
+                render()
+                request.preview = { validated = true, quality = "final" }
+                callback("jpeg")
+            elseif delivery == "kept" then
+                live = true
+                request.preview = { isLivePreview = true }
+                callback("stale")
+            elseif delivery == "error" then
+                callback(nil, "broken")
+            end
+            return request
+        end
+        return photo, writes, thumbnails
+    end
+
+    it(
+        "lens_enable_with_scale_resolves_then_doses: enables, renders, then writes the scale and answers done",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true)
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } },
+                helper.requestContext()
+            )
+
+            assert.is_nil(reply.problem)
+            assert.is_nil(reply.unknown)
+            assert.is_nil(reply.warnings)
+            assert.are.same({ LensProfileEnable = 1, LensProfileDistortionScale = 150 }, reply.data.settings)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+            local stored = photo:getDevelopSettings()
+            assert.are.equal(PROFILE, stored.LensProfileName)
+            assert.are.equal("Custom", stored.LensProfileSetup)
+            assert.are.equal(150, stored.LensProfileDistortionScale)
+            assert.are.equal(2, thumbnails.count)
+        end
+    )
+
+    it(
+        "lens_held_scale_waits_for_normalising: writes the held scale a second after the turn-on's gate returns",
+        function()
+            local photo, writes, rendering = unrenderedPhoto({ id = "1" }, true, { firstWriteSeconds = 1.2 })
+            local _, Handler = setup({ photos = { photo } })
+
+            Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } },
+                helper.requestContext()
+            )
+
+            assert.are.equal(2, #writes)
+            assert.is_true(rendering.startedAt[2] - rendering.doneAt[1] >= 1)
+        end
+    )
+
+    it("lens_enable_alone_resolves: leaves the profile resolved when the call answers", function()
+        local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true)
+        local _, Handler = setup({ photos = { photo } })
+
+        local reply = Handler.setDevelopSettings(
+            { photo_id = "1", settings = { LensProfileEnable = 1 } },
+            helper.requestContext()
+        )
+
+        assert.is_nil(reply.problem)
+        assert.is_nil(reply.warnings)
+        assert.are.same({ { LensProfileEnable = 1 } }, writes)
+        assert.are.equal(PROFILE, photo:getDevelopSettings().LensProfileName)
+        assert.are.equal(1, thumbnails.count)
+    end)
+
+    it(
+        "lens_scale_on_an_unresolved_profile_renders: a scale on an enabled, unresolved profile answers without the warning",
+        function()
+            local photo, writes = unrenderedPhoto({
+                id = "1",
+                developSettings = {
+                    LensProfileEnable = 1,
+                    LensProfileSetup = "LensDefaults",
+                    LensProfileDistortionScale = 100,
+                },
+            }, true)
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileDistortionScale = 150 } },
+                helper.requestContext()
+            )
+
+            assert.is_nil(reply.problem)
+            assert.is_nil(reply.warnings)
+            assert.are.same({ { LensProfileDistortionScale = 150 } }, writes)
+            assert.are.equal("Custom", photo:getDevelopSettings().LensProfileSetup)
+        end
+    )
+
+    it(
+        "lens_unresolved_after_render_warns: keeps the scale and names that a render did not resolve the profile",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, false)
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } },
+                helper.requestContext()
+            )
+
+            assert.is_nil(reply.problem)
+            assert.are.same({ LensProfileEnable = 1, LensProfileDistortionScale = 150 }, reply.data.settings)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+            assert.are.equal(2, thumbnails.count)
+            assert.are.equal(1, #reply.warnings)
+            assert.matches("LensProfileDistortionScale on photo 1", reply.warnings[1])
+            assert.matches("even after Lightroom rendered it", reply.warnings[1])
+        end
+    )
+
+    local OPEN_AFTER_WRITE = "Lightroom resolved the lens profile of photo 1 but did not confirm a render after"
+        .. " LensProfileDistortionScale was written, so LensProfileSetup can still change at its next render:"
+        .. " the photo was open in Develop, so its render after the write could not be confirmed"
+
+    local function shownInDevelop(photo, opts)
+        local module = opts.module or "develop"
+        local catalog, Handler = setup({
+            photos = { photo },
+            applicationView = {
+                getCurrentModuleName = function() return module end,
+                switchToModule = function() end,
+            },
+            tasks = {
+                pcall = pcall,
+                sleep = function()
+                    module = "develop"
+                    if opts.developRenders then opts.developRenders(photo:getDevelopSettings()) end
+                end,
+            },
+        })
+        catalog.getTargetPhoto = function() return photo end
+        return Handler, catalog
+    end
+
+    local function resolvesName(stored)
+        if stored.LensProfileEnable == 1 then stored.LensProfileName = PROFILE end
+    end
+
+    for _, case in ipairs({
+        {
+            "answers without a warning once Develop's render turns LensProfileSetup Custom",
+            function(stored)
+                resolvesName(stored)
+                if stored.LensProfileDistortionScale ~= 100 then stored.LensProfileSetup = "Custom" end
+            end,
+            nil,
+        },
+        {
+            "warns while LensProfileSetup is not Custom after the held write",
+            resolvesName,
+            { OPEN_AFTER_WRITE },
+        },
+    }) do
+        it("lens_open_in_develop_requests_no_thumbnail: " .. case[1], function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true)
+            local Handler = shownInDevelop(photo, { developRenders = case[2] })
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } },
+                helper.requestContext()
+            )
+
+            assert.are.equal(0, thumbnails.count)
+            assert.are.equal(PROFILE, photo:getDevelopSettings().LensProfileName)
+            assert.is_nil(reply.problem)
+            assert.are.same(case[3], reply.warnings)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+        end)
+    end
+
+    it(
+        "lens_opened_in_develop_before_the_held_write_warns: a photo opened in Develop after its first render confirms no render after the scale",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true)
+            local Handler = shownInDevelop(photo, { module = "library" })
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } },
+                helper.requestContext()
+            )
+
+            assert.are.equal(1, thumbnails.count)
+            assert.is_nil(reply.problem)
+            assert.are.same({ LensProfileEnable = 1, LensProfileDistortionScale = 150 }, reply.data.settings)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+            assert.are.equal("LensDefaults", photo:getDevelopSettings().LensProfileSetup)
+            assert.are.same({ OPEN_AFTER_WRITE }, reply.warnings)
+        end
+    )
+
+    it(
+        "lens_unresolved_in_develop_warns: names a turn-on that resolved no profile while the photo was open in Develop",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, false)
+            local Handler = shownInDevelop(photo, {})
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1 } },
+                helper.requestContext()
+            )
+
+            assert.are.equal(0, thumbnails.count)
+            assert.is_nil(reply.problem)
+            assert.are.same({ { LensProfileEnable = 1 } }, writes)
+            assert.are.same({
+                "LensProfileEnable on photo 1 corrects nothing until a lens profile resolves:"
+                    .. " Lightroom resolved no lens profile for it while it was open in Develop",
+            }, reply.warnings)
+        end
+    )
+
+    it(
+        "lens_no_time_to_render: a turn-on left no time to render requests no thumbnail and answers what it wrote",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true, { firstWriteSeconds = 28.5 })
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = Handler.setDevelopSettings(
+                { photo_id = "1", settings = { LensProfileEnable = 1 } },
+                helper.requestContext(30)
+            )
+
+            assert.are.equal(0, thumbnails.count)
+            assert.are.same({ { LensProfileEnable = 1 } }, writes)
+            assert.is_nil(reply.warnings)
+            assert.are.same({
+                {
+                    photo_id = "1",
+                    reason = "written; not read back within the time budget; written before this stopped: Set Develop Settings",
+                },
+            }, reply.unknown)
+        end
+    )
+
+    it(
+        "lens_no_time_to_render: a held scale on the photo open in Develop starts no saved-settings poll inside the reserve and is still written",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, false, { firstWriteSeconds = 28.5 })
+            local Handler, catalog = shownInDevelop(photo, {})
+            local readsAfterWrite = {}
+            local read = photo.getDevelopSettings
+            photo.getDevelopSettings = function(self)
+                if #writes > 0 and catalog:isInsideReadAccess() then
+                    readsAfterWrite[#readsAfterWrite + 1] = helper.clock
+                    helper.clock = helper.clock + 1.6
+                end
+                return read(self)
+            end
+
+            local answered, reply = pcall(
+                Handler.setDevelopSettings,
+                { photo_id = "1", settings = { LensProfileEnable = 1, LensProfileDistortionScale = 150 } },
+                helper.requestContext(30)
+            )
+
+            assert.are.equal(0, thumbnails.count)
+            assert.are.same({}, readsAfterWrite)
+            assert.is_true(answered, reply)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+            assert.are.equal(150, read(photo).LensProfileDistortionScale)
+            assert.is_nil(reply.warnings)
+            assert.are.same({
+                {
+                    photo_id = "1",
+                    reason = "written; not read back within the time budget; written before this stopped: Set Develop Settings",
+                },
+            }, reply.unknown)
+        end
+    )
+
+    it("lens_named_copy_resolves_then_doses: a named copy of the enable and a scale answers copied", function()
+        local source = helper.fakePhoto({
+            id = "10",
+            fileFormat = "RAW",
+            developSettings = {
+                LensProfileEnable = 1,
+                LensProfileSetup = "Custom",
+                LensProfileName = PROFILE,
+                LensProfileDistortionScale = 150,
+            },
+        })
+        local target, writes = unrenderedPhoto({ id = "11" }, true)
+        local _, Handler = setup({ photos = { source, target } })
+
+        local reply = Handler.copyDevelopSettings({
+            source_photo_id = "10",
+            photo_ids = { "11" },
+            settings = { "LensProfileEnable", "LensProfileDistortionScale" },
+        }, helper.requestContext())
+
+        assert.is_nil(reply.problem)
+        assert.is_nil(reply.unknown)
+        assert.are.equal(1, reply.data.copied)
+        assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+        assert.are.equal("Custom", target:getDevelopSettings().LensProfileSetup)
+        assert.are.equal(150, target:getDevelopSettings().LensProfileDistortionScale)
+    end)
+
+    local ENABLE_AND_SCALE = { LensProfileEnable = 1, LensProfileDistortionScale = 150 }
+
+    local function setOne(Handler, settings)
+        return Handler.setDevelopSettings({ photo_id = "1", settings = deepCopy(settings) }, helper.requestContext())
+    end
+
+    it("lens_kept_copy_is_refreshed: a thumbnail Lightroom kept from Develop is refreshed into a render", function()
+        local photo, writes, thumbnails = unrenderedPhoto(
+            { id = "1" },
+            true,
+            { deliveries = { "kept" }, refreshRenders = true }
+        )
+        local _, Handler = setup({ photos = { photo } })
+
+        local reply = setOne(Handler, { LensProfileEnable = 1 })
+
+        assert.is_nil(reply.problem)
+        assert.is_nil(reply.warnings)
+        assert.are.same({ { LensProfileEnable = 1 } }, writes)
+        assert.are.equal(1, thumbnails.refreshes)
+        assert.are.equal(PROFILE, photo:getDevelopSettings().LensProfileName)
+    end)
+
+    for _, case in ipairs({
+        {
+            "a kept copy Lightroom does not refresh",
+            "kept",
+            "Lightroom's thumbnail of the photo was the copy it kept from Develop, which can predate the photo's"
+                .. " latest edits, and the call's time ran out before a fresh one arrived",
+        },
+        { "a thumbnail that fails", "error", "Preview failed: broken" },
+        { "a thumbnail that never arrives", "never", "Preview not ready before the request's time ran out" },
+    }) do
+        it("lens_unconfirmed_render_named: names " .. case[1] .. " instead of calling it a render", function()
+            local photo, writes = unrenderedPhoto({ id = "1" }, true, { deliveries = { case[2], case[2] } })
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = setOne(Handler, ENABLE_AND_SCALE)
+
+            assert.is_nil(reply.problem)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+            assert.are.same({
+                "LensProfileDistortionScale on photo 1 has no effect until a lens profile resolves:"
+                    .. " Lightroom resolved no lens profile for it, and its render was not confirmed: "
+                    .. case[3],
+            }, reply.warnings)
+        end)
+    end
+
+    it(
+        "lens_second_render_unconfirmed_warns: names a held scale whose render failed after the profile resolved",
+        function()
+            local photo, writes = unrenderedPhoto({ id = "1" }, true, { deliveries = { "fresh", "error" } })
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = setOne(Handler, ENABLE_AND_SCALE)
+
+            assert.is_nil(reply.problem)
+            assert.are.same(ENABLE_AND_SCALE, reply.data.settings)
+            assert.are.same({ { LensProfileEnable = 1 }, { LensProfileDistortionScale = 150 } }, writes)
+            assert.are.equal(PROFILE, photo:getDevelopSettings().LensProfileName)
+            assert.are.same({
+                "Lightroom resolved the lens profile of photo 1 but did not confirm a render after"
+                    .. " LensProfileDistortionScale was written, so LensProfileSetup can still change at its next render:"
+                    .. " Preview failed: broken",
+            }, reply.warnings)
+        end
+    )
+
+    local UNRESOLVED_ENABLE = "LensProfileEnable on photo %s corrects nothing until a lens profile resolves:"
+        .. " Lightroom resolved no lens profile for it, even after Lightroom rendered it"
+
+    for _, case in ipairs({
+        { "set_develop_settings", function(Handler) return setOne(Handler, { LensProfileEnable = 1 }) end },
+        {
+            "set_develop_settings_batch",
+            function(Handler)
+                return Handler.setDevelopSettingsBatch(
+                    { photos = { { photo_id = "1", settings = { LensProfileEnable = 1 } } } },
+                    helper.requestContext()
+                )
+            end,
+        },
+    }) do
+        it("lens_enable_alone_unresolved_warns: " .. case[1] .. " names a turn-on that resolved no profile", function()
+            local photo = unrenderedPhoto({ id = "1" }, false)
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = case[2](Handler)
+
+            assert.is_nil(reply.problem)
+            assert.are.same({ string.format(UNRESOLVED_ENABLE, "1") }, reply.warnings)
+        end)
+    end
+
+    local function resolvedSource(settings)
+        local developSettings = { LensProfileEnable = 1, LensProfileSetup = "Custom", LensProfileName = PROFILE }
+        for key, value in pairs(settings) do
+            developSettings[key] = value
+        end
+        return helper.fakePhoto({ id = "10", fileFormat = "RAW", developSettings = developSettings })
+    end
+
+    for _, case in ipairs({
+        {
+            { "LensProfileEnable", "LensProfileDistortionScale" },
+            "LensProfileDistortionScale on photo 11 has no effect until a lens profile resolves:"
+                .. " Lightroom resolved no lens profile for it, even after Lightroom rendered it",
+        },
+        { { "LensProfileEnable" }, string.format(UNRESOLVED_ENABLE, "11") },
+    }) do
+        it("lens_copy_unresolved_warns: a copy of " .. table.concat(case[1], " and ") .. " names the target", function()
+            local source = resolvedSource({ LensProfileDistortionScale = 150 })
+            local target = unrenderedPhoto({ id = "11" }, false)
+            local _, Handler = setup({ photos = { source, target } })
+
+            local reply = Handler.copyDevelopSettings(
+                { source_photo_id = "10", photo_ids = { "11" }, settings = case[1] },
+                helper.requestContext()
+            )
+
+            assert.is_nil(reply.problem)
+            assert.is_nil(reply.unknown)
+            assert.are.equal(1, reply.data.copied)
+            assert.are.same({ case[2] }, reply.warnings)
+        end)
+    end
+
+    local ENABLED_UNRESOLVED = {
+        LensProfileEnable = 1,
+        LensProfileSetup = "LensDefaults",
+        LensProfileDistortionScale = 100,
+        LensProfileVignettingScale = 100,
+    }
+
+    for _, key in ipairs({ "LensProfileDistortionScale", "LensProfileVignettingScale" }) do
+        it("lens_scale_copy_resolves_the_target: a copy of " .. key .. " alone answers copied", function()
+            local source = resolvedSource({ [key] = 150 })
+            local target, writes = unrenderedPhoto({ id = "11", developSettings = deepCopy(ENABLED_UNRESOLVED) }, true)
+            local _, Handler = setup({ photos = { source, target } })
+
+            local reply = Handler.copyDevelopSettings(
+                { source_photo_id = "10", photo_ids = { "11" }, settings = { key } },
+                helper.requestContext()
+            )
+
+            assert.is_nil(reply.problem)
+            assert.is_nil(reply.unknown)
+            assert.is_nil(reply.warnings)
+            assert.are.equal(1, reply.data.copied)
+            assert.are.same({ { [key] = 150 } }, writes)
+            assert.are.equal(PROFILE, target:getDevelopSettings().LensProfileName)
+            assert.are.equal("Custom", target:getDevelopSettings().LensProfileSetup)
+        end)
+    end
+
+    it(
+        "lens_scale_turned_off_does_not_warn: a scale written with LensProfileEnable 0 is no dose to warn about",
+        function()
+            local photo, writes, thumbnails = unrenderedPhoto({ id = "1" }, true)
+            local _, Handler = setup({ photos = { photo } })
+
+            local reply = setOne(Handler, { LensProfileEnable = 0, LensProfileDistortionScale = 150 })
+
+            assert.is_nil(reply.problem)
+            assert.is_nil(reply.warnings)
+            assert.are.same({ { LensProfileEnable = 0, LensProfileDistortionScale = 150 } }, writes)
+            assert.are.equal(0, thumbnails.count)
+        end
+    )
+
+    it(
+        "lens_full_copy_from_an_off_source_does_not_warn: the source's own off profile travels without a warning",
+        function()
+            local source = helper.fakePhoto({
+                id = "10",
+                fileFormat = "RAW",
+                developSettings = {
+                    LensProfileEnable = 0,
+                    LensProfileSetup = "LensDefaults",
+                    LensProfileDistortionScale = 100,
+                    LensProfileVignettingScale = 100,
+                    Exposure2012 = 0.5,
+                },
+            })
+            local target, _, thumbnails = unrenderedPhoto({ id = "11" }, true)
+            local _, Handler = setup({ photos = { source, target } })
+
+            local reply =
+                Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" } }, helper.requestContext())
+
+            assert.is_nil(reply.problem)
+            assert.is_nil(reply.unknown)
+            assert.is_nil(reply.warnings)
+            assert.are.equal(1, reply.data.copied)
+            assert.are.equal(0, thumbnails.count)
+        end
+    )
+
+    it("lens_scale_copy_checks_a_resolved_target: a lens identity the copy did not cause stays a change", function()
+        local source = resolvedSource({ LensProfileDistortionScale = 150 })
+        local resolvedTarget = deepCopy(ENABLED_UNRESOLVED)
+        resolvedTarget.LensProfileName = PROFILE
+        local target = unrenderedPhoto({ id = "11", developSettings = resolvedTarget }, true)
+        local write = target.applyDevelopSettings
+        target.applyDevelopSettings = function(self, settings, ...)
+            write(self, settings, ...)
+            self:getDevelopSettings().LensProfileName = "Another lens"
+        end
+        local _, Handler = setup({ photos = { source, target } })
+
+        local reply = Handler.copyDevelopSettings(
+            { source_photo_id = "10", photo_ids = { "11" }, settings = { "LensProfileDistortionScale" } },
+            helper.requestContext()
+        )
+
+        local unknown = reply.unknown or { { reason = "the target was not unknown" } }
+        assert.are.equal(1, #unknown)
+        assert.matches("settings the copy did not write changed: LensProfileName", unknown[1].reason, 1, true)
+    end)
+
+    local function unrenderedOff(resolves)
+        return unrenderedPhoto(
+            { id = "1", developSettings = { LensProfileEnable = 0, LensProfileSetup = "LensDefaults" } },
+            resolves
+        )
+    end
+
+    local function lensPreset(photo, settings)
+        local preset = fakePreset("Lens dose", { settings = settings })
+        return setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
+    end
+
+    local function presetOnRoute(route, photo, settings, budgetSeconds)
+        local catalog, Handler = lensPreset(photo, settings)
+        local context = helper.requestContext(budgetSeconds)
+        if route == "apply" then
+            return Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Lens dose" }, context)
+        end
+        local apply = Handler.temporaryDevelopment(context, catalog, { preset = { preset_name = "Lens dose" } }, "7")
+        apply(photo, {}, 0)
+        return { warnings = #context.warnings > 0 and context.warnings or nil }
+    end
+
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        it(
+            "lens_preset_resolves_then_doses: a preset that turns the profile on with a scale keeps the scale on "
+                .. route,
+            function()
+                local photo, writes, thumbnails = unrenderedOff(true)
+
+                local reply = presetOnRoute(route, photo, { LensProfileEnable = 1, LensProfileDistortionScale = 150 })
+
+                assert.is_nil(reply.problem)
+                assert.is_nil(reply.unknown)
+                assert.is_nil(reply.warnings)
+                if route == "apply" then
+                    assert.are.equal(1, reply.data.applied)
+                    assert.is_nil(reply.data.not_stored)
+                end
+                assert.are.same({ { LensProfileDistortionScale = 150 } }, writes)
+                local stored = photo:getDevelopSettings()
+                assert.are.equal(PROFILE, stored.LensProfileName)
+                assert.are.equal(150, stored.LensProfileDistortionScale)
+                assert.are.equal("Custom", stored.LensProfileSetup)
+                assert.are.equal(2, thumbnails.count)
+            end
+        )
+    end
+
+    it("lens_preset_unresolved_warns: a temporary copy's preset names the source photo in the lens warning", function()
+        local photo = unrenderedOff(false)
+
+        local reply =
+            presetOnRoute("temporary copy", photo, { LensProfileEnable = 1, LensProfileDistortionScale = 150 })
+
+        assert.are.same({
+            "LensProfileDistortionScale on photo 7 has no effect until a lens profile resolves:"
+                .. " Lightroom resolved no lens profile for it, even after Lightroom rendered it",
+        }, reply.warnings)
+    end)
+
+    it("lens_preset_reserves_the_resolution: a lens preset starts no photo the time budget cannot resolve", function()
+        local photo, _, thumbnails = unrenderedOff(true)
+
+        local reply = presetOnRoute("apply", photo, { LensProfileEnable = 1, LensProfileDistortionScale = 150 }, 30)
+
+        assert.is_nil(reply.data)
+        assert.are.same({ "1" }, reply.remaining)
+        assert.are.equal(0, photo:getDevelopSettings().LensProfileEnable)
+        assert.are.equal(0, thumbnails.count)
+    end)
 end)
