@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { envelopeOf } from '../helpers/envelope.js';
+import { validateToolArgs } from '../helpers/validate.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { DETAIL_RENDER_FOLDER } from '../../src/tools/tool-result.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
@@ -151,7 +152,13 @@ describe.each<[string, Record<string, unknown>]>([
 
     test.each<[string, Buffer | null, RegExp]>([
       ['cannot be read', null, /^ENOENT/],
-      ['cannot be decoded', Buffer.from('broken'), /^The decoder was given neither a JPEG nor a PNG\./],
+      [
+        'has no frame header',
+        Buffer.from('broken'),
+        tool === 'get_photo_detail'
+          ? /^The JPEG has no frame header/
+          : /^The decoder was given neither a JPEG nor a PNG\./,
+      ],
     ])(
       `render_error_names_plugin_warnings: reports the cause and any warnings${beside} when the file %s`,
       async (_what, contents, cause) => {
@@ -311,6 +318,12 @@ describe('temporary render folders', () => {
 });
 
 describe('get_photo_detail', () => {
+  it('accepts max_edge up to 2048 px', () => {
+    const args = { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] };
+    expect(validateToolArgs('get_photo_detail', { ...args, max_edge: 2048 })).toBeNull();
+    expect(validateToolArgs('get_photo_detail', { ...args, max_edge: 2049 })).toMatch(/max_edge.*2048/);
+  });
+
   it('cuts each region at one rendered pixel per returned pixel, states the render, and removes the file', async () => {
     const path = renderedFile(render(64, 48));
     const { handler, calls } = handlerFor(exportReply(path));

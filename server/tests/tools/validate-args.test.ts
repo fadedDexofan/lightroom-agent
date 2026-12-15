@@ -604,14 +604,14 @@ describe('validateToolArgs', () => {
     });
   });
 
-  it.each(['cull', 'review', 64, 512.5, 1024, 2048])('get_photo_preview accepts size %s', (size) => {
+  it.each(['cull', 'review', 64, 512.5, 1024, 2000])('get_photo_preview accepts size %s', (size) => {
     expect(validateToolArgs('get_photo_preview', { photo_ids: [914], size })).toBeNull();
   });
 
   it.each(['huge', 'detail', '512', '', 63, 5000, null, true, {}, NaN, Infinity])(
     'get_photo_preview explains accepted sizes for %s',
     (size) => {
-      expect(validateToolArgs('get_photo_preview', { photo_ids: [914], size })).toMatch(/cull.*review.*64.*2048/);
+      expect(validateToolArgs('get_photo_preview', { photo_ids: [914], size })).toMatch(/cull.*review.*64.*2000/);
     },
   );
 

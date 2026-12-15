@@ -21,7 +21,7 @@ export interface PreviewRequest {
 }
 
 const WAY_OUT =
-  " Switch Lightroom to Library and ask again; to see the photo now, call render_photo, which tries a private render first." +
+  " To see the photo now, call render_photo, which tries a private render first." +
   " Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode)." +
   " For the photo open in Develop, take one look before editing and one after, not one per step.";
 

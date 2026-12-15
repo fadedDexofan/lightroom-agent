@@ -48,6 +48,16 @@ export function decodeJpegBase64(base64) {
   }
 }
 
+export function previewAtEdge({ w, h }, row, { edge, maxEdge, requested_size, scaled_by_server }) {
+  return (
+    (edge === undefined ? Math.max(w, h) <= maxEdge : Math.max(w, h) === edge) &&
+    row.width === w &&
+    row.height === h &&
+    row.requested_size === requested_size &&
+    (scaled_by_server === undefined || row.scaled_by_server === scaled_by_server)
+  );
+}
+
 export async function fetchPixels(session, photoId, size = 864) {
   const answer = await session.tool("get_photo_preview", { photo_ids: [photoId], size });
   if (answer.isError || !answer.image) throw new Error(`get_photo_preview: ${answer.text}`);

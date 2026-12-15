@@ -12,6 +12,7 @@ vi.mock('../../src/catalog/wasi-command.js', async (importOriginal) => {
   const real = await importOriginal<typeof WasiCommand>();
   return { ...real, runWasiCommand: vi.fn(real.runWasiCommand) };
 });
+import { validateToolArgs } from '../helpers/validate.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { withinReplyLimit } from '../../src/tools/reply-limit.js';
 import { DETAIL_RENDER_FOLDER } from '../../src/tools/tool-result.js';
@@ -79,6 +80,11 @@ function handlerFor(answer: Call) {
 }
 
 describe('render_photo', () => {
+  it('accepts a rendition up to 2048 px', () => {
+    expect(validateToolArgs('render_photo', { photo_ids: [914], size: 2048 })).toBeNull();
+    expect(validateToolArgs('render_photo', { photo_ids: [914], size: 2049 })).toMatch(/size.*2048/);
+  });
+
   it('is a write of the core toolset that never destroys anything', () => {
     const contract = TOOL_CONTRACTS.find((tool) => tool.name === 'render_photo');
     expect(contract?.toolset).toBe('core');
