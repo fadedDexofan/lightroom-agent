@@ -432,7 +432,7 @@ local function applyPreset(context, catalog, selectedPreset, photo, reserved, ad
             admitted = admit(photo, settings, current.MaskGroupBasedCorrections)
             stage.admitted(admitted)
         end
-        lens = select(2, LensProfile.planWrite(current, function() return reading end))
+        lens = LensProfile.planPreset(current, function() return reading end)
         stage.sent = true
         if selectedPreset.scope == "plugin" then
             CatalogWrite.call(context, photo, "applyDevelopPreset", selectedPreset.preset, _PLUGIN)
