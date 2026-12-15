@@ -50,6 +50,7 @@ import {
   meanChroma,
   patchDeltas,
   previewAtEdge,
+  regionAtEdge,
   rectangleInside,
   regionDeltas,
   regionMeanChanges,
@@ -483,6 +484,22 @@ test("the preview size check requires the rendered crop, its source request and 
   assert.ok(!previewAtEdge(pixels, { ...crop, requested_size: 2048 }, expected));
   assert.ok(!previewAtEdge(pixels, { ...crop, width: 535 }, expected));
   assert.ok(!previewAtEdge({ w: 534, h: 801 }, { ...crop, height: 801 }, expected));
+});
+
+test("a region cut keeps Lightroom's pixels up to the requested edge or is resampled once to exactly that edge", () => {
+  const expected = { edge: 864, minEdge: 800, requested_size: 2000 };
+  const cut = { width: 820, height: 547, requested_size: 2000, scaled_by_server: false };
+  const scaled = { width: 864, height: 576, requested_size: 2000, scaled_by_server: true };
+  assert.ok(regionAtEdge({ w: 820, h: 547 }, cut, expected));
+  assert.ok(regionAtEdge({ w: 800, h: 534 }, { ...cut, width: 800, height: 534 }, expected));
+  assert.ok(regionAtEdge({ w: 864, h: 576 }, { ...cut, width: 864, height: 576 }, expected));
+  assert.ok(!regionAtEdge({ w: 799, h: 533 }, { ...cut, width: 799, height: 533 }, expected));
+  assert.ok(!regionAtEdge({ w: 865, h: 577 }, { ...cut, width: 865, height: 577 }, expected));
+  assert.ok(regionAtEdge({ w: 864, h: 576 }, scaled, expected));
+  assert.ok(!regionAtEdge({ w: 863, h: 575 }, { ...scaled, width: 863, height: 575 }, expected));
+  assert.ok(!regionAtEdge({ w: 801, h: 534 }, { ...scaled, width: 801, height: 534 }, expected));
+  assert.ok(!regionAtEdge({ w: 864, h: 576 }, { ...scaled, scaled_by_server: undefined }, expected));
+  assert.ok(!regionAtEdge({ w: 864, h: 576 }, { ...scaled, requested_size: 1728 }, expected));
 });
 
 test("batch previews may scale a larger source but the 2048 px render must keep its own edge", () => {

@@ -48,14 +48,20 @@ export function decodeJpegBase64(base64) {
   }
 }
 
-export function previewAtEdge({ w, h }, row, { edge, maxEdge, requested_size, scaled_by_server }) {
+export function previewAtEdge({ w, h }, row, { edge, minEdge = 1, maxEdge, requested_size, scaled_by_server }) {
+  const long = Math.max(w, h);
   return (
-    (edge === undefined ? Math.max(w, h) <= maxEdge : Math.max(w, h) === edge) &&
+    (edge === undefined ? minEdge <= long && long <= maxEdge : long === edge) &&
     row.width === w &&
     row.height === h &&
     row.requested_size === requested_size &&
     (scaled_by_server === undefined || row.scaled_by_server === scaled_by_server)
   );
+}
+
+export function regionAtEdge(pixels, row, { edge, minEdge, requested_size }) {
+  if (row.scaled_by_server === true) return previewAtEdge(pixels, row, { edge, requested_size });
+  return previewAtEdge(pixels, row, { minEdge, maxEdge: edge, requested_size, scaled_by_server: false });
 }
 
 export async function fetchPixels(session, photoId, size = 864) {

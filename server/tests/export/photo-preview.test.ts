@@ -300,15 +300,28 @@ describe('get_photo_preview region', () => {
     }
   });
 
-  it('scales the crop once if Lightroom supplies more than 2000 pixels', async () => {
+  it('cuts the region from the larger source Lightroom supplies without resampling it', async () => {
+    const { handler } = makeHandler(rendered(midGreyJpeg(2048, 1365).toString('base64')));
+    const result = await handler('get_photo_preview', {
+      photo_ids: [914],
+      size: 'cull',
+      region: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 },
+    });
+    const { decoded } = await returnedImage(result);
+    expect([decoded.width, decoded.height]).toEqual([820, 547]);
+    expect(dataOf(result)).toMatchObject({ requested_size: 2000, width: 820, height: 547, scaled_by_server: false });
+  });
+
+  it('resamples a cut longer than the requested edge once, to that edge', async () => {
     const { handler } = makeHandler(rendered(halves(2400, 160)));
     const result = await handler('get_photo_preview', {
       photo_ids: [914],
+      size: 'cull',
       region: { x: 0.5, y: 0, width: 0.5, height: 0.5 },
     });
     const { decoded } = await returnedImage(result);
-    expect([decoded.width, decoded.height]).toEqual([1000, 67]);
-    expect(dataOf(result)).toMatchObject({ requested_size: 1728, width: 1000, height: 67, scaled_by_server: true });
+    expect([decoded.width, decoded.height]).toEqual([864, 58]);
+    expect(dataOf(result)).toMatchObject({ requested_size: 1728, width: 864, height: 58, scaled_by_server: true });
   });
 
   it.each([
