@@ -10,7 +10,7 @@ type Bounds = readonly [number, number];
 
 type WrittenWith = { key: string; value: string };
 
-type Removes = { value: string | number; keys: readonly string[] };
+type Removes = { value: string | number | boolean; keys: readonly string[]; on: string };
 
 export type DevelopKey = {
   name: string;
@@ -18,7 +18,7 @@ export type DevelopKey = {
   writtenBy?: string;
   writtenWith?: WrittenWith;
   derives?: readonly string[];
-  removes?: Removes;
+  removes?: readonly Removes[];
 } & (
   | { kind: "number"; range: Bounds | "photo"; precision?: number; photo?: true }
   | { kind: "enum"; values: readonly (string | number)[]; labels?: readonly string[]; photo?: true }
@@ -120,7 +120,7 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
     values: [0, 1],
     labels: ["off", "on"],
     note: `HDR editing of this photo. Turning it off can remove the four extended tone curves (${EXTENDED_CURVES.join(", ")})`,
-    removes: { value: 0, keys: EXTENDED_CURVES },
+    removes: [{ value: 0, keys: EXTENDED_CURVES, on: "the switch of HDREditMode to 0" }],
   },
   hdrSlider(
     "HDRMaxValue",
@@ -141,7 +141,15 @@ export const PRESET_KEYS: readonly DevelopKey[] = [
   })),
   { name: "ToneCurveName2012", kind: "text" },
   slider("CurveRefineSaturation", AMOUNT),
-  { name: "ConvertToGrayscale", kind: "boolean", writtenBy: "set_treatment" },
+  {
+    name: "ConvertToGrayscale",
+    kind: "boolean",
+    writtenBy: "set_treatment",
+    removes: [
+      { value: true, keys: TREATMENT_KEYS.color, on: "the switch to black and white" },
+      { value: false, keys: TREATMENT_KEYS.black_and_white, on: "the switch to color" },
+    ],
+  },
   ...TREATMENT_KEYS.black_and_white.map((name) => slider(name)),
   photoSlider("Sharpness", [0, 150]),
   photoSlider("SharpenRadius", [0.5, 3], 0.1),

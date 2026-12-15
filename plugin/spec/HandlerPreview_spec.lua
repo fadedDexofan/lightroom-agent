@@ -833,6 +833,40 @@ describe("rendering a photo with its saved settings", function()
         }, prepared.rows)
     end)
 
+    for _, case in ipairs({
+        { "the treatment a preset's Look converts to", "muted_bw", true },
+        { "the photo's own treatment under a preset that converts nothing", "pg02", false },
+    }) do
+        it("resolves the ConvertToGrayscale companion to " .. case[1], function()
+            local photo = helper.fakePhoto({
+                id = "7",
+                path = "/a.cr3",
+                developSettings = { ConvertToGrayscale = false },
+            })
+            local catalog = helper.fakeCatalog({ photos = { photo } })
+            local recorded = helper.recordedPreset(case[2])
+            recorded.ConvertToGrayscale = nil
+            helper.installImport({
+                LrApplication = {
+                    activeCatalog = function() return catalog end,
+                    developPresetFolders = function() return {} end,
+                    getDevelopPresetsForPlugin = function()
+                        return {
+                            { getName = function() return "Film" end, getSetting = function() return recorded end },
+                        }
+                    end,
+                },
+            })
+            package.loaded["develop/HandlerDevelop"] = nil
+            package.loaded["export/HandlerPreview"] = nil
+            local prepared = require("export/HandlerPreview").prepareRenders({
+                photo_ids = { 7 },
+                developments = { { preset = film, keys = { "ConvertToGrayscale" } } },
+            })
+            assert.are.same({ { key = "ConvertToGrayscale", value = case[3] } }, prepared.rows[1].companions)
+        end)
+    end
+
     it("fails only the photo whose companion is unavailable and prepares the others", function()
         local photos = {}
         for index, glow in ipairs({ 4, -999999, 6 }) do

@@ -20,6 +20,9 @@ describe("HandlerTreatment", function()
                 for _, selected in ipairs(state.selected) do
                     local grey = treatment == "grayscale"
                     settings[selected].ConvertToGrayscale = grey
+                    for key in pairs(grey and opts.colour or opts.gray or {}) do
+                        settings[selected][key] = nil
+                    end
                     if settings[selected].Look then
                         settings[selected].Look = { Name = grey and "Adobe Monochrome" or "Adobe Color" }
                     end
@@ -27,6 +30,12 @@ describe("HandlerTreatment", function()
             end
         end
         settings[photos[2]] = { ConvertToGrayscale = false, CameraProfile = "Embedded" }
+        for _, photo in ipairs(photos) do
+            for key, value in pairs(opts.colour or opts.gray or {}) do
+                settings[photo][key] = value
+            end
+            if opts.gray then settings[photo].ConvertToGrayscale = true end
+        end
         state = { active = photos[3], selected = { photos[3], photos[1] }, sources = { "collection" } }
         calls = { treatments = {}, selections = {} }
         catalog = helper.fakeCatalog({ photos = photos })
@@ -142,18 +151,25 @@ describe("HandlerTreatment", function()
             monochrome = true,
             settings = require("shared/JsonValue").of(mono),
         }
+        local context = helper.requestContext()
         local reply = require("develop/HandlerDevelop").setProfile({
             photo_ids = { "1" },
             candidates = { candidate },
             bases = { { kind = "dcp", camera = "Canon EOS R7", name = "Adobe Standard" } },
-        }, helper.requestContext())
+        }, context)
 
+        local removed =
+            { "HueAdjustmentRed", "LuminanceAdjustmentBlue", "Saturation", "SaturationAdjustmentGreen", "Vibrance" }
         assert.are.same({
             photo_id = "1",
             profile = "Adobe Monochrome",
             amount = 100,
             treatment = "black_and_white",
+            removed = removed,
         }, helper.onePhoto(reply))
+        assert.are.same({
+            "Lightroom removed " .. table.concat(removed, ", ") .. " from photo 1 on the switch to black and white",
+        }, context.warnings)
         assert.are.same({ "apply" }, photo:getRawMetadata("__writes"))
         assert.are.same(mono, photo:getRawMetadata("__appliedSettings"))
     end)
@@ -181,6 +197,31 @@ describe("HandlerTreatment", function()
         assert.are.same({ photos[1] }, calls.selections[1])
         assert.is_false(settings[photos[3]].ConvertToGrayscale)
         assertRestored()
+    end)
+
+    it("names the colour keys the conversion to black and white removed, one warning for the photos alike", function()
+        setup({ colour = { Vibrance = 0, Saturation = 0, HueAdjustmentBlue = -10, SaturationAdjustmentRed = 20 } })
+        local context = helper.requestContext()
+        local result = Handler.set({ photo_ids = { "1", "/2.arw" }, treatment = "black_and_white" }, context)
+        local removed = { "HueAdjustmentBlue", "Saturation", "SaturationAdjustmentRed", "Vibrance" }
+        assert.are.same({ removed, removed }, { result.data.results[1].removed, result.data.results[2].removed })
+        assert.is_nil(result.unknown)
+        assert.are.same({
+            "Lightroom removed " .. table.concat(removed, ", ") .. " from photos 1, 2 on the switch to black and white",
+        }, context.warnings)
+    end)
+
+    it("names the Gray Mixer keys the conversion to color removed", function()
+        setup({ gray = { GrayMixerRed = 10, GrayMixerBlue = -20 } })
+        local context = helper.requestContext()
+        local result = Handler.set({ photo_ids = { "1" }, treatment = "color" }, context)
+        local removed = { "GrayMixerBlue", "GrayMixerRed" }
+        assert.are.same(removed, result.data.results[1].removed)
+        assert.is_false(result.data.results[1].convert_to_grayscale)
+        assert.are.same(
+            { "Lightroom removed GrayMixerBlue, GrayMixerRed from photo 1 on the switch to color" },
+            context.warnings
+        )
     end)
 
     it("switches back to color", function()

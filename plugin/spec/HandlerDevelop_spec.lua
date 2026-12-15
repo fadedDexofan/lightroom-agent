@@ -876,11 +876,14 @@ describe("HandlerDevelop.exportDevelopPreset", function()
 end)
 
 describe("HandlerDevelop.applyDevelopPreset", function()
-    local function droppingAfterApply(photo, key)
+    local function droppingAfterApply(photo, ...)
+        local keys = { ... }
         local apply = photo.applyDevelopPreset
         photo.applyDevelopPreset = function(...)
             apply(...)
-            photo:getDevelopSettings()[key] = nil
+            for _, key in ipairs(keys) do
+                photo:getDevelopSettings()[key] = nil
+            end
         end
         return photo
     end
@@ -908,6 +911,179 @@ describe("HandlerDevelop.applyDevelopPreset", function()
             end
         end)
     end
+
+    local HUES = { "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta" }
+    local COLOUR_KEYS, GRAY_MIXER_KEYS = { "Saturation", "Vibrance" }, {}
+    for _, hue in ipairs(HUES) do
+        for _, part in ipairs({ "Hue", "Saturation", "Luminance" }) do
+            COLOUR_KEYS[#COLOUR_KEYS + 1] = part .. "Adjustment" .. hue
+        end
+        GRAY_MIXER_KEYS[#GRAY_MIXER_KEYS + 1] = "GrayMixer" .. hue
+    end
+    table.sort(COLOUR_KEYS)
+    table.sort(GRAY_MIXER_KEYS)
+
+    local function heldKeys(keys, extra)
+        local settings = {}
+        for _, key in ipairs(keys) do
+            settings[key] = 0
+        end
+        for key, value in pairs(extra) do
+            settings[key] = value
+        end
+        return settings
+    end
+
+    local function treatedAfterApply(photo, grayscale, keys)
+        local apply = photo.applyDevelopPreset
+        photo.applyDevelopPreset = function(...)
+            apply(...)
+            local stored = photo:getDevelopSettings()
+            stored.ConvertToGrayscale = grayscale
+            for _, key in ipairs(keys) do
+                stored[key] = nil
+            end
+        end
+        return photo
+    end
+
+    local function presetCall(route, photo, presetName, settings)
+        local preset = fakePreset(presetName, { settings = settings })
+        local catalog, Handler = setup({ photos = { photo }, folders = { fakeFolder("Lightroom", { preset }) } })
+        local context = helper.requestContext()
+        if route == "apply" then
+            return Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = presetName }, context), context
+        end
+        local apply = Handler.temporaryDevelopment(context, catalog, { preset = { preset_name = presetName } })
+        local class, reason = helper.outcomeOf(function() apply(photo, {}, 0) end, context)
+        return { class = class, reason = reason }, context
+    end
+
+    local function colourPhoto()
+        return helper.fakePhoto({
+            id = "1",
+            fileFormat = "RAW",
+            developSettings = heldKeys(COLOUR_KEYS, {
+                ConvertToGrayscale = false,
+                HueAdjustmentBlue = -10,
+                SaturationAdjustmentRed = 20,
+                LuminanceAdjustmentGreen = 15,
+                GrainAmount = 0,
+            }),
+        })
+    end
+
+    local function blackAndWhitePhoto()
+        return helper.fakePhoto({
+            id = "1",
+            fileFormat = "RAW",
+            developSettings = heldKeys(GRAY_MIXER_KEYS, { ConvertToGrayscale = true, GrayMixerRed = -12 }),
+        })
+    end
+
+    for _, case in ipairs({
+        {
+            name = "the colour keys the recorded Muted B&W preset removes through its Look",
+            photo = colourPhoto,
+            preset = "muted_bw",
+            grayscale = true,
+            dropped = COLOUR_KEYS,
+            warning = "Lightroom removed "
+                .. table.concat(COLOUR_KEYS, ", ")
+                .. " from photo 1 on the switch to black and white",
+        },
+        {
+            name = "the Gray Mixer keys Lightroom's colour preset PG02 removes from a black and white photo",
+            photo = blackAndWhitePhoto,
+            preset = "pg02",
+            grayscale = false,
+            dropped = GRAY_MIXER_KEYS,
+            warning = "Lightroom removed "
+                .. table.concat(GRAY_MIXER_KEYS, ", ")
+                .. " from photo 1 on the switch to color",
+        },
+    }) do
+        for _, route in ipairs({ "apply", "temporary copy" }) do
+            it("names " .. case.name .. " on " .. route .. " and answers done", function()
+                local photo = treatedAfterApply(case.photo(), case.grayscale, case.dropped)
+                local reply, context = presetCall(route, photo, case.preset, helper.recordedPreset(case.preset))
+                if route == "apply" then
+                    assert.is_nil(reply.unknown)
+                    assert.are.equal(1, reply.data.applied)
+                    assert.are.same({ { photo_id = "1", keys = case.dropped } }, reply.data.removed)
+                    assert.are.same({ case.warning }, reply.warnings)
+                else
+                    assert.are.equal("answered", reply.class, tostring(reply.reason))
+                    assert.are.same({ case.warning }, context.warnings)
+                end
+            end)
+        end
+    end
+
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        it("keeps a key Lightroom lost beside the Muted B&W conversion unknown on " .. route, function()
+            local dropped = { "GrainAmount" }
+            for _, key in ipairs(COLOUR_KEYS) do
+                dropped[#dropped + 1] = key
+            end
+            local photo = treatedAfterApply(colourPhoto(), true, dropped)
+            local reply = presetCall(route, photo, "muted_bw", helper.recordedPreset("muted_bw"))
+            local reason = route == "apply" and reply.unknown[1].reason or reply.reason
+            if route ~= "apply" then assert.are.equal("unknown", reply.class) end
+            assert.are.equal("Lightroom shows no GrainAmount after the write", reason:match("^[^;]*"))
+        end)
+
+        it("keeps colour keys lost without a conversion unknown on " .. route, function()
+            local photo = treatedAfterApply(colourPhoto(), false, COLOUR_KEYS)
+            local reply = presetCall(route, photo, "muted_bw", helper.recordedPreset("muted_bw"))
+            local reason = route == "apply" and reply.unknown[1].reason or reply.reason
+            if route ~= "apply" then assert.are.equal("unknown", reply.class) end
+            assert.matches("Lightroom shows no HueAdjustmentAqua, HueAdjustmentBlue", reason, 1, true)
+        end)
+    end
+
+    it("names the colour keys a temporary black and white profile removes", function()
+        local photo = helper.fakePhoto({
+            id = "1",
+            fileFormat = "RAW",
+            cameraModel = "Canon EOS R7",
+            applyClears = { "Vibrance", "HueAdjustmentBlue" },
+            developSettings = {
+                CameraProfile = "Adobe Standard",
+                ConvertToGrayscale = false,
+                Look = { Name = "Adobe Color", UUID = "COLOR" },
+                Vibrance = 0,
+                HueAdjustmentBlue = -10,
+            },
+        })
+        local catalog, Handler = setup({ photos = { photo } })
+        local context = helper.requestContext()
+        local apply = Handler.temporaryDevelopment(context, catalog, {
+            profile = {
+                candidates = {
+                    {
+                        kind = "look",
+                        group = "Adobe Raw",
+                        name = "Adobe Monochrome",
+                        uuid = "MONO",
+                        base = "Adobe Standard",
+                        raw = true,
+                        monochrome = true,
+                        settings = {
+                            CameraProfile = "Adobe Standard",
+                            ConvertToGrayscale = true,
+                            Look = { Name = "Adobe Monochrome", UUID = "MONO" },
+                        },
+                    },
+                },
+                bases = { { kind = "dcp", camera = "Canon EOS R7", name = "Adobe Standard" } },
+            },
+        })
+        apply(photo, {}, 0)
+        assert.are.same({
+            "Lightroom removed HueAdjustmentBlue, Vibrance from photo 1 on the switch to black and white",
+        }, context.warnings)
+    end)
 
     for _, route in ipairs({ "apply", "temporary copy" }) do
         for _, case in ipairs({
@@ -6591,10 +6767,84 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
         local _, Handler = setup({ photos = { source, target } })
         local reply = copySettings(Handler)
         assert.is_nil(reply.unknown)
-        assert.is_nil(reply.warnings)
+        assert.are.same(
+            { "Lightroom removed ExtendedToneCurvePV2012 from photo 11 on the switch of HDREditMode to 0" },
+            reply.warnings
+        )
+        assert.are.same({ { photo_id = "11", keys = { "ExtendedToneCurvePV2012" } } }, reply.data.removed)
         assert.are.equal(1, reply.data.copied)
         assert.are.same({ 0, 0, 128, 100, 255, 255 }, target:getDevelopSettings().ToneCurvePV2012)
     end)
+
+    it("confirms a named copy of HDREditMode alone that turns HDR off and removes the extended curve", function()
+        local source = copyPhoto("10", { HDREditMode = 0 })
+        local target = copyPhoto("11", {
+            HDREditMode = 1,
+            ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
+        }, { applyClears = { "ExtendedToneCurvePV2012" } })
+        local _, Handler = setup({ photos = { source, target } })
+        local reply = copySettings(Handler, { "HDREditMode" })
+        assert.is_nil(reply.unknown)
+        assert.are.same(
+            { "Lightroom removed ExtendedToneCurvePV2012 from photo 11 on the switch of HDREditMode to 0" },
+            reply.warnings
+        )
+        assert.are.same({ { photo_id = "11", keys = { "ExtendedToneCurvePV2012" } } }, reply.data.removed)
+    end)
+
+    it("keeps a named HDREditMode copy unknown when a setting it did not write changed beside the removal", function()
+        local source = copyPhoto("10", { HDREditMode = 0 })
+        local target = copyPhoto("11", {
+            HDREditMode = 1,
+            Exposure2012 = 0,
+            ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
+        }, { applyClears = { "ExtendedToneCurvePV2012" }, applyAlso = { Exposure2012 = 1 } })
+        local _, Handler = setup({ photos = { source, target } })
+        local reply = copySettings(Handler, { "HDREditMode" })
+        assert.are.equal(1, #reply.unknown)
+        assert.are.equal(
+            "settings the copy did not write changed: Exposure2012 (was 0, now 1)",
+            reply.unknown[1].reason:match("^[^;]*")
+        )
+    end)
+
+    for _, case in ipairs({
+        {
+            name = "when HDR was already off",
+            target = { HDREditMode = 0 },
+            meta = { applyClears = { "ExtendedToneCurvePV2012" } },
+            changed = "ExtendedToneCurvePV2012 (was a list of 4, now absent)",
+        },
+        {
+            name = "when the target held no HDREditMode",
+            target = {},
+            meta = { applyClears = { "ExtendedToneCurvePV2012" } },
+            changed = "ExtendedToneCurvePV2012 (was a list of 4, now absent)",
+        },
+        {
+            name = "when Lightroom rewrote the extended curve instead of removing it",
+            target = { HDREditMode = 1 },
+            meta = { applyAlso = { ExtendedToneCurvePV2012 = { 0, 0, 128, 140, 255, 255 } } },
+            changed = "ExtendedToneCurvePV2012 (was a list of 4, now a list of 6)",
+        },
+    }) do
+        it("keeps a named HDREditMode copy unknown " .. case.name, function()
+            local source = copyPhoto("10", { HDREditMode = 0 })
+            local settings = { ExtendedToneCurvePV2012 = { 0, 0, 255, 255 } }
+            for key, value in pairs(case.target) do
+                settings[key] = value
+            end
+            local target = copyPhoto("11", settings, case.meta)
+            local _, Handler = setup({ photos = { source, target } })
+            local reply = copySettings(Handler, { "HDREditMode" })
+            assert.are.equal(1, #(reply.unknown or {}))
+            assert.are.equal(
+                "settings the copy did not write changed: " .. case.changed,
+                reply.unknown[1].reason:match("^[^;]*")
+            )
+            assert.is_nil(reply.data)
+        end)
+    end
 
     for _, case in ipairs({
         { { GrainSeed = -999999 }, "GrainSeed is unavailable" },
@@ -7413,7 +7663,7 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
         }, reply.data.results)
         assert.are.same({ { photo_id = "1", keys = { "ExtendedToneCurvePV2012" } } }, reply.data.removed)
         assert.are.same(
-            { "Lightroom removed ExtendedToneCurvePV2012 from photo 1 on the write of HDREditMode 0" },
+            { "Lightroom removed ExtendedToneCurvePV2012 from photo 1 on the switch of HDREditMode to 0" },
             reply.warnings
         )
     end)
@@ -7821,7 +8071,7 @@ describe("HandlerDevelop.setDevelopSettings", function()
         assert.are.same({ HDREditMode = 0 }, r.data.settings)
         assert.are.same({ { photo_id = "1", keys = curves } }, r.data.removed)
         assert.are.same({
-            "Lightroom removed " .. table.concat(curves, ", ") .. " from photo 1 on the write of HDREditMode 0",
+            "Lightroom removed " .. table.concat(curves, ", ") .. " from photo 1 on the switch of HDREditMode to 0",
         }, r.warnings)
         assert.is_nil(r.problem)
         assert.is_nil(r.unknown)

@@ -141,14 +141,17 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       .sort(),
     DEVELOP_KEYS: DEVELOP_KEYS.map((key): LuaValue => ({
       name: key.name,
+      kind: key.kind,
       ...(transfersStyle(key) ? { style: true } : {}),
       ...(key.kind === "number" && key.precision !== undefined ? { precision: key.precision } : {}),
       ...(key.kind === "curve" ? { extended: key.extended } : {}),
       ...(key.writtenWith ? { writtenWith: key.writtenWith } : {}),
       ...(key.derives ? { derives: [...key.derives] } : {}),
-      ...(key.removes ? { removes: { value: key.removes.value, keys: [...key.removes.keys] } } : {}),
+      ...(key.removes
+        ? { removes: key.removes.map(({ value, keys, on }): LuaValue => ({ value, keys: [...keys], on })) }
+        : {}),
     })),
-    TREATMENT_KEYS,
+    GRAY_MIXER_KEYS: TREATMENT_KEYS.black_and_white,
     WHITE_BALANCE_KEYS,
     LOCAL_KEYS: LOCAL_KEYS.map(({ range: _range, ...key }): LuaValue => key),
     EXPORT_SETTINGS: EXPORT_SETTINGS.map(({ name, type, values, rendering }): LuaValue => ({

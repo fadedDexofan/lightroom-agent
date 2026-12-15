@@ -112,6 +112,82 @@ function SettingsChanges.compare(before, after, options)
     return result
 end
 
+local SWITCHES = {}
+for _, key in ipairs(Contract.DEVELOP_KEYS) do
+    if key.removes then SWITCHES[#SWITCHES + 1] = key end
+end
+
+local function modeOf(reading, key)
+    if reading:state(key) == "unavailable" then return nil, false end
+    local value = reading.settings[key]
+    if KEYS[key].kind == "boolean" then return value == true, true end
+    return value, value ~= nil
+end
+
+function SettingsChanges.grayscale(reading) return (modeOf(reading, "ConvertToGrayscale")) end
+
+function SettingsChanges.removable(before, after)
+    local keys, named, causes, switched = {}, {}, {}, {}
+    for _, key in ipairs(SWITCHES) do
+        local was, wasKnown = modeOf(before, key.name)
+        local now, nowKnown = modeOf(after, key.name)
+        for _, rule in ipairs(key.removes) do
+            if wasKnown and nowKnown and was ~= rule.value and now == rule.value then
+                switched[key.name] = now
+                causes[#causes + 1] = rule.on
+                for _, removed in ipairs(rule.keys) do
+                    keys[#keys + 1] = removed
+                    named[removed] = true
+                end
+            end
+        end
+    end
+    if #keys == 0 then return nil end
+    table.sort(keys)
+    return { keys = keys, named = named, cause = table.concat(causes, " and "), switched = switched }
+end
+
+function SettingsChanges.removed(before, after, photoId, removable)
+    removable = removable or SettingsChanges.removable(before, after)
+    if not removable then return nil end
+    local keys = {}
+    for _, change in ipairs(SettingsChanges.compare(before, after, { scope = removable.keys }).changes) do
+        if after:state(change.key) == "absent" then keys[#keys + 1] = change.key end
+    end
+    if #keys == 0 then return nil end
+    return { photo_id = photoId, keys = keys, cause = removable.cause }
+end
+
+function SettingsChanges.removedWarnings(removals)
+    local groups, order = {}, {}
+    for _, removal in ipairs(removals) do
+        local label = table.concat(removal.keys, ", ") .. " on " .. removal.cause
+        if not groups[label] then
+            groups[label] = { keys = removal.keys, cause = removal.cause, photos = {} }
+            order[#order + 1] = label
+        end
+        table.insert(groups[label].photos, removal.photo_id)
+    end
+    local warnings = {}
+    for index, label in ipairs(order) do
+        local group = groups[label]
+        warnings[index] = string.format(
+            "Lightroom removed %s from %s %s on %s",
+            table.concat(group.keys, ", "),
+            #group.photos == 1 and "photo" or "photos",
+            table.concat(group.photos, ", "),
+            group.cause
+        )
+    end
+    return warnings
+end
+
+function SettingsChanges.warnRemoved(context, removals)
+    for _, warning in ipairs(SettingsChanges.removedWarnings(removals)) do
+        context:warn(warning)
+    end
+end
+
 function SettingsChanges.unchanged(result) return result.changeCount == 0 and result.unavailableCount == 0 end
 
 function SettingsChanges.unverified(result)
