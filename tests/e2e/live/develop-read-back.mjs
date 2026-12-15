@@ -8,6 +8,7 @@ import { decodedGrid } from "../../../server/dist/catalog/image-codec.js";
 import { DEVELOP_KEYS } from "../../../server/dist/develop/develop-keys.js";
 import { requireRemoval } from "./lib/certification.mjs";
 import { openLiveSession } from "./lib/live-catalog.mjs";
+import { sameRendering } from "./lib/preview.mjs";
 import { createReport } from "./lib/proof.mjs";
 
 const profile = ["LensProfileName", "LensProfileFilename", "LensProfileDigest"];
@@ -97,7 +98,7 @@ export async function runReadBack(session, report, ids) {
       const { grid } = await decodedGrid(Buffer.from(jpeg, "base64"), { edge: 1024 });
       const pixels = createHash("sha256").update(grid.data).digest("hex");
       Object.assign(evidence.calls.at(-1), { saved, pixels });
-      return { reply, pixels };
+      return { reply, route: reply.data.route, pixels, grid };
     };
     const full = (source, target) => answer("copy_develop_settings", { source_photo_id: source, photo_ids: [target] });
     try {
@@ -220,14 +221,14 @@ export async function runReadBack(session, report, ids) {
       const control = await copy(to);
       const corrected = await render(to);
       let previous = await render(control);
-      assert.equal(corrected.pixels, previous.pixels, "Control copy differs before disabling corrections");
+      assert.ok(sameRendering(corrected, previous), "Control copy differs before disabling corrections");
       for (const setting of [
         mode !== "Custom" && "PerspectiveUpright",
         mode !== "Guided" && "LensProfileEnable",
       ].filter(Boolean)) {
         await set(control, { [setting]: 0 });
         const next = await render(control);
-        assert.equal(next.reply.data.route, previous.reply.data.route);
+        assert.equal(next.route, previous.route);
         assert.notEqual(next.pixels, previous.pixels, setting + " made no visible change");
         previous = next;
       }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { encodedCrops } from "../../../../server/dist/catalog/image-codec.js";
 import { runReadBack } from "../develop-read-back.mjs";
 
 const ids = {
@@ -19,6 +20,11 @@ const jpeg = (file) =>
 const normal = jpeg("lines.jpg");
 const corrected = jpeg("saturated.jpg");
 const off = jpeg("two-rows.jpg");
+const reencoded = async (base64) =>
+  (await encodedCrops(Buffer.from(base64, "base64"), { maxBytes: 1 << 24 })).crops[0].jpeg.toString("base64");
+const exported = new Map(
+  await Promise.all([normal, corrected, off].map(async (data) => [data, await reencoded(data)])),
+);
 const own = { LensProfileName: "own", LensProfileFilename: "own.lcp", LensProfileDigest: "abc" };
 const wide = { LensProfileName: "wide", LensProfileFilename: "wide.lcp", LensProfileDigest: "def" };
 const auto = "1,0,0.2,0,1,0,0,0,1";
@@ -134,7 +140,8 @@ async function simulate(fault, calls = []) {
         case "render_photo": {
           if (args.develop && fault === "unknown render")
             return { outcome: "unknown", envelope: { outcome: "unknown", error: "removal not confirmed" } };
-          const route = args.develop && fault !== "private" ? "temporary_copy" : "private";
+          const cold = fault?.startsWith("cold control") && label === "Guided" && !(photo.base in inputs);
+          const route = args.develop && fault !== "private" ? "temporary_copy" : cold ? "export" : "private";
           const data =
             fault === "same pixels"
               ? normal
@@ -143,7 +150,15 @@ async function simulate(fault, calls = []) {
                 : photo.settings.LensProfileEnable
                   ? normal
                   : off;
-          return { ...done({ route }, args.develop && fault !== "temporary" ? [warning("400")] : []), image: { data } };
+          const sent = cold
+            ? fault === "cold control changed" && data === corrected
+              ? normal
+              : exported.get(data)
+            : data;
+          return {
+            ...done({ route }, args.develop && fault !== "temporary" ? [warning("400")] : []),
+            image: { data: sent },
+          };
         }
         case "create_develop_snapshot":
           return done({ results: [{ photo_id: id, snapshot: { id: "snap", name: args.name } }] });
@@ -201,6 +216,14 @@ test("checks target renders, all three presence paths and both snapshot modules"
   }
 });
 
+test("accepts a control copy rendered on the export route within the measured tolerance", async () => {
+  const { rows } = await simulate("cold control");
+  const guided = rows.get("Guided");
+  assert.equal(guided.passed, true, guided.error);
+  const routes = guided.calls.filter(({ tool }) => tool === "render_photo").map(({ reply }) => reply.data.route);
+  assert.deepEqual(routes.slice(0, 2), ["private", "export"]);
+});
+
 for (const spelling of ["equivalent matrix", "late matrix"]) {
   test("accepts the target's " + spelling, async () => {
     const { rows } = await simulate(spelling);
@@ -224,6 +247,7 @@ for (const [fault, row] of [
   ["wrong count", "Guided"],
   ["changed guide", "Guided"],
   ["wrong Guided matrix", "Guided"],
+  ["cold control changed", "Guided"],
   ["no correction", "Guided"],
   ["copy", "copy"],
   ["preset", "preset"],
