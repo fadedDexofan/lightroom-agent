@@ -8,7 +8,7 @@ Before a Develop write, including a crop, a spot edit, a snapshot or a preset, r
 
 - On a connection or build error, read its text: it names the cause and the remedy. Pass the remedy to the person and do not retry in a loop. Lightroom loads a plug-in only when it starts, and only the server that owns the plug-in connection installs it. A different lightroom-agent build in another client is one cause of a loaded-build mismatch: use one build in every client. If the mismatch persists, ask the person to compare the path printed by `install-plugin` with the path enabled in Plug-in Manager.
 - Toolsets: core is always on; `develop`, `masks` or `all` add the rest. They are fixed at server start, so a changed setting needs a restarted server and does not add tools to a running session.
-- Read-only mode hides and refuses every write, including exports, the tools that write files (`export_photo_metadata`, `export_develop_preset`, `get_photo_preview_files`, `get_develop_settings_file`, `resolve_file_names`), `get_photo_detail`, `render_photo`, `get_subject_box` and `cancel_job`. You can still poll `get_job`. `show_module` and the slideshow tools stay available, since they change Lightroom's screen and selection, not the catalog. Reads that use Develop (`describe_develop_keys`, `get_lens_blur`, `list_spots`) can still switch the module, photo or selected mask briefly, then restore the view; they change no photo data of their own, though they commit a pending Develop edit first, as [most calls do](#outcomes-ordering-and-time).
+- Read-only mode hides and refuses every write, including exports, the tools that write files (`export_photo_metadata`, `export_develop_preset`, `get_photo_preview_files`, `get_develop_settings_file`, `resolve_file_names`), `get_photo_detail`, `render_photo`, `get_subject_box` and `cancel_job`. You can still poll `get_job`. Reads that use Develop (`describe_develop_keys`, `get_lens_blur`, `list_spots`) can still switch the module, photo or selected mask briefly, then restore the view; they change no photo data of their own, though they commit a pending Develop edit first, as [most calls do](#outcomes-ordering-and-time).
 - `undo_last_step` undoes the last shared history step, which may be the person's or another plug-in's, and Lightroom can merge recent plug-in writes into one step. Use a snapshot to go back instead, or a recorded value where [the way-back rule](../../SKILL.md#ground-rules) allows it.
 
 ## Identify the catalog and the photos
@@ -71,10 +71,6 @@ The outcome table is in [SKILL.md](../../SKILL.md#read-every-replys-outcome). In
 
 - `set_ai_metadata` stores a private score and reason per photo in the catalog, invisible to IPTC, keywords and exports: the place for your reasons. Read `get_ai_metadata` before replacing earlier notes.
 - `set_keywords` with a dedicated parent (such as `AI Keywords`) keeps a tagging batch removable with `remove_keyword_subtree`.
-
-## Modules and slideshow
-
-Lightroom reports no playing state: while a slideshow plays, call `stop_slideshow` before any other call. When it answers `restored` false with a warning naming a part it could not restore, call it again to retry. When the warning says no captured view is held (after a plug-in reload, say), tell the person the previous view cannot be restored by the tools.
 
 ## Tasks that stay in Lightroom's window
 

@@ -1124,10 +1124,7 @@ for (const [name, phases, problem] of [
     const session = {
       toolOrThrow: async (tool, args) => {
         calls.push(tool);
-        if (tool === "show_module") {
-          assert.deepEqual(args, { module: "library" });
-          return { data: { switched: false } };
-        }
+        assert.deepEqual(args, { offset: 0 });
         return { data: { photos: [{ photo_id: "8" }] } };
       },
     };
@@ -1143,17 +1140,49 @@ for (const [name, phases, problem] of [
         }
         return ok;
       },
-      { rangeLog },
+      {
+        rangeLog,
+        showModule: async (module) => {
+          calls.push(`show ${module}`);
+          return { switched: false };
+        },
+      },
     );
     const step = { name, ...observed, added: 1, before: raw([]), after: raw([{}]), admission: admitted() };
     const result = evaluateStep(step);
     if (problem) assert.match(result.problem ?? "", problem);
     else assert.equal(result.passed, true);
-    assert.deepEqual(calls, ["show_module", "get_selected_photos", "write", "show_module", "get_selected_photos"]);
+    assert.deepEqual(calls, ["show Library", "get_selected_photos", "write", "show Library", "get_selected_photos"]);
     assert.deepEqual(observed.rangeView.before, ["8"]);
     assert.deepEqual(observed.rangeView.after, ["8"]);
   });
 }
+
+test("a range write that leaves Lightroom outside Library fails its step", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "range-log-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rangeLog = path.join(dir, "LightroomAgent.log");
+  fs.writeFileSync(rangeLog, "");
+  const shown = [false, true];
+  const observed = await observeCall(
+    { toolOrThrow: async () => ({ data: { photos: [{ photo_id: "8" }] } }) },
+    "7",
+    async () => {
+      fs.appendFileSync(rangeLog, "[info] Phase id=1 action=create_range_mask phase=handler ms=5\n");
+      return ok;
+    },
+    { rangeLog, showModule: async () => ({ switched: shown.shift() }) },
+  );
+  const step = {
+    name: "luminance range",
+    ...observed,
+    added: 1,
+    before: raw([]),
+    after: raw([{}]),
+    admission: admitted(),
+  };
+  assert.equal(evaluateStep(step).problem, "the range write did not return to Library");
+});
 
 for (const [damage, problem] of [
   [{ switched: true }, /Library/],

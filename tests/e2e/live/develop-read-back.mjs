@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { decodedGrid } from "../../../server/dist/catalog/image-codec.js";
 import { DEVELOP_KEYS } from "../../../server/dist/develop/develop-keys.js";
+import { showLightroomModule } from "./lib/ax.mjs";
 import { requireRemoval } from "./lib/certification.mjs";
 import { openLiveSession } from "./lib/live-catalog.mjs";
 import { sameRendering } from "./lib/preview.mjs";
@@ -68,7 +69,7 @@ function requirePresence(settings, keys) {
   for (const key of keys) assert.ok(Object.hasOwn(settings, key), "Missing fixture key " + key);
 }
 
-export async function runReadBack(session, report, ids) {
+export async function runReadBack(session, report, ids, { showModule = showLightroomModule } = {}) {
   const selector = { preset_uuid: ids.preset };
   const keys = [ids.held, ids.missing];
   async function row(label, exercise) {
@@ -94,6 +95,7 @@ export async function runReadBack(session, report, ids) {
     const read = async (id, keys = geometry) =>
       (await answer("get_develop_settings", { photo_ids: [id], keys })).data.photos[0].settings;
     const set = (id, settings) => answer("set_develop_settings", { photo_ids: [id], settings });
+    const show = async (module) => evidence.calls.push({ module, ...(await showModule(module)) });
     const render = async (id, develop) => {
       const reply = await answer("render_photo", { photo_ids: [id], size: 1024, ...(develop ? { develop } : {}) });
       const jpeg = reply.image.data;
@@ -105,7 +107,7 @@ export async function runReadBack(session, report, ids) {
     };
     const full = (source, target) => answer("copy_develop_settings", { source_photo_id: source, photo_ids: [target] });
     try {
-      await exercise({ answer, copy, read, set, render, full, evidence });
+      await exercise({ answer, copy, read, set, show, render, full, evidence });
       const removal = await answer("remove_photos_from_catalog", { photo_ids: evidence.copies, confirm: true });
       requireRemoval(removal, evidence.copies.length);
     } catch (error) {
@@ -295,12 +297,12 @@ export async function runReadBack(session, report, ids) {
       }
     });
   }
-  for (const module of ["library", "develop"]) {
-    await row("snapshot " + module, async ({ answer, copy, read, set }) => {
+  for (const module of ["Library", "Develop"]) {
+    await row("snapshot " + module.toLowerCase(), async ({ answer, copy, read, set, show }) => {
       const id = await copy(ids.target);
       await set(id, { Exposure2012: 1 });
       assert.equal((await read(id, ["Exposure2012"])).Exposure2012, 1);
-      const name = "LRAGENT snapshot " + module + " " + Date.now();
+      const name = "LRAGENT snapshot " + module.toLowerCase() + " " + Date.now();
       const created = await answer("create_develop_snapshot", { photo_ids: [id], name });
       const { snapshot, photo_id } = created.data.results[0];
       assert.equal(photo_id, id);
@@ -309,7 +311,7 @@ export async function runReadBack(session, report, ids) {
       assert.ok(snapshot_id);
       await set(id, { Exposure2012: -1 });
       assert.equal((await read(id, ["Exposure2012"])).Exposure2012, -1);
-      assert.equal((await answer("show_module", { module })).data.module, module);
+      await show(module);
       const reply = await answer("apply_develop_snapshot", { photo_ids: [id], snapshot_id });
       const after = await read(id, ["Exposure2012"]);
       assert.ok(

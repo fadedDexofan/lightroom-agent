@@ -13,6 +13,7 @@ import {
   chooseModalButton,
   parseModalWindows,
   quitRefusal,
+  showLightroomModule,
   takeScreenshot,
   watchModalsWhile,
 } from "../lib/ax.mjs";
@@ -116,6 +117,61 @@ test("the active module is the last part of Lightroom's main window title", () =
   );
   assert.equal(activeModule(["Lightroom Plug-in Manager"]), null);
 });
+
+function moduleSwitch(reads, { front = async () => {} } = {}) {
+  const events = [];
+  let clock = 0;
+  const switched = showLightroomModule("Develop", {
+    read: () => {
+      const shown = reads.length > 1 ? reads.shift() : reads[0];
+      events.push(`read ${shown}`);
+      return shown;
+    },
+    ensureFront: async () => {
+      events.push("front");
+      await front();
+    },
+    press: async (item) => events.push(`press ${item}`),
+    now: () => clock,
+    wait: async (ms) => {
+      clock += ms;
+    },
+  });
+  return { switched, events };
+}
+
+test("the module switch presses Window > module only after Lightroom is confirmed in front, and reads it back", async () => {
+  const { switched, events } = moduleSwitch(["Library", "Library", "Develop"]);
+  assert.deepEqual(await switched, { switched: true });
+  assert.deepEqual(events, ["read Library", "front", "press   Develop", "read Library", "read Develop"]);
+  const already = moduleSwitch(["Develop"]);
+  assert.deepEqual(await already.switched, { switched: false });
+  assert.deepEqual(already.events, ["read Develop"]);
+});
+
+test("the module switch presses nothing when Lightroom cannot be brought to the front", async () => {
+  const refusal = 'refusing to send input: frontmost process is "Terminal", not Adobe Lightroom Classic';
+  const { switched, events } = moduleSwitch(["Library"], {
+    front: async () => {
+      throw new Error(refusal);
+    },
+  });
+  await assert.rejects(switched, { message: refusal });
+  assert.deepEqual(events, ["read Library", "front"]);
+});
+
+for (const [shown, named] of [
+  ["Library", "the Library module"],
+  [null, "no module"],
+]) {
+  test(`the module switch refuses when Lightroom reads back ${named}`, async () => {
+    const { switched, events } = moduleSwitch([shown]);
+    await assert.rejects(switched, {
+      message: `refusing to go on: Lightroom shows ${named}, not Develop, 10 s after Window > Develop`,
+    });
+    assert.equal(events.filter((event) => event.startsWith("press")).length, 1);
+  });
+}
 
 test("the open catalog is read from Lightroom's main window title", () => {
   const requested = "/Users/me/Pictures/Lightroom/Lightroom Catalog.lrcat";

@@ -175,10 +175,9 @@ local function switchTo(catalog, state, step, sources, photos)
     return DevelopSession.showSources(catalog, state, sources)
 end
 
-local function withSourceFallback(catalog, photos, state, toAllPhotos)
-    local function select(timeoutSeconds)
-        return DevelopSession.selectExactly(catalog, photos[1], photos, timeoutSeconds)
-    end
+local function selectAlone(catalog, photo, state)
+    local photos = { photo }
+    local function select(timeoutSeconds) return DevelopSession.selectExactly(catalog, photo, photos, timeoutSeconds) end
     if state.allPhotos then return select(SELECT_TIMEOUT_SECONDS) end
     if select(FIRST_TRY_SECONDS) then return true end
     if not state.folder then
@@ -190,15 +189,10 @@ local function withSourceFallback(catalog, photos, state, toAllPhotos)
             end
         end
     end
-    if not toAllPhotos then return false end
     if not switchTo(catalog, state, "All Photographs", { catalog.kAllPhotos }, photos) then return false end
     state.allPhotos = true
     return select(SELECT_TIMEOUT_SECONDS)
 end
-
-local function selectAlone(catalog, photo, state) return withSourceFallback(catalog, { photo }, state, true) end
-
-function DevelopSession.selectTogether(catalog, photos, state) return withSourceFallback(catalog, photos, state, false) end
 
 function DevelopSession.requireAlone(catalog, photo, state)
     if not selectAlone(catalog, photo, state) then
@@ -206,7 +200,7 @@ function DevelopSession.requireAlone(catalog, photo, state)
     end
 end
 
-function DevelopSession.captureView(catalog)
+local function captureView(catalog)
     local active = catalog:getTargetPhoto()
     return {
         module = LrApplicationView.getCurrentModuleName(),
@@ -254,7 +248,7 @@ local function restoreSelection(catalog, view, restore)
     return "restoring the previous selection raised: " .. message
 end
 
-function DevelopSession.restoreView(catalog, view, state, restore)
+local function restoreView(catalog, view, state, restore)
     local problems = {}
     if view.module ~= LrApplicationView.getCurrentModuleName() then
         attemptRestore("module", LrApplicationView.switchToModule, view.module)
@@ -271,30 +265,7 @@ function DevelopSession.restoreView(catalog, view, state, restore)
     return problems
 end
 
-function DevelopSession.viewProblem(catalog, view)
-    if view.module ~= LrApplicationView.getCurrentModuleName() then
-        return "the " .. tostring(view.module) .. " module is not showing"
-    end
-    if view.sources and not PhotoSources.showing(catalog, view.sources) then
-        return "the previous source is not showing"
-    end
-    local photos = PhotoLookup.inCatalog(catalog, view.selection)
-    if #photos > 0 then
-        local active = activeAmong(photos, view.active)
-        local observation = observe(catalog)
-        if not shows(observation, active, photos) then
-            return string.format(
-                "the previous selection is not showing: it had %s, and Lightroom shows %s",
-                describeSelection(active, photos),
-                describeSelection(observation.active, observation.selected)
-            )
-        end
-    elseif catalog:getTargetPhoto() ~= nil then
-        return "the selection is not cleared"
-    end
-end
-
-function DevelopSession.warnUnrestored(context, problems)
+local function warnUnrestored(context, problems)
     if #problems == 0 then return end
     local warning = context.title .. " could not restore the view: " .. table.concat(problems, "; ")
     Log.warn(warning)
@@ -347,15 +318,15 @@ local function runBody(context, catalog, restore, body)
     local state = {}
     local mark = context.ledger:mark()
     local ok, result = LrTasks.pcall(function()
-        if restore then state.view = DevelopSession.captureView(catalog) end
+        if restore then state.view = captureView(catalog) end
         return body(state)
     end)
     if context.ledger:controllerWroteSince(mark) then DevelopSession.commitPendingEdits() end
     if state.view then
         local restoringAt = LrDate.currentTime()
-        local restored, problems = LrTasks.pcall(DevelopSession.restoreView, catalog, state.view, state, restore)
+        local restored, problems = LrTasks.pcall(restoreView, catalog, state.view, state, restore)
         context:phaseSince("view_restore", restoringAt)
-        DevelopSession.warnUnrestored(context, restored and problems or { tostring(problems) })
+        warnUnrestored(context, restored and problems or { tostring(problems) })
     end
     if not ok then error(result, 0) end
     return result

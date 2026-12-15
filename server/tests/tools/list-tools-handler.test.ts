@@ -490,21 +490,14 @@ describe('Develop-driving reads', () => {
       'describe_develop_keys',
       'get_lens_blur',
       'list_spots',
-      'show_module',
-      'start_slideshow',
-      'stop_slideshow',
     ]);
     const described = (name: string) => TOOL_DEFINITIONS.find((tool) => tool.name === name)!.description;
     for (const contract of reads) {
       expect(described(contract.name)).toContain('Runs one at a time with other Develop calls');
       expect(described(contract.name)).toContain('commits any slider change');
-    }
-    for (const name of ['describe_develop_keys', 'get_lens_blur', 'list_spots']) {
-      expect(described(name)).toContain('Opens the photo in Develop, then restores module, source and selection');
-    }
-    for (const name of ['show_module', 'start_slideshow', 'stop_slideshow']) {
-      expect(described(name)).not.toContain('Opens the photo in Develop');
-      expect(described(name)).not.toContain('restores module, source and selection');
+      expect(described(contract.name)).toContain(
+        'Opens the photo in Develop, then restores module, source and selection',
+      );
     }
   });
 

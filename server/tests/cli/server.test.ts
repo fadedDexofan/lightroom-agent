@@ -66,9 +66,6 @@ const TOOL_CLASSES: Record<string, 'read-only' | 'additive' | 'destructive'> = {
   list_export_presets: 'read-only',
   get_job: 'read-only',
   cancel_job: 'additive',
-  show_module: 'read-only',
-  start_slideshow: 'read-only',
-  stop_slideshow: 'read-only',
   list_develop_presets: 'read-only',
   get_develop_preset: 'read-only',
   compare_develop_presets: 'read-only',
@@ -821,9 +818,6 @@ describe('createMcpServer', () => {
       'list_export_presets',
       'get_job',
       'cancel_job',
-      'show_module',
-      'start_slideshow',
-      'stop_slideshow',
     ];
 
     it.each([undefined, '', '   ', 'core'])('toolset %o lists only approved core tools', async (toolsets) => {

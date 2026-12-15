@@ -41,8 +41,7 @@ function quote(text) {
   return `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-export async function clickMenuItem(menuName, itemNamePrefix) {
-  await ensureLightroomFrontmost();
+function pressMenuItem(menuName, itemNamePrefix) {
   return osascript(`
 tell application "System Events" to tell process "${LIGHTROOM_PROCESS_NAME}"
   set theMenu to menu ${quote(menuName)} of menu bar 1
@@ -58,6 +57,11 @@ tell application "System Events" to tell process "${LIGHTROOM_PROCESS_NAME}"
   end repeat
   error "menu item not found: ${menuName} > ${itemNamePrefix}"
 end tell`);
+}
+
+export async function clickMenuItem(menuName, itemNamePrefix) {
+  await ensureLightroomFrontmost();
+  return pressMenuItem(menuName, itemNamePrefix);
 }
 
 const FIELD_SEPARATOR = "\u001f";
@@ -372,6 +376,33 @@ function lightroomWindowNames() {
 
 export function lightroomModule() {
   return activeModule(lightroomWindowNames());
+}
+
+export async function showLightroomModule(
+  module,
+  {
+    timeoutMs = 10_000,
+    pollMs = 250,
+    read = lightroomModule,
+    ensureFront = ensureLightroomFrontmost,
+    press = (item) => pressMenuItem("Window", item),
+    now = Date.now,
+    wait = sleep,
+  } = {},
+) {
+  if (read() === module) return { switched: false };
+  await ensureFront();
+  await press(`  ${module}`);
+  const deadline = now() + timeoutMs;
+  for (;;) {
+    const shown = read();
+    if (shown === module) return { switched: true };
+    if (now() >= deadline)
+      throw new Error(
+        `refusing to go on: Lightroom shows ${shown === null ? "no module" : `the ${shown} module`}, not ${module}, ${timeoutMs / 1000} s after Window > ${module}`,
+      );
+    await wait(pollMs);
+  }
 }
 
 export function catalogWindowState(windowNames, catalogPath) {

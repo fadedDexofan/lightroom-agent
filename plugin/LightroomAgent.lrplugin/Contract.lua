@@ -93,9 +93,6 @@ return {
         set_rating_and_flag = { "catalog/HandlerOrganization", "setRatingAndFlag" },
         set_reflection_removal = { "spots/HandlerRemovePanel", "setReflectionRemoval" },
         set_treatment = { "develop/HandlerTreatment", "set" },
-        show_module = { "views/HandlerModules", "showModule" },
-        start_slideshow = { "views/HandlerModules", "startSlideshow" },
-        stop_slideshow = { "views/HandlerModules", "stopSlideshow" },
         summarize_develop_settings = { "develop/HandlerStyleSummary", "summarize" },
         undo_last_step = { "catalog/HandlerUndo", "undoLastStep" },
         update_ai_settings = { "masks/HandlerAiSettings", "updateAISettings" },
@@ -108,7 +105,7 @@ return {
         write_profile = { "develop/HandlerDevelop", "setProfile" },
     },
     FRAME_CHANGED = "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview",
-    REFUSED_WHILE_CROPPING = { "apply_auto_adjustments", "apply_denoise", "apply_develop_snapshot", "apply_guided_upright", "create_range_mask", "create_spot", "create_virtual_copies", "delete_develop_snapshot", "delete_spot", "enhance_photo", "get_lens_blur", "list_spots", "read_develop_ranges", "remove_distracting_people", "remove_photos_from_catalog", "render_copy", "reset_develop_adjustments", "set_lens_blur", "set_process_version", "set_reflection_removal", "set_treatment", "show_module", "start_slideshow", "stop_slideshow", "update_spot" },
+    REFUSED_WHILE_CROPPING = { "apply_auto_adjustments", "apply_denoise", "apply_develop_snapshot", "apply_guided_upright", "create_range_mask", "create_spot", "create_virtual_copies", "delete_develop_snapshot", "delete_spot", "enhance_photo", "get_lens_blur", "list_spots", "read_develop_ranges", "remove_distracting_people", "remove_photos_from_catalog", "render_copy", "reset_develop_adjustments", "set_lens_blur", "set_process_version", "set_reflection_removal", "set_treatment", "update_spot" },
     DEVELOP_KEYS = {
         {
             name = "WhiteBalance",
@@ -591,8 +588,6 @@ return {
     DISTRACTING_PEOPLE_SECONDS = { detection = 30, steady = 3, removal = 30, undo = 10 },
     REFLECTION_REMOVAL_WAIT_SECONDS = 40,
     GENERATIVE_REMOVE_SECONDS = 30,
-    SLIDESHOW_MINIMUM_TEXT = "start_slideshow takes at least two different photos: with one photo selected, Lightroom plays the whole filmstrip",
-    SLIDESHOW_STOP_HOLD_SECONDS = 3,
     STORED_MASK_DECIMAL_PLACES = 6,
     STYLE_SUMMARY_MIN_RATING = 4,
     STYLE_SUMMARY_PHOTO_LIMIT = 200,
@@ -608,5 +603,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.1",
-    BUILD = "86c1216641900a6e",
+    BUILD = "93d922c72063ca30",
 }
