@@ -554,7 +554,7 @@ describe('get_photo_previews', () => {
     try {
       const { handler, call } = batch((id) => {
         if (id !== 2) return rendered(halves(32, 16), id as number);
-        vi.advanceTimersByTime(20_001);
+        vi.advanceTimersByTime(20_000);
         return {
           id: 'preview',
           result: { failed: [{ photo_id: '2', reason: "Preview not ready before the request's time ran out" }] },
@@ -895,6 +895,52 @@ describe('the batch preview tools', () => {
         expect(call).toHaveBeenCalledTimes(Math.ceil(stated[0] / 2));
       } finally {
         vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    ['get_photo_previews', 'render_preview'],
+    ['get_photo_preview_files', 'render_preview'],
+    ['get_photo_stats', 'render_preview'],
+    ['find_duplicate_groups', 'render_duplicate_preview'],
+  ])(
+    '%s answers its first photo failed when that photo declines only at the start limit, so the resend reaches the next',
+    async (name, action) => {
+      const reason =
+        "Lightroom's thumbnail of photo 914 was the copy it kept from Develop, which can predate the photo's latest edits, and the call's time ran out before a fresh one arrived";
+      const call = vi.fn(async (_action: string, params: unknown, timeout?: number): Promise<PluginResponse> => {
+        const id = (params as { photo_ids: number[] }).photo_ids[0];
+        if (id !== 914) return rendered(halves(32, 16), id);
+        vi.advanceTimersByTime((timeout ?? 0) - 10_000 + 5);
+        return { id: 'preview', result: { failed: [{ photo_id: '914', reason, cause: 'live_thumbnail' } as never] } };
+      });
+      const handler = createCallToolHandler({ admitted: () => 0, dispatcher: { call } });
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'late-decline-test-'));
+      const args = (photo_ids: unknown[]) =>
+        name === 'get_photo_preview_files' ? { photo_ids, folder } : { photo_ids };
+      vi.useFakeTimers();
+      try {
+        const first = envelopeOf(await handler(name, args([914, 915])));
+        expect(first.failed).toEqual([
+          {
+            photo_id: '914',
+            reason: `${reason}. To see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode).`,
+          },
+        ]);
+        expect(first.remaining).toEqual([915]);
+        const second = envelopeOf(await handler(name, args(first.remaining as unknown[])));
+        expect(second.outcome).toBe('done');
+        expect(second.remaining).toBeUndefined();
+        expect(
+          call.mock.calls.map(([sent, params]) => [sent, (params as { photo_ids: number[] }).photo_ids[0]]),
+        ).toEqual([
+          [action, 914],
+          [action, 915],
+        ]);
+      } finally {
+        vi.useRealTimers();
+        fs.rmSync(folder, { recursive: true, force: true });
       }
     },
   );

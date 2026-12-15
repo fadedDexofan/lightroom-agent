@@ -68,6 +68,7 @@ import {
   photoIdArray,
   singlePhotoIds,
   OUTDATED_AI_SETTINGS,
+  BATCH_LATE_FAILURE,
   BATCH_START_LIMIT,
   BULK_FOLDER_PROPERTIES,
   bulkFolderIsAbsolute,
@@ -342,7 +343,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get batch photo previews",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoPreviews) },
-    description: `Get JPEG thumbnails for 1–${MAX_BATCH_PREVIEW_PHOTOS} photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget ${BATCH_BUDGET_BYTES / 1024 / 1024} MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    description: `Get JPEG thumbnails for 1–${MAX_BATCH_PREVIEW_PHOTOS} photos in input order for culling. Each preview names its photo_id and 1-based image_index, with width, height, bytes and scaled_by_server as in get_photo_preview; a photo that cannot be rendered is failed, the others still arrive; a photo Lightroom answers it has no preview pixels for is asked again within the time, which can leave the photos after it remaining. Total budget ${BATCH_BUDGET_BYTES / 1024 / 1024} MiB. Photos not reached by ${BATCH_START_LIMIT} or beyond the budget are remaining; resend them. ${BATCH_LATE_FAILURE} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -365,7 +366,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get photo preview files",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     run: { server: serverTool(getPhotoPreviewFiles) },
-    description: `Write JPEG thumbnails of up to ${MAX_BULK_PHOTO_IDS} photos to files instead of the reply, one <photo_id>.jpg per photo, to keep a large selection out of context. files lists photo_id, path, bytes, width, height, requested_size and scaled_by_server in input order; sizes and scaling as in get_photo_previews, with no total byte budget. A photo that cannot be rendered is failed, the others still get files. Photos not started within ${BATCH_START_LIMIT} are remaining; resend exactly those. A file that cannot be written stops the call, leaving that photo and the rest remaining, with the cause in the error. ${BULK_PHOTOS_ONCE} ${BULK_FILES} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
+    description: `Write JPEG thumbnails of up to ${MAX_BULK_PHOTO_IDS} photos to files instead of the reply, one <photo_id>.jpg per photo, to keep a large selection out of context. files lists photo_id, path, bytes, width, height, requested_size and scaled_by_server in input order; sizes and scaling as in get_photo_previews, with no total byte budget. A photo that cannot be rendered is failed, the others still get files. Photos not started within ${BATCH_START_LIMIT} are remaining; resend exactly those. ${BATCH_LATE_FAILURE} A file that cannot be written stops the call, leaving that photo and the rest remaining, with the cause in the error. ${BULK_PHOTOS_ONCE} ${BULK_FILES} ${NO_THUMBNAIL_IN_DEVELOP} ${PREVIEW_CACHE_ENLARGES} Catalog unchanged.`,
     rules: [bulkFolderIsAbsolute],
     inputSchema: {
       type: "object",
@@ -384,7 +385,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Find duplicate groups",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(findDuplicateGroups) },
-    description: `Group near-duplicates/bursts from up to ${MAX_DUPLICATE_PHOTO_IDS} IDs/paths using ${HASH_BITS}-bit dHash of current JPEG previews (minimum edge ${DUPLICATE_PREVIEW_EDGE}) and raw capture time. Every pair must meet inclusive time_window_seconds (default ${DUPLICATE_DEFAULTS.time_window_seconds}) and max_hamming_distance (default ${DUPLICATE_DEFAULTS.max_hamming_distance}). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives each photo's capture_time as get_photo_metadata does (ISO 8601 as the file gives it). No hash cache or catalog changes. At ${BATCH_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
+    description: `Group near-duplicates/bursts from up to ${MAX_DUPLICATE_PHOTO_IDS} IDs/paths using ${HASH_BITS}-bit dHash of current JPEG previews (minimum edge ${DUPLICATE_PREVIEW_EDGE}) and raw capture time. Every pair must meet inclusive time_window_seconds (default ${DUPLICATE_DEFAULTS.time_window_seconds}) and max_hamming_distance (default ${DUPLICATE_DEFAULTS.max_hamming_distance}). Input-order groups omit singletons and repeated photos. Similarity does not rank frames. photos gives each photo's capture_time as get_photo_metadata does (ISO 8601 as the file gives it). No hash cache or catalog changes. At ${BATCH_START_LIMIT} returns the groups so far and the unreached inputs as remaining; preview and missing-time failures are failed with reasons. ${BATCH_LATE_FAILURE} ${NO_THUMBNAIL_IN_DEVELOP} Resend remaining together with the originals to grow groups.`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -442,7 +443,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
     title: "Get photo statistics",
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: { server: serverTool(getPhotoStats) },
-    description: `Measure current rendered JPEG previews for up to ${MAX_PHOTO_STATS_PHOTOS} photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to at most ${MEASURE_EDGE} px on the long edge, never enlarged, not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same measures. ${SHARPNESS_TEXT} These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
+    description: `Measure current rendered JPEG previews for up to ${MAX_PHOTO_STATS_PHOTOS} photos; results by photo_id, failures as failed, photos not started within ${BATCH_START_LIMIT} as remaining. ${BATCH_LATE_FAILURE} Lightroom's preview is sRGB; width/height are its size as returned, and every measure is of its 8-bit sRGB pixels after area resampling to at most ${MEASURE_EDGE} px on the long edge, never enlarged, not of raw data or full resolution. ${MEASURES_TEXT} regions (one photo only): up to ${MAX_REGIONS} named rectangles, each answered by name with the same measures. ${SHARPNESS_TEXT} These measure JPEG previews, not raw clipping/full-resolution focus. ${NO_THUMBNAIL_IN_DEVELOP} Catalog unchanged.`,
     rules: [
       {
         text: "regions name places in one picture, so they need a single photo in photo_ids",

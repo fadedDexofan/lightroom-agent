@@ -207,6 +207,9 @@ export const pagingProperties = (items: string) => ({
 
 export const BATCH_START_LIMIT = `${batchStartLimitMs(TIMEOUT_MS_BY_DURATION.quick) / 1000} s`;
 
+export const BATCH_LATE_FAILURE =
+  "A photo whose failure arrives at or after that limit is failed when it is the call's first and remaining otherwise.";
+
 export const BULK_FOLDER_PROPERTIES = {
   folder: {
     type: "string",

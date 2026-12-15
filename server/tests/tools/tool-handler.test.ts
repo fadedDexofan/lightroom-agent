@@ -2108,24 +2108,33 @@ describe('get_develop_settings_file', () => {
     });
   });
 
-  it('writes a file of no photos when the budget stops before the first one is read', async () => {
+  it('answers its first photo failed when that read fails only at the start limit, writing a file of no photos, so the resend reaches the next', async () => {
     await inFolder(async (folder) => {
       vi.useFakeTimers();
       try {
-        const call = vi.fn(async (_action: string, params: unknown): Promise<PluginResponse> => {
-          vi.advanceTimersByTime(20_001);
+        const { handler, call } = settingsOf();
+        const reading = call.getMockImplementation()!;
+        call.mockImplementation(async (action, params) => {
           const id = (params as { photo_ids: number[] }).photo_ids[0];
-          return { id: 's', result: { failed: [{ photo_id: String(id), reason: 'no time left' }] } };
+          if (id !== 1) return reading(action, params);
+          vi.advanceTimersByTime(20_001);
+          return { id: 's', result: { failed: [{ photo_id: '1', reason: 'no time left' }] } };
         });
-        const envelope = envelopeOf(
-          await makeHandler({ call })('get_develop_settings_file', { photo_ids: [1, 2], keys: ['A'], folder }),
+        const first = envelopeOf(
+          await handler('get_develop_settings_file', { photo_ids: [1, 2], keys: ['Exposure2012'], folder }),
         );
-        expect(envelope.remaining).toEqual([1, 2]);
-        const answer = envelope.data as Answer;
+        expect(first.failed).toEqual([{ photo_id: '1', reason: 'no time left' }]);
+        expect(first.remaining).toEqual([2]);
+        const answer = first.data as Answer;
         expect(answer).toMatchObject({ folder, photo_count: 0 });
         const written = fs.readFileSync(answer.file.path);
         expect(written.length).toBe(answer.file.bytes);
         expect(JSON.parse(written.toString('utf8'))).toEqual({ photos: [] });
+        const second = envelopeOf(
+          await handler('get_develop_settings_file', { photo_ids: first.remaining, keys: ['Exposure2012'], folder }),
+        );
+        expect(second.outcome).toBe('done');
+        expect((second.data as Answer).photo_count).toBe(1);
       } finally {
         vi.useRealTimers();
       }
