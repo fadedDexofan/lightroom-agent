@@ -1357,6 +1357,13 @@ local function loadPrivateJson()
 end
 
 local privateJson = loadPrivateJson()
+
+function M.recordedPreset(name)
+    local file = assert(io.open("plugin/spec/fixtures/preset-treatments.json", "r"))
+    local recorded = privateJson:decode(file:read("*a"))
+    file:close()
+    return assert(recorded[name], "no recorded preset " .. name).settings
+end
 local plainRequire = require
 
 local function dispatchedHandlers()

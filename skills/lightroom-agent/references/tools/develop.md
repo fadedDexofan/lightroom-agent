@@ -76,7 +76,7 @@ To re-crop, read and keep `get_crop`. A tighter frame inside the current crop is
 ## Black and white
 
 - On a RAW, check `list_profiles` for `treatment: "black_and_white"` and `settable: true`. Use `set_profile` to choose Adobe Monochrome, a B&W profile such as B&W 01 or the camera's own Camera Monochrome. It converts the photo in the same step. Check `treatment` in the result and judge the new base on a render before tuning the Gray Mixer. Adaptive profiles need per-photo AI data and cannot be set or replaced.
-- `set_treatment` swaps a RAW's profile with the treatment. On a RAW Lightroom also removes or restores Saturation and Vibrance, and Adobe Monochrome brings its own tone curve and a little Clarity (observed on Lightroom Classic 16.0): judge the converted base on a render. To return to colour, use `set_treatment` with `color` before choosing a colour profile. Work on a virtual copy when the original profile or colour edits matter.
+- `set_treatment` swaps a RAW's profile with the treatment. On a RAW Lightroom also removes or restores Saturation and Vibrance; a conversion to black and white removes them and the HSL keys, and one to colour removes the `GrayMixer*` keys; the reply lists the keys removed in `removed`, and Adobe Monochrome brings its own tone curve and a little Clarity (observed on Lightroom Classic 16.0): judge the converted base on a render. To return to colour, use `set_treatment` with `color` before choosing a colour profile. Work on a virtual copy when the original profile or colour edits matter.
 - `match_photo_style` fails a target whose treatment differs from the reference: convert it first.
 - An amount needs a creative profile (Artistic, Modern, Vintage and the like): the Adobe Raw profiles have none.
 

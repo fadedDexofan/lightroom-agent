@@ -34,6 +34,17 @@ end
 
 function ProfileLook.treatment(grayscale) return grayscale and "black_and_white" or "color" end
 
+function ProfileLook.declared(settings)
+    local look = settings.Look
+    local parameters = type(look) == "table" and look.Parameters
+    if settings.ConvertToGrayscale ~= nil or type(parameters) ~= "table" or parameters.ConvertToGrayscale == nil then
+        return settings
+    end
+    local declared = JsonValue.of(settings)
+    declared.ConvertToGrayscale = parameters.ConvertToGrayscale
+    return declared
+end
+
 local function filled(value) return type(value) == "string" and value ~= "" end
 
 local function expanded(look)
@@ -95,13 +106,15 @@ local function settle(problems)
 end
 
 local function mixerSwitch(before, after)
-    if before.settings.ConvertToGrayscale == true or after.settings.ConvertToGrayscale ~= true then return nil end
+    local removable = SettingsChanges.removable(before, after) or { keys = {}, switched = {} }
     local switched = {}
-    for _, key in ipairs(Contract.TREATMENT_KEYS.color) do
+    for _, key in ipairs(removable.keys) do
         if after:state(key) == "absent" then switched[key] = true end
     end
-    for _, key in ipairs(Contract.TREATMENT_KEYS.black_and_white) do
-        if before:state(key) == "absent" then switched[key] = true end
+    if removable.switched.ConvertToGrayscale == true then
+        for _, key in ipairs(Contract.GRAY_MIXER_KEYS) do
+            if before:state(key) == "absent" then switched[key] = true end
+        end
     end
     return function(key) return switched[key] end
 end

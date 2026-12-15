@@ -49,22 +49,6 @@ function DevelopReadBack.derivedFrom(key) return (KEYS[key] or {}).derives or {}
 
 function DevelopReadBack.writtenWith(key) return (KEYS[key] or {}).writtenWith end
 
-function DevelopReadBack.removable(settings)
-    local keys, causes = {}, {}
-    for _, key in ipairs(developKeys(settings)) do
-        local removes = KEYS[key].removes
-        if removes and settings[key] == removes.value then
-            causes[#causes + 1] = key .. " " .. tostring(removes.value)
-            for _, removed in ipairs(removes.keys) do
-                keys[#keys + 1] = removed
-            end
-        end
-    end
-    if #keys == 0 then return nil end
-    table.sort(keys)
-    return { keys = keys, cause = table.concat(causes, ", ") }
-end
-
 function DevelopReadBack.withLabel(values, named)
     local labelled = {}
     for key, value in pairs(values) do
@@ -253,16 +237,17 @@ local function observedWrite(entry, after)
     return false
 end
 
-local function checkKeys(entry, after, result)
+local function checkKeys(entry, after, result, removable)
+    local removes = removable and removable.named or {}
     for _, key in ipairs(JsonValue.sortedKeys(entry.settings)) do
         if not DevelopCurves.isCompanion(entry.settings, key) and not DevelopCurves.read(after.unavailable, key) then
             local requested, value = entry.settings[key], DevelopCurves.read(after.settings, key)
-            if value == nil then
+            if value == nil and not removes[key] then
                 local held = DevelopCurves.read(entry.before.unavailable, key)
                     or DevelopCurves.read(entry.before.settings, key) ~= nil
                 local missing = held and result.absent or result.notStored
                 missing[#missing + 1] = key
-            elseif not result.error then
+            elseif value ~= nil and not result.error then
                 result.stored[key] = value
                 if SettingsChanges.adjusted(key, requested, value) then
                     result.adjusted[#result.adjusted + 1] = {
@@ -294,7 +279,6 @@ function DevelopReadBack.check(context, catalog, entries)
                 adjusted = {},
                 absent = {},
                 notStored = {},
-                removed = {},
                 kept = entry.kept,
                 replaced = entry.replaced,
             }
@@ -310,16 +294,13 @@ function DevelopReadBack.check(context, catalog, entries)
                     DevelopReadBack.writeScope(DevelopReadBack.writtenKeys(entry.settings), entry.pastedKeys),
                     PhotoRecord.idOf(entry.photo)
                 )
-                if not result.error and entry.compare then result.error = entry.compare(after) end
-                checkKeys(entry, after, result)
+                local removable = SettingsChanges.removable(entry.before, after)
+                if not result.error and entry.compare then result.error = entry.compare(after, removable) end
+                checkKeys(entry, after, result, removable)
                 if not result.error and entry.warningOf then result.warning = entry.warningOf(after) end
-                if not result.error and entry.removable then
-                    local removed = SettingsChanges.compare(entry.before, after, { scope = entry.removable.keys })
-                    for _, change in ipairs(removed.changes) do
-                        if after:state(change.key) == "absent" then result.removed[#result.removed + 1] = change.key end
-                    end
+                if not result.error then
+                    result.removal = SettingsChanges.removed(entry.before, after, result.photo_id, removable)
                 end
-                result.removedOn = entry.removable and entry.removable.cause
             end
             if not isConfirmed(result) then
                 result.written = context.ledger:since(entry.from, entry.to)
@@ -359,7 +340,7 @@ function DevelopReadBack.classify(checked)
 end
 
 function DevelopReadBack.report(checked, data)
-    local adjusted, notStored, removed, warnings, problem = {}, {}, {}, {}, nil
+    local adjusted, notStored, removals, warnings, problem = {}, {}, {}, {}, nil
     for _, result in ipairs(checked) do
         for _, item in ipairs(result.adjusted) do
             adjusted[#adjusted + 1] = item
@@ -374,18 +355,19 @@ function DevelopReadBack.report(checked, data)
                 result.photo_id
             )
         end
-        if #result.removed > 0 then
-            removed[#removed + 1] = { photo_id = result.photo_id, keys = result.removed }
-            warnings[#warnings + 1] = string.format(
-                "Lightroom removed %s from photo %s on the write of %s",
-                table.concat(result.removed, ", "),
-                result.photo_id,
-                result.removedOn
-            )
-        end
+        if result.removal then removals[#removals + 1] = result.removal end
+    end
+    for _, warning in ipairs(SettingsChanges.removedWarnings(removals)) do
+        warnings[#warnings + 1] = warning
     end
     if #notStored > 0 and data ~= nil then data.not_stored = notStored end
-    if #removed > 0 and data ~= nil then data.removed = removed end
+    if #removals > 0 and data ~= nil then
+        local removed = {}
+        for index, removal in ipairs(removals) do
+            removed[index] = { photo_id = removal.photo_id, keys = removal.keys }
+        end
+        data.removed = removed
+    end
     if #adjusted > 0 then
         if data ~= nil then data.adjusted = adjusted end
         local named, shown = {}, data ~= nil and math.min(#adjusted, NAMED_IN_PROBLEM) or #adjusted

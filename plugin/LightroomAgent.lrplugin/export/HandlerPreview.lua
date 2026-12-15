@@ -14,6 +14,7 @@ local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local Log = PluginLoader.load "shared/Log"
 local ProfileChoice = PluginLoader.load "profiles/ProfileChoice"
+local ProfileLook = PluginLoader.load "profiles/ProfileLook"
 local Reply = PluginLoader.load "shared/Reply"
 local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 
@@ -152,9 +153,10 @@ local function preparedRow(photo, selection, preset)
         row.base = base
     end
     if selection.keys then
+        local declared = ProfileLook.declared(base)
         row.companions = {}
         for index, key in ipairs(selection.keys) do
-            local value = base[key]
+            local value = declared[key]
             if value == nil then value = saved[key] end
             row.companions[index] = { key = key, value = value }
         end

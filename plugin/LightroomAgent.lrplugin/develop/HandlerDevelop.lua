@@ -781,18 +781,27 @@ local function profilePhoto(context, catalog, photo, args)
     else
         ProfileLook.requireAmount(before, after, amount)
     end
+    local removal = SettingsChanges.removed(before, after, PhotoRecord.idOf(photo))
     SettingsChanges.warn(context, SettingsChanges.availability(before, after), PhotoRecord.idOf(photo))
-    return ProfileLook.answer(after.settings)
+    local answer = ProfileLook.answer(after.settings)
+    answer.removed = removal and removal.keys
+    return answer, removal
 end
 
 function DevelopHandler.setProfile(args, context)
     local catalog = LrApplication.activeCatalog()
+    local removals = {}
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
         progress = "Setting profiles",
         reserveSeconds = SETTINGS_BATCH_SECONDS.oneGate + DevelopReadBack.WRITE_SETTLE_SECONDS,
-        each = function(photo) return profilePhoto(context, catalog, photo, args) end,
+        each = function(photo)
+            local answer, removal = profilePhoto(context, catalog, photo, args)
+            removals[#removals + 1] = removal
+            return answer
+        end,
     })
+    SettingsChanges.warnRemoved(context, removals)
     return PhotoBatch.reply(batch, function(results) return { results = results } end)
 end
 
@@ -1227,9 +1236,13 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 refreshed[change.key] = true
             end
             local baseline = result.reading or before
-            entry.compare = function(stored)
+            entry.compare = function(stored, removable)
                 local function derived(key) return derivedByCopy(payload.rest, stored, key) end
-                local function permitted(key) return payload.requested[key] or refreshed[key] or derived(key) end
+                local removes = removable and removable.named or {}
+                local function removed(key) return removes[key] and stored:state(key) == "absent" end
+                local function permitted(key)
+                    return payload.requested[key] or refreshed[key] or derived(key) or removed(key)
+                end
                 local problems = {}
                 for _, problem in ipairs({
                     ProfileLook.finalProblem(baseline, stored, permitted, entry.unchanged) or false,
@@ -1451,7 +1464,6 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
     local entry = DevelopReadBack.entry(photo, settings, before, from, context.ledger:mark())
     entry.compare = compare
     entry.warningOf = function(reading) return LensProfile.scaleWarning(settings, reading, warningPhotoId) end
-    entry.removable = DevelopReadBack.removable(settings)
     return entry
 end
 
@@ -1774,7 +1786,8 @@ function DevelopHandler.temporaryDevelopment(context, catalog, develop, sourcePh
         if develop.profile then
             requireRoom()
             if preset and preset.preflight then preset.preflight(photo) end
-            profilePhoto(context, catalog, photo, develop.profile)
+            local _, removal = profilePhoto(context, catalog, photo, develop.profile)
+            SettingsChanges.warnRemoved(context, { removal })
         end
         if preset then
             requireRoom()
