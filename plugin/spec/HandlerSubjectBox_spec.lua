@@ -112,6 +112,7 @@ local function setup(opts)
         localIdentifier = 156874,
         path = "/p/f70-bird-a.cr3",
         fileFormat = "RAW",
+        smartPreviewInfo = opts.smartPreviewInfo,
         orientation = opts.orientation or "AB",
         dimensions = opts.dimensions or { width = 6960, height = 4640 },
         developSettings = opts.settings or birdA(),
@@ -124,7 +125,7 @@ local function setup(opts)
         LrTasks = { pcall = pcall, sleep = function() end },
         LrFileUtils = {
             exists = function(path)
-                if path == "/p/f70-bird-a.cr3" then return "file" end
+                if path == "/p/f70-bird-a.cr3" and not opts.offline then return "file" end
                 if opts.onExists then opts.onExists(path, files) end
                 if path == "/tmp" or folders[path] then return "directory" end
                 for name in pairs(files) do
@@ -260,6 +261,13 @@ describe("HandlerSubjectBox.read", function()
         })
         assert.are.equal("answered", state.class, tostring(state.reply))
         assertNear({ x = 0.5861, y = 0.2699, width = 0.3385, height = 0.2458 }, state.reply.data.box)
+    end)
+
+    it("cannot export an offline original from its Smart Preview", function()
+        local state = readWith({ offline = true, smartPreviewInfo = { smartPreviewPath = "/previews/a.dng" } })
+        assert.are.same({ { photo_id = "156874", reason = "The file could not be found." } }, state.reply.failed)
+        assert.is_nil(state.reply.data)
+        assert.are.same({}, state.context.ledger:live())
     end)
 
     it("original_export_settings: exports the original with all metadata and no rendering keys", function()

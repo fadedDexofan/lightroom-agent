@@ -83,6 +83,7 @@ local function setup(opts)
     world.metadata = {
         id = "1",
         path = "/1.png",
+        smartPreviewInfo = opts.smartPreviewInfo,
         orientation = opts.orientation or "AB",
         dimensions = { width = 1500, height = 1000 },
         __aiSettings = opts.ai,
@@ -204,7 +205,7 @@ local function setup(opts)
         },
         LrFileUtils = {
             exists = function(path)
-                if path == "/1.png" then return "file" end
+                if path == "/1.png" and not opts.offline then return "file" end
                 if path == "/tmp" or world.folders[path] then return "directory" end
                 return world.files[path] and "file" or false
             end,
@@ -330,6 +331,17 @@ local AUTO = {
 }
 
 describe("HandlerGuidedUpright.apply", function()
+    it("confirms the change with Smart Preview renders and warns once", function()
+        local world = setup({ offline = true, smartPreviewInfo = { smartPreviewPath = "/previews/1.dng" } })
+        local class, reply = world.call()
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.equal("1", reply.data.photo_id)
+        assert.are.same(
+            { "Photo 1: Guided Upright confirmation rendered from a Smart Preview (original missing)" },
+            reply.warnings
+        )
+    end)
+
     it("guided_upright_applies_guides_then_mode: writes the guides once, then the mode on the active photo", function()
         local world = setup()
 

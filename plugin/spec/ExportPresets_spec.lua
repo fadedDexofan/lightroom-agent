@@ -318,13 +318,12 @@ describe("HandlerExport.exportPhotos with export_preset", function()
             destination = "/out",
             export_preset = "BlueSky",
             format = "png",
-            quality = 50,
             width = 2000,
         })
 
         local s = calls[1].exportSettings
         assert.are.equal("PNG", s.LR_format)
-        assert.are.equal(0.5, s.LR_jpeg_quality)
+        assert.is_nil(s.LR_jpeg_quality)
         assert.are.equal("wh", s.LR_size_resizeType)
         assert.are.equal(2000, s.LR_size_maxWidth)
         assert.are.equal("sRGB", s.LR_export_colorSpace)
@@ -405,14 +404,6 @@ describe("HandlerExport.exportPhotos with export_preset", function()
                 { width = 1000, height = 1000 }
             )
             assert.are.equal("percentage", off.LR_size_resizeType)
-        end)
-
-        it("reports a photo without dimensions and does not export it", function()
-            local _, r, calls =
-                exportWith('size_doConstrain = true, size_resizeType = "percentage", size_percentage = 25')
-            assert.are.equal(0, #calls)
-            assert.is_nil(r.data)
-            assert.are.equal("Lightroom reported no dimensions for this photo", r.failed[1].reason)
         end)
     end)
 

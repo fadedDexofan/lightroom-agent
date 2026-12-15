@@ -903,7 +903,13 @@ describe("HandlerExport.exportPhotos", function()
             photos = photos,
             paths = { ["/p/1.CR2"] = false, ["/p/2.CR2"] = false, ["/p/3.CR2"] = false, ["/out/1.jpg"] = "file" },
         })
-        local reply = Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }))
+        local _, reply = helper.outcomeOf(
+            function(context) return Handler.exportPhotos(requestFor(photos, { on_existing = "skip" }), context) end
+        )
+        assert.are.same(
+            { "Photo 3: exported from a Smart Preview (original missing, up to 2560 pixels on the long edge)" },
+            reply.warnings
+        )
         assert.are.same({ { photo_id = "2", reason = "The file could not be found." } }, reply.failed)
         assert.are.same({ "1" }, reply.data.skipped)
         assert.are.same({ { photo_id = "3", path = "/out/3.jpg" } }, reply.data.files)
@@ -1621,16 +1627,16 @@ describe("HandlerExport.exportPhotos session settings", function()
             LR_tiff_compressionMethod = "compressionMethod_LZW",
         })
         tiff.LR_export_colorSpace = nil
+        tiff.LR_jpeg_quality = nil
         assert.are.same(tiff, (sessionSettingsOf({ format = "tiff" })))
 
         first, second = sessionSettingsOf({ export_preset = "BlueSky" })
         assert.are.same(BLUESKY, first)
         assert.is_nil(second)
 
-        assert.are.same(
-            with(BLUESKY, { LR_format = "PNG", LR_jpeg_quality = 0.5, LR_jpeg_useLimitSize = false }),
-            (sessionSettingsOf({ export_preset = "BlueSky", format = "png", quality = 50 }))
-        )
+        local png = with(BLUESKY, { LR_format = "PNG" })
+        png.LR_jpeg_quality = nil
+        assert.are.same(png, (sessionSettingsOf({ export_preset = "BlueSky", format = "png" })))
     end)
 
     it("settings_layer_over_preset: replaces only the given keys of the preset's settings", function()
@@ -3292,8 +3298,13 @@ describe("HandlerExport.renderSource", function()
         for _, name in ipairs(opts.leftovers or {}) do
             files["/tmp/lightroom-agent-detail/" .. name] = true
         end
-        local photo =
-            helper.fakePhoto({ localIdentifier = 7, path = "/p/a.arw", fileName = "a.arw", __aiSettings = opts.ai })
+        local photo = helper.fakePhoto({
+            localIdentifier = 7,
+            path = "/p/a.arw",
+            fileName = "a.arw",
+            __aiSettings = opts.ai,
+            smartPreviewInfo = opts.smartPreviewInfo,
+        })
         local catalog = helper.fakeCatalog({ photos = { photo } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
@@ -3419,6 +3430,23 @@ describe("HandlerExport.renderSource", function()
             written = context.ledger:live(),
         }
     end
+
+    local preview = { offline = true, smartPreviewInfo = { smartPreviewPath = "/previews/7.dng" } }
+
+    it("refuses full-resolution detail from a Smart Preview before exporting", function()
+        local run = renderWith(DETAIL, preview)
+        assert.is_nil(run.reply.data)
+        assert.matches("Smart Preview", run.reply.failed[1].reason, 1, true)
+        assert.are.same({}, run.written)
+        assert.are.same({}, run.files)
+    end)
+
+    it("names the Smart Preview in a cold export render", function()
+        local run = renderWith(RENDER, preview)
+        assert.are.equal("export", run.reply.data.route)
+        assert.is_true(run.files[run.reply.data.path])
+        assert.matches("Photo 7: rendered from a Smart Preview", table.concat(run.reply.warnings or {}, " "), 1, true)
+    end)
 
     it("names the original photo rather than the exported JPEG for a sheet cell", function()
         local run = renderWith({ photo_id = 7, long_edge = 864, tool = "render_photo", sheet = true })
@@ -3855,6 +3883,21 @@ describe("HandlerExport.exportPhotos HDR output", function()
     end
 
     for _, case in ipairs({
+        { what = "PNG quality", args = { format = "png", quality = 70 }, names = { "quality", "PNG" } },
+        { what = "TIFF quality", args = { format = "tiff", quality = 70 }, names = { "quality", "TIFF" } },
+        { what = "original quality", args = { format = "original", quality = 0 }, names = { "quality", "ORIGINAL" } },
+        { what = "original width", args = { format = "original", width = 20 }, names = { "width", "ORIGINAL" } },
+        { what = "original height", args = { format = "original", height = 20 }, names = { "height", "ORIGINAL" } },
+        {
+            what = "original colour space",
+            args = { format = "original", settings = { export_colorSpace = "sRGB" } },
+            names = { "export_colorSpace", "ORIGINAL" },
+        },
+        {
+            what = "original sharpening",
+            args = { format = "original", settings = { outputSharpeningOn = false } },
+            names = { "outputSharpeningOn", "ORIGINAL" },
+        },
         {
             what = "an HDR JPEG in sRGB",
             args = { settings = { enableHDRDisplay = true, export_colorSpace = "sRGB" } },
@@ -3904,7 +3947,7 @@ describe("HandlerExport.exportPhotos HDR output", function()
             names = { "maximumCompatibility true", "export_colorSpace sRGB" },
         },
     }) do
-        it("hdr_rule_refuses: fails " .. case.what .. " naming the settings, with nothing written", function()
+        it("output_rule_refuses: fails " .. case.what .. " naming the settings, with nothing written", function()
             local run = hdrRun(case.args, { modes = false })
             assert.are.equal("failed", run.class, tostring(run.reply))
             for _, part in ipairs(case.names) do
@@ -4206,6 +4249,8 @@ s = {
         local function presetRun(args, withModes)
             local files = FakeExportPresets.defaultFiles()
             files[FakeExportPresets.ROOT .. "/User Presets/HDR Feed.lrtemplate"] = HDR_JPEG_PRESET
+            files[FakeExportPresets.ROOT .. "/User Presets/Defaults.lrtemplate"] =
+                HDR_JPEG_PRESET:gsub("HDR Feed", "Defaults"):gsub('export_colorSpace = "Rec2020_hdr",', "")
             files[FakeExportPresets.ROOT .. "/User Presets/HDR PQ.lrtemplate"] = HDR_PQ_AVIF_PRESET
             files[FakeExportPresets.ROOT .. "/User Presets/Plain AVIF.lrtemplate"] = SDR_AVIF_PRESET
             local photo = helper.fakePhoto({ id = "1", path = "/a.jpg" })
@@ -4218,6 +4263,20 @@ s = {
             local context = helper.requestContext()
             local class, reply = helper.outcomeOf(function() return Handler.exportPhotos(request, context) end, context)
             return class, reply, exported, (import "LrFileUtils").exists
+        end
+
+        for _, request in ipairs({
+            { export_preset = "Defaults", settings = { enableHDRDisplay = false } },
+            { export_preset = "HDR PQ", format = "jpeg", settings = { enableHDRDisplay = false } },
+            { export_preset = "HDR Feed", settings = { enableHDRDisplay = false, export_colorSpace = "sRGB" } },
+        }) do
+            it("refuses SDR over HDR preset " .. request.export_preset, function()
+                local class, reply, exported, exists = presetRun(request, false)
+                assert.are.equal("failed", class)
+                assert.matches("without the preset or with HDR", reply, 1, true)
+                assert.are.same({}, exported)
+                assert.is_false(exists("/hdr"))
+            end)
         end
 
         it("hdr_preset_with_png_fails: names the settings and creates no folder", function()
@@ -4243,7 +4302,7 @@ s = {
                     compatibility = jxl.compatibility,
                 }
             )
-            assert.are.equal(0.9, jxl.quality)
+            assert.is_nil(jxl.quality)
 
             class, reply, exported = presetRun({ export_preset = "HDR PQ" }, true)
             assert.are.equal("answered", class, tostring(reply))

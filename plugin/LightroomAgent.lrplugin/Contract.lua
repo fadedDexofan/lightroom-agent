@@ -341,29 +341,33 @@ return {
         { name = "local_glow", stored = "LocalGlow", scale = 100 },
     },
     EXPORT_SETTINGS = {
-        { name = "outputSharpeningOn", type = "boolean" },
+        { name = "outputSharpeningOn", type = "boolean", rendering = true },
         {
             name = "outputSharpeningMedia",
             type = "string",
             values = { "screen", "matte", "glossy" },
+            rendering = true,
         },
         {
             name = "outputSharpeningLevel",
             type = "number",
             values = { 1, 2, 3 },
+            rendering = true,
         },
         {
             name = "export_colorSpace",
             type = "string",
             values = { "sRGB", "AdobeRGB", "ProPhotoRGB", "DisplayP3", "Rec2020_hdr" },
+            rendering = true,
         },
         {
             name = "export_bitDepth",
             type = "number",
             values = { 8, 10, 16 },
+            rendering = true,
         },
-        { name = "enableHDRDisplay", type = "boolean" },
-        { name = "maximumCompatibility", type = "boolean" },
+        { name = "enableHDRDisplay", type = "boolean", rendering = true },
+        { name = "maximumCompatibility", type = "boolean", rendering = true },
         {
             name = "embeddedMetadataOption",
             type = "string",
@@ -382,12 +386,12 @@ return {
     },
     CATALOG_OVERWRITE_REFUSAL = "on_existing overwrite would export into %s, a folder of this catalog, and could replace a cataloged photo's file; choose a folder outside the catalog or on_existing rename or skip",
     EXPORT_FORMATS = {
-        { name = "jpeg", session = "JPEG" },
-        { name = "png", session = "PNG" },
-        { name = "tiff", session = "TIFF" },
-        { name = "original", session = "ORIGINAL" },
-        { name = "avif", session = "AVIF", argumentNeedsHdr = true, refusesQuality = true },
-        { name = "jxl", session = "JXL", argumentNeedsHdr = true, refusesQuality = true },
+        { name = "jpeg", session = "JPEG", quality = "jpeg" },
+        { name = "png", session = "PNG", quality = "none" },
+        { name = "tiff", session = "TIFF", quality = "none" },
+        { name = "original", session = "ORIGINAL", quality = "none" },
+        { name = "avif", session = "AVIF", argumentNeedsHdr = true, quality = "unverified" },
+        { name = "jxl", session = "JXL", argumentNeedsHdr = true, quality = "unverified" },
     },
     HDR_OUTPUTS = {
         {
@@ -520,5 +524,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.1",
-    BUILD = "4c81d02c8d129e16",
+    BUILD = "2c535c27a2442418",
 }

@@ -38,7 +38,7 @@ A format fits when a box of its ratio inside the final crop (full height for a n
 
 ## 5. Export and verify
 
-Call `export_photos` with the master's or the copy's id, the delivery `width`/`height` as maxima, `on_existing: "skip"` and a new destination folder. For a new delivery in the same folder, use `on_existing: "version"` to keep earlier files. Pick one recipe.
+Call `export_photos` with the master's or the copy's id, the delivery `width`/`height` as maxima, `on_existing: "skip"` and a new destination folder. For a new delivery in the same folder, use `on_existing: "version"` to keep earlier files. Check each warning for a Smart Preview. Its long edge is at most 2560 pixels. Reconnect the original and export again before a full-resolution delivery. For SDR, choose an SDR preset or omit the preset. Turning off HDR on an HDR preset is refused. Only JPEG accepts `quality`. Pick one recipe.
 
 - **SDR JPEG** (any feed): `format: "jpeg"` and an explicit `quality` (90–95 for web). Without an export preset it is sRGB unless `settings` sets another colour space.
 - **HDR JPEG** (feeds that show HDR): the photo edited in HDR (`HDREditMode` 1), `format: "jpeg"`, `settings.enableHDRDisplay` true and an explicit `quality`; it is `Rec2020_hdr` with a gain map.
