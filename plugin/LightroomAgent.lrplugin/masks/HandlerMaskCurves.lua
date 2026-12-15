@@ -2,6 +2,7 @@ local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local JSON = PluginLoader.load "shared/JSON"
 local Log = PluginLoader.load "shared/Log"
 local MaskValues = PluginLoader.load "masks/MaskValues"
 
@@ -16,6 +17,18 @@ function MaskCurvesHandler.setMaskCurves(args, context)
     local result = MaskValues.write(context, catalog, photo, maskId, { curves = args.curves })
 
     local curves, changed, unchanged = MaskValues.changes(result, "curves", args.curves, "channel")
+
+    for _, change in ipairs(changed) do
+        if change.from == JSON.null then
+            context:warn(
+                string.format(
+                    "Mask %s held an unreadable %s curve. Its previous value (from) is null.",
+                    maskId,
+                    change.channel
+                )
+            )
+        end
+    end
 
     Log.info(
         string.format(

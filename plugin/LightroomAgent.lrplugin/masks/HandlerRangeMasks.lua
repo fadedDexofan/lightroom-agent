@@ -135,16 +135,15 @@ local function resultFor(photoId, entries, location, frame)
     local entry = entries[location.entry]
     local component = entry.CorrectionMasks[location.component]
     local kind, range = RangeMaskGeometry.rangeOf(component, frame)
-    local result = {
+    return {
         photo_id = photoId,
         mask_id = tostring(entry.CorrectionID),
         tool_id = tostring(component.MaskID),
         type = kind,
+        [kind] = range,
         mode = MaskTypes.operationOf(component),
         invert = MaskTypes.polarityOf(component),
     }
-    if kind ~= nil then result[kind] = range end
-    return result
 end
 
 function RangeMaskHandler.createRangeMask(args, context)

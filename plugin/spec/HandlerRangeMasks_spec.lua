@@ -824,31 +824,31 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.are.equal(0, #stores["1"].writes)
     end)
 
-    it("restores the previous masks when Lightroom reads a different luminance range back", function()
-        local Handler, stores = setup({
-            photos = {
-                {
-                    id = "1",
-                    entries = existingGradient(),
-                    transformWrite = function(stored, writeNumber)
-                        if writeNumber == 1 then
-                            stored[2].CorrectionMasks[1].CorrectionRangeMask.LumRange =
-                                "0.000000 0.000000 1.000000 1.000000"
-                        end
-                        return stored
-                    end,
+    for _, readBack in ipairs({ "0.000000 0.000000 1.000000 1.000000", "0.2 0.3 0.6 0.7 ." }) do
+        it("restores the previous masks when Lightroom returns LumRange " .. readBack, function()
+            local Handler, stores = setup({
+                photos = {
+                    {
+                        id = "1",
+                        entries = existingGradient(),
+                        transformWrite = function(stored, writeNumber)
+                            if writeNumber == 1 then
+                                stored[2].CorrectionMasks[1].CorrectionRangeMask.LumRange = readBack
+                            end
+                            return stored
+                        end,
+                    },
                 },
-            },
-        })
+            })
 
-        local message = helper.failedOf(function() Handler.createRangeMask(luminanceRequest()) end)
+            local message = helper.failedOf(function() Handler.createRangeMask(luminanceRequest()) end)
 
-        assert.is_truthy(message:find("previous masks were restored", 1, true))
-        assert.is_truthy(message:find("LumRange", 1, true))
-        assert.are.equal(2, #stores["1"].writes)
-        assert.are.equal(1, #stores["1"].entries)
-        assert.are.equal("C1", stores["1"].entries[1].CorrectionID)
-    end)
+            assert.is_truthy(message:find("previous masks were restored", 1, true))
+            assert.is_truthy(message:find("LumRange", 1, true))
+            assert.are.equal(2, #stores["1"].writes)
+            assert.are.same(existingGradient(), stores["1"].entries)
+        end)
+    end
 
     it("restores the previous masks when Lightroom resets the range type", function()
         local Handler, stores = setup({

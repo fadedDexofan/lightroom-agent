@@ -6,11 +6,19 @@ export function safeFileName(label) {
   return label.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
 }
 
+function evidenceOf(argv) {
+  let file = null;
+  argv.forEach((arg, index) => {
+    if (arg === "--evidence") file = argv[index + 1] ?? null;
+    else if (arg.startsWith("--evidence=")) file = arg.slice("--evidence=".length);
+  });
+  return file;
+}
+
 export function createReport(proof, argv = process.argv, now = () => new Date()) {
   const checks = [];
   const started = now();
-  const at = argv.indexOf("--evidence");
-  const evidenceFile = at === -1 ? null : argv[at + 1];
+  const evidenceFile = evidenceOf(argv);
   const previewsDirectory = evidenceFile ? `${evidenceFile.replace(/\.json$/, "")}-previews` : null;
   let previews = 0;
   const write = (summary) => {

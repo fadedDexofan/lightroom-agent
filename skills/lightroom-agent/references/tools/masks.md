@@ -15,6 +15,9 @@ Use a mask when a global change cannot do the job: a subject that needs light th
 
 Value edits construct nothing and need no certification; the server instructions give their read-back rules.
 
+- Check `unreadable` and the warnings before reusing values. In `get_mask`, a null curve channel means the stored curve could not be read. A missing channel reads as a straight line. Stored points can be fractional. `set_mask_curves` takes integers and replaces an unreadable channel you supply, with a warning and null in `from`. For an unreadable `swatches[n]`, check `swatch_count`. Only `delete` and `clear` can edit those swatches. If `unreadable` names `swatches` without an index, the stored lists are malformed. No Point Color edit can run on that mask and a null `swatch_count` means the count is unknown.
+- Skip null ranges in `list_masks`. If `update_gradient_mask` reports null `geometry` in the failed item, the gradient was left untouched.
+
 - **A value write turns the mask on**, as Lightroom's own sliders do: check before writing to a mask the person switched off.
 - Point Color: `add` needs `SrcHue`, `SrcSat`, `SrcLum`; like Lightroom's own add it stores the source rounded to two decimals and gives the other fields Lightroom's defaults. A mask holds at most eight swatches, with no repeated source colour; `delete` moves later swatches up. Each range's edges must be ordered (`LowerNone ≤ LowerFull ≤ UpperFull ≤ UpperNone`), because Lightroom drops every swatch of the mask otherwise.
 - `delete_masks` removes masks or top-level components from the saved settings in one history step; `delete_empty_masks` removes masks with no tools over many photos, and keeps every mask that has a component, adjusted or not.

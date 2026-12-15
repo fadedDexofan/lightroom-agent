@@ -356,20 +356,24 @@ describe("RangeMaskGeometry", function()
             assert.are.same({ min = 0, max = 0.1, lower_falloff = 0, upper_falloff = 0.25 }, range)
         end)
 
-        it("returns nil for other masks, other range types and malformed values", function()
+        it("returns nil for other masks and other range types", function()
             assert.is_nil(RangeMaskGeometry.rangeOf({ What = "Mask/Gradient" }, UPRIGHT))
             assert.is_nil(
                 RangeMaskGeometry.rangeOf({ What = "Mask/RangeMask", CorrectionRangeMask = { Type = 3 } }, UPRIGHT)
             )
-            assert.is_nil(RangeMaskGeometry.rangeOf({
-                What = "Mask/RangeMask",
-                CorrectionRangeMask = { Type = 2, LumRange = "a b" },
-            }, UPRIGHT))
-            assert.is_nil(RangeMaskGeometry.rangeOf({
-                What = "Mask/RangeMask",
-                CorrectionRangeMask = { Type = 1, ColorAmount = 1, PointModels = {} },
-            }, UPRIGHT))
         end)
+
+        for _, case in ipairs({
+            { kind = "luminance", stored = { Type = 2, LumRange = "a b" } },
+            { kind = "color", stored = { Type = 1, ColorAmount = 1, PointModels = {} } },
+        }) do
+            it("retains the " .. case.kind .. " kind when the range is unreadable", function()
+                local kind, range =
+                    RangeMaskGeometry.rangeOf({ What = "Mask/RangeMask", CorrectionRangeMask = case.stored }, UPRIGHT)
+                assert.are.equal(case.kind, kind)
+                assert.is_nil(range)
+            end)
+        end
     end)
 end)
 

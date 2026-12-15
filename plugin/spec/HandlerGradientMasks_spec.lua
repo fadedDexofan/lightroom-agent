@@ -338,6 +338,41 @@ describe("HandlerGradientMasks.updateGradientMask", function()
         assert.are.equal(0, #stores["1"].writes)
     end)
 
+    for _, case in ipairs({
+        { index = 1, shape = "linear", key = "ZeroY", change = { start = point(0.4, 0.5) } },
+        { index = 2, shape = "radial", key = "Angle", change = { width = 0.4 } },
+        { index = 2, shape = "radial", key = "Left", change = { height = 0.3 } },
+        { index = 2, shape = "radial", key = "Feather", change = { rotation = 30 } },
+    }) do
+        it("reports unreadable geometry without writing when " .. case.key .. " is not numeric", function()
+            local entries = existingGradients()
+            local component = entries[1].CorrectionMasks[case.index]
+            component[case.key] = "bad"
+            local Handler, stores = setup({ photos = { { id = "1", entries = entries } } })
+            local args = case.change
+            args.photo_ids, args.tool_id = { "1" }, component.MaskID
+            local class, reply = helper.outcomeOf(
+                function(context) return Handler.updateGradientMask(args, context) end
+            )
+            assert.are.equal("answered", class, tostring(reply))
+            assert.is_nil(reply.data)
+            assert.is_nil(reply.written)
+            local failure = reply.failed[1]
+            assert.are.equal("1", failure.photo_id)
+            assert.are.equal("C1", failure.mask_id)
+            assert.are.equal(component.MaskID, failure.tool_id)
+            assert.are.equal(case.shape, failure.shape)
+            assert.are.equal(require("shared/JSON").null, failure.geometry)
+            assert.are.same({ "geometry" }, failure.unreadable)
+            assert.are.equal("Cannot reshape a gradient with unreadable stored geometry.", failure.reason)
+            assert.are.same(
+                { "Tool " .. component.MaskID .. " has unreadable stored values for geometry" },
+                reply.warnings
+            )
+            assert.are.equal(0, stores["1"].attempts)
+        end)
+    end
+
     it("moves a linear gradient and keeps its ids", function()
         local Handler, stores = setup({ photos = { { id = "1", entries = existingGradients() } } })
 

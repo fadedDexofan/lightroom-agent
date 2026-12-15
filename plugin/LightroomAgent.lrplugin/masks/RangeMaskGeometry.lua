@@ -119,16 +119,6 @@ function RangeMaskGeometry.newComponent(request)
     }, request.mode, request.invert)
 end
 
-local function numbersIn(text)
-    local numbers = {}
-    for token in tostring(text):gmatch("%S+") do
-        local number = DecimalText.parse(token)
-        if number == nil then return nil end
-        numbers[#numbers + 1] = number
-    end
-    return numbers
-end
-
 function RangeMaskGeometry.kindOf(component)
     if component.What ~= RANGE_WHAT or type(component.CorrectionRangeMask) ~= "table" then return nil end
     return KIND_OF_RANGE_TYPE[component.CorrectionRangeMask.Type]
@@ -144,8 +134,8 @@ function RangeMaskGeometry.rangeOf(component, frame)
     if kind == nil then return nil end
     local range = component.CorrectionRangeMask
     if TRAPEZOID_FIELD_OF_KIND[kind] ~= nil then
-        local values = numbersIn(range[TRAPEZOID_FIELD_OF_KIND[kind]])
-        if values == nil or #values ~= 4 then return nil end
+        local values = DecimalText.parseList(range[TRAPEZOID_FIELD_OF_KIND[kind]])
+        if values == nil or #values ~= 4 then return kind, nil end
         return kind,
             {
                 min = round(values[2]),
@@ -154,17 +144,14 @@ function RangeMaskGeometry.rangeOf(component, frame)
                 upper_falloff = round(values[4] - values[3]),
             }
     end
-    if kind == COLOR then
-        if type(range.PointModels) ~= "table" or #range.PointModels == 0 then return nil end
-        local samples = {}
-        for index, model in ipairs(range.PointModels) do
-            local point = numbersIn(model)
-            if point == nil or #point < 5 then return nil end
-            samples[index] = displayedSample(point, frame)
-        end
-        return kind, { samples = samples, amount = round(range.ColorAmount) }
+    if type(range.PointModels) ~= "table" or #range.PointModels == 0 then return kind, nil end
+    local samples = {}
+    for index, model in ipairs(range.PointModels) do
+        local point = DecimalText.parseList(model)
+        if point == nil or #point < 5 then return kind, nil end
+        samples[index] = displayedSample(point, frame)
     end
-    return nil
+    return kind, { samples = samples, amount = round(range.ColorAmount) }
 end
 
 local function singleColorPoint(component)
@@ -179,7 +166,7 @@ local function singleColorPoint(component)
         local count = type(stored.PointModels) == "table" and #stored.PointModels or 0
         return nil, string.format("has %d color sample points; exactly one can be copied", count)
     end
-    local point = numbersIn(stored.PointModels[1])
+    local point = DecimalText.parseList(stored.PointModels[1])
     if not point or #point < 5 then return nil, "has a color sample that cannot be read" end
     return point
 end

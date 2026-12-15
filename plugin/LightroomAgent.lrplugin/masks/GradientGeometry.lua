@@ -1,5 +1,6 @@
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
+local DecimalText = PluginLoader.load "shared/DecimalText"
 local MaskTypes = PluginLoader.load "masks/MaskTypes"
 local Reply = PluginLoader.load "shared/Reply"
 local GradientGeometry = {}
@@ -13,6 +14,10 @@ local SHAPE_OF_WHAT = { [WHAT_OF_SHAPE[LINEAR]] = LINEAR, [WHAT_OF_SHAPE[RADIAL]
 local SHAPE_FIELDS = {
     [LINEAR] = { "start", "end" },
     [RADIAL] = { "center", "width", "height", "rotation", "feather", "area" },
+}
+local STORED_COORDINATES = {
+    [LINEAR] = { "FullX", "FullY", "ZeroX", "ZeroY" },
+    [RADIAL] = { "Angle", "Left", "Right", "Top", "Bottom", "Feather" },
 }
 local POINT_FIELDS = { [LINEAR] = { "start", "end" }, [RADIAL] = { "center" } }
 local OTHER_SHAPE = { [LINEAR] = RADIAL, [RADIAL] = LINEAR }
@@ -145,6 +150,9 @@ function GradientGeometry.shapeOf(component) return SHAPE_OF_WHAT[component.What
 function GradientGeometry.geometryOf(component, ratio)
     local shape = GradientGeometry.shapeOf(component)
     if shape == nil then return nil end
+    for _, key in ipairs(STORED_COORDINATES[shape]) do
+        if not DecimalText.isFinite(component[key]) then return shape, nil end
+    end
     if shape == LINEAR then
         return shape,
             {

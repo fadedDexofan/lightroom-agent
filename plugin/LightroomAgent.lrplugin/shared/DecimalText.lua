@@ -1,9 +1,9 @@
 local DecimalText = {}
 
+function DecimalText.isFinite(value) return type(value) == "number" and math.abs(value) < math.huge end
+
 local function requireFinite(value)
-    if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
-        error("cannot write the non-finite number " .. tostring(value), 0)
-    end
+    if not DecimalText.isFinite(value) then error("cannot write the non-finite number " .. tostring(value), 0) end
 end
 
 local function localeSeparator() return string.format("%.1f", 0.5):sub(2, 2) end
@@ -25,6 +25,23 @@ function DecimalText.parse(text)
     local separator = localeSeparator()
     if separator ~= "." then text = text:gsub("%.", separator) end
     return tonumber(text)
+end
+
+function DecimalText.parseFinite(text)
+    local value = DecimalText.parse(text)
+    if DecimalText.isFinite(value) then return value end
+    return nil
+end
+
+function DecimalText.parseList(text)
+    if type(text) ~= "string" then return nil end
+    local numbers = {}
+    for token in text:gmatch("%S+") do
+        local number = DecimalText.parseFinite(token)
+        if number == nil then return nil end
+        numbers[#numbers + 1] = number
+    end
+    return numbers
 end
 
 function DecimalText.number(value)
