@@ -323,6 +323,7 @@ mod tests {
         for (name, file) in [
             ("4:2:0", RESTART_ROWS_420),
             ("4:4:4", RESTART_ROWS_444),
+            ("rotated", ROTATED),
             ("4:2:0 ending in a one-row strip", SHORT_ONE_ROW),
             ("4:2:0 ending in a two-row strip", SHORT_TWO_ROWS),
             (
@@ -341,18 +342,6 @@ mod tests {
             );
         }
         Ok(())
-    }
-
-    #[test]
-    fn splits_baseline_jpegs_with_restart_markers_every_row_into_sixteen_strips() {
-        for (name, file) in [
-            ("4:4:4", RESTART_ROWS_444),
-            ("4:2:0", RESTART_ROWS_420),
-            ("rotated", ROTATED),
-        ] {
-            let strips = split(file).map(|strips| strips.len());
-            assert_eq!(strips, Some(16), "{name}");
-        }
     }
 
     #[test]

@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { dataOf, envelopeOf } from '../helpers/envelope.js';
 import { createCallToolHandler } from '../../src/tools/tool-handler.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
+import { measureImage } from '../../src/catalog/measure-image.js';
 import { measures } from '../../src/catalog/image-measures.js';
 import type { PluginResponse } from '../../src/bridge/dispatcher.js';
 import { midGreyJpeg } from '../helpers/jpeg.js';
@@ -22,7 +26,7 @@ function image(width: number, height: number, value: (x: number, y: number) => n
 
 const CLIPPED_ORANGE: Rgb = [255, 72, 28];
 const BLUISH_GREY: Rgb = [100, 121, 130];
-const BLUISH_GREY_LAB = { a: -5.511, b: -7.465 };
+const BLUISH_GREY_LAB = { a: -5.513, b: -7.458 };
 const WHITE: Rgb = [255, 255, 255];
 
 const SUBJECT = { x: 0.375, y: 0.25, width: 0.25, height: 0.5 };
@@ -129,6 +133,44 @@ describe('photo stats', () => {
     expect(sharp.sharpness).toBeGreaterThanOrEqual(soft.sharpness * 2);
   });
 
+  it('measures a 400x300 fine checker as a preview and as a file at its own size, never enlarged', async () => {
+    const checker = png(400, 300, (x, y) => ((x + y) % 2 ? WHITE : [0, 0, 0]));
+    const halves = { histogram: expect.arrayContaining([0.5]) as unknown, fraction_at_0: 0.5, fraction_at_255: 0.5 };
+    const clipping = {
+      width: 400,
+      height: 300,
+      shadow_fraction: 0.5,
+      highlight_fraction: 0.5,
+      channels: { red: halves, green: halves, blue: halves },
+    };
+    const stats = await handler(async () => preview(checker.toString('base64')))('get_photo_stats', {
+      photo_ids: [1],
+    });
+    const [result] = (dataOf(stats) as { results: StatsResult[] }).results;
+    const folder = await mkdtemp(path.join(tmpdir(), 'photo-stats-'));
+    try {
+      const file = path.join(folder, 'checker.png');
+      await writeFile(file, checker);
+      const measured = (await measureImage({ path: file })).result?.data;
+
+      expect(result).toMatchObject({ ...clipping, sharpness: 1040400 });
+      expect([result.histogram[0], result.histogram[63]]).toEqual([0.5, 0.5]);
+      expect(measured).toMatchObject({
+        ...clipping,
+        sharpness: 1040400,
+        full_resolution: {
+          near_clip_any_channel: 0.5,
+          full_clip_all_channels: 0.5,
+          crushed: 0.5,
+          gamut_clip: 0,
+          lightness_percentiles: { p1: 0, p50: 0, p99: 100 },
+        },
+      });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('scale keeps scores within 25 percent at 512 and 1024 pixels', async () => {
     const smaller = image(512, 256, (x, y) => ((Math.floor(x / 16) + Math.floor(y / 16)) % 2) * 255);
     const larger = image(1024, 512, (x, y) => ((Math.floor(x / 32) + Math.floor(y / 32)) % 2) * 255);
@@ -220,10 +262,10 @@ describe('photo stats', () => {
     const [bird, sky] = result.regions!;
     expect(result).toMatchObject({
       colourfulness: 86.082359,
-      log_average_lightness: 50.500599,
+      log_average_lightness: 50.500698,
       regions: [
-        { name: 'bird', colourfulness: 68.311291, log_average_lightness: 58.016703 },
-        { name: 'sky', colourfulness: 8.597238, log_average_lightness: 49.490983 },
+        { name: 'bird', colourfulness: 68.311291, log_average_lightness: 58.020206 },
+        { name: 'sky', colourfulness: 8.597238, log_average_lightness: 49.490652 },
       ],
     });
     expect(bird.name).toBe('bird');

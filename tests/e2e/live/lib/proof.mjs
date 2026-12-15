@@ -9,7 +9,8 @@ export function safeFileName(label) {
 function evidenceOf(argv) {
   let file = null;
   argv.forEach((arg, index) => {
-    if (arg === "--evidence") file = argv[index + 1] ?? null;
+    if (typeof arg !== "string") return;
+    if (arg === "--evidence") file = typeof argv[index + 1] === "string" ? argv[index + 1] : null;
     else if (arg.startsWith("--evidence=")) file = arg.slice("--evidence=".length);
   });
   return file;

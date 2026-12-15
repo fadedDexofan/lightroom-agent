@@ -14,7 +14,8 @@ function overlaps(size: number, cells: number): { first: number; weights: number
 }
 
 export function resampledToEdge(image: RgbaImage, edge: number): RgbaImage {
-  const scale = edge / Math.max(image.width, image.height);
+  const long = Math.max(image.width, image.height);
+  const scale = Math.min(edge, long) / long;
   const width = Math.max(1, Math.round(image.width * scale));
   const height = Math.max(1, Math.round(image.height * scale));
   const columns = overlaps(image.width, width),

@@ -24,9 +24,16 @@ type Refused =
   | { kind: "out_of_memory" }
   | { kind: "unmeasurable"; reason: string; remedy?: Remedy };
 
-export type DecodedReference =
-  | { kind: "measured"; width: number; height: number; profile: ProfileReport; grid: RgbaImage }
-  | Refused;
+interface Measured {
+  width: number;
+  height: number;
+  profile: ProfileReport;
+  grid: RgbaImage;
+}
+
+export type DecodedReference = ({ kind: "measured" } & Measured) | Refused;
+
+export type DecodedWithNative = ({ kind: "measured_with_native"; native: RgbaImage } & Measured) | Refused;
 
 export type EncodedCrop =
   | { fitted: true; width: number; height: number; quality: number; jpeg: Buffer }
@@ -77,6 +84,7 @@ type Request =
       };
     }
   | { measure: { max_pixels: number; size: GridSize } }
+  | { measure_with_native: { max_pixels: number; edge: number } }
   | { sums: { max_pixels: number; cells: Cells } }
   | {
       encode: {
@@ -95,9 +103,18 @@ interface CropReply {
   bytes: number;
 }
 
+interface MeasuredReply {
+  width: number;
+  height: number;
+  profile: ProfileReport;
+  grid_width: number;
+  grid_height: number;
+}
+
 type Reply =
   | { colour: (GridColour | FullResolution)[] }
-  | { measured: { width: number; height: number; profile: ProfileReport; grid_width: number; grid_height: number } }
+  | { measured: MeasuredReply }
+  | { measured_with_native: MeasuredReply }
   | { encoded: { width: number; height: number; crops: ({ fitted: CropReply } | { too_large: CropReply })[] } }
   | {
       summed: {
@@ -114,6 +131,7 @@ type Reply =
 
 type Answer =
   | DecodedReference
+  | DecodedWithNative
   | { kind: "colour"; values: (GridColour | FullResolution)[] }
   | { kind: "encoded"; width: number; height: number; crops: EncodedCrop[] }
   | { kind: "summed"; sums: CellSums };
@@ -167,12 +185,36 @@ function answerOf(reply: Reply, body: Buffer): Answer {
     if (at !== body.length) throw new Error(`The image codec returned ${body.length} bytes for ${at} bytes of JPEG.`);
     return { kind: "encoded", width: reply.encoded.width, height: reply.encoded.height, crops };
   }
-  const { width, height, profile, grid_width: gridWidth, grid_height: gridHeight } = reply.measured;
-  const data = new Uint8Array(body.buffer, body.byteOffset, body.length);
-  if (data.length !== gridWidth * gridHeight * 4) {
-    throw new Error(`The image codec returned ${data.length} bytes for a ${gridWidth}×${gridHeight} grid.`);
+  const withNative = "measured_with_native" in reply;
+  const {
+    width,
+    height,
+    profile,
+    grid_width: gridWidth,
+    grid_height: gridHeight,
+  } = withNative ? reply.measured_with_native : reply.measured;
+  const gridBytes = gridWidth * gridHeight * 4;
+  const nativeBytes = withNative ? width * height * 4 : 0;
+  if (body.length !== gridBytes + nativeBytes) {
+    const native = withNative ? ` and ${width}×${height} pixels` : "";
+    throw new Error(`The image codec returned ${body.length} bytes for a ${gridWidth}×${gridHeight} grid${native}.`);
   }
-  return { kind: "measured", width, height, profile, grid: { width: gridWidth, height: gridHeight, data } };
+  const image = (from: number, imageWidth: number, imageHeight: number, bytes: number): RgbaImage => ({
+    width: imageWidth,
+    height: imageHeight,
+    data: new Uint8Array(body.buffer, body.byteOffset + from, bytes),
+  });
+  const grid = image(0, gridWidth, gridHeight, gridBytes);
+  return withNative
+    ? {
+        kind: "measured_with_native",
+        width,
+        height,
+        profile,
+        grid,
+        native: image(gridBytes, width, height, nativeBytes),
+      }
+    : { kind: "measured", width, height, profile, grid };
 }
 
 async function run<K extends Exclude<Answer["kind"], Refused["kind"]>>(
@@ -203,6 +245,10 @@ async function run<K extends Exclude<Answer["kind"], Refused["kind"]>>(
 
 export async function decodeReference(file: Uint8Array, maxPixels: number, size: GridSize): Promise<DecodedReference> {
   return run({ measure: { max_pixels: maxPixels, size } }, file, "measured");
+}
+
+export async function decodeWithNative(file: Uint8Array, maxPixels: number, edge: number): Promise<DecodedWithNative> {
+  return run({ measure_with_native: { max_pixels: maxPixels, edge } }, file, "measured_with_native");
 }
 
 function refusalOf(answer: Refused): Error {

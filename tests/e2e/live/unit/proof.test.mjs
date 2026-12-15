@@ -19,3 +19,14 @@ for (const [form, argv] of [
     fs.rmSync(folder, { recursive: true });
   });
 }
+
+for (const [form, argv] of [
+  ["an option without a value", ["node", "script.mjs", "--evidence"]],
+  ["an option whose value is not a string", ["node", "script.mjs", "--evidence", undefined]],
+]) {
+  test(`writes no evidence file given ${form}`, () => {
+    const report = createReport("argv", argv);
+    assert.equal(report.check("ran", true), true);
+    assert.equal(report.preview("x", { jpeg: "AA==" }), null);
+  });
+}

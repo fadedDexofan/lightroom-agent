@@ -83,7 +83,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   );
   if (values.misfit) assert.ok(develop.profile, "--misfit needs a profile in --develop");
   const cause = values.misfit ? { misfit: true } : { unavailable: values.unavailable };
-  const report = createReport("render_photo prepare per photo", ["--evidence", values.evidence]);
+  const report = createReport("render_photo prepare per photo");
   const { session } = await openLiveSession();
   try {
     await checkPreparedAlone(session, report, { photos, failing: values.failing, develop, cause });

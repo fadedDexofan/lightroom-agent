@@ -198,6 +198,61 @@ describe('render_photo', () => {
     expect(pixel(319, 319)).toBeLessThan(10);
   });
 
+  function framesOf(frames: Record<number, { width: number; height: number; rgb: readonly number[] }>) {
+    return handlerFor(async (_action, params) => {
+      const { photo_id } = params as { photo_id: number };
+      const { width, height, rgb } = frames[photo_id];
+      const data = Buffer.alloc(width * height * 4, 255);
+      for (let at = 0; at < data.length; at += 4) data.set(rgb, at);
+      const reply = privateReply(await jpegOfPixels({ width, height, data }), width, height);
+      return { id: 'r', result: { data: { ...(reply.result?.data as object), photo_id: String(photo_id) } } };
+    });
+  }
+
+  async function sheetPixels(response: Awaited<ReturnType<ReturnType<typeof handlerFor>['handler']>>) {
+    const image = response.content[1];
+    if (image.type !== 'image') throw new Error('No sheet JPEG');
+    const { data, width } = await pixelsOf(Buffer.from(image.data, 'base64'));
+    return (x: number, y: number) => Array.from(data.subarray((width * y + x) * 4, (width * y + x) * 4 + 3));
+  }
+
+  it('centres a render smaller than its cell at its own size instead of enlarging it', async () => {
+    const { handler } = framesOf({ 7: { width: 40, height: 20, rgb: [200, 200, 200] } });
+    const pixel = await sheetPixels(await handler('render_photo', { photo_ids: [7], size: 127, sheet: true }));
+    for (const [x, y] of [
+      [45, 63],
+      [80, 63],
+      [63, 55],
+      [63, 70],
+    ]) {
+      expect(pixel(x, y)[0], `inside at ${x},${y}`).toBeGreaterThan(190);
+    }
+    for (const [x, y] of [
+      [40, 63],
+      [85, 63],
+      [63, 50],
+      [63, 75],
+    ]) {
+      expect(pixel(x, y)[0], `outside at ${x},${y}`).toBeLessThan(10);
+    }
+  });
+
+  it('keeps all three channels of a red and a blue frame at their cell centres', async () => {
+    const { handler } = framesOf({
+      1: { width: 128, height: 128, rgb: [255, 0, 0] },
+      2: { width: 128, height: 128, rgb: [0, 0, 255] },
+    });
+    const pixel = await sheetPixels(await handler('render_photo', { photo_ids: [1, 2], size: 255, sheet: true }));
+    for (const [x, expected] of [
+      [63, [255, 0, 0]],
+      [191, [0, 0, 255]],
+    ] as const) {
+      pixel(x, 63).forEach((level, channel) =>
+        expect(Math.abs(level - expected[channel]), `cell at ${x}, channel ${channel}: ${level}`).toBeLessThan(6),
+      );
+    }
+  });
+
   it('keeps a numbered blank on a sheet between two variants and preserves export effects', async () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async () => {
