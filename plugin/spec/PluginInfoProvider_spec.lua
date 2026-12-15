@@ -1015,6 +1015,11 @@ describe("PluginInfoProvider server task", function()
                 params = { photo_ids = { "2" }, type = "depth", depth = { min = 0, max = 0.3 } },
             },
             {
+                what = "a colour range Lightroom samples, which may open the photo",
+                action = "create_range_mask",
+                params = { photo_ids = { "2" }, type = "color", color = { sample_point = { x = 0.2, y = 0.5 } } },
+            },
+            {
                 what = "a call that opens Remove",
                 action = "create_spot",
                 params = { type = "remove", generative = true },
@@ -1036,14 +1041,28 @@ describe("PluginInfoProvider server task", function()
             end)
         end
 
-        for _, params in ipairs({
-            { photo_ids = { "2" }, type = "luminance", luminance = { min = 0.3, max = 0.6 } },
-            { photo_ids = { "2" }, type = "color", color = { sample_point = { x = 0.2, y = 0.5 } } },
+        for _, case in ipairs({
+            {
+                what = "a luminance range",
+                params = { photo_ids = { "2" }, type = "luminance", luminance = { min = 0.3, max = 0.6 } },
+            },
+            {
+                what = "a colour range with a given sample",
+                params = {
+                    photo_ids = { "2" },
+                    type = "color",
+                    color = { sample = { x = 0.2, y = 0.5, l = 0.4, a = 0.5, b = 0.5 } },
+                },
+            },
+            {
+                what = "a colour range copied with copy_sample_from",
+                params = { photo_ids = { "2" }, type = "color", copy_sample_from = { mask_id = "C1", tool_id = "T1" } },
+            },
         }) do
-            it("allows a " .. params.type .. " range without checking the crop tool", function()
+            it("allows " .. case.what .. " without checking the crop tool", function()
                 local call = calling({})
 
-                local answer, events = call("create_range_mask", params)
+                local answer, events = call("create_range_mask", case.params)
 
                 assert.are.same({ "commit true", "create_range_mask" }, events)
                 assert.are.same({ ran = "create_range_mask" }, answer.result.data)

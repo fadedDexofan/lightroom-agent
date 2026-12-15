@@ -68,8 +68,6 @@ export const FRAME_CHANGED =
 
 export const POSITION_WRITE = `If a crop or orientation change alters the stored geometry, the tool refuses the write with “${FRAME_CHANGED}”.`;
 
-export const OPENS_PHOTO_IN_DEVELOP = "Opens the photo in Develop, then restores module, source and selection.";
-
 export const MAX_BULK_PHOTO_IDS = 1000;
 
 export const MAX_METADATA_PHOTO_IDS = 100;

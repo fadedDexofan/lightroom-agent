@@ -18,14 +18,21 @@ local RangeMaskHandler = {}
 
 local SAMPLE_EDGE = 1600
 local STORED_PIN_TOLERANCE = 0.01 + 1e-9
-local DEPTH_RESERVE_SECONDS = DevelopSession.PHOTO_OPEN_SECONDS
+local NEGATIVE_LOAD_SECONDS = 10
+local NEGATIVE_POLL_SECONDS = 0.25
+local OPEN_AND_WRITE_SECONDS = DevelopSession.PHOTO_OPEN_SECONDS
     + GuardedMaskWrite.RESERVE_SECONDS
     + DevelopSession.VIEW_RESTORE.timeoutSeconds
     + DevelopReadBack.REPLY_SECONDS
+local SAMPLE_OPEN_RESERVE_SECONDS = OPEN_AND_WRITE_SECONDS + NEGATIVE_LOAD_SECONDS
 
-local function drivesDevelop(args) return args.type == RangeMaskGeometry.DEPTH end
+local function isDepth(args) return args.type == RangeMaskGeometry.DEPTH end
 
-RangeMaskHandler.drivesDevelop = { createRangeMask = drivesDevelop }
+local function samplesPoint(args) return args.type == RangeMaskGeometry.COLOR and (args.color or {}).sample_point ~= nil end
+
+RangeMaskHandler.drivesDevelop = {
+    createRangeMask = function(args) return isDepth(args) or samplesPoint(args) end,
+}
 
 local NO_DEPTH_MAP_PROBLEM = "Lightroom read no depth map for this photo, so a depth range would select nothing;"
     .. " it reads one only from a depth photo such as an iPhone Portrait HEIC"
@@ -82,10 +89,10 @@ local function resolveCopiedSample(catalog, photo, photoId, request, context)
     return sourcePhotoId
 end
 
-local function sampleAt(context, photo, source, range)
+local function sampleFinal(photo, source, range)
     local point = range.samplePoint
     local settings = source.reading:full()
-    local sample, acquired = PrivateNegative.withFinal(photo, SAMPLE_EDGE, function(negative)
+    return PrivateNegative.withFinal(photo, SAMPLE_EDGE, function(negative)
         local component = RangeMaskGeometry.newComponent({
             kind = RangeMaskGeometry.COLOR,
             mode = MaskTypes.ADD,
@@ -112,19 +119,51 @@ local function sampleAt(context, photo, source, range)
         local sampled = sourceComponent(entries, correctionId, maskId)
         return sampled and RangeMaskGeometry.sampledPoint(sampled)
     end)
-    if not acquired then
-        context:warn(PrivateNegative.DEFAULT_FILL_WARNING)
-        Reply.refuse(
-            "Lightroom could not load a full-quality negative for color.sample_point."
-                .. " Retry after the photo has been open in Develop."
-        )
-    end
-    if not sample then
-        Reply.refuse(
-            "Lightroom could not sample color.sample_point on this photo. Give color.sample or copy_sample_from instead."
-        )
-    end
+end
+
+local function refuseSample(problem) Reply.refuse(problem .. " Give color.sample or copy_sample_from instead.") end
+
+local function requireSampled(sample, problem)
+    if not sample then refuseSample(problem) end
     return sample
+end
+
+local function sampleInDevelop(context, catalog, photo, source, range)
+    if context:timeLeft() < SAMPLE_OPEN_RESERVE_SECONDS then
+        Reply.refuse(
+            "Lightroom holds no full-quality negative for color.sample_point, and too little time is left"
+                .. " to open the photo in Develop to load one"
+        )
+    end
+    local sample
+    local loaded = DevelopSession.withPhoto(context, catalog, photo, function()
+        return DevelopSession.waitFor(function()
+            local acquired
+            sample, acquired = sampleFinal(photo, source, range)
+            return acquired
+        end, NEGATIVE_LOAD_SECONDS, NEGATIVE_POLL_SECONDS)
+    end)
+    if not loaded then
+        refuseSample(
+            string.format(
+                "Lightroom loaded no full-quality negative for color.sample_point,"
+                    .. " even with the photo open in Develop for %d s.",
+                NEGATIVE_LOAD_SECONDS
+            )
+        )
+    end
+    return requireSampled(
+        sample,
+        "The photo was opened in Develop and Lightroom loaded its full-quality negative,"
+            .. " but could not sample color.sample_point there."
+    )
+end
+
+local function sampleAt(context, catalog, photo, source, range)
+    local sample, acquired = sampleFinal(photo, source, range)
+    if acquired then return requireSampled(sample, "Lightroom could not sample color.sample_point on this photo.") end
+    context:warn(PrivateNegative.DEFAULT_FILL_WARNING)
+    return sampleInDevelop(context, catalog, photo, source, range)
 end
 
 local function requirePin(sample, expected)
@@ -169,7 +208,7 @@ function RangeMaskHandler.createRangeMask(args, context)
     if point then
         planned = map(frame)
         if request.range.samplePoint then
-            request.range.sample = sampleAt(context, photo, source, request.range)
+            request.range.sample = sampleAt(context, catalog, photo, source, request.range)
         else
             request.range.sample = planned
         end
@@ -194,8 +233,8 @@ function RangeMaskHandler.createRangeMask(args, context)
     }
     local function write() return GuardedMaskWrite.apply(context, catalog, photo, spec) end
     local written
-    if drivesDevelop(args) then
-        if context:timeLeft() < DEPTH_RESERVE_SECONDS then
+    if isDepth(args) then
+        if context:timeLeft() < OPEN_AND_WRITE_SECONDS then
             Reply.refuse("too little time is left to open the photo in Develop and confirm the depth range")
         end
         spec.requirePhoto = DevelopSession.requireDevelopPhoto
