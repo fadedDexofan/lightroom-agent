@@ -53,7 +53,10 @@ interface PreparedDevelopment {
   copy?: true;
 }
 
-type Prepared = ({ photo_id: string } & PreparedDevelopment) | { not_found: true };
+type Prepared =
+  | ({ photo_id: string } & PreparedDevelopment)
+  | { photo_id: string; failed: string }
+  | { not_found: true };
 
 interface RenderUnit {
   photo_id: Input;
@@ -65,7 +68,7 @@ interface PlannedRender {
   request: RenderUnit;
   selection: Selection;
   warnings: string[];
-  missing?: true;
+  held?: PluginReply;
 }
 
 function renderUnits(args: RenderPhotoArgs): { units: PlannedRender[]; developments: Selection[] } | PluginReply {
@@ -97,6 +100,8 @@ function renderUnits(args: RenderPhotoArgs): { units: PlannedRender[]; developme
   return { units, developments };
 }
 
+const failedUnit = (photo_id: string, reason: string): PluginReply => ({ result: { failed: [{ photo_id, reason }] } });
+
 async function prepare(
   args: RenderPhotoArgs,
   units: PlannedRender[],
@@ -117,7 +122,11 @@ async function prepare(
   for (const [index, unit] of units.entries()) {
     const row = rows[index];
     if ("not_found" in row) {
-      unit.missing = true;
+      unit.held = { result: { not_found: [unit.request.photo_id] } };
+      continue;
+    }
+    if ("failed" in row) {
+      unit.held = failedUnit(row.photo_id, row.failed);
       continue;
     }
     const request = unit.request;
@@ -126,8 +135,10 @@ async function prepare(
     if (!request.develop) continue;
     const companions = Object.fromEntries((prepared.companions ?? []).map(({ key, value }) => [key, value]));
     const broken = rulesBrokenBy(request.develop.settings ?? {}, companions);
-    if (broken.length)
-      return { error: `${request.label ?? photo_id}: ${broken.map(ruleOnPhotoText).join("; ")}`, effect: "none" };
+    if (broken.length) {
+      unit.held = failedUnit(photo_id, broken.map(ruleOnPhotoText).join("; "));
+      continue;
+    }
     request.develop = { ...request.develop, ...prepared };
   }
 }
@@ -290,15 +301,13 @@ export async function renderPhoto(
     return { result: { remaining, problem: renderDiagnostic(reasonOf(error)) } };
   }
   for (const planned of units) {
-    const { request: unit, warnings, missing } = planned;
+    const { request: unit, warnings, held } = planned;
     if (options?.signal?.aborted || !fitsNextRender({ ...parts, remaining })) break;
     const left = deadline - performance.now();
     if (left < EXPORT_PHOTO_RESERVE_SECONDS * 1000) break;
     let reply: PluginReply;
     try {
-      reply = missing
-        ? { result: { not_found: [unit.photo_id] } }
-        : withWarnings(await renderUnit(planned, edge, sheetSide, dispatcher, left, options), warnings);
+      reply = held ?? withWarnings(await renderUnit(planned, edge, sheetSide, dispatcher, left, options), warnings);
     } catch (error) {
       if (error instanceof PluginNotSentError) {
         parts.problem = renderDiagnostic(reasonOf(error));

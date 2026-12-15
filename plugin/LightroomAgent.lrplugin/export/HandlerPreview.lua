@@ -6,7 +6,6 @@ local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
 local Contract = PluginLoader.load "Contract"
-local DevelopCurves = PluginLoader.load "develop/DevelopCurves"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopHandler = PluginLoader.load "develop/HandlerDevelop"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
@@ -173,7 +172,11 @@ function PreviewHandler.prepareRenders(args)
     catalog:withReadAccessDo(function()
         for index, selection in ipairs(args.developments) do
             for _, entry in ipairs(entries) do
-                rows[#rows + 1] = preparedRow(entry.photo, selection, presets[index])
+                local ok, row = LrTasks.pcall(preparedRow, entry.photo, selection, presets[index])
+                if not ok then
+                    row = { photo_id = tostring(entry.photo.localIdentifier), failed = Reply.messageOf(row) }
+                end
+                rows[#rows + 1] = row
             end
         end
     end)
@@ -184,16 +187,16 @@ local function frameFor(photo, develop)
     local frame, problem
     LrApplication.activeCatalog():withReadAccessDo(function()
         frame = ImageFrame.readInGate(photo)
-        problem = frame.reading:problem()
+        local merged
+        merged, problem = frame.reading:available()
         if problem then return end
-        local merged = frame.reading:full()
         if develop.base then overlay(merged, develop.base) end
         DevelopHandler.checkCompanions(merged, develop.companions)
         if develop.settings then
-            local written = DevelopReadBack.withLabel(develop.settings, develop.settings)
+            local written = DevelopHandler.settingsPlan(develop.settings).written
             local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), frame.settings, written, merged)
             if refusal then Reply.refuse(refusal) end
-            overlay(merged, DevelopCurves.forWrite(written))
+            overlay(merged, written)
         end
         frame.settings = merged
     end)
@@ -207,12 +210,15 @@ function PreviewHandler.privateRender(photo, edge, quality, develop)
         if problem then return nil, problem end
     end
     local rendered, _, reason = PrivateNegative.withFinal(photo, edge, function(negative)
-        local frame = prepared or ImageFrame.read(LrApplication.activeCatalog(), photo)
-        local missing = frame.reading:problem()
-        if missing then return nil, missing end
+        local frame, settings = prepared, prepared and prepared.settings
+        if not frame then
+            local missing
+            frame = ImageFrame.read(LrApplication.activeCatalog(), photo)
+            settings, missing = frame.reading:available()
+            if missing then return nil, missing end
+        end
         if not frame.orientation then return end
-        local parameters =
-            negative:makeParametersFromSettings(prepared and frame.settings or frame.reading:full(), true)
+        local parameters = negative:makeParametersFromSettings(settings, true)
         if not parameters then return end
         local blob, width, height = negative:renderToJPEGBlob({
             parameters = parameters,

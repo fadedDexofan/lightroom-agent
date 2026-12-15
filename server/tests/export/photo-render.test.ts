@@ -697,23 +697,41 @@ describe('render_photo', () => {
   });
 
   it.each([
-    [{ GrayMixerRed: -40 }, [{ key: 'ConvertToGrayscale', value: false }], 'ConvertToGrayscale'],
-    [{ GlowStyle: 2 }, [{ key: 'Glow', value: 0 }], 'Glow above 0'],
+    [
+      { GrayMixerRed: -40 },
+      [{ key: 'ConvertToGrayscale', value: false }],
+      'GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo): set_treatment black_and_white first',
+    ],
+    [
+      { GlowStyle: 2 },
+      [{ key: 'Glow', value: 0 }],
+      'GlowStyle needs Glow above 0 (Lightroom resets the style otherwise)',
+    ],
     [{ CropLeft: 0.7 }, [{ key: 'CropRight', value: 0.5 }], 'CropLeft must be less than CropRight'],
   ] as const)(
-    'checks missing companions against the prepared development before any acquisition: %o',
-    async (settings, companions, why) => {
+    'fails the variant whose prepared companion breaks a rule and renders the other: %o',
+    async (settings, companions, reason) => {
+      const file = await jpegOf(48, 32);
       const { handler, calls } = handlerFor(async (action) =>
         action === 'prepare_renders'
           ? { id: 'p', result: { data: { rows: [{ photo_id: '914' }, { photo_id: '914', companions }] } } }
-          : { id: 'r', error: 'already acquired' },
+          : privateReply(file),
       );
-      const reply = await handler('render_photo', {
-        photo_ids: [914],
-        variants: [{ label: 'base' }, { label: 'trial', settings }],
+      const reply = envelopeOf(
+        await handler('render_photo', {
+          photo_ids: [914],
+          variants: [{ label: 'base' }, { label: 'trial', settings }],
+        }),
+      );
+      expect(calls.map(([action, params]) => [action, (params as { label?: string }).label])).toEqual([
+        ['prepare_renders', undefined],
+        ['render_saved', 'base'],
+      ]);
+      expect(reply).toMatchObject({
+        outcome: 'partial',
+        failed: [{ photo_id: '914', label: 'trial', reason }],
+        data: { results: [{ label: 'base', route: 'private' }] },
       });
-      expect(envelopeOf(reply).error).toContain(why);
-      expect(calls.map(([action]) => action)).toEqual(['prepare_renders']);
     },
   );
 
@@ -826,6 +844,75 @@ describe('render_photo', () => {
       '8: ' + DEFAULT_FILL,
     ]);
   });
+
+  it('fails the photo whose preparation failed and renders the others on their usual route', async () => {
+    const file = await jpegOf(48, 32);
+    const { handler, calls } = handlerFor(async (action) =>
+      action === 'prepare_renders'
+        ? {
+            id: 'p',
+            result: {
+              data: {
+                rows: [
+                  { photo_id: '7', base: { Exposure2012: 1 } },
+                  { photo_id: '8', failed: 'Glow is unavailable for photo 8' },
+                  { photo_id: '9', base: { Exposure2012: 1 } },
+                ],
+              },
+            },
+          }
+        : privateReply(file),
+    );
+    const reply = envelopeOf(
+      await handler('render_photo', {
+        photo_ids: [7, 8, 9],
+        develop: { preset: { preset_name: 'Film' } },
+      }),
+    );
+    expect(calls.map(([action, params]) => [action, (params as { photo_id?: string }).photo_id])).toEqual([
+      ['prepare_renders', undefined],
+      ['render_saved', '7'],
+      ['render_saved', '9'],
+    ]);
+    expect(reply).toMatchObject({
+      outcome: 'partial',
+      failed: [{ photo_id: '8', reason: 'Glow is unavailable for photo 8' }],
+      data: { results: [{ route: 'private' }, { route: 'private' }] },
+    });
+  });
+
+  it.each([
+    [{ GlowStyle: 2 }, 'Glow', [30, 0, 40], 'GlowStyle needs Glow above 0 (Lightroom resets the style otherwise)'],
+    [
+      { GrayMixerRed: -40 },
+      'ConvertToGrayscale',
+      [true, false, true],
+      'GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo): set_treatment black_and_white first',
+    ],
+  ] as const)(
+    'fails the photo whose stored companion breaks a rule and renders the others: %o',
+    async (settings, key, values, reason) => {
+      const file = await jpegOf(48, 32);
+      const rows = ['7', '8', '9'].map((photo_id, index) => ({
+        photo_id,
+        companions: [{ key, value: values[index] }],
+      }));
+      const { handler, calls } = handlerFor(async (action) =>
+        action === 'prepare_renders' ? { id: 'p', result: { data: { rows } } } : privateReply(file),
+      );
+      const reply = envelopeOf(await handler('render_photo', { photo_ids: [7, 8, 9], develop: { settings } }));
+      expect(calls.map(([action, params]) => [action, (params as { photo_id?: string }).photo_id])).toEqual([
+        ['prepare_renders', undefined],
+        ['render_saved', '7'],
+        ['render_saved', '9'],
+      ]);
+      expect(reply).toMatchObject({
+        outcome: 'partial',
+        failed: [{ photo_id: '8', reason }],
+        data: { results: [{ route: 'private' }, { route: 'private' }] },
+      });
+    },
+  );
 
   it('lists a missing photo once for every variant combined', async () => {
     const { handler, calls } = handlerFor(async () => ({ id: 'r', result: { not_found: [7] } }));
