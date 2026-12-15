@@ -37,10 +37,10 @@ const done = (data, warnings = []) => ({ outcome: "done", data, envelope: { outc
 async function simulate(fault, calls = []) {
   const inputs = {
     1: { ...wide, LensProfileEnable: 1 },
-    2: { ...own, LensProfileEnable: 1, PerspectiveUpright: 0 },
+    2: { ...(fault === "unresolved target" ? {} : own), LensProfileEnable: 1, PerspectiveUpright: 0 },
     3: { ...wide, LensProfileEnable: 1, LensProfileSetup: "Custom", LensProfileDistortionScale: 70 },
     4: { LensProfileEnable: 0 },
-    5: declared,
+    5: fault === "unstored source" ? { ProcessVersion: "15.4" } : declared,
     6: { ProcessVersion: "11.0" },
   };
   const photos = new Map();
@@ -78,6 +78,7 @@ async function simulate(fault, calls = []) {
           Object.assign(photo.settings, args.settings);
           if (args.settings.PerspectiveUpright === 1) {
             photo.settings.UprightTransform_1 = photo.base === "1" ? auto : target;
+            if (photo.base === "2" && fault === "flat target") photo.settings.UprightTransform_1 = "1,0,0,0,1,0,0,0,1";
             if (photo.base === "1" && fault === "near identity")
               photo.settings.UprightTransform_1 = "1.000000001,0,0,0,1,0,0,0,1";
             if (photo.base === "1" && fault === "empty coefficient")
@@ -264,6 +265,37 @@ for (const [fault, row] of [
     if (row.startsWith("snapshot")) assert.ok(!failed.calls.some(({ tool }) => tool === "delete_develop_snapshot"));
   });
 }
+
+for (const [fault, message] of [
+  ["flat target", /^fixture: Upright Auto computes the identity on --target; give a photo with converging verticals/],
+  ["unresolved target", /^fixture: --target has no resolved LensProfileName; give a lens Lightroom has a profile for$/],
+]) {
+  test("names the Auto fixture miss for the " + fault, async () => {
+    const calls = [];
+    const { rows } = await simulate(fault, calls);
+    const auto = rows.get("Auto");
+    assert.equal(auto.passed, false);
+    assert.match(auto.error, message);
+    assert.ok(
+      auto.calls.some(
+        ({ tool, args }) =>
+          tool === "set_develop_settings" &&
+          args.settings.LensProfileEnable === 1 &&
+          args.photo_ids[0] === auto.copies[1],
+      ),
+      "the target's lens profile was not enabled",
+    );
+  });
+}
+
+test("records the copy row as not exercised when the presence source stores no missing key", async () => {
+  const { rows, removed } = await simulate("unstored source");
+  assert.ok(!rows.has("copy"));
+  const row = rows.get("copy: not exercised, --presenceSource stores no GrainSeed");
+  assert.equal(row.passed, true);
+  assert.ok(!row.calls.some(({ tool }) => tool === "copy_develop_settings"));
+  for (const id of row.copies) assert.ok(removed.includes(id));
+});
 
 test("accepts a no-change snapshot only with the specific warning", async () => {
   const { rows } = await simulate("snapshot warning");

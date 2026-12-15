@@ -57,9 +57,12 @@ function sameGeometry(left, right, count, tolerance) {
 const sameMatrix = (left, right) => sameGeometry(left, right, 9, matrixTolerance);
 const sameGuide = (left, right) => sameGeometry(left, right, 4, 1e-4);
 
-function requireCorrection(value) {
-  assert.ok(!close(numbers(value, 9), identity, matrixTolerance), "Identity matrix");
+function requireCorrection(value, message = "Identity matrix") {
+  assert.ok(!close(numbers(value, 9), identity, matrixTolerance), message);
 }
+
+const NO_UPRIGHT =
+  "give a photo with converging verticals or a tilted horizon, where Upright Auto computes a correction";
 
 function requirePresence(settings, keys) {
   for (const key of keys) assert.ok(Object.hasOwn(settings, key), "Missing fixture key " + key);
@@ -102,7 +105,7 @@ export async function runReadBack(session, report, ids) {
     };
     const full = (source, target) => answer("copy_develop_settings", { source_photo_id: source, photo_ids: [target] });
     try {
-      await exercise({ answer, copy, read, set, render, full });
+      await exercise({ answer, copy, read, set, render, full, evidence });
       const removal = await answer("remove_photos_from_catalog", { photo_ids: evidence.copies, confirm: true });
       requireRemoval(removal, evidence.copies.length);
     } catch (error) {
@@ -110,7 +113,7 @@ export async function runReadBack(session, report, ids) {
       if (pending) throw new Error("Unconfirmed removal during " + pending, { cause: error });
       return;
     }
-    report.check(label, true, evidence);
+    report.check(evidence.notExercised ? `${label}: not exercised, ${evidence.notExercised}` : label, true, evidence);
   }
 
   for (const mode of ["Auto", "Custom", "Guided"]) {
@@ -147,6 +150,7 @@ export async function runReadBack(session, report, ids) {
         assert.notEqual(origin.lens, destination.lens);
         await set(from, { LensProfileEnable: 1 });
         await set(from, { PerspectiveUpright: 1 });
+        await set(to, { LensProfileEnable: 1 });
       } else if (mode === "Guided") {
         await set(from, { LensProfileEnable: 0, PerspectiveUpright: 0 });
       }
@@ -166,7 +170,10 @@ export async function runReadBack(session, report, ids) {
         if (mode === "Auto") {
           assert.equal(before.UprightTransform_1, undefined);
           assert.equal(source.PerspectiveUpright, 1);
-          requireCorrection(source.UprightTransform_1);
+          requireCorrection(
+            source.UprightTransform_1,
+            "fixture: Upright Auto computes the identity on --source; " + NO_UPRIGHT,
+          );
         }
       }
       const reply = await full(from, to);
@@ -178,8 +185,9 @@ export async function runReadBack(session, report, ids) {
         assert.equal(after.LensProfileEnable, 1);
         const expected = mode === "Auto" ? before : source;
         for (const key of profile) {
-          assert.ok(source[key], key);
-          assert.ok(expected[key], key);
+          const role = mode === "Auto" ? "--target" : "--custom";
+          assert.ok(source[key], `fixture: ${mode === "Auto" ? "--source" : "--custom"} has no resolved ${key}`);
+          assert.ok(expected[key], `fixture: ${role} has no resolved ${key}; give a lens Lightroom has a profile for`);
           assert.equal(after[key], expected[key], key);
           if (mode === "Auto") {
             assert.notEqual(before[key], source[key]);
@@ -195,11 +203,15 @@ export async function runReadBack(session, report, ids) {
       if (mode === "Auto") {
         assert.equal(after.PerspectiveUpright, 1);
         assert.ok(warnings.includes("UprightTransform_1"));
-        requireCorrection(after.UprightTransform_1);
-        assert.ok(!sameMatrix(after.UprightTransform_1, source.UprightTransform_1));
         const control = await copy(ids.target);
         await set(control, { PerspectiveUpright: 1 });
         const own = await readGeometry(control);
+        requireCorrection(
+          own.UprightTransform_1,
+          "fixture: Upright Auto computes the identity on --target; " + NO_UPRIGHT,
+        );
+        requireCorrection(after.UprightTransform_1);
+        assert.ok(!sameMatrix(after.UprightTransform_1, source.UprightTransform_1));
         for (const name of matrices) assert.ok(sameMatrix(after[name], own[name]), name);
       } else if (mode === "Guided") {
         assert.equal(after.PerspectiveUpright, before.PerspectiveUpright);
@@ -235,7 +247,7 @@ export async function runReadBack(session, report, ids) {
     });
   }
   for (const route of ["copy", "preset", "temporary"]) {
-    await row(route, async ({ answer, copy, read, full, render }) => {
+    await row(route, async ({ answer, copy, read, full, render, evidence }) => {
       for (const key of keys) assert.ok(!DEVELOP_KEYS.some((entry) => entry.name === key), key);
       const target = await copy(ids.presenceTarget);
       const before = await read(target, keys);
@@ -244,7 +256,12 @@ export async function runReadBack(session, report, ids) {
       let reply;
       if (route === "copy") {
         const source = await copy(ids.presenceSource);
-        requirePresence(await read(source, keys), keys);
+        const stored = await read(source, keys);
+        requirePresence(stored, [ids.held]);
+        if (!(ids.missing in stored)) {
+          evidence.notExercised = `--presenceSource stores no ${ids.missing}`;
+          return;
+        }
         const preview = await answer("copy_develop_settings", {
           source_photo_id: source,
           photo_ids: [target],

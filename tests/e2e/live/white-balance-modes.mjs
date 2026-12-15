@@ -155,6 +155,16 @@ export async function runModes(
       assert.deepEqual(preview.derived_on_write, sliders);
       assert.ok(preview.changes.some((change) => change.key === "WhiteBalance" && change.after === mode));
       assert.ok(!preview.changes.some((change) => values.includes(change.key)));
+      if (label === "full") {
+        const beyond = preview.changes
+          .map((change) => change.key)
+          .filter((key) => !["WhiteBalance", "Exposure2012"].includes(key));
+        assert.deepEqual(
+          beyond,
+          [],
+          `fixture: a full copy from --source would also change ${beyond.join(", ")}; give --source a raw of --target's camera and lens, at Lightroom's defaults, with another As Shot pair`,
+        );
+      }
       evidence.result = await data("copy_develop_settings", args);
       assert.equal(evidence.result.copied, 1);
       evidence.after = await read(to);
@@ -220,6 +230,11 @@ export async function runModes(
       if (label === "repeat Auto") await set(id, auto);
       if (label === "JPEG increments") await set(id, { IncrementalTemperature: 20, IncrementalTint: 1 });
       evidence.before = await read(id);
+      if (label === "incremental DNG")
+        assert.ok(
+          evidence.before.WhiteBalance === "As Shot" && increments.every((key) => evidence.before[key] === 0),
+          `fixture: --dng must be an increment-storing DNG still at As Shot 0/0, such as a fresh import of one exported from a JPEG; its copy reads ${evidence.before.WhiteBalance} ${increments.map((key) => evidence.before[key]).join("/")}`,
+        );
       const before = label === "healthy" && (await history(id));
       await set(id, label === "repeat Auto" ? auto : shot);
       evidence.after = await read(id);

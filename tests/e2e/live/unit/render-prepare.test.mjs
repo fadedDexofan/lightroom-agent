@@ -7,6 +7,9 @@ const PROFILE = { profile: "Camera Standard" };
 const REASON = "Glow is unavailable for photo 8";
 const MISFIT =
   "No profile of that name is listed for photo 8 (an unknown camera): Camera Standard in Camera Matching (Other Camera): made for another camera";
+const MIXER = { settings: { GrayMixerRed: 10 } };
+const BROKEN =
+  "GrayMixer keys need ConvertToGrayscale true (Lightroom keeps them only on a black and white photo): set_treatment black_and_white first";
 const AI_REFUSAL =
   "Lightroom reports that this photo's AI settings are out of date. Exporting it could wait on Lightroom's AI Updates Recommended dialog, so this export was not started: run update_ai_settings on the photo, then call again";
 const rendered = (id, index) => ({ photo_id: id, route: "private", width: 256, height: 170, image_index: index });
@@ -59,6 +62,13 @@ for (const [name, cause, develop, reason, label] of [
     MISFIT,
     "render_photo fails photo 8 alone at preparation for a profile that does not fit it and renders 7 and 9",
   ],
+  [
+    "a develop rule its companion breaks",
+    { breaks: BROKEN },
+    MIXER,
+    BROKEN,
+    "render_photo fails photo 8 alone at preparation for a broken develop rule and renders 7 and 9",
+  ],
 ]) {
   test(`passes when the failing photo alone is failed for ${name} and the other two render`, async () => {
     const [check] = await checked(reply({ failed: [{ photo_id: "8", reason }] }), { cause, develop });
@@ -96,6 +106,13 @@ for (const [name, cause, develop, reason, problem] of [
     DEVELOP,
     MISFIT,
     `photo 8 failed for "${MISFIT}", not "${REASON}"`,
+  ],
+  [
+    "an unavailable companion stands in for the broken rule",
+    { breaks: BROKEN },
+    MIXER,
+    "ConvertToGrayscale is unavailable for photo 8",
+    `photo 8 failed for "ConvertToGrayscale is unavailable for photo 8", not "${BROKEN}"`,
   ],
   [
     "an unavailable companion stands in for the profile misfit",
