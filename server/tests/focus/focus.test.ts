@@ -742,6 +742,34 @@ describe('assess_focus', () => {
     expect(result).toEqual({ outcome: 'failed', error: '1 not found', not_found: [73] });
   });
 
+  it('leaves every input remaining when the worker does not become ready in time', async () => {
+    const { actions, dispatcher } = catalog({});
+    const worker = stdioFocusWorker({ command: process.execPath, args: ['-e', 'process.stdin.resume()'] });
+    const reply = await assessFocus(
+      { photo_ids: [1, '2', 3] },
+      dispatcher,
+      BATCH_REPLY_RESERVE_MS + 200,
+      undefined,
+      worker,
+    );
+    expect(finishReply(true, reply)).toEqual({
+      outcome: 'failed',
+      error:
+        '3 still to process (resend remaining); The focus worker did not start: it gave no answer within 0.2 s, so it was stopped',
+      remaining: [1, '2', 3],
+    });
+    expect(actions).toEqual([]);
+  });
+
+  it('recommends reinstalling when the worker exits before ready', async () => {
+    const { actions, dispatcher } = catalog({});
+    const worker = stdioFocusWorker({ command: process.execPath, args: ['-e', 'process.exit(7)'] });
+    await expect(assessFocus({ photo_ids: [1] }, dispatcher, BUDGET_MS, undefined, worker)).rejects.toThrow(
+      /exited with status 7.*Reinstall it with `lightroom-agent install-focus`/,
+    );
+    expect(actions).toEqual([]);
+  });
+
   it('catalog_read_timeout_keeps_inputs_remaining: a source read past its deadline names the cause and leaves every input remaining', async () => {
     const late = {
       call: (): Promise<PluginResponse> => Promise.reject(new PluginTimeoutError(4000, Promise.resolve())),

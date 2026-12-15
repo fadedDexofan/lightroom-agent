@@ -71,8 +71,15 @@ fn size(n: u32) -> Outcome<NonZeroU32> {
     NonZeroU32::new(n).ok_or_else(|| "a test image needs a size".into())
 }
 
-fn grey_frame() -> Outcome<Frame> {
-    let linear = Grid::new(size(3200)?, size(2000)?, vec![[0.4_f32; 3]; 3200 * 2000])?;
+fn texture(width: u32, height: u32) -> Outcome<Grid<[f32; 3]>> {
+    Ok(
+        checker(width, height, (10, 10), &[])?
+            .map(|value| [if value > 0.5 { 1.0 } else { 0.0 }; 3]),
+    )
+}
+
+fn textured_frame() -> Outcome<Frame> {
+    let linear = texture(3200, 2000)?;
     Ok(Frame::developed(&linear, Orientation::Normal)?)
 }
 
@@ -436,15 +443,22 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
     let mut detector = load_model(&fixtures.join("constant-detector.onnx"))?;
     let mut keypoints = load_model(&fixtures.join("constant-keypoints.onnx"))?;
     let measured = assess(
-        &grey_frame()?,
+        &textured_frame()?,
         &mut detector,
         &mut keypoints,
         &mut detector_answering(0.9)?,
     )?;
+    let Assessment::Eye { blur_on_edges, .. } = measured else {
+        return Err(format!("expected a measured eye, got {measured:?}").into());
+    };
+    assert!(
+        (blur_on_edges - 0.203_363_6).abs() < 1e-5,
+        "{blur_on_edges}"
+    );
     assert_eq!(
         Assessment::Eye {
             subject: Subject::Bird,
-            blur_on_edges: 0.0,
+            blur_on_edges,
             eye: Eye { x: 1600, y: 960 },
             stored: StoredSubject {
                 region: StoredBox {
@@ -458,7 +472,7 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
     );
     assert_eq!(
         serde_json::json!({
-            "kind": "assessed", "subject":"bird","reading":"eye","blur_on_edges": 0.0, "eye": {"x": 1600, "y": 960},
+            "kind": "assessed", "subject":"bird","reading":"eye","blur_on_edges": blur_on_edges, "eye": {"x": 1600, "y": 960},
             "stored": {"frame_size": [3200, 2000], "bounds": [0.45, 0.43, 0.55, 0.53], "eye": [0.500_156_25, 0.48025]}
         }),
         serde_json::to_value(Reply::from(measured))?
@@ -468,7 +482,7 @@ fn onnx_runtime_feeds_the_assessment() -> Outcome {
 
 #[test]
 fn a_bird_at_the_threshold_without_an_eye_keeps_its_unpadded_stored_box() -> Outcome {
-    let linear = Grid::new(size(320)?, size(200)?, vec![[0.4; 3]; 320 * 200])?;
+    let linear = texture(320, 200)?;
     let frame = Frame::developed(&linear, Orientation::RotatedRight)?;
     let mut detector = Canned(Prediction::new(
         &[1, 5, 2],
@@ -482,9 +496,13 @@ fn a_bird_at_the_threshold_without_an_eye_keeps_its_unpadded_stored_box() -> Out
         &mut keypoints_answering(0.8, 0.2, 0.1)?,
         &mut detector_answering(0.9)?,
     )?;
+    let Assessment::Whole { blur_on_edges, .. } = result else {
+        return Err(format!("unexpected reading: {result:?}").into());
+    };
+    assert!((blur_on_edges - 0.399_007).abs() < 1e-5, "{blur_on_edges}");
     assert_eq!(
         serde_json::json!({
-            "kind": "assessed", "subject": "bird", "reading": "subject", "blur_on_edges": 0.0,
+            "kind": "assessed", "subject": "bird", "reading": "subject", "blur_on_edges": blur_on_edges,
             "stored": {"frame_size": [320, 200], "bounds": [0.15, 0.4, 0.35, 0.6]}
         }),
         serde_json::to_value(Reply::from(result))?
@@ -530,7 +548,7 @@ fn a_model_with_the_wrong_output_reports_its_shape_and_cause() -> Outcome {
     let mut detector = detector_answering(0.9)?;
     let mut pose = detector_answering(0.9)?;
     let Err(error) = assess(
-        &grey_frame()?,
+        &textured_frame()?,
         &mut detector,
         &mut pose,
         &mut detector_answering(0.9)?,
@@ -551,7 +569,7 @@ fn a_model_with_the_wrong_output_reports_its_shape_and_cause() -> Outcome {
 
 #[test]
 fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop() -> Outcome {
-    let linear = Grid::new(size(1920)?, size(1280)?, vec![[0.4_f32; 3]; 1920 * 1280])?;
+    let linear = texture(1920, 1280)?;
     for (orientation, detection, expected_eye, expected_bounds) in [
         (
             Orientation::Normal,
@@ -597,7 +615,7 @@ fn a_rounded_short_side_maps_to_the_frame_edge_without_moving_the_scoring_crop()
 #[test]
 fn a_bird_eye_at_the_confidence_threshold_is_measured() -> Outcome {
     let measured = assess(
-        &grey_frame()?,
+        &textured_frame()?,
         &mut detector_answering(0.9)?,
         &mut keypoints_answering(0.8, 0.3_f32, 0.1)?,
         &mut detector_answering(0.9)?,
@@ -615,7 +633,7 @@ fn a_bird_eye_at_the_confidence_threshold_is_measured() -> Outcome {
 
 #[test]
 fn a_bird_without_a_usable_eye_is_scored_over_its_box() -> Outcome {
-    let frame = grey_frame()?;
+    let frame = textured_frame()?;
     for (case, mut keypoints) in [
         (
             "the stronger eye is one f32 below 0.3",
@@ -632,15 +650,73 @@ fn a_bird_without_a_usable_eye_is_scored_over_its_box() -> Outcome {
             &mut keypoints,
             &mut detector_answering(0.9)?,
         )?;
+        let Assessment::Whole { blur_on_edges, .. } = measured else {
+            return Err(format!("unexpected reading: {measured:?}").into());
+        };
+        assert!((blur_on_edges - 0.147_106).abs() < 1e-5, "{blur_on_edges}");
         assert_eq!(
             serde_json::json!({
-                "kind": "assessed", "subject":"bird", "reading":"subject", "blur_on_edges":0.0,
+                "kind": "assessed", "subject":"bird", "reading":"subject", "blur_on_edges": blur_on_edges,
                 "stored":{"frame_size":[3200,2000],"bounds":[0.45,0.43,0.55,0.53]}
             }),
             serde_json::to_value(Reply::from(measured))?,
             "{case}"
         );
     }
+    Ok(())
+}
+
+fn face_with_boundary(boundary: u32, eyes: [f32; 4]) -> Outcome<Reply> {
+    let pixels = (0..3200 * 2000)
+        .map(|i| [if i % 3200 < boundary { 0.0 } else { 1.0 }; 3])
+        .collect();
+    let frame = Frame::developed(
+        &Grid::new(size(3200)?, size(2000)?, pixels)?,
+        Orientation::Normal,
+    )?;
+    Ok(assess(
+        &frame,
+        &mut detector_answering(0.1)?,
+        &mut detector_answering(0.9)?,
+        &mut face_answering(0.9, eyes)?,
+    )
+    .map_or_else(Reply::from, Reply::from))
+}
+
+#[test]
+fn a_flat_eye_does_not_displace_a_measurable_sibling() -> Outcome {
+    for eyes in [[300., 200., 340., 200.], [340., 200., 300., 200.]] {
+        let reply = face_with_boundary(1700, eyes)?;
+        std::assert_matches!(
+            reply,
+            Reply::Assessed {
+                reading: crate::protocol::Reading::Eye {
+                    eye: Eye { x: 1700, y: 960 },
+                    ..
+                },
+                ..
+            }
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn flat_eyes_fall_back_to_a_textured_box() -> Outcome {
+    let reply = face_with_boundary(1600, [300., 200., 340., 200.])?;
+    std::assert_matches!(reply, Reply::Assessed {
+        reading: crate::protocol::Reading::Subject { .. }, blur_on_edges, ..
+    } if blur_on_edges > 0.0);
+    Ok(())
+}
+
+#[test]
+fn a_flat_box_after_flat_eyes_is_unmeasurable() -> Outcome {
+    let reply = face_with_boundary(0, [300., 200., 340., 200.])?;
+    assert_eq!(
+        serde_json::json!({"kind":"failed","error":"unmeasurable","message":"the window has no edges"}),
+        serde_json::to_value(reply)?
+    );
     Ok(())
 }
 
@@ -718,7 +794,7 @@ fn the_sharper_usable_face_eye_sets_the_window_or_the_whole_face_is_measured() -
 
 #[test]
 fn face_landmarks_and_pixel_centres_must_both_fit_the_sampled_box() -> Outcome {
-    let linear = Grid::new(size(960)?, size(640)?, vec![[0.4; 3]; 960 * 640])?;
+    let linear = texture(960, 640)?;
     let frame = Frame::developed(&linear, Orientation::Normal)?;
     for (case, cx, point, expected) in [
         (
@@ -778,14 +854,18 @@ fn face_landmarks_and_pixel_centres_must_both_fit_the_sampled_box() -> Outcome {
 #[test]
 fn tied_face_eyes_keep_the_first_inside_the_box() -> Outcome {
     let measured = assess(
-        &grey_frame()?,
+        &textured_frame()?,
         &mut detector_answering(0.149)?,
         &mut detector_answering(0.9)?,
         &mut face_answering(0.6, [310.0, 200.0, 330.0, 200.0])?,
     )?;
+    let Assessment::Eye { blur_on_edges, .. } = measured else {
+        return Err(format!("unexpected reading: {measured:?}").into());
+    };
+    assert!((blur_on_edges - 0.182_57).abs() < 1e-5, "{blur_on_edges}");
     assert_eq!(
         serde_json::json!({
-            "kind":"assessed","subject":"person","reading":"eye","eye":{"x":1550,"y":960},"blur_on_edges":0.0,
+            "kind":"assessed","subject":"person","reading":"eye","eye":{"x":1550,"y":960},"blur_on_edges": blur_on_edges,
             "stored":{"frame_size":[3200,2000],"bounds":[0.45,0.43,0.55,0.53],"eye":[0.484_531_25,0.48025]}
         }),
         serde_json::to_value(Reply::from(measured))?
@@ -796,7 +876,7 @@ fn tied_face_eyes_keep_the_first_inside_the_box() -> Outcome {
 #[test]
 fn no_detection_is_not_assessed() -> Outcome {
     let measured = assess(
-        &grey_frame()?,
+        &textured_frame()?,
         &mut detector_answering(0.149)?,
         &mut keypoints_answering(0.8, 0.9, 0.9)?,
         &mut face_answering(0.599, [310., 200., 330., 200.])?,

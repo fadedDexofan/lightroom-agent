@@ -8,7 +8,13 @@ import {
 } from "../bridge/dispatcher.js";
 import { batchStartLimitMs, reasonOf, SAVED_SETTINGS_REPLY_RESERVE_MS } from "../tools/input-batch.js";
 import type { Input, ItemFailure, PluginReply } from "../tools/tool-result.js";
-import { FocusWorkerLost, type FocusAnswer, type FocusWorker } from "./focus-worker.js";
+import {
+  FocusUnavailable,
+  FocusWorkerLost,
+  type FocusAnswer,
+  type FocusSession,
+  type FocusWorker,
+} from "./focus-worker.js";
 
 export const MAX_FOCUS_PHOTOS = 500;
 export const BURST_GAP_SECONDS = 3;
@@ -184,7 +190,15 @@ export async function assessFocus(
   const started = performance.now();
   const deadline = started + batchStartLimitMs(budgetMs);
   const inferenceDeadline = started + focusInferenceLimitMs(budgetMs);
-  const session = await worker.start(Math.min(photoLimitMs, deadline - performance.now()));
+  let session: FocusSession;
+  try {
+    session = await worker.start(Math.min(photoLimitMs, deadline - performance.now()));
+  } catch (error) {
+    if (!(error instanceof FocusWorkerLost)) throw error;
+    const problem = `The focus worker did not start: ${error.message}`;
+    if (!error.timedOut) throw new FocusUnavailable(problem, "reinstall");
+    return { result: { remaining: args.photo_ids, problem } };
+  }
   try {
     let read: PluginResponse;
     try {

@@ -7,6 +7,7 @@ use num_traits::{NumCast, ToPrimitive};
 pub(crate) enum Degenerate {
     OutOfRange,
     Empty,
+    NoEdges,
     CellCount { expected: usize, actual: usize },
 }
 
@@ -14,6 +15,7 @@ impl fmt::Display for Degenerate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OutOfRange => write!(f, "a computed coordinate or size is outside its range"),
+            Self::NoEdges => write!(f, "the window has no edges"),
             Self::Empty => write!(f, "a region to measure is empty"),
             Self::CellCount { expected, actual } => {
                 write!(

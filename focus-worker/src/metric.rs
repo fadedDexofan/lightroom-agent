@@ -292,7 +292,7 @@ fn without_highlights(window: &Grid<f32>) -> Result<Grid<f32>, Degenerate> {
         .map(|((value, median), hot)| if hot { median } else { value }))
 }
 
-fn edge_ratio(denoised: &Grid<f32>, axis: Axis) -> Result<f64, Degenerate> {
+fn edge_ratio(denoised: &Grid<f32>, axis: Axis) -> Result<Option<f64>, Degenerate> {
     let blurred = uniform(denoised, axis)?;
     let steps = |image: &Grid<f32>| -> Vec<f32> {
         lines(image, axis)
@@ -305,6 +305,9 @@ fn edge_ratio(denoised: &Grid<f32>, axis: Axis) -> Result<f64, Degenerate> {
             .collect()
     };
     let (sharp_steps, blurred_steps) = (steps(denoised), steps(&blurred));
+    if blurred_steps.is_empty() {
+        return Ok(None);
+    }
     let threshold = quantile(&blurred_steps, STRONGEST_EDGES_QUANTILE)?;
     let (sharp, lost) = sharp_steps
         .iter()
@@ -316,12 +319,19 @@ fn edge_ratio(denoised: &Grid<f32>, axis: Axis) -> Result<f64, Degenerate> {
                 lost + f64::from((d_f - d_b).max(0.0)),
             )
         });
-    Ok((sharp - lost) / (sharp + RATIO_EPSILON))
+    Ok((sharp > 0.0).then(|| (sharp - lost) / (sharp + RATIO_EPSILON)))
 }
 
 fn blur_on_edges(image: &Grid<f32>) -> Result<f64, Degenerate> {
     let denoised = gaussian(image, DENOISE_SIGMA)?;
-    Ok(edge_ratio(&denoised, Axis::Down)?.max(edge_ratio(&denoised, Axis::Across)?))
+    [
+        edge_ratio(&denoised, Axis::Down)?,
+        edge_ratio(&denoised, Axis::Across)?,
+    ]
+    .into_iter()
+    .flatten()
+    .reduce(f64::max)
+    .ok_or(Degenerate::NoEdges)
 }
 
 pub(crate) fn blur_on_edges_half(window: &Grid<f32>) -> Result<f64, Degenerate> {
@@ -356,4 +366,19 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_vertical_boundary_scores_the_axis_with_edges() -> Outcome {
+        for height in [64_u16, 2] {
+            let window = Grid::new(
+                extent(64)?,
+                extent(i64::from(height))?,
+                (0..64 * height)
+                    .map(|i| if i % 64 < 32 { 0.0 } else { 1.0 })
+                    .collect(),
+            )?;
+            let blur = blur_on_edges_half(&window)?;
+            assert!((blur - 0.423_853).abs() < 1e-5, "height {height}: {blur}");
+        }
+        Ok(())
+    }
 }
