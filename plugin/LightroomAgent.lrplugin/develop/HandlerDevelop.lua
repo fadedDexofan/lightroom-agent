@@ -633,12 +633,13 @@ local function presetOperation(context, catalog, selectedPreset, presetSettings,
             entry.replaced = PresetMasks.replacedText(admitted.replaced, true)
         end
         if not computes then return end
+        local baseline = DevelopReadBack.readIn(catalog, photo)
         local computed, notComputed = LrTasks.pcall(
             AIMaskCompute.run,
             context,
             catalog,
             photo,
-            { subject = PRESET_AI_MASKS, before = held, replaces = replacesMasks }
+            { subject = PRESET_AI_MASKS, before = held, replaces = replacesMasks, baseline = baseline }
         )
         if not computed then
             error(Reply.messageOf(notComputed) .. "; check the photo's AI masks in Develop before writing to it", 0)
@@ -774,18 +775,17 @@ function DevelopHandler.setProfile(args, context)
     return PhotoBatch.reply(batch, function(results) return { results = results } end)
 end
 
-local function copyMasks(context, catalog, photo, masks, aiMasks)
+local function copyMasks(context, catalog, photo, masks, aiMasks, requested)
     local write = { description = "Copy Develop Settings", build = function() return masks end }
     if not aiMasks then return GuardedMaskWrite.apply(context, catalog, photo, write).previous end
     write.subject = "the copied AI masks"
     write.replaces = true
+    write.ownKeys = requested
     local computed = AIMaskCompute.run(context, catalog, photo, write)
-    local comparison = AIMaskCompute.changesSince(catalog, photo, computed.reading, AIMaskCompute.MASK_KEYS)
-    SettingsChanges.warn(context, comparison, photo.localIdentifier)
-    return computed.previous, comparison.changes
+    return computed.previous, computed.refresh
 end
 
-local function replaceMasks(context, catalog, photo, target, masks, aiMasks, processVersion)
+local function replaceMasks(context, catalog, photo, target, masks, aiMasks, processVersion, requested)
     if processVersion ~= nil and processVersion ~= target.processVersion then
         GuardedMaskWrite.precheck(catalog, photo, masks, processVersion)
         CatalogWrite.developSettings(
@@ -796,7 +796,7 @@ local function replaceMasks(context, catalog, photo, target, masks, aiMasks, pro
             function() return { ProcessVersion = processVersion } end
         )
     end
-    return copyMasks(context, catalog, photo, masks, aiMasks)
+    return copyMasks(context, catalog, photo, masks, aiMasks, requested)
 end
 
 local function identitiesOf(catalog, photos)
@@ -822,8 +822,17 @@ local function copyKeys(context, catalog, photo, settings, payload, masks, aiMas
     local previous, refreshed
     if masks and (#masks > 0 or target.maskCount > 0) then
         local masked
-        masked, previous, refreshed =
-            LrTasks.pcall(replaceMasks, context, catalog, photo, target, masks, aiMasks, rest.ProcessVersion)
+        masked, previous, refreshed = LrTasks.pcall(
+            replaceMasks,
+            context,
+            catalog,
+            photo,
+            target,
+            masks,
+            aiMasks,
+            rest.ProcessVersion,
+            payload.requested
+        )
         if not masked then error("the masks could not be copied: " .. Reply.messageOf(previous), 0) end
     end
     local compare = payload.mode and WhiteBalance.writeMode(context, catalog, photo, payload.mode)
@@ -834,7 +843,10 @@ local function copyKeys(context, catalog, photo, settings, payload, masks, aiMas
             return not refusal and rest or nil
         end)
     end
-    return masks and #masks == 0 and previous and #previous > 0 and #previous or nil, refreshed or {}, refusal, compare
+    return masks and #masks == 0 and previous and #previous > 0 and #previous or nil,
+        refreshed or { changes = {} },
+        refusal,
+        compare
 end
 
 local function masksOf(settings)
@@ -1173,10 +1185,10 @@ function DevelopHandler.copyDevelopSettings(args, context)
             entry.settings = payload.rest
             entry.pastedKeys = result.requiredKeys
             entry.unchanged = payload.empty and result.changedNothing
-            local changes, compareMode = {}, nil
+            local refresh, compareMode = { changes = {} }, nil
             if not payload.empty then
                 local refused
-                entry.masksRemoved, changes, refused, compareMode = copyKeys(
+                entry.masksRemoved, refresh, refused, compareMode = copyKeys(
                     context,
                     catalog,
                     photo,
@@ -1188,24 +1200,23 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 )
                 if refused then return { refused = refused } end
             end
-            local refreshed, skipped = {}, {}
-            for _, change in ipairs(changes) do
-                if not payload.requested[change.key] then
-                    refreshed[#refreshed + 1] = change
-                    skipped[change.key] = true
-                end
+            local refreshed = {}
+            for _, change in ipairs(refresh.changes) do
+                refreshed[change.key] = true
             end
             local baseline = result.reading or before
             entry.compare = function(stored)
-                local function permitted(key)
-                    return payload.requested[key] or skipped[key] or derivedByCopy(payload.rest, stored, key)
+                local function derived(key) return derivedByCopy(payload.rest, stored, key) end
+                local function permitted(key) return payload.requested[key] or refreshed[key] or derived(key) end
+                local problems = {}
+                for _, problem in ipairs({
+                    ProfileLook.finalProblem(baseline, stored, permitted, entry.unchanged) or false,
+                    AIMaskCompute.changedSinceRefresh(refresh, stored, derived) or false,
+                    compareMode and compareMode(stored) or false,
+                }) do
+                    if problem then problems[#problems + 1] = problem end
                 end
-                local problem = ProfileLook.finalProblem(baseline, stored, permitted, entry.unchanged)
-                local drift = compareMode and compareMode(stored)
-                if drift then problem = problem and problem .. "; " .. drift or drift end
-                if #refreshed == 0 then return problem end
-                local refresh = AIMaskCompute.changedMoreText(refreshed)
-                return problem and problem .. "; " .. refresh or refresh
+                if #problems > 0 then return table.concat(problems, "; ") end
             end
             return {}
         end)

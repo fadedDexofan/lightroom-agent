@@ -10,7 +10,7 @@ local MaskAddressing = PluginLoader.load "masks/MaskAddressing"
 local Reply = PluginLoader.load "shared/Reply"
 local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
-local AIMaskCompute = {}
+local AIMaskCompute = { UPDATE = "Update AI Settings" }
 
 local function updateAISettings(context, catalog, photo)
     local entered, raised = false, nil
@@ -173,7 +173,25 @@ function AIMaskCompute.changedByText(changer, changes)
         .. " on the photo, which is not rolled back"
 end
 
-function AIMaskCompute.changedMoreText(changes) return AIMaskCompute.changedByText("Update AI Settings", changes) end
+function AIMaskCompute.changedMoreText(changes) return AIMaskCompute.changedByText(AIMaskCompute.UPDATE, changes) end
+
+function AIMaskCompute.changedSinceRefresh(refresh, stored, skip)
+    if #refresh.changes == 0 then return nil end
+    local keys = {}
+    for index, change in ipairs(refresh.changes) do
+        keys[index] = change.key
+    end
+    local again = SettingsChanges.compare(refresh.reading, stored, { scope = keys, fillIn = true, skip = skip })
+    if again.changeCount == 0 then return nil end
+    return "settings " .. AIMaskCompute.UPDATE .. " refreshed changed again: " .. SettingsChanges.listed(again.changes)
+end
+
+function AIMaskCompute.warnChanged(context, photoId, comparison, changer)
+    SettingsChanges.warn(context, comparison, photoId)
+    if comparison.changeCount > 0 then
+        context:warn("Photo " .. photoId .. ": " .. AIMaskCompute.changedByText(changer, comparison.changes))
+    end
+end
 
 local function restoreAndRefuse(context, catalog, photo, write, reason)
     if not write.restore() then error(reason .. "; " .. write.unconfirmed, 0) end
@@ -413,7 +431,21 @@ function AIMaskCompute.run(context, catalog, photo, spec)
         warnFoundNothing(context, spec, after, own, photoId)
     end
     warnAboutExisting(context, photoId, existing, after)
-    return { own = own, components = components, previous = previous, reading = write and write.reading }
+    local excluded = {}
+    for _, keys in ipairs({ AIMaskCompute.MASK_KEYS, spec.ownKeys or {} }) do
+        for key in pairs(keys) do
+            excluded[key] = true
+        end
+    end
+    local refreshed = DevelopReadBack.readIn(catalog, photo)
+    local changes = AIMaskCompute.changesBetween(write and write.reading or spec.baseline, refreshed, excluded)
+    AIMaskCompute.warnChanged(context, photoId, changes, AIMaskCompute.UPDATE)
+    return {
+        own = own,
+        components = components,
+        previous = previous,
+        refresh = { changes = changes.changes, reading = refreshed },
+    }
 end
 
 return AIMaskCompute

@@ -2571,6 +2571,48 @@ describe("HandlerExport.exportPhotos and AI settings", function()
     end)
 end)
 
+describe("HandlerExport.renderCopy and AI settings", function()
+    it("refuses a temporary preset on a source whose AI settings are out of date before any copy or preset", function()
+        local trial = helper.temporaryRender({ preset = { preset_name = "Trial" } }, {
+            preset = {
+                MaskGroupBasedCorrections = {
+                    {
+                        What = "Correction",
+                        CorrectionName = "Subject",
+                        CorrectionSyncID = "199981E456734B3CAC2055657E8DD25B",
+                        CorrectionReferenceX = 0.154297,
+                        CorrectionReferenceY = 0.328638,
+                        CorrectionActive = true,
+                        CorrectionAmount = 1,
+                        LocalCurveRefineSaturation = 100,
+                        LocalExposure2012 = -0.25,
+                        CorrectionMasks = {
+                            {
+                                What = "Mask/Image",
+                                MaskSyncID = "0F9F74C0959B4245A14685BE0828F9E5",
+                                MaskName = "Subject 1",
+                                MaskSubType = 1,
+                                MaskVersion = 1,
+                                MaskActive = true,
+                                MaskBlendMode = 0,
+                                MaskInverted = false,
+                                MaskValue = 1,
+                            },
+                        },
+                    },
+                },
+            },
+            sourceStaleAI = true,
+        })
+
+        assert.are.equal("failed", trial.class)
+        assert.matches("this photo's AI settings are out of date", trial.answer, 1, true)
+        assert.are.equal(0, trial.created)
+        assert.is_nil(trial.beforePreset)
+        assert.are.same({}, trial.written)
+    end)
+end)
+
 describe("HandlerExport.exportPhotoMetadata", function()
     local JSON = require "shared/JSON"
     local createdDirs

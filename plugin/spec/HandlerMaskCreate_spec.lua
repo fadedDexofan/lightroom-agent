@@ -197,6 +197,22 @@ describe("HandlerMaskCreate.createMask Subject, Sky and Background in the saved 
         end)
     end
 
+    it("creates the mask and warns about a Lens Blur key Update AI Settings also changed", function()
+        local Handler, store = setup({
+            computeChanges = { LensBlur = { Active = true, Depth = 2 } },
+            settings = { LensBlur = { Active = true, Depth = 1 }, Exposure2012 = 0.5 },
+        })
+        local context = helper.requestContext(nil, { title = "create_mask" })
+
+        local r = Handler.createMask({ photo_ids = { "1" }, type = "subject" }, context)
+
+        assert.are.equal(store.entries[2].CorrectionID, r.mask_id)
+        assert.are.same({
+            "Photo 1: Update AI Settings also changed LensBlur (was a table, now a table) on the photo, which is not"
+                .. " rolled back",
+        }, context.warnings)
+    end)
+
     it("puts the photo back and fails when Lightroom keeps two masks for the one it was asked to make", function()
         local Handler, store = setup({ keepsTwo = true })
         local before = Store.clone(store.entries)
@@ -275,6 +291,27 @@ describe("HandlerMaskCreate.createMask replying with the stored adjustments", fu
         )
 
         assert.are.same({ local_Exposure = 0, local_Contrast = 20 }, r.adjustments)
+    end)
+end)
+
+describe("AIMaskCompute.run naming what Update AI Settings refreshed", function()
+    it("leaves the call's masks out of the warning when the caller names keys of its own", function()
+        local _, _, calls = setup({ entries = {}, computeChanges = { LensBlur = { Depth = 2 }, Exposure2012 = 1 } })
+        local AIMaskCompute = require "masks/AIMaskCompute"
+        local context = helper.requestContext()
+
+        AIMaskCompute.run(context, calls.catalog, calls.photo, {
+            description = "Copy Develop Settings",
+            subject = "the copied AI masks",
+            replaces = true,
+            ownKeys = { Exposure2012 = true },
+            build = function() return { Store.correction("Subject 1", { Store.clone(SEEDS.subject) }) } end,
+        })
+
+        assert.are.same({
+            "Photo 1: Update AI Settings also changed LensBlur (was absent, now a table) on the photo, which is not"
+                .. " rolled back",
+        }, context.warnings)
     end)
 end)
 

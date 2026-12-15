@@ -32,9 +32,38 @@ describe("SettingsChanges", function()
     it("confirms a write separately from reporting unavailable collateral", function()
         local result =
             changes.compare(reading({ A = -999999, B = 1, C = -999999 }), reading({ A = 1, B = -999999, C = -999999 }))
-        local problem, warning = changes.confirm(result, function(key) return key == "A" end, "7")
+        local problem, warning = changes.confirm(
+            helper.requestContext(),
+            result,
+            function(key) return key == "A" end,
+            "7"
+        )
         assert.is_nil(problem)
         assert.matches("B is unavailable", warning)
-        assert.matches("C is unavailable", (changes.confirm(result, function(key) return key == "C" end, "7")))
+        assert.matches(
+            "C is unavailable",
+            (changes.confirm(helper.requestContext(), result, function(key) return key == "C" end, "7"))
+        )
+    end)
+
+    it("warns once per call about a key that became unavailable on a photo, and about each new one", function()
+        local context = helper.requestContext()
+        local function warningOf(photoId, before, after)
+            local _, warning = changes.confirm(
+                context,
+                changes.compare(reading(before), reading(after)),
+                function() return false end,
+                photoId
+            )
+            return warning
+        end
+        local text = ". Open the photo in Develop and read it again."
+        assert.are.equal("B is unavailable for photo 7" .. text, warningOf("7", { B = 1 }, { B = -999999 }))
+        assert.is_nil(warningOf("7", { B = 1 }, { B = -999999 }))
+        assert.are.equal(
+            "C is unavailable for photo 7" .. text,
+            warningOf("7", { B = 1, C = 1 }, { B = -999999, C = -999999 })
+        )
+        assert.are.equal("B is unavailable for photo 8" .. text, warningOf("8", { B = 1 }, { B = -999999 }))
     end)
 end)

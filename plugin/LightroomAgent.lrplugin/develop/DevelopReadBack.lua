@@ -298,6 +298,7 @@ function DevelopReadBack.check(context, catalog, entries)
                 result.error = entry.error
             else
                 result.error, result.unavailableWarning = SettingsChanges.confirm(
+                    context,
                     SettingsChanges.availability(entry.before, after),
                     DevelopReadBack.writeScope(DevelopReadBack.writtenKeys(entry.settings), entry.pastedKeys),
                     entry.photo.localIdentifier
