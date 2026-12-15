@@ -15,6 +15,7 @@ local VirtualCopies = PluginLoader.load "catalog/HandlerVirtualCopies"
 local Removal = PluginLoader.load "catalog/HandlerRemoveFromCatalog"
 local JSON = PluginLoader.load "shared/JSON"
 local CatalogFolders = PluginLoader.load "catalog/CatalogFolders"
+local DetailFolders = PluginLoader.load "export/DetailFolders"
 local PathForms = PluginLoader.load "shared/PathForms"
 local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
@@ -643,12 +644,11 @@ local detailRenders = 0
 
 local function newDetailDirectory(context)
     detailRenders = detailRenders + 1
-    local base = LrPathUtils.child(LrPathUtils.getStandardFilePath("temp"), Contract.DETAIL_RENDER_FOLDER)
+    local base = DetailFolders.base()
     local _, parent = CatalogWrite.createFolder(context, base)
     if LrFileUtils.exists(base) ~= "directory" then error("could not create render folder: " .. base, 0) end
     if parent then context.ledger:undone(parent.before, parent.after) end
-    local startedMs = math.floor(LrDate.currentTime() * 1000)
-    local directory = LrPathUtils.child(base, string.format("%d-%d", startedMs, detailRenders))
+    local directory = DetailFolders.child(base, detailRenders)
     local _, child = CatalogWrite.createFolder(context, directory)
     if not child then error("could not create a fresh render folder: " .. directory, 0) end
     context.ledger:deferFolderRemoval(child)

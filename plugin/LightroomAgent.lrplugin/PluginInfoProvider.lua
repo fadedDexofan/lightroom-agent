@@ -18,6 +18,7 @@ local Log = PluginLoader.load "shared/Log"
 local HandlerLoads = PluginLoader.load "bridge/HandlerLoads"
 local ServerStatus = PluginLoader.load "bridge/ServerStatus"
 local PluginServerPolicy = PluginLoader.load "bridge/PluginServerPolicy"
+local DetailFolders = PluginLoader.load "export/DetailFolders"
 
 local function validPort(n) return type(n) == "number" and n == math.floor(n) and n >= 1 and n <= 65535 end
 
@@ -376,6 +377,18 @@ local function startServer()
 
     pluginState.requestPort = requestPort
     pluginState.responsePort = responsePort
+
+    local swept, removed, left = LrTasks.pcall(DetailFolders.removeStale)
+    if not swept then
+        addLog("Render folder sweep failed: " .. tostring(removed))
+    else
+        for _, folder in ipairs(removed) do
+            addLog("Removed the stale render folder " .. folder)
+        end
+        for _, folder in ipairs(left) do
+            addLog("Could not remove the stale render folder " .. folder)
+        end
+    end
 
     addLog("Starting LrSocket servers")
 

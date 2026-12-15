@@ -67,29 +67,27 @@ export async function settlePluginReply(reply: PluginReply, consume?: ReplyConsu
   if (!reply.created_folders && !consume) return reply;
   const { created_folders: folders, ...raw } = reply;
   const { answer, file } = consume ? await consume(raw) : { answer: raw };
-  if (file) {
-    const folder = dirname(file);
-    if (basename(dirname(folder)) !== DETAIL_RENDER_FOLDER || folders?.at(-1) !== folder) {
-      return cleanupWarnings(answer, [
-        `Left the render file ${file}: the plug-in did not confirm its render directory`,
-      ]);
-    }
-  }
-  if (!folders) return answer;
+  const confirmed =
+    file !== undefined &&
+    basename(dirname(dirname(file))) === DETAIL_RENDER_FOLDER &&
+    folders?.at(-1) === dirname(file);
+  const kept =
+    file === undefined || confirmed
+      ? []
+      : [`Left the render file ${file}: the plug-in did not confirm its render directory`];
   const left: string[] = [],
     warnings: string[] = [];
-  for (const folder of [...folders].reverse()) {
-    const reason = await removeOwnedFolder(folder, file);
+  for (const folder of [...(folders ?? [])].reverse()) {
+    const reason = await removeOwnedFolder(folder, confirmed ? file : undefined);
     if (reason === undefined) continue;
     left.push(folder);
     warnings.push(`Could not remove the render folder ${folder}: ${reason}`);
   }
-  if (!left.length) return answer;
-  if (answer.result?.data !== undefined || (file && answer.error !== undefined))
-    return cleanupWarnings(answer, warnings);
+  if (!left.length || answer.result?.data !== undefined || (file && answer.error !== undefined))
+    return cleanupWarnings(answer, [...kept, ...warnings]);
   const written = [...(answer.result?.written ?? []), ...left];
   if (answer.error !== undefined) return { result: { problem: answer.error, written } };
-  return { result: { ...answer.result, written } };
+  return withWarnings({ result: { ...answer.result, written } }, kept);
 }
 
 type Lists = Pick<ReplyParts, "failed" | "unknown" | "not_found" | "remaining">;
