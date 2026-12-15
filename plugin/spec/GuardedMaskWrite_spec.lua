@@ -852,16 +852,22 @@ describe("GuardedMaskWrite.apply", function()
         end
     end)
 
-    it("attempts a restore when the write call itself throws", function()
+    it("fails without a restore when Lightroom rejects the mask write", function()
         local Guard, catalog, photo, state = setup({
             rejectWrite = function(writeNumber) return writeNumber == 1 end,
         })
+        local context = helper.requestContext()
 
-        local message = helper.failedOf(function() applyAppend(Guard, catalog, photo, linearComponent()) end)
+        local class, message = helper.outcomeOf(
+            function() applyAppend(Guard, catalog, photo, linearComponent(), nil, context) end,
+            context
+        )
 
-        assert.is_truthy(message:find("Lightroom rejected the write", 1, true))
-        assert.are.equal(1, #state.writes)
-        assert.are.same({}, state.writes[1])
+        assert.are.equal(0, #state.writes)
+        assert.are.equal(1, state.attempts)
+        assert.are.equal(0, context.ledger:mark())
+        assert.are.equal("failed", class)
+        assert.matches("^Lightroom rejected the write: .*write rejected$", message)
     end)
 
     it("rolls back when the check of the saved read-back reports a problem", function()

@@ -601,6 +601,7 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
         end,
         mismatches = function(actual) return spec.mismatches(proposed, actual) end,
     })
+    if written.rejected then Reply.refuse(written.problems[1]) end
     local mismatches = written.problems
     if #mismatches == 0 and proposed ~= nil and spec.readBackProblem then
         local problem = spec.readBackProblem(written.actual)
