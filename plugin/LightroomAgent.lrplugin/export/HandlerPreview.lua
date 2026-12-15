@@ -26,18 +26,121 @@ local POLL_SECONDS = 0.05
 local NO_PIXELS_ANSWER = "error loading thumb"
 local NO_PIXELS_RETRY_SECONDS = 1
 local OPEN_IN_DEVELOP = "active_in_develop"
+local KEPT_FROM_DEVELOP = "live_thumbnail"
+local REFRESH_REASON = "slideshow_high"
+local REFRESH_DONE = "done"
+local REFRESH_ENDED = { error = true, canceled = true }
+local TIME_RAN_OUT = "the call's time ran out before a fresh one arrived"
+
+local function pollUntil(ready, untilTime)
+    while not ready() do
+        local left = untilTime - LrDate.currentTime()
+        if left <= 0 then return false end
+        LrTasks.sleep(math.min(POLL_SECONDS, left))
+    end
+    return true
+end
+
+local function mayBeKeptCopy(request, at)
+    at.step = "requestSet"
+    local set = request.requestSet
+    if set == nil then error("no requestSet on the thumbnail request", 0) end
+    at.step = "hasLivePreviewData"
+    if not set:hasLivePreviewData() then return false, set end
+    at.step = "preview"
+    local preview = request.preview
+    return not (preview ~= nil and preview.isLivePreview ~= true and preview.validated == true), set
+end
 
 local function requestThumbnail(photo, size, deadline)
-    local done, data, failure = false, nil, nil
-    local request = photo:requestJpegThumbnail(size, size, function(jpegData, errorMessage)
-        if done then return end
-        done, data, failure = true, jpegData, errorMessage
-    end)
-
-    while request and not done and LrDate.currentTime() < deadline do
-        LrTasks.sleep(POLL_SECONDS)
+    local delivery = { done = false }
+    if LrDate.currentTime() > deadline then return delivery end
+    local request, returned = nil, false
+    local function inspect()
+        if delivery.inspected or not (returned and delivery.data) then return end
+        delivery.inspected = true
+        local at = {}
+        local read, kept, set = pcall(mayBeKeptCopy, request, at)
+        if read then
+            delivery.kept, delivery.set = kept, set
+        else
+            delivery.unreadable = { step = at.step, problem = kept }
+        end
     end
-    return done, data, failure
+    request = photo:requestJpegThumbnail(size, size, function(jpegData, errorMessage)
+        if delivery.done or LrDate.currentTime() > deadline then return end
+        delivery.done, delivery.data, delivery.failure = true, jpegData, errorMessage
+        inspect()
+    end)
+    returned = true
+    inspect()
+
+    if request then pollUntil(function() return delivery.done end, deadline) end
+    return delivery
+end
+
+local function declineKeptCopy(photo, outcome)
+    Reply.refuse(
+        string.format(
+            "Lightroom's thumbnail of photo %s was the copy it kept from Develop,"
+                .. " which can predate the photo's latest edits, and %s",
+            PhotoRecord.idOf(photo),
+            outcome
+        ),
+        KEPT_FROM_DEVELOP
+    )
+end
+
+local function declineUnreadable(photo, unreadable)
+    local photoId = PhotoRecord.idOf(photo)
+    Log.warn(
+        string.format(
+            "Thumbnail of photo %s: reading %s raised: %s",
+            photoId,
+            unreadable.step,
+            tostring(unreadable.problem)
+        )
+    )
+    Reply.refuse(
+        string.format(
+            "Could not tell whether Lightroom's thumbnail of photo %s is the copy it kept from Develop,"
+                .. " which can predate the photo's latest edits",
+            photoId
+        ),
+        KEPT_FROM_DEVELOP
+    )
+end
+
+local function refreshKeptCopy(photo, set, size, deadline)
+    if LrDate.currentTime() >= deadline then declineKeptCopy(photo, TIME_RAN_OUT) end
+    local step, held, state = "makeRequest", nil, nil
+    local ok, problem = LrTasks.pcall(function()
+        held = set:makeRequest({ image = set.image, width = size, height = size, reason = REFRESH_REASON })
+        step = "getState"
+        pollUntil(function()
+            state = held:getState()
+            return state == REFRESH_DONE or REFRESH_ENDED[state] ~= nil
+        end, deadline)
+    end)
+    if held then
+        local cancelled, cancelProblem = LrTasks.pcall(function() held:cancelRequest() end)
+        if ok and not cancelled then
+            ok, problem, step = false, cancelProblem, "cancelRequest"
+        end
+    end
+    if not ok then
+        Log.warn(
+            string.format(
+                "Thumbnail refresh of photo %s raised at %s: %s",
+                PhotoRecord.idOf(photo),
+                step,
+                tostring(problem)
+            )
+        )
+        declineKeptCopy(photo, "refreshing it failed")
+    end
+    if REFRESH_ENDED[state] then declineKeptCopy(photo, string.format('Lightroom ended its refresh as "%s"', state)) end
+    if state ~= REFRESH_DONE then declineKeptCopy(photo, TIME_RAN_OUT) end
 end
 
 local function isNoPixels(failure) return type(failure) == "string" and failure:find(NO_PIXELS_ANSWER, 1, true) ~= nil end
@@ -70,20 +173,28 @@ end
 
 local function thumbnailOf(context, photo, size, deadline)
     local detail = "photo " .. PhotoRecord.idOf(photo)
-    local answeredNoPixels = false
-    local done, data, failure
+    local answeredNoPixels, refreshed = false, false
     while true do
         declineOpenInDevelop(photo)
-        done, data, failure = context:timed("thumbnail", detail, requestThumbnail, photo, size, deadline)
-        if data then break end
-        if not done and answeredNoPixels then error(stillNoPixels(photo), 0) end
-        if not done then error("Preview not ready before the request's time ran out", 0) end
-        if not isNoPixels(failure) then error("Preview failed: " .. tostring(failure or "no image data"), 0) end
-        answeredNoPixels = true
-        if LrDate.currentTime() + NO_PIXELS_RETRY_SECONDS >= deadline then error(stillNoPixels(photo), 0) end
-        context:timed("thumbnail_retry_wait", detail, LrTasks.sleep, NO_PIXELS_RETRY_SECONDS)
+        local delivery = context:timed("thumbnail", detail, requestThumbnail, photo, size, deadline)
+        if delivery.data then
+            if delivery.unreadable then declineUnreadable(photo, delivery.unreadable) end
+            if not delivery.kept then return delivery.data end
+            if refreshed then declineKeptCopy(photo, "Lightroom handed it over again after a refresh") end
+            context:timed("thumbnail_refresh", detail, refreshKeptCopy, photo, delivery.set, size, deadline)
+            refreshed = true
+        else
+            if not delivery.done and refreshed then declineKeptCopy(photo, TIME_RAN_OUT) end
+            if not delivery.done and answeredNoPixels then error(stillNoPixels(photo), 0) end
+            if not delivery.done then error("Preview not ready before the request's time ran out", 0) end
+            if not isNoPixels(delivery.failure) then
+                error("Preview failed: " .. tostring(delivery.failure or "no image data"), 0)
+            end
+            answeredNoPixels = true
+            if LrDate.currentTime() + NO_PIXELS_RETRY_SECONDS >= deadline then error(stillNoPixels(photo), 0) end
+            context:timed("thumbnail_retry_wait", detail, LrTasks.sleep, NO_PIXELS_RETRY_SECONDS)
+        end
     end
-    return data
 end
 
 local function previewOf(photo, data)

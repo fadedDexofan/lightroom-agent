@@ -7,7 +7,7 @@ local function previewPhoto(meta, thumbnail)
     photo.requestJpegThumbnail = function(self, w, h, callback)
         meta.__requested = { w, h }
         thumbnail(self, w, h, callback)
-        return { request = true }
+        return { requestSet = { hasLivePreviewData = function() return false end } }
     end
     return photo
 end
@@ -348,6 +348,21 @@ describe("HandlerPreview.renderPreview", function()
         assert.is_true(sleeps.count <= 1)
     end)
 
+    it("serves a callback that arrived before the deadline though the wait resumes after it", function()
+        local pending, sleeps
+        local photo = previewPhoto({ id = "1", path = "/a.nef" }, function(_, _, _, cb) pending = cb end)
+        local _, Handler
+        _, Handler, sleeps = setup({ photo }, function()
+            pending("ON TIME")
+            sleeps.now = sleeps.now + 30
+        end)
+
+        local reply = Handler.renderPreview({ photo_ids = { "1" }, size = 512 }, helper.requestContext(30))
+
+        assert.are.equal("b64(ON TIME)", reply.data.image.data)
+        assert.are.equal(1, sleeps.count)
+    end)
+
     it("answers an unknown photo with not_found", function()
         local _, Handler = setup({})
 
@@ -366,6 +381,318 @@ describe("HandlerPreview.renderPreview", function()
             Handler.renderPreview({ photo_ids = { "/a.nef" }, size = 512 }, helper.requestContext()).data.photo_id
         )
     end)
+end)
+
+local KEPT_DELIVERY = { data = "STALE", sync = true, preview = { isLivePreview = true } }
+local FRESH_DELIVERY = { data = "FRESH", preview = { validated = true, quality = "final" } }
+
+local function keptFromDevelop(opts)
+    local lr = {
+        liveData = opts.liveData ~= false,
+        delivery = opts.delivery or KEPT_DELIVERY,
+        thumbnails = 0,
+        held = {},
+        cancels = 0,
+        warnings = {},
+    }
+    lr.set = { image = "image-1" }
+    lr.set.hasLivePreviewData = function()
+        if opts.raises == "hasLivePreviewData" then error("hasLivePreviewData unavailable", 0) end
+        return lr.liveData
+    end
+    lr.set.makeRequest = function(_, spec)
+        if opts.raises == "makeRequest" then error("makeRequest unavailable", 0) end
+        local held = { spec = spec, polls = 0 }
+        lr.held[#lr.held + 1] = held
+        held.getState = function()
+            if opts.raises == "getState" then error("getState unavailable", 0) end
+            held.polls = held.polls + 1
+            if opts.endsAs and held.polls >= 2 then return opts.endsAs end
+            if opts.doneAfter and held.polls >= opts.doneAfter then
+                if not opts.staysLive then
+                    lr.liveData, lr.delivery = false, FRESH_DELIVERY
+                end
+                return "done"
+            end
+            return "processing"
+        end
+        held.cancelRequest = function()
+            lr.cancels = lr.cancels + 1
+            if opts.raises == "cancelRequest" then error("cancelRequest unavailable", 0) end
+        end
+        return held
+    end
+    local photo = helper.fakePhoto({ id = "1", path = "/a.arw", dateTimeOriginal = 5 })
+    photo.requestJpegThumbnail = function(_, _, _, callback)
+        lr.thumbnails = lr.thumbnails + 1
+        local delivery = lr.delivery
+        local handle = {}
+        if opts.raises ~= "requestSet" then handle.requestSet = lr.set end
+        local function deliver()
+            handle.preview = delivery.preview
+            if opts.raises == "preview" then
+                handle.preview = setmetatable({}, {
+                    __index = function() error("preview unavailable", 0) end,
+                })
+            end
+            callback(delivery.data)
+        end
+        if delivery.sync then
+            deliver()
+        else
+            lr.pending, lr.pendingSleeps = deliver, delivery == FRESH_DELIVERY and opts.freshAfterSleeps or 1
+        end
+        return handle
+    end
+    package.loaded["shared/Log"] = {
+        filePath = function() return "/Users/me/Documents/LrClassicLogs/LightroomAgent.log" end,
+        info = function() end,
+        warn = function(message) lr.warnings[#lr.warnings + 1] = message end,
+        error = function() end,
+    }
+    local sleeps
+    local _, Handler
+    _, Handler, sleeps = setup({ photo }, function()
+        if opts.resumeLate then sleeps.now = sleeps.now + opts.resumeLate end
+        if not lr.pending then return end
+        lr.pendingSleeps = lr.pendingSleeps - 1
+        if lr.pendingSleeps > 0 then return end
+        local pending = lr.pending
+        lr.pending = nil
+        pending()
+    end)
+    package.loaded["shared/Log"] = nil
+    return lr, Handler, sleeps
+end
+
+local KEPT = "Lightroom's thumbnail of photo 1 was the copy it kept from Develop,"
+    .. " which can predate the photo's latest edits, and "
+local TIME_RAN_OUT = KEPT .. "the call's time ran out before a fresh one arrived"
+local UNREADABLE = "Could not tell whether Lightroom's thumbnail of photo 1 is the copy it kept from Develop,"
+    .. " which can predate the photo's latest edits"
+
+local function previewOf(Handler, context)
+    return Handler.renderPreview({ photo_ids = { "1" }, size = 512 }, context or helper.requestContext(30))
+end
+
+local PREVIEW_KINDS = {
+    {
+        "preview",
+        512,
+        function(Handler, context) return Handler.renderPreview({ photo_ids = { "1" }, size = 512 }, context) end,
+    },
+    {
+        "duplicate preview",
+        64,
+        function(Handler, context) return Handler.renderDuplicatePreview({ photo_ids = { "1" } }, context) end,
+    },
+}
+
+describe("a thumbnail Lightroom kept from Develop", function()
+    for _, case in ipairs(PREVIEW_KINDS) do
+        it("is refreshed through an ordinary render and the fresh " .. case[1] .. " served", function()
+            local lr, Handler = keptFromDevelop({ doneAfter = 3 })
+
+            local reply = case[3](Handler, helper.requestContext(30))
+
+            assert.are.equal("b64(FRESH)", reply.data.image.data)
+            assert.are.equal(2, lr.thumbnails)
+            assert.are.equal(1, #lr.held)
+            assert.are.same(
+                { image = "image-1", width = case[2], height = case[2], reason = "slideshow_high" },
+                lr.held[1].spec
+            )
+            assert.are.equal(1, lr.cancels)
+        end)
+    end
+
+    for _, case in ipairs({
+        { "no preview", { data = "STALE" } },
+        { "a live preview", KEPT_DELIVERY },
+        { "a live preview marked validated", { data = "STALE", preview = { isLivePreview = true, validated = true } } },
+        { "an unvalidated preview", { data = "STALE", preview = { validated = false, quality = "standard" } } },
+    }) do
+        it("refreshes a delivery with " .. case[1] .. " while the request set holds live data", function()
+            local lr, Handler = keptFromDevelop({ delivery = case[2], doneAfter = 2 })
+
+            local reply = previewOf(Handler)
+
+            assert.are.equal("b64(FRESH)", reply.data.image.data)
+            assert.are.equal(2, lr.thumbnails)
+            assert.are.equal(1, #lr.held)
+            assert.are.equal(1, lr.cancels)
+        end)
+    end
+
+    for _, case in ipairs({
+        { "a fresh first delivery while the request set holds no live data", false, FRESH_DELIVERY },
+        { "a delivery without a preview while the request set holds no live data", false, { data = "FRESH" } },
+        { "a validated ordinary preview while the request set still holds live data", true, FRESH_DELIVERY },
+    }) do
+        it("serves " .. case[1] .. " untouched", function()
+            local lr, Handler = keptFromDevelop({ liveData = case[2], delivery = case[3] })
+
+            local reply = previewOf(Handler)
+
+            assert.are.equal("b64(FRESH)", reply.data.image.data)
+            assert.are.equal(1, lr.thumbnails)
+            assert.are.equal(0, #lr.held)
+        end)
+    end
+
+    for _, case in ipairs(PREVIEW_KINDS) do
+        it("serves the fresh " .. case[1] .. " when the ordinary render takes 3 s, within the call's time", function()
+            local lr, Handler, sleeps = keptFromDevelop({ doneAfter = 61 })
+
+            local reply = case[3](Handler, helper.requestContext(30))
+
+            assert.are.same({}, reply.failed or {})
+            assert.are.equal("b64(FRESH)", reply.data.image.data)
+            assert.near(3.05, sleeps.now, 1e-9)
+            assert.are.equal(2, lr.thumbnails)
+            assert.are.equal(1, #lr.held)
+            assert.are.equal(1, lr.cancels)
+        end)
+
+        it("waits for the ordinary render until the call's deadline and declines the " .. case[1], function()
+            local lr, Handler = keptFromDevelop({})
+            local context = helper.requestContext(30)
+
+            local reply = case[3](Handler, context)
+
+            assert.are.same({ { photo_id = "1", reason = TIME_RAN_OUT, cause = "live_thumbnail" } }, reply.failed)
+            assert.near(10, context:timeLeft(), 1e-9)
+            assert.are.equal(1, lr.thumbnails)
+            assert.are.equal(1, lr.cancels)
+        end)
+    end
+
+    for _, state in ipairs({ "error", "canceled" }) do
+        it("declines at once, naming the state, when Lightroom ends the refresh as " .. state, function()
+            local lr, Handler, sleeps = keptFromDevelop({ endsAs = state })
+
+            local reply = previewOf(Handler)
+
+            assert.are.same({
+                {
+                    photo_id = "1",
+                    reason = KEPT .. 'Lightroom ended its refresh as "' .. state .. '"',
+                    cause = "live_thumbnail",
+                },
+            }, reply.failed)
+            assert.near(0.05, sleeps.now, 1e-9)
+            assert.are.equal(2, lr.held[1].polls)
+            assert.are.equal(1, lr.thumbnails)
+            assert.are.equal(1, lr.cancels)
+        end)
+    end
+
+    it("starts no refresh when the call's time is already spent", function()
+        local lr, Handler = keptFromDevelop({ doneAfter = 1 })
+
+        local reply = previewOf(Handler, helper.requestContext(10))
+
+        assert.are.same({ { photo_id = "1", reason = TIME_RAN_OUT, cause = "live_thumbnail" } }, reply.failed)
+        assert.are.equal(1, lr.thumbnails)
+        assert.are.equal(0, #lr.held)
+    end)
+
+    it("asks for no new thumbnail when the ordinary render is done only after the call's deadline", function()
+        local lr, Handler = keptFromDevelop({ doneAfter = 2, resumeLate = 0.1 })
+
+        local reply = previewOf(Handler, helper.requestContext(10.12))
+
+        assert.are.same({ { photo_id = "1", reason = TIME_RAN_OUT, cause = "live_thumbnail" } }, reply.failed)
+        assert.are.equal(1, lr.thumbnails)
+        assert.are.equal(1, lr.cancels)
+    end)
+
+    it("fails the photo when the new thumbnail after a refresh calls back after the deadline", function()
+        local lr, Handler = keptFromDevelop({ doneAfter = 3, resumeLate = 0.008 })
+
+        local reply = previewOf(Handler, helper.requestContext(10.15))
+
+        assert.are.same({ { photo_id = "1", reason = TIME_RAN_OUT, cause = "live_thumbnail" } }, reply.failed)
+        assert.are.equal(2, lr.thumbnails)
+        assert.are.equal(1, #lr.held)
+        assert.are.equal(1, lr.cancels)
+    end)
+
+    it("asks for no new thumbnail when logging the refresh takes it past the deadline", function()
+        local lr, Handler, sleeps = keptFromDevelop({ doneAfter = 3, resumeLate = 0.008 })
+        local context = helper.requestContext(10.117)
+        context.phaseSince = function(_, name)
+            if name == "thumbnail_refresh" then sleeps.now = sleeps.now + 0.002 end
+        end
+
+        local reply = previewOf(Handler, context)
+
+        assert.are.same({ { photo_id = "1", reason = TIME_RAN_OUT, cause = "live_thumbnail" } }, reply.failed)
+        assert.are.equal(1, lr.thumbnails)
+        assert.are.equal(1, #lr.held)
+        assert.are.equal(1, lr.cancels)
+    end)
+
+    it("fails the photo when the new thumbnail after a refresh does not arrive before the deadline", function()
+        local lr, Handler = keptFromDevelop({ doneAfter = 2, freshAfterSleeps = 100 })
+
+        local reply = previewOf(Handler, helper.requestContext(11))
+
+        assert.are.same({ { photo_id = "1", reason = TIME_RAN_OUT, cause = "live_thumbnail" } }, reply.failed)
+        assert.are.equal(2, lr.thumbnails)
+        assert.are.equal(1, lr.cancels)
+    end)
+
+    it("fails the photo when Lightroom hands over the kept copy again after the refresh", function()
+        local lr, Handler = keptFromDevelop({ doneAfter = 2, staysLive = true })
+
+        local reply = previewOf(Handler)
+
+        assert.are.same({
+            {
+                photo_id = "1",
+                reason = KEPT .. "Lightroom handed it over again after a refresh",
+                cause = "live_thumbnail",
+            },
+        }, reply.failed)
+        assert.are.equal(2, lr.thumbnails)
+        assert.are.equal(1, #lr.held)
+    end)
+
+    for _, case in ipairs({
+        { "requestSet", "no requestSet on the thumbnail request" },
+        { "hasLivePreviewData", "hasLivePreviewData unavailable" },
+        { "preview", "preview unavailable" },
+    }) do
+        it("fails the photo when reading its " .. case[1] .. " raises, naming the read in the log", function()
+            local lr, Handler = keptFromDevelop({ raises = case[1], doneAfter = 2 })
+
+            local reply = previewOf(Handler)
+
+            assert.are.same({ { photo_id = "1", reason = UNREADABLE, cause = "live_thumbnail" } }, reply.failed)
+            assert.are.equal(1, lr.thumbnails)
+            assert.are.equal(0, #lr.held)
+            assert.are.same({ "Thumbnail of photo 1: reading " .. case[1] .. " raised: " .. case[2] }, lr.warnings)
+        end)
+    end
+
+    for _, step in ipairs({ "makeRequest", "getState", "cancelRequest" }) do
+        it("fails the photo when the refresh's " .. step .. " raises, naming the step in the log", function()
+            local lr, Handler = keptFromDevelop({ raises = step, doneAfter = 2 })
+
+            local reply = previewOf(Handler)
+
+            assert.are.same({
+                { photo_id = "1", reason = KEPT .. "refreshing it failed", cause = "live_thumbnail" },
+            }, reply.failed)
+            assert.are.equal(1, lr.thumbnails)
+            assert.are.same(
+                { "Thumbnail refresh of photo 1 raised at " .. step .. ": " .. step .. " unavailable" },
+                lr.warnings
+            )
+            if step ~= "makeRequest" then assert.are.equal(1, lr.cancels) end
+        end)
+    end
 end)
 
 describe("rendering a photo with its saved settings", function()
