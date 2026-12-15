@@ -1709,25 +1709,19 @@ describe('set_develop_settings and keys another tool writes', () => {
 describe('set_crop', () => {
   const planned = {
     photo_id: '914',
+    crop_basis: { relative_to: 'photo', orientation: 'AB', width: 1500, height: 1000 },
     settings: { CropLeft: 0.15, CropTop: 0.1, CropRight: 0.92, CropBottom: 0.9, CropAngle: 8.000000001 },
     rectangle: { left: 0.1166, top: 0.1843, right: 0.9534, bottom: 0.8157 },
     angle: 8,
     size: { width: 1255, height: 631 },
   };
 
-  function photo(
-    opts: { plan?: unknown; write?: (settings: Record<string, unknown>) => unknown; warnings?: string[] } = {},
-  ) {
+  function photo(opts: { plan?: unknown; write?: (settings: Record<string, unknown>) => unknown } = {}) {
     const calls: [string, unknown][] = [];
     const handler = makeHandler({
       call: async (action, params) => {
         calls.push([action, params]);
-        if (action === 'plan_crop') {
-          return {
-            id: '1',
-            result: { data: opts.plan ?? planned, ...(opts.warnings ? { warnings: opts.warnings } : {}) },
-          };
-        }
+        if (action === 'plan_crop') return { id: '1', result: { data: opts.plan ?? planned } };
         const { settings } = params as { settings: Record<string, unknown> };
         return { id: '1', result: opts.write?.(settings) ?? { data: { photo_id: '914', settings } } };
       },
@@ -1772,6 +1766,7 @@ describe('set_crop', () => {
     expect(calls.map(([action]) => action)).toEqual(['plan_crop', 'write_develop_settings']);
     expect(calls[1][1]).toEqual({
       photo_id: 914,
+      crop_basis: planned.crop_basis,
       settings: { CropLeft: 0.15, CropTop: 0.1, CropRight: 0.92, CropBottom: 0.9, CropAngle: 8 },
     });
     expect(envelopeOf(result)).toEqual({
@@ -1810,8 +1805,13 @@ describe('set_crop', () => {
     expect(envelopeOf(result).warnings).toBeUndefined();
   });
 
-  it('passes on the frame warning of the plan', async () => {
-    const { crop } = photo({ warnings: ['Upright, Transform or manual distortion is active'] });
+  it('passes on the frame warning from the write gate', async () => {
+    const { crop } = photo({
+      write: (settings) => ({
+        data: { photo_id: '914', settings },
+        warnings: ['Upright, Transform or manual distortion is active'],
+      }),
+    });
 
     const result = await crop({ aspect: { width: 1, height: 1 } });
 
@@ -1861,7 +1861,7 @@ describe('set_crop', () => {
       answered: { outcome: 'failed', error: '1 not found', not_found: [914] },
     },
   ])('crop_frame_only_when_done: answers $reply without the planned frame', async ({ write, answered }) => {
-    const { crop } = photo({ write: () => write, warnings: ['Upright is active'] });
+    const { crop } = photo({ write: () => ({ ...write, warnings: ['Upright is active'] }) });
 
     expect(envelopeOf(await crop({ aspect: { width: 2, height: 1 } }))).toEqual({
       ...answered,
@@ -1896,11 +1896,27 @@ describe('set_crop', () => {
     });
   });
 
-  it('passes the reference frame to the plan', async () => {
-    const { calls, crop } = photo();
+  it('binds the rounded write to the original frame of a crop-relative plan', async () => {
+    const crop_basis = {
+      relative_to: 'crop',
+      orientation: 'AB',
+      width: 1500,
+      height: 1000,
+      crop: { CropLeft: 0.2, CropRight: 0.8, CropTop: 0, CropBottom: 1, CropAngle: 0 },
+    };
+    const { calls, crop } = photo({ plan: { ...planned, crop_basis } });
 
-    await crop({ aspect: { width: 4, height: 5 }, relative_to: 'crop' });
+    const result = await crop({ aspect: { width: 4, height: 5 }, relative_to: 'crop' });
 
+    expect(calls[1]).toEqual([
+      'write_develop_settings',
+      {
+        photo_id: 914,
+        settings: { CropLeft: 0.15, CropTop: 0.1, CropRight: 0.92, CropBottom: 0.9, CropAngle: 8 },
+        crop_basis,
+      },
+    ]);
+    expect(envelopeOf(result).data).not.toHaveProperty('crop_basis');
     expect(calls[0][1]).toEqual({ photo_id: 914, relative_to: 'crop', aspect: { width: 4, height: 5 }, angle: 0 });
     expect(
       validateToolArgs('set_crop', { photo_ids: [1], aspect: { width: 4, height: 5 }, relative_to: 'frame' }),

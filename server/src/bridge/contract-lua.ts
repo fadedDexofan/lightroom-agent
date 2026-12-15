@@ -24,6 +24,7 @@ import {
   AI_MASK_COMPUTE_WAIT_SECONDS,
   CATALOG_WRITE_WAIT_SECONDS,
   DEFAULT_PAGE_LIMIT,
+  FRAME_CHANGED,
   MAX_BULK_PHOTO_IDS,
 } from "../tools/contracts/shared.js";
 import {
@@ -90,6 +91,7 @@ function dispatchMap(): Record<string, readonly [string, string]> {
 function contractTable(): { readonly [key: string]: LuaValue } {
   return {
     DISPATCH: dispatchMap(),
+    FRAME_CHANGED,
     REFUSED_WHILE_CROPPING: DISPATCHED_ACTIONS.filter(
       ({ develop, closesCropTool }) => develop === "drives" && !closesCropTool,
     )

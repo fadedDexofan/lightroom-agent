@@ -433,7 +433,7 @@ describe("GradientGeometry frame conversion", function()
     it("keeps the geometry of an uncropped upright photo", function()
         local frame = frameOf("AB")
 
-        assert.are.same(radial, GradientGeometry.toStoredFrame("radial", radial, frame))
+        assert.are.same(radial, GradientGeometry.toStoredFrame(radial, frame))
         assert.are.same(radial, GradientGeometry.toDisplayedFrame("radial", radial, frame))
     end)
 
@@ -445,7 +445,7 @@ describe("GradientGeometry frame conversion", function()
             for _, orientation in ipairs({ "AB", "BA", "CD", "DC", "CB", "BC", "AD", "DA" }) do
                 local frame = frameOf(orientation, settings)
 
-                local stored = GradientGeometry.toStoredFrame("radial", radial, frame)
+                local stored = GradientGeometry.toStoredFrame(radial, frame)
                 local displayed = GradientGeometry.toDisplayedFrame("radial", stored, frame)
 
                 assert.is_true(math.abs(displayed.center.x - 0.2) < 1e-5 and math.abs(displayed.center.y - 0.1) < 1e-5)
@@ -460,7 +460,7 @@ describe("GradientGeometry frame conversion", function()
 
     it("reports a displayed radial turned past 45 degrees with swapped sizes, as the stored one is", function()
         local frame = frameOf("AB", { CropAngle = 8 })
-        local stored = GradientGeometry.toStoredFrame("radial", radial, frame)
+        local stored = GradientGeometry.toStoredFrame(radial, frame)
         stored.rotation = stored.rotation + 30
 
         local displayed = GradientGeometry.toDisplayedFrame("radial", stored, frame)
@@ -470,7 +470,7 @@ describe("GradientGeometry frame conversion", function()
     end)
 
     it("does not change the geometry it was given", function()
-        GradientGeometry.toStoredFrame("radial", radial, frameOf("BC"))
+        GradientGeometry.toStoredFrame(radial, frameOf("BC"))
 
         assert.are.same(point(0.2, 0.1), radial.center)
         assert.are.equal(0.3, radial.width)

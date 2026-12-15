@@ -386,6 +386,31 @@ describe("HandlerRangeMasks.createRangeMask", function()
         end
     end
 
+    for _, change in ipairs({
+        {
+            what = "Lightroom leaves Develop",
+            reason = "Lightroom left Develop",
+            switch = function() (import "LrApplicationView").switchToModule("library") end,
+        },
+        {
+            what = "another photo becomes active",
+            reason = "only one selected",
+            switch = function(catalog, photos) catalog:setSelectedPhotos(photos[1], { photos[1] }) end,
+        },
+    }) do
+        it("answers unknown after writing depth if " .. change.what .. " while waiting for write access", function()
+            local Handler, stores, _, catalog, photos = setup({ photos = { { id = "2" }, { id = "1" } } })
+            Store.beforeWrite(catalog, function() change.switch(catalog, photos) end)
+
+            local message = helper.unknownOf(function() Handler.createRangeMask(depthRequest()) end)
+
+            assert.is_truthy(message:find(change.reason, 1, true), message)
+            assert.is_nil(message:find("no depth map", 1, true))
+            assert.are.equal(1, #stores["1"].writes)
+            assert.are.same(photos, catalog:getTargetPhotos())
+        end)
+    end
+
     it("answers unknown if the active photo changes as the depth write gate returns", function()
         local Handler, stores, _, catalog, photos = setup({ photos = { { id = "2" }, { id = "1" } } })
         local write = catalog.withWriteAccessDo
@@ -465,7 +490,7 @@ describe("HandlerRangeMasks.createRangeMask", function()
         local function withSampler(options)
             options = options or {}
             local failure = options.failure
-            local Handler, stores, _, _, photos = setup({
+            local Handler, stores, _, catalog, photos = setup({
                 photos = {
                     {
                         id = "1",
@@ -542,8 +567,14 @@ describe("HandlerRangeMasks.createRangeMask", function()
                     context
                 )
             end
-            return create, stores["1"], calls
+            return create, stores["1"], calls, catalog
         end
+
+        it("refuses a crop change after sampling the displayed point", function()
+            local create, store, calls, catalog = withSampler()
+            Store.expectMovedFrame(catalog, store, create)
+            assert.is_true(calls.released)
+        end)
 
         it("refuses a sample whose private parameters are incomplete", function()
             local create, store = withSampler()
@@ -652,6 +683,13 @@ describe("HandlerRangeMasks.createRangeMask", function()
             assert.matches("PerspectiveUpright", reply.warnings[1], 1, true)
         end)
 
+        it("checks the sampled pin if the warp has gone by the write", function()
+            local create, store, _, catalog = withSampler({ pin = "0.550000 0.510001", upright = 2 })
+            Store.beforeWrite(catalog, function() store.settings.PerspectiveUpright = 0 end)
+            assert.matches("copy_sample_from", helper.failedOf(create), 1, true)
+            assert.are.equal(0, store.attempts)
+        end)
+
         for _, failure in ipairs({
             "raised",
             "no parameters",
@@ -718,6 +756,13 @@ describe("HandlerRangeMasks.createRangeMask", function()
         end
 
         local function written(stores, photoId) return stores[photoId or "1"].writes[#stores[photoId or "1"].writes] end
+
+        for _, case in ipairs({ { "explicit", colorRequest() }, { "copied", copyRequest() } }) do
+            it("refuses a target crop change for the " .. case[1] .. " sample", function()
+                local Handler, stores, _, catalog = setup({ photos = { { id = "1", entries = sourceEntries() } } })
+                Store.expectMovedFrame(catalog, stores["1"], function() Handler.createRangeMask(case[2]) end)
+            end)
+        end
 
         it("copies the stored triple, pin and amount of a Lightroom-authored color range into a new mask", function()
             local Handler, stores = setup({ photos = { { id = "1", entries = sourceEntries() } } })
@@ -850,12 +895,13 @@ describe("HandlerRangeMasks.createRangeMask", function()
         )
 
         it("maps the source pin out of the frame of a rotated source photo", function()
-            local Handler, stores = setup({
+            local Handler, stores, _, catalog = setup({
                 photos = {
                     { id = "1" },
                     { id = "2", orientation = "BC", entries = sourceEntries() },
                 },
             })
+            Store.beforeWrite(catalog, function() stores["2"].settings.CropLeft = 0.2 end)
 
             local result = Handler.createRangeMask(copyRequest({
                 copy_sample_from = { source_photo_id = "2", mask_id = "C1", tool_id = "C1T1" },

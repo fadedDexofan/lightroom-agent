@@ -10,7 +10,6 @@ local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
 local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local HandlerExport = PluginLoader.load "export/HandlerExport"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
-local JsonValue = PluginLoader.load "shared/JsonValue"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local Reply = PluginLoader.load "shared/Reply"
@@ -105,9 +104,7 @@ local function requireMappable(settings)
     end
 end
 
-local function storedGuides(read, guides)
-    requireMappable(read.settings)
-    local frame = ImageFrame.of(read)
+local function storedGuides(frame, guides)
     local stored = { [GUIDE_COUNT] = #guides }
     for index, guide in ipairs(guides) do
         local numbers = {}
@@ -118,7 +115,7 @@ local function storedGuides(read, guides)
         end
         stored[GUIDE_PREFIX .. (index - 1)] = table.concat(numbers, ",")
     end
-    return stored, frame.warning
+    return stored
 end
 
 local function numbersOf(value)
@@ -277,27 +274,19 @@ local function requireTime(context)
     end
 end
 
-local function applyGuides(context, catalog, photo, run, requested, guides)
+local function applyGuides(context, catalog, photo, run, map, guides)
     if context:isCanceled() then Reply.refuse("the call was cancelled before the guides were written") end
     requireTime(context)
     local imageBefore = renderedImage(context, photo, run)
     requireTime(context)
-    local previous, warning, payload
+    local previous, frame, payload
     DevelopSession.requireActive(catalog, photo, "the guides were written")
     CatalogWrite.developSettings(context, catalog, photo, GUIDES_TITLE, function()
-        local read = ImageFrame.readInGate(photo)
-        local current
-        current, warning = storedGuides(read, requested)
-        if not JsonValue.equal(current, guides) then
-            Reply.refuse(
-                "the photo's crop or orientation changed during the call: read the guides again from a fresh preview"
-            )
-        end
-        previous = read.reading
+        frame, previous = ImageFrame.confirmInGate(guides, photo, map)
         payload = geometryToRestore(previous)
         return guides
     end)
-    if warning then context:warn(warning) end
+    if frame.warning then context:warn(frame.warning) end
     LrTasks.sleep(GUIDES_SETTLE_SECONDS)
     local set, result = LrTasks.pcall(setMode, CatalogWrite.develop, context, catalog, photo, UprightMode.GUIDED)
     if not set and DevelopSession.isSwitch(result) then
@@ -313,13 +302,18 @@ end
 function Handler.apply(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-    local guides = storedGuides(ImageFrame.read(catalog, photo), args.guides)
+    local function map(frame, read)
+        requireMappable(read.settings)
+        return storedGuides(frame, args.guides)
+    end
+    local source = ImageFrame.read(catalog, photo)
+    local guides = map(ImageFrame.of(source), source)
     return HandlerExport.withExportLock(context.title, function(run)
         return DevelopSession.withPhoto(
             context,
             catalog,
             photo,
-            function() return applyGuides(context, catalog, photo, run, args.guides, guides) end
+            function() return applyGuides(context, catalog, photo, run, map, guides) end
         )
     end)
 end

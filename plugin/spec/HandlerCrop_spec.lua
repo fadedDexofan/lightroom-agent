@@ -31,6 +31,7 @@ describe("HandlerCrop", function()
         }, helper.requestContext())
 
         assert.are.equal("7", plan.photo_id)
+        assert.are.same({ relative_to = "photo", orientation = "AB", width = 1500, height = 1000 }, plan.crop_basis)
         assert.is_true(math.abs(plan.size.width - 400) < 1e-6 and math.abs(plan.size.height - 500) < 1e-6)
         assert.is_true(math.abs(plan.rectangle.left - (0.4 - 200 / 1500)) < 1e-6)
         assert.is_true(math.abs(plan.settings.CropLeft - (0.4 - 200 / 1500)) < 1e-9)
@@ -51,12 +52,14 @@ describe("HandlerCrop", function()
         assert.is_true(math.abs(plan.settings.CropAngle - 3) < 1e-9)
     end)
 
-    it("warns that Upright moves the frame away from the preview", function()
+    it("warns about Upright on get_crop and leaves the set_crop warning to the write", function()
         local Handler = setup({ PerspectiveUpright = 1 })
         local context = helper.requestContext()
 
         Handler.plan({ photo_id = "7", aspect = { width = 1, height = 1 }, angle = 0 }, context)
+        assert.are.equal(0, #context.warnings)
 
+        Handler.read({ photo_ids = { "7" } }, context)
         assert.are.equal(1, #context.warnings)
         assert.is_truthy(context.warnings[1]:find("PerspectiveUpright 1", 1, true))
     end)

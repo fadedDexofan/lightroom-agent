@@ -61,6 +61,11 @@ export const atLeastOneOf = (properties: Readonly<Record<string, unknown>>): Arg
   return { text: `give at least one of ${names.join(", ")}`, holds: anyGiven(...names) };
 };
 
+export const FRAME_CHANGED =
+  "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview";
+
+export const POSITION_WRITE = `If a crop or orientation change alters the stored geometry, the tool refuses the write with “${FRAME_CHANGED}”.`;
+
 export const OPENS_PHOTO_IN_DEVELOP = "Opens the photo in Develop, then restores module, source and selection.";
 
 export const MAX_BULK_PHOTO_IDS = 1000;

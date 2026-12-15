@@ -81,7 +81,7 @@ local function resolveCopiedSample(catalog, photo, photoId, request, context)
     return sourcePhotoId
 end
 
-local function sampleAt(context, photo, source, frame, range)
+local function sampleAt(context, photo, source, range)
     local point = range.samplePoint
     local settings = source.reading:full()
     local sample, acquired = PrivateNegative.withFinal(photo, SAMPLE_EDGE, function(negative)
@@ -123,16 +123,16 @@ local function sampleAt(context, photo, source, frame, range)
             "Lightroom could not sample color.sample_point on this photo. Give color.sample or copy_sample_from instead."
         )
     end
-    if not frame.warning then
-        local expectedX, expectedY = frame.toStored(point.x, point.y)
-        if math.max(math.abs(sample.x - expectedX), math.abs(sample.y - expectedY)) > STORED_PIN_TOLERANCE then
-            Reply.refuse(
-                "Lightroom sampled a different position from color.sample_point."
-                    .. " Use copy_sample_from to reuse an existing single-sample color range."
-            )
-        end
-    end
     return sample
+end
+
+local function requirePin(sample, expected)
+    if math.max(math.abs(sample.x - expected.x), math.abs(sample.y - expected.y)) > STORED_PIN_TOLERANCE then
+        Reply.refuse(
+            "Lightroom sampled a different position from color.sample_point."
+                .. " Use copy_sample_from to reuse an existing single-sample color range."
+        )
+    end
 end
 
 local function resultFor(photoId, entries, location, frame)
@@ -162,12 +162,15 @@ function RangeMaskHandler.createRangeMask(args, context)
     if request.copy ~= nil then copiedFrom = resolveCopiedSample(catalog, photo, photoId, request, context) end
     local source = ImageFrame.read(catalog, photo)
     local frame = ImageFrame.of(source)
-    if request.kind == RangeMaskGeometry.COLOR then
-        if frame.warning then context:warn(frame.warning) end
+    local point = request.range.samplePoint or request.range.sample
+    local function map(current) return RangeMaskGeometry.storedSample(point, current) end
+    local planned
+    if point then
+        planned = map(frame)
         if request.range.samplePoint then
-            request.range.sample = sampleAt(context, photo, source, frame, request.range)
+            request.range.sample = sampleAt(context, photo, source, request.range)
         else
-            request.range.sample = RangeMaskGeometry.storedSample(request.range.sample, frame)
+            request.range.sample = planned
         end
     end
     request.adjustments = args.adjustments
@@ -176,6 +179,14 @@ function RangeMaskHandler.createRangeMask(args, context)
     local spec = {
         description = "Create range mask",
         build = function(entries)
+            if planned then
+                frame = ImageFrame.confirmInGate(planned, photo, map)
+                if frame.warning then
+                    context:warn(frame.warning)
+                elseif request.range.samplePoint then
+                    requirePin(request.range.sample, planned)
+                end
+            end
             location = MaskAddressing.place(photo, entries, RangeMaskGeometry.newComponent(request), request)
             return entries
         end,

@@ -14,63 +14,64 @@ local Reply = PluginLoader.load "shared/Reply"
 
 local GradientMaskHandler = {}
 
-local function placementFor(catalog, photo)
-    local frame = ImageFrame.forPhoto(catalog, photo)
-    return { frame = frame, storedAspect = frame.storedSize.width / frame.storedSize.height }
-end
+local function aspectOf(frame) return frame.storedSize.width / frame.storedSize.height end
 
-local function resultFor(context, photoId, entries, location, placement)
+local function resultFor(context, photoId, entries, location, frame)
     local entry = entries[location.entry]
     local component = entry.CorrectionMasks[location.component]
-    local shape, storedGeometry = GradientGeometry.geometryOf(component, placement.storedAspect)
-    if not shape then
-        Reply.refuse(
-            string.format(
-                "Tool %s is a %s mask, not a linear or radial gradient",
-                tostring(component.MaskID),
-                tostring(component.What)
-            )
-        )
-    end
+    local storedShape, storedGeometry = GradientGeometry.geometryOf(component, aspectOf(frame))
     local result = {
         photo_id = photoId,
         mask_id = tostring(entry.CorrectionID),
         tool_id = tostring(component.MaskID),
-        shape = shape,
+        shape = storedShape,
         mode = MaskTypes.operationOf(component),
     }
-    local geometry = storedGeometry and GradientGeometry.toDisplayedFrame(shape, storedGeometry, placement.frame)
+    local geometry = storedGeometry and GradientGeometry.toDisplayedFrame(storedShape, storedGeometry, frame)
     result.geometry = MaskFields.toolValue(context, result, "geometry", geometry)
     return result
 end
 
-local function newGradient(request, placement)
-    local storedGeometry = GradientGeometry.toStoredFrame(request.shape, request.geometry, placement.frame)
-    return GradientGeometry.newComponent(request.shape, storedGeometry, request.mode, placement.storedAspect)
+local function writeGradient(args, context, description, geometry, place)
+    local catalog = LrApplication.activeCatalog()
+    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
+    local photoId = tostring(photo.localIdentifier)
+    local function map(frame) return GradientGeometry.toStoredFrame(geometry, frame) end
+    local original = ImageFrame.forPhoto(catalog, photo)
+    local planned = map(original)
+
+    local location, frame, failure
+    local written = GuardedMaskWrite.apply(context, catalog, photo, {
+        description = description,
+        build = function(entries)
+            frame = ImageFrame.confirmInGate(planned, photo, map)
+            local unreadable
+            location, unreadable = place(photo, entries, frame, planned, original)
+            if unreadable then
+                failure = resultFor(context, photoId, entries, location, frame)
+                return CatalogWrite.NOTHING
+            end
+            return entries
+        end,
+    })
+    if failure then return nil, failure end
+    if frame.warning then context:warn(frame.warning) end
+    return resultFor(context, photoId, written.entries, location, frame)
 end
 
 function GradientMaskHandler.createGradientMask(args, context)
     local request = GradientGeometry.parseCreate(args)
     request.adjustments = args.adjustments
-
-    local catalog = LrApplication.activeCatalog()
-
-    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-
-    local photoId = tostring(photo.localIdentifier)
-    local placement = placementFor(catalog, photo)
-
-    local location
-    local written = GuardedMaskWrite.apply(context, catalog, photo, {
-        description = "Create gradient mask",
-        build = function(entries)
-            location = MaskAddressing.place(photo, entries, newGradient(request, placement), request)
-            return entries
-        end,
-    })
-
-    if placement.frame.warning then context:warn(placement.frame.warning) end
-    local result = resultFor(context, photoId, written.entries, location, placement)
+    local result = writeGradient(
+        args,
+        context,
+        "Create gradient mask",
+        request.geometry,
+        function(photo, entries, frame, stored)
+            local component = GradientGeometry.newComponent(request.shape, stored, request.mode, aspectOf(frame))
+            return MaskAddressing.place(photo, entries, component, request)
+        end
+    )
     result.new_mask = request.maskId == nil
     Log.info(
         string.format(
@@ -78,61 +79,65 @@ function GradientMaskHandler.createGradientMask(args, context)
             request.shape,
             result.tool_id,
             result.mask_id,
-            photoId
+            result.photo_id
         )
     )
     return result
 end
 
-local function reshapeGradient(component, current, changes, placement)
-    local shape = current.shape
-    local merged = GradientGeometry.mergeChanges(shape, current.geometry, changes, current.mode)
-    local stored = GradientGeometry.toStoredFrame(shape, merged, placement.frame)
-    GradientGeometry.reshape(shape, component, stored, changes, placement.storedAspect)
+local function reshapeGradient(photo, entries, request, frame, planned, original)
+    local entryIndex, componentIndex, component = MaskAddressing.tool(photo, entries, request.toolId)
+    local location = { entry = entryIndex, component = componentIndex }
+    local shape, storedGeometry = GradientGeometry.geometryOf(component, aspectOf(frame))
+    if not shape then
+        Reply.refuse(
+            string.format(
+                "Tool %s is a %s mask, not a linear or radial gradient",
+                request.toolId,
+                tostring(component.What)
+            )
+        )
+    end
+    if not storedGeometry then return location, true end
+    local storedMerged
+    if shape == "radial" and not planned.rotation and (planned.width or planned.height) then
+        storedMerged = GradientGeometry.storedResize(component, planned, frame)
+        ImageFrame.requireSameMapping(GradientGeometry.storedResize(component, planned, original), storedMerged)
+    else
+        local displayed = GradientGeometry.toDisplayedFrame(shape, storedGeometry, frame)
+        local merged =
+            GradientGeometry.mergeChanges(shape, displayed, request.changes, MaskTypes.operationOf(component))
+        storedMerged = GradientGeometry.toStoredFrame(merged, frame)
+    end
+    GradientGeometry.reshape(shape, component, storedMerged, request.changes, aspectOf(frame))
+    local entry = entries[entryIndex]
+    entry.CorrectionReferenceX = nil
+    entry.CorrectionReferenceY = nil
+    return location
 end
 
 function GradientMaskHandler.updateGradientMask(args, context)
     local request = GradientGeometry.parseUpdate(args)
-
-    local catalog = LrApplication.activeCatalog()
-
-    local photo = PhotoLookup.requireOne(catalog, args.photo_ids[1])
-
-    local photoId = tostring(photo.localIdentifier)
-    local placement = placementFor(catalog, photo)
-
-    local location, failure
-    local written = GuardedMaskWrite.apply(context, catalog, photo, {
-        description = "Update gradient mask",
-        build = function(entries)
-            local entryIndex, componentIndex, component = MaskAddressing.tool(photo, entries, request.toolId)
-            location = { entry = entryIndex, component = componentIndex }
-            local current = resultFor(context, photoId, entries, location, placement)
-            if current.unreadable then
-                failure = current
-                return CatalogWrite.NOTHING
-            end
-            reshapeGradient(component, current, request.changes, placement)
-            local entry = entries[entryIndex]
-            entry.CorrectionReferenceX = nil
-            entry.CorrectionReferenceY = nil
-            return entries
-        end,
-    })
-
+    local result, failure = writeGradient(
+        args,
+        context,
+        "Update gradient mask",
+        request.changes,
+        function(photo, entries, frame, planned, original)
+            return reshapeGradient(photo, entries, request, frame, planned, original)
+        end
+    )
     if failure then
         failure.reason = "Cannot reshape a gradient with unreadable stored geometry."
         return Reply.parts({ failed = { failure } })
     end
-    if placement.frame.warning then context:warn(placement.frame.warning) end
-    local result = resultFor(context, photoId, written.entries, location, placement)
     Log.info(
         string.format(
             "Reshaped %s gradient %s in mask %s on photo %s",
             result.shape,
             result.tool_id,
             result.mask_id,
-            photoId
+            result.photo_id
         )
     )
     return result

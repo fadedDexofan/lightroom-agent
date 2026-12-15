@@ -482,6 +482,25 @@ function FakeMaskStore.computeAI(state, outcomeOf)
     end
 end
 
+function FakeMaskStore.beforeWrite(catalog, change)
+    local write = catalog.withWriteAccessDo
+    catalog.withWriteAccessDo = function(...)
+        change()
+        return write(...)
+    end
+end
+
+function FakeMaskStore.expectMovedFrame(catalog, store, run, change)
+    FakeMaskStore.beforeWrite(catalog, change or function() store.settings.CropLeft = 0.25 end)
+    local message = require("spec_helper").failedOf(run)
+    local check = require "luassert"
+    check.are.equal(
+        "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview",
+        message
+    )
+    check.are.equal(0, store.attempts)
+end
+
 function FakeMaskStore.trackGates(state, catalog)
     local read, write = catalog.withReadAccessDo, catalog.withWriteAccessDo
     catalog.withReadAccessDo = function(self, fn)

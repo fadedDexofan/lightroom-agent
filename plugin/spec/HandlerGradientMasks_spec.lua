@@ -42,6 +42,31 @@ local function existingGradients()
 end
 
 describe("HandlerGradientMasks.createGradientMask", function()
+    for _, case in ipairs({
+        { "createGradientMask", "linear", linearRequest() },
+        { "createGradientMask", "radial", radialRequest() },
+        { "updateGradientMask", "linear", { photo_ids = { "1" }, tool_id = "C1T1", start = point(0.3, 0.2) } },
+        { "updateGradientMask", "radial", { photo_ids = { "1" }, tool_id = "C1T2", width = 0.4 } },
+    }) do
+        it(case[1] .. " refuses a crop change before the " .. case[2] .. " write", function()
+            local Handler, stores, _, catalog = setup({ photos = { { id = "1", entries = existingGradients() } } })
+            Store.expectMovedFrame(catalog, stores["1"], function() Handler[case[1]](case[3]) end)
+        end)
+    end
+
+    it("reads the unchanged gradient in the new frame and reports its warp", function()
+        local Handler, stores, _, catalog = setup({ photos = { { id = "1", entries = existingGradients() } } })
+        Store.beforeWrite(catalog, function()
+            stores["1"].settings.CropLeft = 0.25
+            stores["1"].settings.PerspectiveVertical = 12
+        end)
+        local context = helper.requestContext()
+        local result =
+            Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = "C1T1", start = point(1, 0.1) }, context)
+        assert.are.equal(0.333333, result.geometry["end"].x)
+        assert.matches("PerspectiveVertical 12", context.warnings[1], 1, true)
+    end)
+
     it(
         "writes the requested adjustments into the new mask as Lightroom stores them, in the one guarded write",
         function()
@@ -638,6 +663,56 @@ local function displayedVertical(overrides)
         ["end"] = point(0.2, 0.6),
     })
 end
+
+describe("HandlerGradientMasks resizing a radial on a cropped photo", function()
+    local function square(orientation, turned)
+        local component = radialComponent({ MaskID = "T", Angle = 0, Left = 0.35, Right = 0.65 })
+        return {
+            id = "1",
+            orientation = orientation,
+            dimensions = turned and { width = 3000, height = 4000 } or { width = 4000, height = 3000 },
+            settings = { CropLeft = 0.125, CropRight = 0.875 },
+            entries = { correction("Sky", { component }, { CorrectionID = "C" }) },
+        }
+    end
+
+    it("keeps the other stored axis without rounding it through displayed coordinates", function()
+        local spec = square("BC", true)
+        spec.settings.CropLeft = 0.1
+        local Handler, stores = setup({ photos = { spec } })
+        Handler.updateGradientMask({ photo_ids = { "1" }, tool_id = "T", width = 0.8 })
+        local stored = stores["1"].writes[1][1].CorrectionMasks[1]
+        assert.is_true(near(0.35, stored.Left))
+        assert.is_true(near(0.65, stored.Right))
+        assert.is_true(near(0.1, stored.Top))
+        assert.is_true(near(0.9, stored.Bottom))
+    end)
+
+    for _, axis in ipairs({ "width", "height" }) do
+        local args = { photo_ids = { "1" }, tool_id = "T", [axis] = 0.8 }
+        it("refuses a quarter turn while waiting to change only " .. axis, function()
+            local Handler, stores, _, catalog, photos = setup({ photos = { square("AB", false) } })
+            Store.expectMovedFrame(catalog, stores["1"], function() Handler.updateGradientMask(args) end, function()
+                photos[1]:setRawMetadata("orientation", "BC")
+                photos[1]:setRawMetadata("dimensions", { width = 3000, height = 4000 })
+            end)
+        end)
+
+        for _, orientation in ipairs(ORIENTATIONS) do
+            it("changes only the stored axis for displayed " .. axis .. " in " .. orientation, function()
+                local turned = RADIAL_BY_ORIENTATION[orientation].width == 0.5
+                local Handler, stores = setup({ photos = { square(orientation, turned) } })
+                Handler.updateGradientMask(args)
+                local stored = stores["1"].writes[1][1].CorrectionMasks[1]
+                local horizontal = (axis == "width") ~= turned
+                assert.is_true(near(horizontal and 0.2 or 0.35, stored.Left))
+                assert.is_true(near(horizontal and 0.8 or 0.65, stored.Right))
+                assert.is_true(near(horizontal and 0.2 or 0.1, stored.Top))
+                assert.is_true(near(horizontal and 0.8 or 0.9, stored.Bottom))
+            end)
+        end
+    end
+end)
 
 describe("HandlerGradientMasks in the stored frame of a rotated photo", function()
     for _, orientation in ipairs(ORIENTATIONS) do
