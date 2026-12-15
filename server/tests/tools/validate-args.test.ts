@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Ajv } from 'ajv';
 import { validateToolArgs } from '../helpers/validate.js';
-import { DEVELOP_RULES } from '../../src/develop/develop-keys.js';
+import { DEVELOP_KEYS, DEVELOP_RULES, transfersStyle } from '../../src/develop/develop-keys.js';
 import { TOOL_CONTRACTS } from '../../src/tools/tool-contracts.js';
 import { PHOTO_ID_PATTERN } from '../../src/tools/contracts/shared.js';
 
@@ -2405,5 +2405,45 @@ describe('argument errors', () => {
     ).toBe(
       'Invalid arguments for set_develop_settings_batch: in each photo, Temperature, Tint, IncrementalTemperature and IncrementalTint are written with WhiteBalance "Custom": leave the label out or give that one (photo 2 (photos[1]))',
     );
+  });
+});
+
+describe('match_photo_style key set', () => {
+  const transferred = new Set(DEVELOP_KEYS.filter(transfersStyle).map((key) => key.name));
+
+  it.each([
+    'Exposure2012',
+    'Sharpness',
+    'SharpenRadius',
+    'SharpenDetail',
+    'SharpenEdgeMasking',
+    'LuminanceSmoothing',
+    'LuminanceNoiseReductionDetail',
+    'LuminanceNoiseReductionContrast',
+    'ColorNoiseReduction',
+    'ColorNoiseReductionDetail',
+    'ColorNoiseReductionSmoothness',
+  ])('keeps %s each photo its own', (name) => {
+    expect(transferred.has(name)).toBe(false);
+  });
+
+  it.each([
+    'Contrast2012',
+    'Highlights2012',
+    'Shadows2012',
+    'Whites2012',
+    'Blacks2012',
+    'Texture',
+    'Clarity2012',
+    'Dehaze',
+    'Vibrance',
+    'Saturation',
+    'HueAdjustmentRed',
+    'ParametricShadows',
+    'ToneCurvePV2012',
+    'GrainAmount',
+    'PostCropVignetteAmount',
+  ])('carries the look key %s', (name) => {
+    expect(transferred.has(name)).toBe(true);
   });
 });

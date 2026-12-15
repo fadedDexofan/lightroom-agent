@@ -9863,6 +9863,67 @@ describe("HandlerDevelop batch dry runs", function()
                 }).data
             end,
         }
+        for _, case in ipairs({ { last = 1, size = 3000, kept = 4 }, { last = 10, size = 3001, kept = 3 } }) do
+            it("sums the encoded details without brackets or commas: " .. case.kept .. " kept", function()
+                local JSON = require "shared/JSON"
+                local look, zero, chosen, list, ids = {}, {}, {}, {}, {}
+                for index = 1, 31 do
+                    chosen[index] = keys[index]
+                    look[keys[index]] = index <= 29 and -100 or index == 31 and case.last or 1
+                    zero[keys[index]] = 0
+                end
+                list[1] = helper.fakePhoto({ id = "100", developSettings = look })
+                for id = 101, 104 do
+                    ids[#ids + 1] = tostring(id)
+                    list[#list + 1] = helper.fakePhoto({ id = tostring(id), developSettings = deepCopy(zero) })
+                end
+                local _, Handler = setup({ photos = list })
+
+                local r = Handler.copyDevelopSettings({
+                    source_photo_id = "100",
+                    photo_ids = ids,
+                    settings = chosen,
+                    dry_run = true,
+                }).data
+
+                assert.are.equal(case.kept, #r.details)
+                for _, detail in ipairs(r.details) do
+                    assert.are.equal(case.size, #JSON:encode(detail))
+                end
+                assert.are.equal(case.kept < 4, r.detail_truncated == true)
+            end)
+        end
+        it("sums the encoded missing paths without brackets or commas", function()
+            local paths = {}
+            for index = 1, 201 do
+                paths[index] = string.format("/missing/%05d.jpg", index)
+            end
+            local list = { helper.fakePhoto({ id = "100", developSettings = { Contrast2012 = 10 } }) }
+            list[2] = helper.fakePhoto({ id = "101", developSettings = { Contrast2012 = 0 } })
+            local _, Handler = setup({ photos = list })
+            local function preview(count)
+                local ids = { "101" }
+                for index = 1, count do
+                    ids[#ids + 1] = paths[index]
+                end
+                return Handler.copyDevelopSettings({
+                    source_photo_id = "100",
+                    photo_ids = ids,
+                    settings = { "Contrast2012" },
+                    dry_run = true,
+                }).data
+            end
+
+            local fits, over = preview(200), preview(201)
+
+            assert.are.equal(20, #require("shared/JSON"):encode(paths[1]))
+
+            assert.are.equal(200, #fits.missing)
+            assert.is_falsy(fits.missing_truncated)
+            assert.are.equal(200, #over.missing)
+            assert.is_true(over.missing_truncated)
+            assert.are.equal(201, over.missing_count)
+        end)
         for name, preview in pairs(previews) do
             it(name .. " keeps the details that fit 12,000 bytes and totals all four targets", function()
                 local JSON = require "shared/JSON"
