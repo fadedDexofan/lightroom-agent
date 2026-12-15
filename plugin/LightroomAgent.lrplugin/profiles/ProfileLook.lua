@@ -73,7 +73,7 @@ end
 local function outsideProblem(before, after, excluded, label, fillIn)
     local result = SettingsChanges.compare(before, after, {
         fillIn = fillIn,
-        skip = function(key) return ProfileLook.inFamily(key) or (excluded and excluded[key]) end,
+        skip = function(key) return ProfileLook.inFamily(key) or (excluded and excluded(key)) end,
     })
     if not fillIn and result.unavailableCount > 0 then return SettingsChanges.unverified(result) end
     if result.changeCount > 0 then
@@ -103,7 +103,7 @@ local function mixerSwitch(before, after)
     for _, key in ipairs(Contract.TREATMENT_KEYS.black_and_white) do
         if before:state(key) == "absent" then switched[key] = true end
     end
-    return switched
+    return function(key) return switched[key] end
 end
 
 function ProfileLook.requireNamed(previous, current, written)

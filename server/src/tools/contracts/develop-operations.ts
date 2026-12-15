@@ -194,7 +194,7 @@ export const DEVELOP_OPERATION_TOOLS: readonly ToolContract[] = [
     develop: "drives",
     run: { plugin: "develop/HandlerSnapshots.apply" },
     description:
-      "Restore a photo's develop settings from one of the snapshots listed for it; only the photo named changes, not its master or other copies. Opens the photo in Develop; shared Develop restoration rules apply.",
+      "Apply a listed snapshot to the named photo only. Opens the photo in Develop and compares its saved settings before the command and two seconds afterwards. If no change is visible, a warning says the photo already matched the snapshot or Lightroom did not apply it. Lightroom lists no snapshot settings to compare against. Check the photo before relying on the restore. Shared Develop restoration rules apply.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

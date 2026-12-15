@@ -102,6 +102,31 @@ describe("develop snapshots", function()
         assert.same({ "develop", "library", "develop", "library" }, develop.calls.modules)
     end)
 
+    it("warns when the saved settings show no change after applying a snapshot", function()
+        local snapshot = create({ photo_ids = { "1" }, name = "saved" }).snapshot
+        local class, reply = helper.outcomeOf(
+            function(context) return handler.apply({ photo_ids = { "1" }, snapshot_id = snapshot.id }, context) end
+        )
+        assert.are.equal("answered", class)
+        assert.are.same({ photo_id = "1", snapshot_id = "snapshot-1" }, reply.data)
+        assert.are.same({
+            "No change was visible on photo 1. It already matched the snapshot or Lightroom did not apply it.",
+        }, reply.warnings)
+    end)
+
+    it("recognises an edit that lands during the wait after applying a snapshot", function()
+        local snapshot = create({ photo_ids = { "1" }, name = "saved" }).snapshot
+        local appliedAt
+        photo.applyDevelopSnapshot = function() appliedAt = helper.clock end
+        photo.getDevelopSettings = function()
+            return { Exposure2012 = appliedAt and helper.clock - appliedAt >= 2 and 1 or 0 }
+        end
+        local context = helper.requestContext()
+        handler.apply({ photo_ids = { "1" }, snapshot_id = snapshot.id }, context)
+        assert.are.equal(1, photo:getDevelopSettings().Exposure2012)
+        assert.are.same({}, context.warnings)
+    end)
+
     it("answers unknown when Lightroom silently ignores a deletion", function()
         local first = create({ photo_ids = { "1" }, name = "a" }).snapshot
         photo.deleteDevelopSnapshot = function() end

@@ -19,8 +19,8 @@ local UprightMode = PluginLoader.load "develop/UprightMode"
 local Handler = {}
 
 local MODE = UprightMode.KEY
-local GUIDE_COUNT = "UprightFourSegmentsCount"
-local GUIDE_PREFIX = "UprightFourSegments_"
+local GUIDE_COUNT = UprightMode.GUIDE_COUNT
+local GUIDE_PREFIX = UprightMode.GUIDE_PREFIX
 local GUIDE_PLACES = 9
 local GUIDE_TOLERANCE = 1e-4
 local TRANSFORM = "UprightTransform_5"
@@ -185,7 +185,7 @@ local function geometryToRestore(previous)
     previous:require(geometryKey)
     local geometry = previous:only(function(key)
         local name = tostring(key)
-        return name:find("^Perspective") and name ~= MODE or name:find("^" .. GUIDE_PREFIX)
+        return name:find("^Perspective") and name ~= MODE or UprightMode.isGuide(key)
     end)
     for key, value in pairs(ImageFrame.storedCrop(previous.settings)) do
         geometry[key] = value

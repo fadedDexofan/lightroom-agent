@@ -13,6 +13,7 @@ local Contract = PluginLoader.load "Contract"
 local PathForms = PluginLoader.load "shared/PathForms"
 local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local ProfileChoice = PluginLoader.load "profiles/ProfileChoice"
 local ProfileLook = PluginLoader.load "profiles/ProfileLook"
 local SettingsPaste = PluginLoader.load "develop/SettingsPaste"
@@ -322,9 +323,8 @@ function DevelopHandler.createDevelopPreset(args, context)
     end
 
     if args.values then WhiteBalance.derivedMode(args.values) end
-    local presetSettings = DevelopCurves.forWrite(
-        args.values and DevelopReadBack.withLabel(args.values, args.values) or settingsOfSource(args)
-    )
+    local requested = args.values and DevelopReadBack.withLabel(args.values, args.values) or settingsOfSource(args)
+    local presetSettings = DevelopCurves.forWrite(requested)
     serializableSettings(presetSettings)
 
     local preset = CatalogWrite.invoke(
@@ -336,6 +336,17 @@ function DevelopHandler.createDevelopPreset(args, context)
         presetSettings
     )
     if not preset then error("Lightroom did not create the plugin preset") end
+    local saved = normalizedPresetSettings(preset)
+    local unconfirmed = {}
+    for _, key in ipairs(JsonValue.sortedKeys(requested)) do
+        local value = DevelopCurves.read(saved, key)
+        if value == nil or SettingsChanges.adjusted(key, requested[key], value) then
+            unconfirmed[#unconfirmed + 1] = key
+        end
+    end
+    if #unconfirmed > 0 then
+        Reply.refuse("Lightroom did not confirm the preset settings: " .. table.concat(unconfirmed, ", "))
+    end
     local entry = presetEntry(preset, "Plugin Develop Presets", "plugin")
     local result = presetSummary(entry)
     result.visible_in_develop = false
@@ -790,11 +801,12 @@ end
 
 local function identitiesOf(catalog, photos)
     local raw = catalog:batchGetRawMetadata(photos, { "fileFormat" }) or {}
-    local formatted = catalog:batchGetFormattedMetadata(photos, { "cameraModel" }) or {}
+    local formatted = catalog:batchGetFormattedMetadata(photos, { "cameraModel", "lens" }) or {}
     return function(photo, settings)
         return {
             kind = (raw[photo] or {}).fileFormat,
             model = (formatted[photo] or {}).cameraModel,
+            lens = PhotoRecord.nonEmptyText((formatted[photo] or {}).lens),
             settings = settings,
         }
     end
@@ -832,6 +844,13 @@ end
 
 local FULL_COPY_SKIPS = { orientation = true, FilterList = true, MaskGroupBasedCorrections = true }
 
+local LENS_IDENTITY = { LensProfileName = true, LensProfileFilename = true, LensProfileDigest = true }
+
+local function derivedByCopy(written, resulting, key)
+    if LENS_IDENTITY[key] then return written.LensProfileEnable ~= nil or written.LensProfileSetup ~= nil end
+    return UprightMode.isDerived(key, resulting)
+end
+
 local function copiedSettings(sourceSettings, names, skip)
     local copied, absent = {}, {}
     if names then
@@ -846,7 +865,14 @@ local function copiedSettings(sourceSettings, names, skip)
         copied = DevelopReadBack.withLabel(copied, named)
     else
         for key, value in pairs(sourceSettings) do
-            if not FULL_COPY_SKIPS[key] and not ProfileLook.inFamily(key) and not skip(key) then copied[key] = value end
+            if
+                not FULL_COPY_SKIPS[key]
+                and not UprightMode.isTransform(key)
+                and not ProfileLook.inFamily(key)
+                and not skip(key)
+            then
+                copied[key] = value
+            end
         end
     end
     return DevelopCurves.forWrite(copied), absent
@@ -929,9 +955,20 @@ function DevelopHandler.copyDevelopSettings(args, context)
             .. " out"
     )
     local masks = not named and masksOf(withoutComputedAIMaskData(sourceSettings)) or nil
-    local whole = copyPayload(sourceSettings, args.settings, masks, function() return false end)
-    local withoutBalance = copyPayload(sourceSettings, args.settings, masks, WhiteBalance.inFamily)
+    local guided = not named and UprightMode.isGuided(sourceSettings)
+    local lensKeys, transforms = {}, {}
     if not named then
+        for _, key in ipairs(JsonValue.sortedKeys(sourceSettings)) do
+            if LENS_IDENTITY[key] then lensKeys[#lensKeys + 1] = key end
+            if UprightMode.isTransform(key) then transforms[#transforms + 1] = key end
+        end
+        if #transforms > 0 then
+            context:warn(
+                "A full copy leaves out the source's "
+                    .. table.concat(transforms, ", ")
+                    .. ": Upright transforms belong to the source frame"
+            )
+        end
         for _, key in ipairs(DevelopReadBack.unavailableNames(sourceReading)) do
             if not WhiteBalance.inFamily(key) then
                 context:warn("A full copy left out the unavailable source setting " .. key)
@@ -965,21 +1002,45 @@ function DevelopHandler.copyDevelopSettings(args, context)
         end
     end
 
+    local function payloads(omitLens)
+        local function skip(key)
+            return omitLens and LENS_IDENTITY[key] or guided and (key == UprightMode.KEY or UprightMode.isGuide(key))
+        end
+        return {
+            whole = copyPayload(sourceSettings, args.settings, masks, skip),
+            withoutBalance = copyPayload(
+                sourceSettings,
+                args.settings,
+                masks,
+                function(key) return skip(key) or WhiteBalance.inFamily(key) end
+            ),
+        }
+    end
+    local all = payloads(false)
     local identityOf, sourceIdentity, absentProblem
-    local whiteBalance = {}
-    local function readIdentities(entries)
+    local whiteBalance, planned = {}, {}
+    local function prepare(entries)
         local photos = { source }
         for _, entry in ipairs(entries) do
             photos[#photos + 1] = entry.photo
         end
         identityOf = identitiesOf(catalog, photos)
         sourceIdentity = identityOf(source, sourceSettings)
-    end
-    local function decideWhiteBalance(entries)
         if #entries == 0 then return end
         local ordinary, ordinaryIds = {}, {}
+        local otherLens, skipped, guidedTargets = nil, {}, {}
         for _, entry in ipairs(entries) do
-            local decision = WhiteBalance.decide(sourceIdentity.kind, identityOf(entry.photo).kind, args.settings)
+            if guided then guidedTargets[#guidedTargets + 1] = tostring(entry.photo.localIdentifier) end
+            local identity = identityOf(entry.photo)
+            local lens = identity.lens
+            if #lensKeys > 0 and (not lens or lens ~= sourceIdentity.lens) then
+                otherLens = otherLens or payloads(true)
+                skipped[#skipped + 1] = tostring(entry.photo.localIdentifier)
+                planned[entry.photo] = otherLens
+            else
+                planned[entry.photo] = all
+            end
+            local decision = WhiteBalance.decide(sourceIdentity.kind, identity.kind, args.settings)
             if balanceProblem and not named then decision = { disposition = "left", reason = balanceProblem } end
             whiteBalance[entry.photo] = decision
             if decision.disposition == "ordinary" then
@@ -987,6 +1048,22 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 ordinaryIds[#ordinaryIds + 1] = tostring(entry.photo.localIdentifier)
             end
         end
+        if guided then
+            context:warn(
+                "A full copy leaves out Guided Upright (PerspectiveUpright and guides). Run apply_guided_upright on photo "
+                    .. table.concat(guidedTargets, ", ")
+            )
+        end
+        if #skipped > 0 then
+            context:warn(
+                "A full copy leaves out the source's "
+                    .. table.concat(lensKeys, ", ")
+                    .. " for photo "
+                    .. table.concat(skipped, ", ")
+                    .. ": the lenses differ or a lens is unknown"
+            )
+        end
+        local whole, withoutBalance = all.whole, all.withoutBalance
         local allOrdinary = #ordinary == #entries
         if whole.empty and not profileUnit then
             local nothing = "source has no " .. table.concat(whole.absent, ", ") .. ": nothing to copy"
@@ -998,21 +1075,20 @@ function DevelopHandler.copyDevelopSettings(args, context)
         end
         absentProblem = absentProblemOf(whole, withoutBalance, ordinaryIds, allOrdinary)
     end
-    local function prepare(entries)
-        readIdentities(entries)
-        decideWhiteBalance(entries)
-    end
     local function profileLeftOf(photo, settings)
         return profileUnit and ProfileLook.leftReason(sourceIdentity, identityOf(photo, settings)) or nil
     end
     local function balanceRefusal(photo, payload, current)
         local kind = identityOf(photo).kind
-        if not named and (payload == withoutBalance or kind ~= "DNG" and sourceIdentity.kind ~= "DNG") then
+        if
+            not named and (payload == planned[photo].withoutBalance or kind ~= "DNG" and sourceIdentity.kind ~= "DNG")
+        then
             return nil
         end
         return WhiteBalance.refusal(kind, current or DevelopReadBack.read(photo).settings, payload.rest)
     end
     local function balancePlan(photo, current)
+        local whole, withoutBalance = planned[photo].whole, planned[photo].withoutBalance
         local decision = whiteBalance[photo]
         if decision.disposition ~= "ordinary" then return decision, withoutBalance end
         local ok, refusal = LrTasks.pcall(balanceRefusal, photo, whole, current)
@@ -1033,10 +1109,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         if not named and balanceProblem then
             context:warn("A full copy leaves the white balance on each target. " .. balanceProblem)
         end
-        local plans = {
-            [whole] = previewPlan(whole.rest, masks, whole.mode),
-            [withoutBalance] = previewPlan(withoutBalance.rest, masks),
-        }
+        local plans = {}
         local unwritten = previewPlan({})
         local preview, remaining = previewDevelopSettings(context, catalog, entries, resolved, function(photo, current)
             local decision, payload = balancePlan(photo, current)
@@ -1044,6 +1117,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
             if refusal then decision = { disposition = "refused", reason = refusal } end
             if decision.disposition == "refused" then return { plan = unwritten, whiteBalance = decision } end
+            plans[payload] = plans[payload] or previewPlan(payload.rest, masks, payload.mode)
             local target = {
                 plan = plans[payload],
                 profileLeft = profileLeftOf(photo, current),
@@ -1115,9 +1189,6 @@ function DevelopHandler.copyDevelopSettings(args, context)
                 if refused then return { refused = refused } end
             end
             local refreshed, skipped = {}, {}
-            for key in pairs(payload.requested) do
-                skipped[key] = true
-            end
             for _, change in ipairs(changes) do
                 if not payload.requested[change.key] then
                     refreshed[#refreshed + 1] = change
@@ -1126,7 +1197,10 @@ function DevelopHandler.copyDevelopSettings(args, context)
             end
             local baseline = result.reading or before
             entry.compare = function(stored)
-                local problem = ProfileLook.finalProblem(baseline, stored, skipped, entry.unchanged)
+                local function permitted(key)
+                    return payload.requested[key] or skipped[key] or derivedByCopy(payload.rest, stored, key)
+                end
+                local problem = ProfileLook.finalProblem(baseline, stored, permitted, entry.unchanged)
                 local drift = compareMode and compareMode(stored)
                 if drift then problem = problem and problem .. "; " .. drift or drift end
                 if #refreshed == 0 then return problem end
@@ -1143,7 +1217,8 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
         reserveSeconds = function(_, entry)
-            local payload = whiteBalance[entry.photo].disposition == "ordinary" and whole or withoutBalance
+            local plan = planned[entry.photo]
+            local payload = whiteBalance[entry.photo].disposition == "ordinary" and plan.whole or plan.withoutBalance
             local maskGates = masks == nil and 0 or aiMasks and 3 or 2
             return settingsReserve(payload.mode, payload.rest) + maskReserve(maskGates, aiMasks)
         end,

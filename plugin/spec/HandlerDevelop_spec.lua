@@ -107,7 +107,7 @@ local function setup(opts)
                 local preset = fakePreset(name, {
                     uuid = "plugin-" .. tostring(#pluginPresets + 1),
                     file = "/plugin/" .. name .. ".xmp",
-                    settings = settings,
+                    settings = opts.savedPreset or settings,
                 })
                 table.insert(pluginPresets, preset)
                 files[preset:getFile()] = "file"
@@ -501,6 +501,23 @@ end)
 local GUIDES_LEFT_BEHIND = "The source is in Guided Upright, and PerspectiveUpright alone leaves its guides behind"
 
 describe("HandlerDevelop.createDevelopPreset", function()
+    for _, case in ipairs({ { "missing", {} }, { "changed", { Contrast2012 = 7 } } }) do
+        it("reports an unconfirmed checkpoint when a preset setting is " .. case[1], function()
+            local _, Handler = setup({ savedPreset = case[2] })
+            local class, reason = helper.outcomeOf(
+                function(context)
+                    return Handler.createDevelopPreset(
+                        { preset_name = "Contrast", values = { Contrast2012 = 12 } },
+                        context
+                    )
+                end
+            )
+            assert.are.equal("unknown", class)
+            assert.matches("Contrast2012", reason)
+            assert.matches("the plugin preset Contrast", reason)
+        end)
+    end
+
     it("creates a versioned plugin checkpoint from explicit photo settings", function()
         local photo = helper.fakePhoto({
             id = "7",
@@ -866,6 +883,30 @@ describe("HandlerDevelop.applyDevelopPreset", function()
             photo:getDevelopSettings()[key] = nil
         end
         return photo
+    end
+
+    for _, route in ipairs({ "apply", "temporary copy" }) do
+        it("reports a lost preset key outside the develop table on " .. route, function()
+            local photo = droppingAfterApply(
+                helper.fakePhoto({ id = "1", developSettings = { LensProfileSetup = "LensDefaults" } }),
+                "LensProfileSetup"
+            )
+            local preset = fakePreset("Lens", { settings = { LensProfileSetup = "Custom" } })
+            local catalog, Handler = setup({ photos = { photo }, folders = { fakeFolder("User", { preset }) } })
+            local context = helper.requestContext()
+            if route == "apply" then
+                local reply = Handler.applyDevelopPreset({ photo_ids = { "1" }, preset_name = "Lens" }, context)
+                assert.are.same({
+                    { photo_id = "1", reason = "Lightroom shows no LensProfileSetup after the write" },
+                }, reply.unknown)
+                assert.is_nil(reply.data)
+            else
+                local apply = Handler.temporaryDevelopment(context, catalog, { preset = { preset_name = "Lens" } })
+                local class, reason = helper.outcomeOf(function() apply(photo, {}, 0) end, context)
+                assert.are.equal("unknown", class)
+                assert.matches("Lightroom shows no LensProfileSetup after the write", reason, 1, true)
+            end
+        end)
     end
 
     it("resolves photos OUTSIDE the write-access gate", function()
@@ -6135,7 +6176,7 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
     for _, case in ipairs({
         { "a named copy from a source in another mode", 1, { settings = { "PerspectiveUpright" } }, 1, 0 },
         { "a named copy without PerspectiveUpright", 5, { settings = { "Exposure2012" } }, 0, 1 },
-        { "a full copy from a Guided source", 5, {}, 5, 1 },
+        { "a full copy from a Guided source", 5, {}, 0, 1 },
     }) do
         local what, sourceMode, args, mode, exposure = case[1], case[2], case[3], case[4], case[5]
         it("named_copy_keeps_other_upright_copies: still makes " .. what, function()
@@ -6153,6 +6194,230 @@ describe("HandlerDevelop.copyDevelopSettings guards", function()
         local preview =
             Handler.copyDevelopSettings({ source_photo_id = "10", photo_ids = { "11" }, dry_run = true }).data
         assert.is_nil(preview.setting_totals.orientation)
+    end)
+
+    for _, held in ipairs({ true, false }) do
+        it("checks the presence of copied RetouchAreas, held before=" .. tostring(held), function()
+            local source = copyPhoto("10", { RetouchAreas = { { SpotType = "heal" } } })
+            local target = copyPhoto("11", held and { RetouchAreas = { { SpotType = "clone" } } } or {}, {
+                applyClears = { "RetouchAreas" },
+            })
+            local _, Handler = setup({ photos = { source, target } })
+            local reply = copySettings(Handler)
+            if held then
+                assert.are.same(
+                    { { photo_id = "11", reason = "Lightroom shows no RetouchAreas after the write" } },
+                    reply.unknown
+                )
+                assert.is_nil(reply.data)
+            else
+                assert.are.same({ { photo_id = "11", keys = { "RetouchAreas" } } }, reply.data.not_stored)
+                assert.are.same({ "Lightroom stores no RetouchAreas for photo 11" }, reply.warnings)
+                assert.are.equal(1, reply.data.copied)
+                assert.is_nil(reply.unknown)
+                assert.is_nil(reply.problem)
+            end
+        end)
+    end
+
+    for _, case in ipairs({
+        { "same", "wide", "wide", true },
+        { "different", "wide", "tele", false },
+        { "unknown source", nil, "tele", false },
+        { "unknown target", "wide", nil, false },
+        { "empty", "", "", false },
+    }) do
+        it("previews and writes only transferable settings for " .. case[1] .. " lenses", function()
+            local source = copyPhoto("10", {
+                LensProfileName = "profile",
+                LensProfileFilename = "wide.lcp",
+                LensProfileDigest = "digest",
+                LensProfileSetup = "Custom",
+                LensProfileEnable = 1,
+                LensProfileDistortionScale = 75,
+                LensProfileVignettingScale = 95,
+                PerspectiveUpright = 1,
+                UprightTransform_0 = "zero",
+                UprightTransform_1 = "one",
+            }, { lens = case[2] })
+            local target = copyPhoto("11", {}, { lens = case[3] })
+            local _, Handler = setup({ photos = { source, target } })
+            local dry, context = helper.requestContext(), helper.requestContext()
+            local preview = copySettings(Handler, nil, nil, true, dry).data
+            local reply = copySettings(Handler, nil, nil, false, context)
+            assert.are.equal(1, reply.data.copied)
+            local expected = {
+                LensProfileSetup = "Custom",
+                LensProfileEnable = 1,
+                LensProfileDistortionScale = 75,
+                LensProfileVignettingScale = 95,
+                PerspectiveUpright = 1,
+            }
+            if case[4] then
+                expected.LensProfileName, expected.LensProfileFilename, expected.LensProfileDigest =
+                    "profile", "wide.lcp", "digest"
+            end
+            assert.are.same(expected, target:getRawMetadata("__appliedSettings"))
+            for _, key in ipairs({
+                "LensProfileName",
+                "LensProfileFilename",
+                "LensProfileDigest",
+                "UprightTransform_0",
+                "UprightTransform_1",
+            }) do
+                assert.are.equal(expected[key] and 1 or nil, preview.setting_totals[key])
+                for _, warnings in ipairs({ dry.warnings, context.warnings }) do
+                    assert.are.equal(expected[key] == nil, namesKey(table.concat(warnings), key), key)
+                end
+            end
+        end)
+    end
+
+    it("leaves Guided mode and guides on each target and names the next step in preview and copy", function()
+        local source = copyPhoto("10", {
+            Exposure2012 = 1,
+            PerspectiveUpright = 5,
+            UprightFourSegmentsCount = 2,
+            UprightFourSegments_0 = "0,0,0.1,1",
+            UprightFourSegments_1 = "1,0,0.9,1",
+            UprightTransform_5 = "source",
+        })
+        local target = copyPhoto("11", { PerspectiveUpright = 3 })
+        local other = copyPhoto("12", { PerspectiveUpright = 0 })
+        local _, Handler = setup({ photos = { source, target, other } })
+        local dry, context = helper.requestContext(), helper.requestContext()
+        local preview = copySettings(Handler, nil, { "11", "12" }, true, dry).data
+        local reply = copySettings(Handler, nil, { "11", "12" }, false, context)
+        assert.are.same({ Exposure2012 = 2 }, preview.setting_totals)
+        assert.are.equal(2, reply.data.copied)
+        assert.are.same({ Exposure2012 = 1 }, target:getRawMetadata("__appliedSettings"))
+        assert.are.same({ Exposure2012 = 1 }, other:getRawMetadata("__appliedSettings"))
+        for _, warnings in ipairs({ dry.warnings, context.warnings }) do
+            assert.matches("Guided Upright.*apply_guided_upright.*11, 12", table.concat(warnings))
+        end
+    end)
+
+    it("confirms an SDR curve when Lightroom drops its HDR companion during a full copy", function()
+        local source = copyPhoto("10", { HDREditMode = 0, ToneCurvePV2012 = { 0, 0, 128, 100, 255, 255 } })
+        local target = copyPhoto("11", {
+            HDREditMode = 1,
+            ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
+        }, { applyClears = { "ExtendedToneCurvePV2012" } })
+        local _, Handler = setup({ photos = { source, target } })
+        local reply = copySettings(Handler)
+        assert.is_nil(reply.unknown)
+        assert.is_nil(reply.warnings)
+        assert.are.equal(1, reply.data.copied)
+        assert.are.same({ 0, 0, 128, 100, 255, 255 }, target:getDevelopSettings().ToneCurvePV2012)
+    end)
+
+    for _, case in ipairs({
+        { { GrainSeed = -999999 }, "GrainSeed is unavailable" },
+        { { Exposure2012 = 1 }, "settings the copy did not write changed: Exposure2012" },
+    }) do
+        it("reports lost retouching alongside " .. case[2], function()
+            local source = copyPhoto("10", { RetouchAreas = { { SpotType = "heal" } }, GrainSeed = 3 })
+            local target = copyPhoto("11", { RetouchAreas = { { SpotType = "clone" } } }, {
+                applyClears = { "RetouchAreas" },
+                applyAlso = case[1],
+            })
+            local _, Handler = setup({ photos = { source, target } })
+            local reply = copySettings(Handler)
+            assert.are.equal(1, #reply.unknown)
+            assert.matches(case[2], reply.unknown[1].reason, 1, true)
+            assert.matches("Lightroom shows no RetouchAreas after the write", reply.unknown[1].reason, 1, true)
+        end)
+    end
+
+    for _, case in ipairs({
+        { "Auto", { LensProfileEnable = 1, PerspectiveUpright = 1 } },
+        { "mode 2", { LensProfileSetup = "LensDefaults", PerspectiveUpright = 2 } },
+        { "mode 3", { LensProfileSetup = "LensDefaults", PerspectiveUpright = 3 } },
+        { "mode 4", { LensProfileSetup = "LensDefaults", PerspectiveUpright = 4 } },
+        { "unrelated drift", { LensProfileEnable = 1, PerspectiveUpright = 1 }, "Exposure2012" },
+        { "off", { LensProfileEnable = 1, PerspectiveUpright = 0 }, "UprightTransform_1" },
+        { "no mode", { LensProfileSetup = "Custom" }, "UprightTransform_1" },
+        { "no profile request", { PerspectiveUpright = 1 }, "LensProfileDigest" },
+    }) do
+        it("checks changes outside the copied modes for " .. case[1], function()
+            local source = copyPhoto("10", case[2])
+            local target = copyPhoto("11", {}, {
+                applyAlso = {
+                    LensProfileName = "own",
+                    LensProfileFilename = "own.lcp",
+                    LensProfileDigest = "own digest",
+                    UprightTransform_1 = "target auto",
+                    UprightTransform_5 = "target guided",
+                    Exposure2012 = case[3] == "Exposure2012" and 1 or nil,
+                },
+            })
+            local _, Handler = setup({ photos = { source, target } })
+            local reply = copySettings(Handler)
+            assert.are.same(case[2], target:getRawMetadata("__appliedSettings"))
+            if case[3] then
+                assert.matches("settings the copy did not write changed: " .. case[3], reply.unknown[1].reason, 1, true)
+                if case[3] ~= "LensProfileDigest" then assert.is_nil(reply.unknown[1].reason:find("LensProfile")) end
+                if case[3] ~= "UprightTransform_1" then
+                    assert.is_nil(reply.unknown[1].reason:find("UprightTransform"))
+                end
+            else
+                assert.is_nil(reply.unknown)
+                assert.are.equal(1, reply.data.copied)
+            end
+        end)
+    end
+
+    for _, case in ipairs({
+        { "an automatic mode", 1 },
+        { "mode 0", 0, "UprightPreview" },
+        { "an automatic mode that reads back Off", 1, "UprightPreview", { PerspectiveUpright = 0 } },
+    }) do
+        it("checks UprightPreview after a named copy of " .. case[1] .. " by the resulting mode", function()
+            local source = copyPhoto("10", { PerspectiveUpright = case[2], UprightPreview = case[2] ~= 0 })
+            local flipped = { UprightTransform_1 = "target auto", UprightPreview = true }
+            for key, value in pairs(case[4] or {}) do
+                flipped[key] = value
+            end
+            local targets = {
+                copyPhoto("11", { PerspectiveUpright = 0, UprightPreview = false }, { applyAlso = flipped }),
+                copyPhoto("12", { PerspectiveUpright = 0, UprightPreview = false }, { applyAlso = flipped }),
+            }
+            local _, Handler = setup({ photos = { source, targets[1], targets[2] } })
+            local reply = copySettings(Handler, { "PerspectiveUpright" }, { "11", "12" })
+            for _, target in ipairs(targets) do
+                assert.are.same({ PerspectiveUpright = case[2] }, target:getRawMetadata("__appliedSettings"))
+            end
+            if case[3] then
+                assert.are.equal(2, #(reply.unknown or {}))
+                for _, item in ipairs(reply.unknown) do
+                    assert.matches("settings the copy did not write changed: UprightPreview", item.reason, 1, true)
+                end
+            else
+                assert.is_nil(reply.unknown)
+                assert.are.equal(2, reply.data.copied)
+            end
+        end)
+    end
+
+    it("allows a target already in an automatic mode to recompute its matrices after a Guided full copy", function()
+        local source = copyPhoto("10", {
+            LensProfileEnable = 1,
+            PerspectiveUpright = 5,
+            UprightFourSegmentsCount = 2,
+            UprightFourSegments_0 = "0,0,0.1,1",
+            UprightFourSegments_1 = "1,0,0.9,1",
+            UprightTransform_5 = "source",
+        })
+        local target = copyPhoto("11", {
+            PerspectiveUpright = 1,
+            UprightPreview = false,
+            UprightTransform_1 = "before the lens write",
+        }, { applyAlso = { UprightTransform_1 = "after the lens write", UprightPreview = true } })
+        local _, Handler = setup({ photos = { source, target } })
+        local reply = copySettings(Handler)
+        assert.are.same({ LensProfileEnable = 1 }, target:getRawMetadata("__appliedSettings"))
+        assert.is_nil(reply.unknown)
+        assert.are.equal(1, reply.data.copied)
     end)
 
     it("leaves the source's FilterList out of a full copy and its preview and names its filters", function()

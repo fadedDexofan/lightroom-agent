@@ -7,6 +7,7 @@ local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local PhotoBatch = PluginLoader.load "catalog/PhotoBatch"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
 local Reply = PluginLoader.load "shared/Reply"
+local SettingsChanges = PluginLoader.load "develop/SettingsChanges"
 
 local Handler = {}
 
@@ -101,6 +102,7 @@ function Handler.apply(args, context)
     local catalog, photo, photoId = resolve(args)
     requireSnapshot(photo, args.snapshot_id)
     DevelopSession.withPhoto(context, catalog, photo, function()
+        local before = DevelopReadBack.readIn(catalog, photo)
         CatalogWrite.run(
             context,
             catalog,
@@ -109,6 +111,16 @@ function Handler.apply(args, context)
                 CatalogWrite.call(context, photo, "applyDevelopSnapshot", find(photo, args.snapshot_id).snapshotID)
             end
         )
+        local after = DevelopReadBack.readAfterWrite(context, catalog, photo)
+        local changes = SettingsChanges.compare(before, after)
+        SettingsChanges.warn(context, changes, photoId)
+        if changes.changeCount == 0 then
+            context:warn(
+                "No change was visible on photo "
+                    .. photoId
+                    .. ". It already matched the snapshot or Lightroom did not apply it."
+            )
+        end
     end)
     return { photo_id = photoId, snapshot_id = args.snapshot_id }
 end

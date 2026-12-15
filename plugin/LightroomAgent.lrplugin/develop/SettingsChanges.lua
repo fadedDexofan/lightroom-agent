@@ -25,6 +25,10 @@ function SettingsChanges.same(key, requested, stored)
     return requested == stored
 end
 
+function SettingsChanges.adjusted(key, requested, stored)
+    return KEYS[key] and not SettingsChanges.same(key, requested, stored)
+end
+
 local SHOWN_TEXT_LENGTH = 40
 
 local BOOKKEEPING = {
