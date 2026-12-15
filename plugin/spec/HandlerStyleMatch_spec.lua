@@ -18,7 +18,7 @@ describe("reference style matching", function()
             id = "1",
             path = "/reference.raw",
             developSettings = {
-                Exposure2012 = 0.5,
+                Highlights2012 = 0.5,
                 Contrast2012 = 20,
                 ToneCurvePV2012 = { 0, 0, 255, 255 },
                 CropTop = 0.1,
@@ -43,7 +43,7 @@ describe("reference style matching", function()
             local photo = helper.fakePhoto({
                 id = id,
                 developSettings = {
-                    Exposure2012 = 0,
+                    Highlights2012 = 0,
                     Contrast2012 = 0,
                     ToneCurvePV2012 = { 0, 0, 255, 255 },
                 },
@@ -104,12 +104,30 @@ describe("reference style matching", function()
         package.loaded.Contract = contract
         assert.is_true(ok, tostring(err))
         assert.same({
-            Exposure2012 = 0.5,
+            Highlights2012 = 0.5,
             Contrast2012 = 20,
             ToneCurvePV2012 = { 0, 0, 255, 255 },
             ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
             FixtureLook = 3,
         }, applied["2"])
+    end)
+
+    it("look_only: the target keeps its exposure, sharpening and noise reduction and gets the look", function()
+        local own = { Exposure2012 = 1.4, Sharpness = 25, LuminanceSmoothing = 45 }
+        for key, value in pairs({ Exposure2012 = 0.2, Sharpness = 40, LuminanceSmoothing = 0 }) do
+            reference:getDevelopSettings()[key] = value
+        end
+        for key, value in pairs(own) do
+            targets[1]:getDevelopSettings()[key] = value
+        end
+        handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
+        for key in pairs(own) do
+            assert.is_nil(applied["2"][key], key)
+        end
+        local stored = targets[1]:getDevelopSettings()
+        assert.same({ 1.4, 25, 45 }, { stored.Exposure2012, stored.Sharpness, stored.LuminanceSmoothing })
+        assert.equals(20, applied["2"].Contrast2012)
+        assert.equals(0.5, applied["2"].Highlights2012)
     end)
 
     it("transfers a calibration key and leaves a perspective offset, by the generated style flags", function()
@@ -150,7 +168,7 @@ describe("reference style matching", function()
             assert.is_nil(applied["2"][key], key)
         end
         assert.equals(0, targets[1]:getDevelopSettings().HDREditMode)
-        assert.equals(0.5, applied["2"].Exposure2012)
+        assert.equals(0.5, applied["2"].Highlights2012)
     end)
 
     it("matches a target named twice once, with one snapshot and one result", function()
@@ -210,25 +228,25 @@ describe("reference style matching", function()
     end)
 
     it("requires reference sliders before creating a snapshot", function()
-        reference:getDevelopSettings().Exposure2012 = -999999
+        reference:getDevelopSettings().Highlights2012 = -999999
         local ok, reason = pcall(handler.matchPhotoStyle, { reference_photo_id = "1", photo_ids = { "2" } })
         assert.same({}, events)
         assert.is_false(ok)
-        assert.matches("Exposure2012", tostring(reason))
+        assert.matches("Highlights2012", tostring(reason))
     end)
 
     it("does not count an unavailable target slider as a change", function()
-        targets[1]:getDevelopSettings().Exposure2012 = -999999
+        targets[1]:getDevelopSettings().Highlights2012 = -999999
         local reply = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
         assert.equals(1, reply.data.results[1].settings_changed)
-        assert.equals(0.5, applied["2"].Exposure2012)
+        assert.equals(0.5, applied["2"].Highlights2012)
     end)
 
     it("snapshots before applying global style and counts changed values", function()
         local result = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "3" } })
         assert.same({ "snapshot:2", "apply:2", "snapshot:3", "apply:3" }, events)
         assert.same({
-            Exposure2012 = 0.5,
+            Highlights2012 = 0.5,
             Contrast2012 = 20,
             ToneCurvePV2012 = { 0, 0, 255, 255 },
             ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
@@ -259,7 +277,7 @@ describe("reference style matching", function()
     end)
 
     it("match_no_data_unconfirmed: returns no data when the read-back confirms no target", function()
-        for index, dropped in ipairs({ "Exposure2012", "Contrast2012" }) do
+        for index, dropped in ipairs({ "Highlights2012", "Contrast2012" }) do
             local photo = targets[index]
             photo.applyDevelopSettings = function(_, settings)
                 for key, value in pairs(settings) do
@@ -270,7 +288,7 @@ describe("reference style matching", function()
         end
         local result = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "3" } })
         assert.same({
-            { photo_id = "2", reason = "Lightroom shows no Exposure2012 after the write" },
+            { photo_id = "2", reason = "Lightroom shows no Highlights2012 after the write" },
             { photo_id = "3", reason = "Lightroom shows no Contrast2012 after the write" },
         }, result.unknown)
         assert.is_nil(result.failed)
@@ -425,7 +443,7 @@ describe("reference style matching", function()
 
     it("answers unknown for a target that throws after Lightroom stored part of the style", function()
         targets[1].applyDevelopSettings = function(photo, settings)
-            photo:getDevelopSettings().Exposure2012 = settings.Exposure2012
+            photo:getDevelopSettings().Highlights2012 = settings.Highlights2012
             error("write interrupted")
         end
         local result = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
@@ -501,7 +519,7 @@ end)
 
 describe("reference style matching within the budget", function()
     it("matches the targets that fit and lists the rest as remaining", function()
-        local reference = helper.fakePhoto({ id = "1", path = "/r.raw", developSettings = { Exposure2012 = 0.5 } })
+        local reference = helper.fakePhoto({ id = "1", path = "/r.raw", developSettings = { Highlights2012 = 0.5 } })
         local targets = {}
         for index = 2, 3 do
             local id = tostring(index)

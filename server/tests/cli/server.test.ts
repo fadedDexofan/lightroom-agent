@@ -659,6 +659,12 @@ describe('createMcpServer', () => {
         'lapses 300 s',
       ],
       create_brush_mask: ['more than 2,000 dabs'],
+      match_photo_style: [
+        'Each target keeps its own exposure (Exposure2012), sharpening (Sharpness and the Sharpen keys) and noise reduction',
+        'tone apart from exposure',
+        'HDR editing: HDREditMode, HDRMaxValue and the SDR sliders',
+        'The point curves carry their extended companions',
+      ],
       add_brush_strokes: ['more than 2,000 dabs'],
       summarize_develop_settings: ['bytes of UTF-8 JSON as the plug-in encodes it', '(1e-05 for 0.00001)'],
       create_spot: ['more than 2,000 dabs'],
