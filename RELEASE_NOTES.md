@@ -1,3 +1,73 @@
+# lightroom-agent 0.9.0
+
+This release fixes defects found in an audit of 0.8.1 and changes several contracts. `export_photos` with `on_existing: "overwrite"` no longer reaches a catalog folder through a link or another spelling of its path; in 0.8.1 that deleted a cataloged original (#167). White balance modes copied between photos are applied, not only labelled (#161). Develop writes read back every key they wrote (#162). `match_photo_style` carries only the look (#177). Previews are served at one edge and measures at the image's own size (#165, #166). `assess_focus` develops 12-bit and 16-bit raws correctly (#173). `show_module`, `start_slideshow` and `stop_slideshow` are removed, so this release has 104 tools (#182).
+
+## Install
+
+- For Claude Code, run `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`.
+- For Codex CLI, run `codex plugin marketplace upgrade lightroom-agent` and start a new session.
+- For Claude Desktop, open the `.mcpb` attached to this release.
+- For any MCP client, run `npx -y lightroom-agent@0.9.0` over stdio.
+- If you use `assess_focus`, run `npx -y lightroom-agent@0.9.0 install-focus`: the worker must match the server version.
+
+After updating, restart every client, then restart Lightroom Classic and bring its window to the front once. The plug-in has new files, and Reload Plug-in misses files added since Lightroom started. Run the mask certification again (`docs/reference.md`): its depth step now runs without a helper (#160).
+
+## Changed contracts
+
+- **`show_module`, `start_slideshow` and `stop_slideshow`** are removed. They showed photos on the screen and served no editing step. The `core` toolset no longer lists them (#182).
+- **`match_photo_style`** carries only the look. Exposure, sharpening (`Sharpness`, `SharpenRadius`, `SharpenDetail`, `SharpenEdgeMasking`) and luminance and colour noise reduction stay each target's own. The description lists what is carried and what is left (#177).
+- **`get_photo_preview`, `get_photo_previews` and `get_photo_preview_files`** take a numeric `size` of at most 2000 in place of 2048. A region is cut from Lightroom's pixels and resampled once, to the requested edge, only when the cut is longer. When the photo is active in Develop, the refusal names `render_photo` instead of advising a switch to Library. `render_photo` keeps 64–2048 and `get_photo_detail` keeps `max_edge` 2048 (#165).
+- **Previews of a photo a tool opened in Develop.** Lightroom can hand back the copy it kept from Develop as the Library thumbnail. The preview tools and `find_duplicate_groups` now ask Lightroom to refresh such a thumbnail before serving it. If no fresh one arrives before the call's deadline, that photo fails with a reason that names `render_photo` (#184).
+- **Batch tools** (`get_photo_previews`, `get_photo_preview_files`, `get_photo_stats`, `find_duplicate_groups`, `get_develop_settings_file`): a photo whose failure arrives at or after the start limit is failed when it is the call's first input and remaining otherwise. Before, the first photo was returned as remaining, so a resend repeated it (#185).
+- **`get_photo_stats` and `measure_image`** measure an image smaller than 512 px on the long edge at its own size instead of enlarging it, so every measure of such an image changes. For example, a 400×300 one-pixel checker read `fraction_at_255` 0.03125 and now reads 0.5. CIELAB uses the exact sRGB matrix and D65 white: a neutral white reads a\* = b\* = 0, where b\* read −0.010, and cast, `log_average_lightness` and L\* percentiles shift by at most 0.007. A colour near chroma 50 can change its `gamut_clip`. `measure_image` decodes the file once and also reports `sharpness` (#166).
+- **`render_photo`** fails only the photo whose stored companion is unavailable, whose profile does not fit or whose stored companions break a develop rule; the other photos render. The in-memory route builds its settings by the same rules as the copy route. On a sheet, a render smaller than its cell is centred at its own size instead of enlarged (#164, #166).
+- **`export_photos` with `on_existing: "overwrite"`** compares destination and catalog folders by file identity. A symbolic link, a case variant or the `/System/Volumes/Data` spelling of a catalog folder is refused like the folder itself, through the destination argument, a preset's folder or a background export. A folder that does not exist yet passes. Each photo is written only to the folder that was checked for it (#167).
+- **`export_photos`** refuses an SDR request over a preset saved with HDR output, whatever keys the request sets: export without the preset or with HDR. `quality` is refused for every format but JPEG, and `width`, `height` and rendering settings are refused with format `original`, each naming the argument and the format. TIFF and PNG without a preset export as sRGB at 16 bit, as the description now states (#167).
+- **A photo whose original is missing and whose Smart Preview exists**: `export_photos`, `render_photo` and `apply_guided_upright` render it and warn that the result comes from the Smart Preview, which Lightroom limits to 2560 px. `get_photo_detail` refuses it, since its reply claims full resolution. `get_subject_box` refuses it as before (#167).
+- **`copy_develop_settings`** carries a white balance mode (`As Shot` or `Auto`) through Lightroom's native write, without the source's slider values, in a named copy, a full copy and a dry run. The refusals for an Auto label on a raw and for As Shot on a DNG without a clear pair are gone. A named copy of `Temperature` or `Tint` without `WhiteBalance` still writes Custom with the source's values (#161).
+- **`set_develop_settings` and `set_develop_settings_batch`** with `WhiteBalance: "As Shot"` or `"Auto"` on a photo whose label already reads that mode write Custom and then the mode, so Lightroom derives the values again. This repairs a photo left with a mode label over another photo's values, and adds two history steps. The warning that the label already matched is gone. If the call stops between the two writes, it is `unknown` and says whether to request the mode again or to read the photo first. When a first mode change leaves the values as they were, the refusal says the photo may already be at that mode and asks for a read before a retry (#161).
+- **`create_develop_preset`** from a photo stores a white balance mode without slider values (#161). A preset stores the Extended curve beside every curve, since it is applied to photos it cannot know (#180).
+- **Develop writes** read back every key they wrote. A key outside the develop key set that the photo held before and lacks after is `absent` and makes the photo `unknown`; one it never held is listed in `not_stored` with a warning. Values of these keys are not compared, because Lightroom normalises them. This covers `copy_develop_settings`, `apply_develop_preset` and `render_photo`'s temporary preset (#162).
+- **Treatment switches.** When a write turns a photo black and white, Lightroom removes `Vibrance`, `Saturation` and the 24 HSL keys; a switch to colour removes the Gray Mixer keys, and `HDREditMode` 0 removes the four Extended curves. Writes that cause such a switch, including a preset whose Look converts, list those keys in `removed` with a warning and answer done. `set_treatment` and `set_profile` return `removed` per photo. A temporary render names them in a warning (#178).
+- **Lens profile scales.** A write that turns a lens profile on over a photo whose profile Lightroom has not resolved has Lightroom render the photo and waits for the profile. A scale other than 100 sent with it is written again in a second history step, followed by one more render. Lightroom resolves a profile only when it renders the photo, and it stored 100 for a scale written before that. `apply_develop_preset` and `render_photo`'s temporary preset do the same for every preset that turns the profile on, because applying such a preset clears a resolved profile. A scale on a photo whose profile stays unresolved carries a warning; a write that sets `LensProfileEnable` 0 warns about none of its scales. A lens Lightroom has no profile for answers `partial` with the scale it stored (#186).
+- **`copy_develop_settings` full copy** carries `LensProfileName`, `LensProfileFilename` and `LensProfileDigest` only between photos of the same known lens, and otherwise skips them with a warning. It never carries `UprightTransform_*`: the target computes its own for an automatic Upright mode. From a Guided source it leaves out `PerspectiveUpright` and the guides and warns to run `apply_guided_upright` on the target (#162).
+- **`copy_develop_settings`** answers a target whose AI mask compute also changed other settings as copied with a warning naming them, in place of `unknown`. A refreshed key that changes again before the final read makes the target `unknown` (#170).
+- **`copy_develop_settings`, `match_photo_style` and the setters** write a curve's Extended companion only where it must win: the target holds that Extended field, the value comes from an Extended field, or the photo is HDR-edited after the write. A target without them no longer gets an identity Extended curve that overrides later plain curve writes (#180).
+- **`create_mask`, `create_mask_batch`, `combine_mask`, `apply_develop_preset` and `render_photo`'s temporary preset** warn about every setting outside the masks that Update AI Settings also changed. A preset's own changes are not counted (#170).
+- **`apply_develop_snapshot`** reads the photo before and after the apply and warns when nothing changed: the photo either already matched the snapshot or Lightroom did not apply it (#162).
+- **`create_range_mask` with `type: "depth"`** opens the photo in Develop as the active photo, writes and confirms the range there, and restores the module, source and selection. The refusal for a photo without a depth map no longer advises opening Develop. Other range types still write without Develop (#160).
+- **`create_range_mask` with `color.sample_point`** opens the photo in Develop when Lightroom holds no full-quality negative for it, waits up to 10 s for it to load, and restores the view. If none loads, the refusal says so and suggests `color.sample` or `copy_sample_from`. A depth range or a sample point is refused while Develop shows the crop tool (#160, #183).
+- **Writes that map a displayed position** (`create_brush_mask`, `add_brush_strokes`, `create_gradient_mask`, `update_gradient_mask`, `create_range_mask` with a sample point, `create_spot`, `apply_guided_upright` and `set_crop` in both modes) map it again with the frame read inside the write gate, and refuse with "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview" when it changed (#169).
+- **`get_mask`** reports a stored value it cannot read for that field only: `curves.<channel>` is `null`, and an unreadable swatch or Point Color list gives `swatch_count` in place of `swatches`, with a warning, while the other kinds still read. Curve points with decimals are read. **`set_mask_curves`** writes over an unreadable curve instead of answering unchanged (#171).
+- **Guarded mask writes** that Lightroom rejects fail with its reason and leave no "Restore masks" history step (#172). A mask's reference point (`CorrectionReferenceX` and `Y`) is Lightroom's own: writes, presets, copies and previews no longer compare it, so a preset with a Subject mask in `render_photo` or `apply_develop_preset` no longer fails when Lightroom resets it (#179).
+- **`apply_guided_upright`** with the guides the photo already holds answers done with a warning that the rendered image is unchanged, instead of `unknown` with a restore (#181).
+- **`set_keywords`** removes a keyword given by bare name ignoring case, as it adds names and removes paths (#168).
+- **`assess_focus`** scores an axis only where it has edges. An eye window with no edges is skipped, and when the subject box has none either the photo fails as `unmeasurable` with the reason after "unmeasurable: ". A worker that does not start in time fails the call with the elapsed time and leaves every input remaining, without advice to reinstall (#173).
+- **Lightroom connection refusals** name the real cause. A token mismatch gives the plug-in's token message instead of "Lightroom has loaded a different plug-in build". A missing or empty token file gives its path and the advice to Start Server, and the server reads it again on the next call. An unresponsive plug-in is named as such instead of "the connection this call arrived on was lost or replaced" (#174).
+
+## Fixes
+
+- `assess_focus` develops a raw at its own white level: a DNG at its `WhiteLevel`, any other integer raw at the smallest all-ones range at or above the file's white. 12-bit raws were about four times too dark and 16-bit raws clipped; 14-bit raws keep their scores (#173).
+- `assess_focus` scores a frame-filling window in about 2 s; it took about 15 s, the per-photo limit (#173).
+- A cancel or timeout while the plug-in rewrote its token file no longer stops the server (#174).
+- `list_profiles`, `set_profile` and `copy_develop_settings` judge a profile's camera by one rule. Camera Matching profiles are now listed for Pentax, Olympus, OM System and Nikon models Lightroom formats with `_2`, and a Look restricted to "Sony ILCE-7M3" is pasted onto that camera. A model and its "+" version stay different cameras (#163).
+- `import_photos` compares a file with an existing one of the same size block by block, instead of reading both whole (#168).
+- `get_photo_detail` and `render_photo` remove every folder they created, also when one file could not be confirmed. When its server starts, the plug-in removes its own leftover render folders older than the longest call budget plus the late-reply grace (#175).
+- A radial gradient on a photo turned a quarter with a square crop resizes the axis the call named, not the other one (#169).
+
+## Changes
+
+- `create_brush_mask` and `add_brush_strokes` state their 2,000-dab limit. Every number a description states comes from the constant the code applies; `summarize_develop_settings` stated 6000 characters while the plug-in cut at 5900 (#176).
+- `get_subject_box` states its rule: the box comes from the computed Subjects, a pending or failed Subject beside them is named in a warning, and `not_computed` means none is computed. The skill's pre-export clipping check says that `get_photo_stats` averages away clipping a few pixels wide (#177).
+- The live kit (`tests/e2e/live`) has scripts for the release rows of these changes.
+
+## Known limits
+
+- `render_photo`'s in-memory route with a preset holding `WhiteBalance` "As Shot" or "Auto", an unresolved lens profile or automatic Upright has not been compared with the same preset applied to a copy.
+- The plug-in's start-up removal of render folders has not been run on Windows.
+- Camera names for makes whose model differs from Adobe's by a hyphen or a period, such as Phase One, have not been read.
+- The format Lightroom uses for a mask curve edited in its own panel has not been read; a form the plug-in cannot parse is reported unreadable.
+
 # lightroom-agent 0.8.1
 
 A fix for photos whose develop settings Lightroom has not finished filling in. After a plug-in preset with masks on a JPEG at As Shot, Lightroom keeps both white-balance increments at −999999 until the photo is opened in Develop; 0.8.0 failed `apply_develop_preset` and `get_develop_settings` on such a photo, and the mask certification failed (#158).
@@ -24,6 +94,10 @@ After updating, restart every client, then restart Lightroom Classic and bring i
 ## Changes
 
 - The mask certification counts a depth photo Lightroom has not loaded as not exercised, keeps the copies and preset of a failed step, and stops if a removal is unconfirmed (#158).
+
+## Known issues fixed in 0.9.0
+
+This release has no defects of its own fixed in 0.9.0. The defects it carries from earlier releases are listed under the release that introduced them, and the 0.9.0 notes list every fix.
 
 # lightroom-agent 0.8.0
 
@@ -84,6 +158,18 @@ After updating, restart every client, then restart Lightroom Classic and bring i
 - A busy Develop session names the running tool and suggests checking for a dialog or pending task before restarting Lightroom (#156).
 - When both `Modules` and `Plugins` hold a plug-in copy, the installer identifies its target and the other path (#156).
 - The server retries temporary errors while taking over the Lightroom connection and reports the last error. A confirmed plug-in mismatch stops retries and wakes waiting calls (#156).
+
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1. Defects from earlier releases are listed under the release that introduced them.
+
+- A photo whose original was missing exported from its Smart Preview at up to 2560 px without a warning, and `get_photo_detail` claimed full resolution for it (#167).
+- One photo whose companion value was unavailable failed every render of a `render_photo` call (#164).
+- `render_photo` with a preset holding a Subject mask could fail when Lightroom reset the mask's reference point on the temporary copy (#179).
+- `create_range_mask` with `color.sample_point` refused a photo not opened in Develop since Lightroom started (#183).
+- `get_photo_detail` and `render_photo` left every render folder of a call when one file could not be confirmed (#175).
+- `assess_focus` lost a measurable eye when the other eye's scoring failed (#173).
+- CIELAB measures used a rounded sRGB matrix and white, so a neutral white read b\* −0.010 (#166).
 
 # lightroom-agent 0.7.0
 
@@ -211,6 +297,12 @@ The known issues of 0.5.0 still apply, except the one on fractional HDR values. 
 - `stop_slideshow` did not put back a two-photo selection in one Lightroom run (one photo was the top of an expanded stack) and answered `restored` false with a warning saying so.
 - The mask certification failed once in two runs on this build: Lightroom answered "error loading thumb" for one photo's preview until the time ran out. The rerun passed.
 
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- `get_photo_stats` and `measure_image` enlarged an image under 512 px before measuring it, so its sharpness, histograms and clipping shares were off (#166).
+
 # lightroom-agent 0.5.0
 
 This release adds HDR editing and HDR export: `set_develop_settings` turns Lightroom's HDR editing on and sets the HDR limit and the SDR rendition sliders, and `export_photos` writes HDR files in JPEG, AVIF and JPEG XL. A new tool, `edit_point_colors`, edits global Point Color, and the strength of a lens profile's distortion and vignetting corrections can be set from 0 to 200. It ships 99 tools.
@@ -258,6 +350,14 @@ The known issues of 0.4.0 still apply. New in this release:
 - A lens profile scale on a photo with an embedded profile was not tried.
 - The Stop Server fix was proved on the plug-in's test fakes; the live check on a panel redraw in Lightroom has not been made.
 
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- An SDR `export_photos` request over a preset saved with HDR output exported with the preset's HDR settings (#167).
+- `export_photos` accepted `quality` for formats that ignore it, and size or rendering settings with format `original` (#167).
+- Turning a lens profile on together with a distortion or vignetting scale stored the scale as 100 on a photo Lightroom had not rendered since (#186).
+
 # lightroom-agent 0.4.0
 
 This release adds five tools: `remove_distracting_people` and `set_reflection_removal` take people and reflections out of a photo through Lightroom's Remove panel, `enhance_photo` runs Raw Details and Super Resolution, `list_profiles` lists the profiles a photo can take, and `assess_focus` ranks the frames of a bird burst by how blurred the eye is, with a focus component installed separately. `create_spot` now adds spots beside existing ones and can turn a Remove into Generative Remove, `set_profile` sets any profile `list_profiles` lists as settable, and a preset can carry a photo's masks. It ships 98 tools.
@@ -302,6 +402,16 @@ After updating, restart every client, then restart Lightroom Classic and bring i
 - **`get_develop_settings_file`** reads a photo once when a second path resolves to it, and writes no file when nothing was sent to Lightroom.
 - **`create_develop_preset` from values** names the rounded value when a rule is broken only because rounding changed a value.
 - **Warnings about masks Lightroom found nothing for** offer `delete_masks` only for a mask or tool that has an id.
+
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- `assess_focus` developed every raw with a 14-bit white, so 12-bit raws read about four times too dark and 16-bit raws clipped (#173).
+- `assess_focus` scored an axis without edges as the sharpest value, so a featureless window could read sharpest (#173).
+- A focus worker that did not start in time was reported as a broken install with advice to reinstall (#173).
+- `assess_focus` could take about 15 s, the per-photo limit, on a frame-filling subject (#173).
+- `list_profiles` and `set_profile` missed Camera Matching profiles for Pentax, Olympus, OM System and some Nikon models, whose names Adobe spells differently (#163).
 
 # lightroom-agent 0.3.1
 
@@ -357,6 +467,12 @@ The known issues of 0.3.0 still apply. New in this release:
 
 - `create_spot` writes only to photos without spots. A photo with AI masks was not tried.
 - `set_develop_settings` refuses `Temperature` and `Tint` on a non-raw photo because the result is not predictable, but a preset from values carries them to any photo it is applied to. On the one JPEG tried, Lightroom stored the pair with "Custom" and rendered it as the same values written directly.
+
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- `render_photo` refused every photo when one photo's stored companion values broke a develop rule (#164).
 
 # lightroom-agent 0.3.0
 
@@ -419,6 +535,13 @@ The known issues of 0.2.0 still apply. New in this release:
 - A white-balance label written alone, other than "Custom" or "As Shot", changes only the label: on one raw nothing else changed, and "Auto" on one JPEG changed only the label and `AutoWhiteVersion`, not its render. For Lightroom's automatic white balance use `apply_auto_adjustments`. "As Shot" alone on a JPEG resets its increments to 0/0.
 - In an `export_photos` call for several photos, reading the file names for a preset that exports to the desktop into a missing subfolder creates that subfolder. When every photo of the call then fails, the answer says nothing was written although the empty folder stays.
 - Whether `rotate_photos` on the top photo of a collapsed stack also turns its hidden photos is unchecked.
+
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- A full `copy_develop_settings` carried the source's lens profile file and Upright matrices onto another camera and lens, and changed its render (#162).
+- `apply_guided_upright` with the guides the photo already held answered `unknown` and restored the previous geometry (#181).
 
 # lightroom-agent 0.2.1
 
@@ -497,6 +620,12 @@ After updating, restart every client, then Lightroom Classic, and bring the Ligh
 - The first reset after Lightroom starts can come back `unknown` with nothing changed, most often right after a read of that photo's settings; read the photo and call again.
 - Windows is not tested against Lightroom: the server builds and passes CI there, but nobody has run it with Lightroom on Windows, so the profile presets' Windows folder is unverified too.
 
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- `copy_develop_settings` judged a Look's camera restriction against the bare model with exact case, so it left Looks `set_profile` accepted (#163).
+
 # lightroom-agent 0.1.0
 
 The first release of lightroom-agent: an MCP server and a Lightroom Classic plug-in that let an AI agent cull, develop, mask and export your photos, and check every change on Lightroom's own render. It ships 82 tools and a bundled skill, `lightroom-agent`, that teaches an agent to work with them.
@@ -538,6 +667,30 @@ After installing or updating, restart every client, then Lightroom Classic, and 
 - The first reset after Lightroom starts can come back `unknown` with nothing changed, most often right after a read of that photo's settings; read the photo and call again.
 - An Adaptive preset whose AI mask Lightroom finds nothing for (no teeth on a closed-mouth portrait, say) answers `unknown` for that photo, though the preset was applied and its other masks computed.
 - Windows is not tested against Lightroom: the server builds and passes CI there, but nobody has run it with Lightroom on Windows.
+
+## Known issues fixed in 0.9.0
+
+Present through 0.8.1.
+
+- `export_photos` with `on_existing: "overwrite"` into a link or other spelling of a catalog folder was not refused, and Lightroom deleted the cataloged original at that path (#167).
+- `copy_develop_settings` copied an `As Shot` or `Auto` white balance as a label over the source's slider values; `set_develop_settings` with that mode could not repair the target (#161).
+- Develop writes did not read back keys outside the develop key set, so a key Lightroom dropped went unreported (#162).
+- `apply_develop_snapshot` answered done without reading the photo, also when Lightroom applied nothing outside Develop (#162).
+- Brush strokes, gradients, colour sample points and `set_crop` used the frame read before the call waited for the catalog, so a crop or orientation changed meanwhile moved the result (#169).
+- On a photo turned a quarter with a square crop, a radial gradient resized the axis the call did not name (#169).
+- AI mask writers did not name the settings outside the masks that Update AI Settings also changed (#170).
+- `get_mask` reported an unparseable mask curve as the plain or linear curve, so `set_mask_curves` answered unchanged without writing, and one unreadable Point Color swatch failed the whole `get_mask` (#171).
+- A mask write Lightroom rejected was restored anyway, leaving a "Restore masks" history step (#172).
+- A mask's reference point that Lightroom resets was compared as written, so a correct write with masks could fail its check (#179).
+- `set_keywords` did not remove a keyword named in another case and still answered done (#168).
+- `import_photos` read both files whole to compare a file with an existing one of the same size (#168).
+- A wrong token was reported as a different plug-in build; a cancel while the token file was rewritten could stop the server; an unresponsive plug-in was reported as a lost connection (#174).
+- A reply lost to a timeout, an exit or a dropped connection left full-size render JPEGs in Lightroom's temp folder (#175).
+- `match_photo_style` carried the reference's exposure, sharpening and noise reduction (#177).
+- Preview tools asked Lightroom for up to 2048 px and served at most 2000, resampling twice; for the photo active in Develop the refusal advised a switch to Library, which returns the same stale image (#165).
+- After a tool opened a photo in Develop, previews of it could show the image from before later edits for minutes (#184).
+- A batch's first photo that failed only at the start limit came back as remaining, so a resend could repeat it (#185).
+- Copies, setters and presets wrote an Extended curve beside every curve, so a photo could get an identity Extended curve that overrides later plain curve writes (#180).
 
 # lightroom-agent 0.1.0-rc.4
 
