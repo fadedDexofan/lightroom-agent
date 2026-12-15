@@ -4,7 +4,7 @@ import { TOOL_CONTRACTS, toolsetsOf } from "./tool-contracts.js";
 import { isReadOnlyContract, type ToolContract } from "./contracts/contract.js";
 
 const DEVELOP_READ_SENTENCE =
-  "Runs one at a time with other Develop calls, and commits any slider change the user is making" +
+  "Opens the photo in Develop, then restores module, source and selection. Runs one at a time with other Develop calls, and commits any slider change the user is making" +
   " in Develop at that moment.";
 const DEVELOP_STATE_READ_SENTENCE =
   "Waits for the Develop calls before it, across every client; fails without effect" +

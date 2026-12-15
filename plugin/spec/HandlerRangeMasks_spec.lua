@@ -490,24 +490,24 @@ describe("HandlerRangeMasks.createRangeMask", function()
         local function withSampler(options)
             options = options or {}
             local failure = options.failure
-            local Handler, stores, _, catalog, photos = setup({
-                photos = {
-                    {
-                        id = "1",
-                        orientation = "BC",
-                        dimensions = options.dimensions,
-                        settings = {
-                            CropLeft = options.left or 0.1,
-                            CropRight = options.right or 0.7,
-                            CropTop = 0.2,
-                            CropBottom = 0.6,
-                            PerspectiveUpright = options.upright,
-                        },
-                        entries = existingGradient(),
-                    },
+            local specs = {}
+            if options.shown then specs[1] = { id = options.shown } end
+            specs[#specs + 1] = {
+                id = "1",
+                orientation = "BC",
+                dimensions = options.dimensions,
+                settings = {
+                    CropLeft = options.left or 0.1,
+                    CropRight = options.right or 0.7,
+                    CropTop = 0.2,
+                    CropBottom = 0.6,
+                    PerspectiveUpright = options.upright,
                 },
-            })
-            local calls, params = {}, {}
+                entries = existingGradient(),
+            }
+            local Handler, stores, session, catalog, photos = setup({ photos = specs })
+            local sampled = photos[#photos]
+            local calls, params = { requests = 0 }, {}
             local negative = {
                 isFinalQuality = function() return true end,
                 invalidateReference = function() calls.released = true end,
@@ -547,11 +547,19 @@ describe("HandlerRangeMasks.createRangeMask", function()
             params.getSettingsForNegative = function(self, source)
                 if source == negative then return self.settings end
             end
-            photos[1].requestJpegThumbnail = function()
+            local function loaded()
+                if failure == "cold" then return false end
+                if options.loadsInDevelop == nil then return true end
+                local inDevelop = session.modules[#session.modules] == "develop" and catalog:getTargetPhoto() == sampled
+                if inDevelop then calls.requestsInDevelop = (calls.requestsInDevelop or 0) + 1 end
+                return inDevelop and calls.requestsInDevelop >= options.loadsInDevelop
+            end
+            sampled.requestJpegThumbnail = function()
+                calls.requests = calls.requests + 1
                 return {
                     requestSet = {
                         loadNegativeInfo = function()
-                            if failure ~= "cold" then return { negative = negative } end
+                            if loaded() then return { negative = negative } end
                         end,
                     },
                     cancel = function() calls.cancelled = true end,
@@ -567,7 +575,7 @@ describe("HandlerRangeMasks.createRangeMask", function()
                     context
                 )
             end
-            return create, stores["1"], calls, catalog
+            return create, stores["1"], calls, catalog, session, photos
         end
 
         it("refuses a crop change after sampling the displayed point", function()
@@ -614,20 +622,130 @@ describe("HandlerRangeMasks.createRangeMask", function()
             }, result.color)
         end)
 
-        it("warns about delayed defaults and explains how to retry a cold photo", function()
-            local create, store, calls = withSampler({ failure = "cold" })
+        it("opens a cold photo in Develop, samples it there, restores the view and writes outside Develop", function()
+            local create, store, calls, catalog, session, photos = withSampler({ shown = "2", loadsInDevelop = 3 })
+            local modulesAtWrite
+            Store.beforeWrite(catalog, function()
+                if modulesAtWrite then return end
+                modulesAtWrite = {}
+                for index, module in ipairs(session.modules) do
+                    modulesAtWrite[index] = module
+                end
+            end)
+
+            local class, reply = helper.outcomeOf(create)
+
+            assert.are.equal("answered", class)
+            assert.are.same({ "develop", "library" }, modulesAtWrite)
+            assert.are.same({ "develop", "library" }, session.modules)
+            assert.are.equal(photos[1], catalog:getTargetPhoto())
+            assert.are.same(photos, catalog:getTargetPhotos())
+            assert.are.equal(4, calls.requests)
+            assert.are.equal(1, store.attempts)
+            assert.are.same({ 90, 0.25, 0.75, false, 1 }, calls.click)
+            assert.are.same(
+                { amount = 0.2, samples = { { x = 0.25, y = 0.75, l = 0.466435, a = 0.976765, b = 0.845978 } } },
+                reply.data.color
+            )
+            assert.are.same(
+                { "Lightroom may fill in default settings on this photo shortly after the call." },
+                reply.warnings
+            )
+        end)
+
+        it("refuses naming the Develop open and its window when the negative still does not load", function()
+            local create, store, calls, catalog, session, photos = withSampler({ shown = "2", failure = "cold" })
+
             local class, message = helper.outcomeOf(create)
+
             assert.are.equal("failed", class)
             assert.are.equal(0, store.attempts)
+            assert.is_nil(calls.clicked)
+            assert.is_true(calls.requests > 1)
             assert.is_true(calls.cancelled)
+            assert.are.same({ "develop", "library" }, session.modules)
+            assert.are.equal(photos[1], catalog:getTargetPhoto())
+            assert.are.same(photos, catalog:getTargetPhotos())
             assert.matches(
                 "Lightroom may fill in default settings on this photo shortly after the call.",
                 message,
                 1,
                 true
             )
-            assert.matches("full-quality negative", message, 1, true)
-            assert.matches("open in Develop", message, 1, true)
+            assert.matches(
+                "Lightroom loaded no full-quality negative for color.sample_point,"
+                    .. " even with the photo open in Develop for 10 s.",
+                message,
+                1,
+                true
+            )
+            assert.is_nil(message:find("Retry after", 1, true))
+        end)
+
+        it("leaves a view it could not restore to the session's warning when the negative does not load", function()
+            local create, store, _, catalog, _, photos = withSampler({ shown = "2", failure = "cold" })
+            local select = catalog.setSelectedPhotos
+            catalog.setSelectedPhotos = function(self, photo, selected)
+                if photo == photos[1] then error("AgLibrarySelection assertion", 0) end
+                return select(self, photo, selected)
+            end
+
+            local class, message = helper.outcomeOf(create)
+
+            assert.are.equal("failed", class)
+            assert.are.equal(0, store.attempts)
+            assert.are.equal(photos[2], catalog:getTargetPhoto())
+            assert.matches(
+                "test could not restore the view: restoring the previous selection raised: AgLibrarySelection assertion",
+                message,
+                1,
+                true
+            )
+            assert.is_nil(message:find("view was restored", 1, true))
+            assert.matches("even with the photo open in Develop for 10 s.", message, 1, true)
+        end)
+
+        it("refuses naming the Develop open when the negative loads there but yields no point", function()
+            local create, store, calls, catalog, session, photos =
+                withSampler({ shown = "2", loadsInDevelop = 3, failure = "no point" })
+
+            local class, message = helper.outcomeOf(create)
+
+            assert.are.equal("failed", class)
+            assert.are.equal(0, store.attempts)
+            assert.are.equal(4, calls.requests)
+            assert.is_true(calls.clicked)
+            assert.is_true(calls.released)
+            assert.are.same({ "develop", "library" }, session.modules)
+            assert.are.equal(photos[1], catalog:getTargetPhoto())
+            assert.matches(
+                "The photo was opened in Develop and Lightroom loaded its full-quality negative,"
+                    .. " but could not sample color.sample_point there. Give color.sample or copy_sample_from instead.",
+                message,
+                1,
+                true
+            )
+        end)
+
+        it("refuses a cold photo without opening Develop when too little time is left to open it", function()
+            local create, store, calls, _, session = withSampler({ failure = "cold" })
+
+            local message = helper.failedOf(function() create(helper.requestContext(80)) end)
+
+            assert.matches("too little time is left to open the photo in Develop", message, 1, true)
+            assert.are.equal(1, calls.requests)
+            assert.are.same({}, session.modules)
+            assert.are.equal(0, store.attempts)
+        end)
+
+        it("samples a photo whose negative Lightroom already holds without opening Develop", function()
+            local create, store, calls, _, session = withSampler()
+
+            create()
+
+            assert.are.equal(1, calls.requests)
+            assert.are.same({}, session.modules)
+            assert.are.equal(1, store.attempts)
         end)
 
         for _, pin in ipairs({ "0.550000 0.510001", "0.539999 0.500000" }) do
