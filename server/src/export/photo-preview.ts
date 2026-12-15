@@ -98,12 +98,13 @@ async function fitOrFail(
 async function cropPreview(
   preview: RenderedPreview,
   region: NormalizedRegion,
+  edge: number,
   requestedSize: number,
 ): Promise<FittedPreview> {
   const source = jpegOf(preview);
   const { width, height } = cropFrame(source);
   const box = pixelBox(region, width, height);
-  const [crop] = (await encodedCrops(source, { crops: [box], edge: MAX_SERVER_EDGE, maxBytes: MAX_IMAGE_BYTES })).crops;
+  const [crop] = (await encodedCrops(source, { crops: [box], edge, maxBytes: MAX_IMAGE_BYTES })).crops;
   const jpeg = fittedJpeg(crop, "Region preview");
   return fitted(preview, requestedSize, crop, jpeg, crop.width !== box.width || crop.height !== box.height);
 }
@@ -139,7 +140,7 @@ export async function renderPreview(
   if (options?.signal?.aborted) throw new Error(REQUEST_CANCELLED);
   return partsOf(
     item,
-    region ? (preview) => cropPreview(preview, region, requested) : (preview) => fitPreview(preview, edge),
+    region ? (preview) => cropPreview(preview, region, edge, requested) : (preview) => fitPreview(preview, edge),
   );
 }
 

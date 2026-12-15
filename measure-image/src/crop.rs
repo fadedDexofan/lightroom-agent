@@ -73,7 +73,7 @@ impl Crop {
         area.check(stored.width, stored.height)?;
         let size = (area.width, area.height);
         let cells = match edge {
-            Some(edge) => sized_to_edge(size, stored.width.max(stored.height), edge)
+            Some(edge) => sized_to_edge(size, area.width.max(area.height), edge)
                 .ok_or_else(|| Refusal::because("The crop is too large to scale."))?,
             None => size,
         };
@@ -252,19 +252,21 @@ mod tests {
     }
 
     #[test]
-    fn scales_a_crop_by_the_factor_that_brings_the_long_edge_to_the_edge() -> Result<(), Refusal> {
+    fn scales_a_crop_by_its_own_long_edge() -> Result<(), Refusal> {
         let area = PixelBox {
             x: 0,
             y: 0,
             width: 544,
             height: 408,
         };
-        let pixels = cropped(STRIPPED, &[area], Some(544))?;
-        let sizes: Vec<_> = pixels
-            .iter()
-            .map(|p| (p.width, p.height, p.layout))
-            .collect();
-        assert_eq!(sizes, [(272, 204, Layout::Rgba)]);
+        let sizes = |edge| -> Result<Vec<_>, Refusal> {
+            Ok(cropped(STRIPPED, &[area], Some(edge))?
+                .iter()
+                .map(|p| (p.width, p.height, p.layout))
+                .collect())
+        };
+        assert_eq!(sizes(272)?, [(272, 204, Layout::Rgba)]);
+        assert_eq!(sizes(544)?, [(544, 408, Layout::Rgb)]);
         Ok(())
     }
 
@@ -295,7 +297,7 @@ mod tests {
             width: 4,
             height: 3,
         };
-        let mut crops = Crops::new(stored, Some(&[area]), Some(3))?;
+        let mut crops = Crops::new(stored, Some(&[area]), Some(2))?;
         let rgb: Vec<_> = [
             [0; 6],
             [0, 10, 20, 30, 40, 0],

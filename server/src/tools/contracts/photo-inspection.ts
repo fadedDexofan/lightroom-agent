@@ -196,7 +196,7 @@ export const PHOTO_INSPECTION_TOOLS: readonly ToolContract[] = [
         region: {
           type: "object",
           additionalProperties: false,
-          description: `Rectangle within the rendered preview, including its develop crop and displayed orientation. The server divides the whole-pixel edge by the longest normalized side and rounds up, requesting at most ${MAX_SERVER_EDGE}px from Lightroom. requested_size reports that request. The crop rounds outward to whole pixels on the returned image. Only if Lightroom supplies more than ${MAX_SERVER_EDGE}px does the server scale the crop, by the factor that brings the source's long edge to ${MAX_SERVER_EDGE}px.`,
+          description: `Rectangle within the rendered preview, including its develop crop and displayed orientation. The server divides the whole-pixel edge by the longest normalized side and rounds up, requesting at most ${MAX_SERVER_EDGE}px from Lightroom. requested_size reports that request. The crop rounds outward to whole pixels on the returned image, which can be larger than requested, and keeps Lightroom's pixels; only a crop longer than the whole-pixel edge is scaled, once, to that edge (scaled_by_server).`,
           properties: NORMALIZED_REGION_PROPERTIES,
           required: ["x", "y", "width", "height"],
         },
