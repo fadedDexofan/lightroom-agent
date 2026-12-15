@@ -554,15 +554,14 @@ s = {
             }) do
                 local _, Handler, calls =
                     setup({ files = case.files, photos = { inFolder() }, folders = catalogFolders() })
-                local refusal = helper.failedOf(
-                    function()
-                        Handler.exportPhotos({
-                            photo_ids = { "1" },
-                            export_preset = case.preset,
-                            on_existing = "overwrite",
-                        })
-                    end
-                )
+                local reply = Handler.exportPhotos({
+                    photo_ids = { "1" },
+                    export_preset = case.preset,
+                    on_existing = "overwrite",
+                    overwrite_checks = { ["1"] = { destination = "/prints/Batch" } },
+                    checked_catalog_folders = { "/prints/Batch" },
+                })
+                local refusal = reply.failed[1].reason
                 assert.truthy(refusal:find("/prints/Batch, a folder of this catalog", 1, true))
                 assert.are.equal(0, #calls)
             end
@@ -574,7 +573,13 @@ s = {
                     .. ' export_destinationPathSuffix = "Exports",'
             )
             local _, Handler, calls = setup({ files = files, photos = { inFolder() }, folders = catalogFolders() })
-            Handler.exportPhotos({ photo_ids = { "1" }, export_preset = "Next To Original", on_existing = "overwrite" })
+            Handler.exportPhotos({
+                photo_ids = { "1" },
+                export_preset = "Next To Original",
+                on_existing = "overwrite",
+                overwrite_checks = { ["1"] = { destination = "/prints/Batch/Exports" } },
+                checked_catalog_folders = { "/prints/Batch" },
+            })
             assert.are.equal(1, #calls)
         end)
     end)

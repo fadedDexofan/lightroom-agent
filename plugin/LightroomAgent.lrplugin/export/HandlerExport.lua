@@ -58,23 +58,21 @@ local function isCatalogFolder(known, folder)
         or CatalogFolders.spellingsOf(known, LrPathUtils.standardizePath(folder)) ~= nil
 end
 
-local function refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings, fixedFolder)
-    local known = CatalogFolders.of(catalog)
-    for _, photo in ipairs(photos) do
-        local folder = exportFolderOf(photo, exportSettings, fixedFolder)
-        if folder and isCatalogFolder(known, folder) then
-            error(
-                string.format(
-                    "on_existing overwrite would export into %s, a folder of this catalog, and could"
-                        .. " replace a cataloged photo's file; choose a folder outside the catalog or on_existing rename"
-                        .. " or skip",
-                    folder
-                ),
-                0
-            )
-        end
-        if fixedFolder then return end
-    end
+local function overwriteFolder(plan, photo)
+    local folder = exportFolderOf(photo, plan.exportSettings, plan.fixedFolder)
+    if not folder then error("Could not determine the overwrite destination", 0) end
+    return folder
+end
+
+local function overwriteCheck(plan, photo)
+    return plan.overwriteChecks and plan.overwriteChecks[tostring(photo.localIdentifier)]
+end
+
+local function approvedOverwriteFolder(plan, photo, mismatch)
+    local folder = overwriteFolder(plan, photo)
+    local check = overwriteCheck(plan, photo)
+    if not check or check.destination ~= folder then error(mismatch, 0) end
+    return folder
 end
 
 local function jpegQuality(quality) return quality / 100 end
@@ -198,8 +196,24 @@ local function prepareExport(args)
     exportSettings.LR_export_postProcessing = "doNothing"
     exportSettings.LR_reimportExportedPhoto = false
 
+    local fixedFolder = destination
+    if not destination and exportSettings.LR_export_destinationType == "specificFolder" then
+        fixedFolder = ExportPresets.specificFolderPath(
+            exportSettings.LR_export_destinationPathPrefix,
+            exportSettings.LR_export_useSubfolder,
+            exportSettings.LR_export_destinationPathSuffix
+        )
+    end
+    if destination then
+        exportSettings.LR_export_destinationType = "specificFolder"
+        exportSettings.LR_export_destinationPathPrefix = destination
+        exportSettings.LR_export_useSubfolder = false
+    end
     return {
-        requestedDestination = destination,
+        fixedFolder = fixedFolder,
+        destination = fixedFolder or exportSettings.LR_export_destinationType,
+        overwriteChecks = args.overwrite_checks,
+        checkedFolders = args.checked_catalog_folders,
         pendingFolders = {},
         preset = preset,
         exportSettings = exportSettings,
@@ -208,27 +222,58 @@ local function prepareExport(args)
     }
 end
 
-local function prepareDestination(context, catalog, plan, entries)
-    local exportSettings, destination = plan.exportSettings, plan.requestedDestination
-    local photos = {}
-    for index, entry in ipairs(entries) do
-        photos[index] = entry.photo
+local function catalogPaths(known)
+    local folders = {}
+    for _, spellings in pairs(known) do
+        for _, folder in ipairs(spellings) do
+            folders[#folders + 1] = folder
+        end
     end
+    return folders
+end
 
-    local presetFolder
-    if not destination and exportSettings.LR_export_destinationType == "specificFolder" then
-        presetFolder = ExportPresets.specificFolderPath(
-            exportSettings.LR_export_destinationPathPrefix,
-            exportSettings.LR_export_useSubfolder,
-            exportSettings.LR_export_destinationPathSuffix
-        )
+function ExportHandler.readExportFolders(args)
+    local plan = prepareExport(args)
+    local catalog = LrApplication.activeCatalog()
+    local entries = PhotoLookup.resolveDistinct(catalog, args.photo_ids)
+    local destinations = {}
+    for _, entry in ipairs(entries) do
+        destinations[tostring(entry.photo.localIdentifier)] = overwriteFolder(plan, entry.photo)
     end
+    return { destinations = destinations, catalog_folders = catalogPaths(CatalogFolders.of(catalog)) }
+end
 
-    local exportFolder = destination or presetFolder
-    if exportSettings.LR_collisionHandling == "overwrite" then
-        refuseOverwriteIntoCatalogFolders(catalog, photos, exportSettings, exportFolder)
+local function checkedCatalog(catalog, folders)
+    local checked = {}
+    for _, folder in ipairs(folders or {}) do
+        checked[folder] = true
     end
-    if exportFolder then
+    local known = CatalogFolders.of(catalog)
+    for _, folder in ipairs(catalogPaths(known)) do
+        if not checked[folder] then error("the catalog changed since the folder check; retry export_photos", 0) end
+    end
+    return known
+end
+
+local function prepareDestination(context, catalog, plan, eligible, holds)
+    local total = #eligible
+    if plan.exportSettings.LR_collisionHandling == "overwrite" then
+        local known
+        for _, entry in ipairs(eligible) do
+            local folder = approvedOverwriteFolder(
+                plan,
+                entry.photo,
+                "Overwrite destinations changed since the folder check; retry export_photos"
+            )
+            known = known or checkedCatalog(catalog, plan.checkedFolders)
+            if isCatalogFolder(known, folder) then
+                holds[entry] = { reason = string.format(Contract.CATALOG_OVERWRITE_REFUSAL, folder) }
+                total = total - 1
+            end
+        end
+    end
+    local exportFolder = plan.fixedFolder
+    if exportFolder and total > 0 then
         local existing = LrFileUtils.exists(exportFolder)
         if existing == false then
             plan.createdFolders = CatalogWrite.createFolder(context, exportFolder)
@@ -239,22 +284,22 @@ local function prepareDestination(context, catalog, plan, entries)
             error("destination is not a directory: " .. exportFolder)
         end
     end
-
-    if destination then
-        exportSettings.LR_export_destinationType = "specificFolder"
-        exportSettings.LR_export_destinationPathPrefix = destination
-        exportSettings.LR_export_useSubfolder = false
-    else
-        destination = presetFolder or exportSettings.LR_export_destinationType
-    end
-    plan.destination = destination
+    return total
 end
 
-local function trackPresetFolder(context, plan, photo)
+local function preparePhotoFolder(context, plan, photo)
     local settings = plan.exportSettings
-    if settings.LR_export_destinationType == "specificFolder" then return end
-    local folder = exportFolderOf(photo, settings)
-    CatalogWrite.trackFolders(context, plan.pendingFolders, folder)
+    local folder
+    if settings.LR_collisionHandling == "overwrite" then
+        folder = approvedOverwriteFolder(
+            plan,
+            photo,
+            "its export folder changed since the folder check; retry export_photos"
+        )
+    else
+        folder = exportFolderOf(photo, settings, plan.fixedFolder)
+    end
+    if not plan.fixedFolder then CatalogWrite.trackFolders(context, plan.pendingFolders, folder) end
 end
 
 ExportHandler.LEFT_BY_EXPORT = { "one Export history step", "the exported mark" }
@@ -448,40 +493,33 @@ local function runExport(args, plan, context, run)
 
     local files, skipped, total, holds = {}, {}, 0, {}
     plan.files = files
-    local destinationProblem, heldRows = nil, { failed = {}, remaining = {} }
+    local destinationProblem
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
         reserveSeconds = ExportHandler.PHOTO_RESERVE_SECONDS,
         progress = "Exporting photos",
-        held = plan.hdr and function(entry) return holds[entry] end or nil,
+        held = function(entry) return holds[entry] or (destinationProblem and { reason = destinationProblem }) end,
         around = function(body, entries)
-            local eligible = entries
-            if plan.hdr then
-                eligible = {}
-                for _, entry in ipairs(entries) do
-                    holds[entry] = hdrHold(args.hdr_modes[entry.index], entry.photo)
-                    if not holds[entry] then eligible[#eligible + 1] = entry end
+            local eligible = {}
+            for _, entry in ipairs(entries) do
+                local hold = plan.hdr and hdrHold(args.hdr_modes[entry.index], entry.photo)
+                local check = overwriteCheck(plan, entry.photo)
+                if hold then
+                    holds[entry] = hold
+                elseif check and check.reason then
+                    holds[entry] = check
+                else
+                    eligible[#eligible + 1] = entry
                 end
-                if #eligible == 0 then return body() end
             end
-            local ready, problem = LrTasks.pcall(prepareDestination, context, catalog, plan, eligible)
+            if #eligible == 0 then return body() end
+            local ready, result = LrTasks.pcall(prepareDestination, context, catalog, plan, eligible, holds)
             if not ready then
-                if #eligible == #entries then Reply.refuse(Reply.messageOf(problem)) end
-                destinationProblem = Reply.messageOf(problem)
-                for _, entry in ipairs(entries) do
-                    local hold = holds[entry]
-                    if hold and hold.remaining then
-                        heldRows.remaining[#heldRows.remaining + 1] = entry.id
-                    else
-                        heldRows.failed[#heldRows.failed + 1] = {
-                            photo_id = tostring(entry.photo.localIdentifier),
-                            reason = hold and hold.reason or destinationProblem,
-                        }
-                    end
-                end
-                return
+                destinationProblem = Reply.messageOf(result)
+                if #eligible == #entries then Reply.refuse(destinationProblem) end
+                return body()
             end
-            total = #eligible
+            total = result
             if total > 1 or plan.exportSettings.LR_collisionHandling == "skip" then
                 plan.names = ExportNames.new(plan.version)
             end
@@ -490,8 +528,15 @@ local function runExport(args, plan, context, run)
         group = {
             limit = 10,
             prepare = function(item, index, items, stopping)
+                if #items == 0 and index > 1 and plan.exportSettings.LR_collisionHandling == "overwrite" then
+                    local ok, problem = LrTasks.pcall(checkedCatalog, catalog, plan.checkedFolders)
+                    if not ok then
+                        destinationProblem = Reply.messageOf(problem)
+                        error(destinationProblem, 0)
+                    end
+                end
                 item.warning = requireCurrentAISettings(item.photo)
-                trackPresetFolder(context, plan, item.photo)
+                preparePhotoFolder(context, plan, item.photo)
                 local settings, name = namedSettingsFor(plan, item.photo, index, total, items, stopping)
                 if name and settings.LR_collisionHandling ~= "overwrite" and hasSequenceToken(settings) then
                     item.alone = LrFileUtils.exists(name.path)
@@ -525,16 +570,9 @@ local function runExport(args, plan, context, run)
         )
     )
 
-    if destinationProblem then
-        return Reply.parts({
-            problem = destinationProblem,
-            failed = #heldRows.failed > 0 and heldRows.failed or nil,
-            not_found = #batch.not_found > 0 and batch.not_found or nil,
-            remaining = #heldRows.remaining > 0 and heldRows.remaining or nil,
-        })
-    end
     local preset = plan.preset
     return Reply.parts({
+        problem = destinationProblem,
         data = hasData and {
             files = files,
             skipped = #skipped > 0 and skipped or nil,

@@ -6,7 +6,13 @@ import {
   WHITE_BALANCE_KEYS,
   transfersStyle,
 } from "../develop/develop-keys.js";
-import { EXPORT_FORMATS, EXPORT_SETTINGS, HDR_OUTPUTS, HDR_OUTPUTS_TEXT } from "../export/export-settings.js";
+import {
+  CATALOG_OVERWRITE_REFUSAL,
+  EXPORT_FORMATS,
+  EXPORT_SETTINGS,
+  HDR_OUTPUTS,
+  HDR_OUTPUTS_TEXT,
+} from "../export/export-settings.js";
 import { MAX_IMAGE_BYTES } from "../export/preview-sizes.js";
 import { DETAIL_RENDER_FOLDER } from "../tools/tool-result.js";
 import {
@@ -115,6 +121,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
       type,
       ...(values ? { values } : {}),
     })),
+    CATALOG_OVERWRITE_REFUSAL,
     EXPORT_FORMATS: EXPORT_FORMATS.map((format): LuaValue => ({ ...format })),
     HDR_OUTPUTS: HDR_OUTPUTS.map((output): LuaValue => ({ ...output })),
     HDR_OUTPUTS_TEXT,
