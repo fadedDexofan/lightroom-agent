@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import timers from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual, parseArgs } from "node:util";
+import { DEFAULT_FILL_WARNING } from "../../../server/dist/export/photo-render.js";
 import { FIXTURE_BASELINE_KEYS, fixtureBaselineProblems, requireThrowaway, THRESHOLDS } from "./lib/certification.mjs";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";
 import { classifyOrientation, sampleCorners } from "./lib/patterns.mjs";
@@ -6,6 +10,7 @@ import {
   changedShare,
   changeCentroid,
   ellipseInside,
+  fetchPixels,
   fetchStablePixels,
   intersectionOverUnion,
   measureChange,
@@ -13,12 +18,10 @@ import {
 } from "./lib/preview.mjs";
 import { createReport } from "./lib/proof.mjs";
 
-const report = createReport("Displayed positions on a cropped, turned and mirrored copy");
 const rectangle = { left: 0.05, top: 0.02, right: 0.95, bottom: 0.98 };
 const adjustments = { local_Exposure: 2 };
 const size = 1200;
-const { session, marker } = await openLiveSession();
-const data = async (name, args) => (await session.toolOrThrow(name, args, { timeoutMs: 300_000 })).data;
+const DELAYED_FILL_READ_MS = 5_000;
 
 function glyphTop(pixels, x) {
   const column = Math.floor(x * pixels.w);
@@ -28,13 +31,15 @@ function glyphTop(pixels, x) {
   return NaN;
 }
 
-async function exercise(master, label, run) {
+export async function exercise(live, master, label) {
+  const { session, report, data, call, fetch } = live;
   let copy;
+  const kept = { replies: [] };
   try {
     const created = await data("create_virtual_copies", { photo_ids: [master], copy_name: `LRAGENT frame ${label}` });
     copy = created.copies[0].copy_photo_id;
     await data("set_crop", { photo_ids: [copy], rectangle });
-    const initial = await fetchStablePixels(session, copy, { size });
+    const initial = await fetchStablePixels(session, copy, { size, fetch });
     const orientation = classifyOrientation(sampleCorners(initial)).orientation;
     const top = glyphTop(initial, 0.4);
     if (
@@ -53,15 +58,20 @@ async function exercise(master, label, run) {
     )
       return;
 
-    await run(copy, async (name, args, judge) => {
+    const tool = async (name, args, judge, notes = () => ({})) => {
       let result;
+      let warnings;
       const { before, after } = await measureChange(
         session,
         copy,
         async () => {
-          result = await data(name, args);
+          const reply = await call(name, args);
+          result = reply.data;
+          warnings = reply.envelope.warnings ?? [];
+          kept.replies.push({ tool: name, args, result, warnings });
+          Object.assign(kept, notes(warnings));
         },
-        { size },
+        { size, fetch },
       );
       const { ok, ...measurements } = judge(before, after, result);
       const step = `${label} ${name}`;
@@ -70,17 +80,19 @@ async function exercise(master, label, run) {
           copy,
           args,
           result,
+          warnings,
           ...measurements,
           before: report.preview(`${step} before`, before),
           after: report.preview(`${step} after`, after),
         })
       )
         throw new Error(`Render check failed for ${step}`);
-      return result;
-    });
+      return { result, warnings };
+    };
+    await ROWS[label](copy, tool, { ...live, kept });
     await data("remove_photos_from_catalog", { photo_ids: [copy], confirm: true });
   } catch (error) {
-    report.check(label, false, { copy, error: error.message });
+    report.check(label, false, { copy, ...kept, error: error.message });
   }
 }
 
@@ -108,18 +120,41 @@ function gradient(center, previous) {
   };
 }
 
-try {
-  requireThrowaway(await data("get_mask_write_admission", {}));
-  const master = String(requireFixtureId(marker, "orient_5"));
-  const baseline = await session.developSettings(master, FIXTURE_BASELINE_KEYS);
-  const drift = fixtureBaselineProblems(baseline.settings, false);
-  if (drift.length) throw new Error(`orient_5 is off its baseline: ${drift.join(", ")}`);
+export function samplePath(warnings) {
+  return warnings.includes(DEFAULT_FILL_WARNING) ? "cold" : "warm";
+}
 
-  await exercise(master, "brush", async (copy, tool) => {
+export function keepsAdjustments(written, mask) {
+  return Object.entries(written).every(([key, value]) => mask.adjustments?.[key] === value);
+}
+
+export function matchesAnsweredRange(answer, listed) {
+  const answered = {
+    id: answer.mask_id,
+    hidden: false,
+    tools: [
+      {
+        id: answer.tool_id,
+        type: "rangeMask",
+        subtype: answer.type,
+        operation: answer.mode,
+        inverted: answer.invert,
+        range: answer[answer.type],
+      },
+    ],
+  };
+  return isDeepStrictEqual(
+    listed.masks.map(({ id, hidden, tools }) => ({ id, hidden, tools })),
+    [answered],
+  );
+}
+
+const ROWS = {
+  brush: async (copy, tool) => {
     const first = { x: 0.25, y: 0.72 };
     const next = { x: 0.69, y: 0.59 };
     const stroke = (point) => ({ points: [point], radius: 0.055 });
-    const brush = await tool(
+    const { result: brush } = await tool(
       "create_brush_mask",
       { photo_ids: [copy], strokes: [stroke(first)], adjustments },
       painted(first),
@@ -129,12 +164,12 @@ try {
       { photo_ids: [copy], tool_id: brush.tool_id, strokes: [stroke(next)] },
       painted(next),
     );
-  });
+  },
 
-  await exercise(master, "linear", async (copy, tool) => {
+  linear: async (copy, tool) => {
     const start = { x: 0.3, y: 0.65 };
     const end = { x: 0.6, y: 0.65 };
-    const linear = await tool(
+    const { result: linear } = await tool(
       "create_gradient_mask",
       { photo_ids: [copy], shape: "linear", start, end, adjustments },
       (before, after) => {
@@ -154,12 +189,12 @@ try {
         return { ok: left.deltaL < -THRESHOLDS.min_change && right.deltaL > THRESHOLDS.min_change, left, right };
       },
     );
-  });
+  },
 
-  await exercise(master, "radial", async (copy, tool) => {
+  radial: async (copy, tool) => {
     const center = { x: 0.28, y: 0.7 };
     const moved = { x: 0.7, y: 0.59 };
-    const radial = await tool(
+    const { result: radial } = await tool(
       "create_gradient_mask",
       { photo_ids: [copy], shape: "radial", center, width: 0.25, height: 0.14, feather: 0, adjustments },
       gradient(center),
@@ -169,17 +204,18 @@ try {
       { photo_ids: [copy], tool_id: radial.tool_id, center: moved },
       gradient(moved, center),
     );
-  });
+  },
 
-  await exercise(master, "green corner", async (copy, tool) => {
+  "green-corner": async (copy, tool, { report, data, kept }) => {
     const point = { x: 0.08, y: 0.95 };
-    await tool(
+    const darken = { local_Exposure: -2 };
+    const { result: answer, warnings } = await tool(
       "create_range_mask",
       {
         photo_ids: [copy],
         type: "color",
         color: { sample_point: point, amount: 0.2 },
-        adjustments: { local_Exposure: -2 },
+        adjustments: darken,
       },
       (before, after) => {
         const [green, gray, red] = patchDeltas(before, after, [point, { x: 0.5, y: 0.7 }, { x: 0.08, y: 0.05 }]);
@@ -192,10 +228,29 @@ try {
           red,
         };
       },
+      (warnings) => ({ path: samplePath(warnings) }),
     );
-  });
+    await timers.setTimeout(DELAYED_FILL_READ_MS);
+    const listed = await data("list_masks", { photo_ids: [copy] });
+    kept.listed = listed;
+    const mask = await data("get_mask", { photo_ids: [copy], mask_id: answer.mask_id, kinds: ["adjustments"] });
+    const step = "green-corner mask after the delayed default fill";
+    if (
+      !report.check(step, matchesAnsweredRange(answer, listed) && keepsAdjustments(darken, mask), {
+        copy,
+        path: kept.path,
+        warnings,
+        waited_ms: DELAYED_FILL_READ_MS,
+        answer,
+        listed,
+        written: darken,
+        adjustments: mask.adjustments,
+      })
+    )
+      throw new Error(`Read-back check failed for ${step}`);
+  },
 
-  await exercise(master, "heal", async (copy, tool) => {
+  heal: async (copy, tool) => {
     const position = { x: 0.57, y: 0.71 };
     await tool(
       "create_spot",
@@ -208,9 +263,9 @@ try {
         };
       },
     );
-  });
+  },
 
-  await exercise(master, "guided", async (copy, tool) => {
+  guided: async (copy, tool) => {
     const guides = [
       { start: { x: 0.15, y: 0.26 }, end: { x: 0.85, y: 0.3 } },
       { start: { x: 0.15, y: 0.65 }, end: { x: 0.85, y: 0.69 } },
@@ -232,8 +287,37 @@ try {
         corrected,
       };
     });
+  },
+};
+
+export function cliOf(argv) {
+  const { values } = parseArgs({
+    args: argv.slice(2),
+    options: { first: { type: "string" }, evidence: { type: "string" } },
   });
-  report.finish({ master });
-} finally {
-  await session.stop();
+  const rows = Object.keys(ROWS);
+  if (values.first === undefined) return { order: rows };
+  if (!rows.includes(values.first))
+    throw new Error(`--first names no row: ${values.first}; the rows are ${rows.join(", ")}`);
+  return { order: [values.first, ...rows.filter((row) => row !== values.first)] };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const { order } = cliOf(process.argv);
+  const report = createReport("Displayed positions on a cropped, turned and mirrored copy");
+  const { session, marker } = await openLiveSession();
+  const call = (name, args) => session.toolOrThrow(name, args, { timeoutMs: 300_000 });
+  const data = async (name, args) => (await call(name, args)).data;
+  const live = { session, report, data, call, fetch: fetchPixels };
+  try {
+    requireThrowaway(await data("get_mask_write_admission", {}));
+    const master = String(requireFixtureId(marker, "orient_5"));
+    const baseline = await session.developSettings(master, FIXTURE_BASELINE_KEYS);
+    const drift = fixtureBaselineProblems(baseline.settings, false);
+    if (drift.length) throw new Error(`orient_5 is off its baseline: ${drift.join(", ")}`);
+    for (const label of order) await exercise(live, master, label);
+    report.finish({ master, order });
+  } finally {
+    await session.stop();
+  }
 }
