@@ -615,7 +615,7 @@ local function previewDevelopSettings(context, catalog, entries, resolved, targe
     end
     for _, entry in ipairs(entries) do
         local reading = DevelopReadBack.readIn(catalog, entry.photo)
-        local target = targetOf(entry.photo, reading.settings)
+        local target = targetOf(entry.photo, reading)
         local names = DevelopReadBack.unavailableNames(reading, target.scope or target.plan.keys)
         local photoId = PhotoRecord.idOf(entry.photo)
         target.unavailable = #names > 0 and { photo_id = photoId, keys = names } or nil
@@ -848,8 +848,7 @@ local function identitiesOf(catalog, photos)
     end
 end
 
-local function copyKeys(context, catalog, photo, settings, payload, masks, aiMasks, refusalInGate)
-    local rest = payload.rest
+local function copyKeys(context, catalog, photo, settings, payload, masks, aiMasks, inGate)
     local existing = settings.MaskGroupBasedCorrections
     local target = {
         processVersion = settings.ProcessVersion,
@@ -866,17 +865,21 @@ local function copyKeys(context, catalog, photo, settings, payload, masks, aiMas
             target,
             masks,
             aiMasks,
-            rest.ProcessVersion,
+            payload.rest.ProcessVersion,
             payload.requested
         )
         if not masked then error("the masks could not be copied: " .. Reply.messageOf(previous), 0) end
     end
     local compare = payload.mode and WhiteBalance.writeMode(context, catalog, photo, payload.mode)
     local refusal
-    if next(rest) then
+    if next(payload.rest) then
         CatalogWrite.developSettings(context, catalog, photo, "Copy Develop Settings", function()
-            refusal = refusalInGate()
-            return not refusal and rest or nil
+            local reading, written
+            refusal, written = inGate(function()
+                reading = reading or DevelopReadBack.read(photo)
+                return reading
+            end)
+            return written
         end)
     end
     return masks and #masks == 0 and previous and #previous > 0 and #previous or nil,
@@ -923,13 +926,13 @@ local function copiedSettings(sourceSettings, names, skip)
             end
         end
     end
-    return DevelopCurves.forWrite(copied), absent
+    return copied, absent
 end
 
 local function copyPayload(sourceSettings, names, masks, skip)
     local rest, absent = copiedSettings(sourceSettings, names, skip)
     local mode = WhiteBalance.takeMode(rest)
-    local requested = DevelopReadBack.writtenKeys(rest)
+    local requested = DevelopReadBack.writtenKeys(DevelopCurves.forWrite(rest))
     if mode then
         for _, key in ipairs(WhiteBalance.KEYS) do
             requested[key] = true
@@ -1126,20 +1129,20 @@ function DevelopHandler.copyDevelopSettings(args, context)
     local function profileLeftOf(photo, settings)
         return profileUnit and ProfileLook.leftReason(sourceIdentity, identityOf(photo, settings)) or nil
     end
-    local function balanceRefusal(photo, payload, current)
+    local function balanceRefusal(photo, payload, readingOf)
         local kind = identityOf(photo).kind
         if
             not named and (payload == planned[photo].withoutBalance or kind ~= "DNG" and sourceIdentity.kind ~= "DNG")
         then
             return nil
         end
-        return WhiteBalance.refusal(kind, current or DevelopReadBack.read(photo).settings, payload.rest)
+        return WhiteBalance.refusal(kind, readingOf().settings, payload.rest)
     end
-    local function balancePlan(photo, current)
+    local function balancePlan(photo, reading)
         local whole, withoutBalance = planned[photo].whole, planned[photo].withoutBalance
         local decision = whiteBalance[photo]
         if decision.disposition ~= "ordinary" then return decision, withoutBalance end
-        local ok, refusal = LrTasks.pcall(balanceRefusal, photo, whole, current)
+        local ok, refusal = LrTasks.pcall(balanceRefusal, photo, whole, function() return reading end)
         if not ok then return { disposition = "refused", reason = Reply.messageOf(refusal) }, withoutBalance end
         if refusal then return { disposition = named and "refused" or "left", reason = refusal }, withoutBalance end
         return decision, whole
@@ -1157,17 +1160,16 @@ function DevelopHandler.copyDevelopSettings(args, context)
         if not named and balanceProblem then
             context:warn("A full copy leaves the white balance on each target. " .. balanceProblem)
         end
-        local plans = {}
         local unwritten = previewPlan({})
-        local preview, remaining = previewDevelopSettings(context, catalog, entries, resolved, function(photo, current)
-            local decision, payload = balancePlan(photo, current)
+        local preview, remaining = previewDevelopSettings(context, catalog, entries, resolved, function(photo, reading)
+            local current = reading.settings
+            local decision, payload = balancePlan(photo, reading)
             local refusal = decision.disposition == "pasted"
                 and maskRefusal(catalog, photo, current, masks, payload.rest.ProcessVersion)
             if refusal then decision = { disposition = "refused", reason = refusal } end
             if decision.disposition == "refused" then return { plan = unwritten, whiteBalance = decision } end
-            plans[payload] = plans[payload] or previewPlan(payload.rest, masks, payload.mode)
             local target = {
-                plan = plans[payload],
+                plan = previewPlan(DevelopCurves.forWrite(payload.rest, reading, sourceReading), masks, payload.mode),
                 profileLeft = profileLeftOf(photo, current),
                 whiteBalance = decision.disposition ~= "ordinary" and decision or nil,
             }
@@ -1193,7 +1195,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
         local photoId = PhotoRecord.idOf(photo)
         local before = DevelopReadBack.readIn(catalog, photo)
         local settings = before.settings
-        local decision, payload = balancePlan(photo, settings)
+        local decision, payload = balancePlan(photo, before)
         if decision.disposition == "refused" then Reply.refuse(decision.reason) end
         local target = identityOf(photo)
         target.reading = before
@@ -1232,7 +1234,14 @@ function DevelopHandler.copyDevelopSettings(args, context)
                     payload,
                     masks,
                     aiMasks,
-                    function() return balanceRefusal(photo, payload) end
+                    function(readingOf)
+                        local problem = balanceRefusal(photo, payload, readingOf)
+                        if problem then return problem end
+                        entry.settings = DevelopCurves.carriesCurve(payload.rest)
+                                and DevelopCurves.forWrite(payload.rest, readingOf(), sourceReading)
+                            or payload.rest
+                        return nil, entry.settings
+                    end
                 )
                 if refused then return { refused = refused } end
             end
@@ -1242,7 +1251,7 @@ function DevelopHandler.copyDevelopSettings(args, context)
             end
             local baseline = result.reading or before
             entry.compare = function(stored, removable)
-                local function derived(key) return derivedByCopy(payload.rest, stored, key) end
+                local function derived(key) return derivedByCopy(entry.settings, stored, key) end
                 local removes = removable and removable.named or {}
                 local function removed(key) return removes[key] and stored:state(key) == "absent" end
                 local function permitted(key)
@@ -1333,12 +1342,13 @@ local styleMatchSerial = 0
 function DevelopHandler.matchPhotoStyle(args, context)
     local catalog = LrApplication.activeCatalog()
     local source = PhotoLookup.requireOne(catalog, args.reference_photo_id)
-    local settings, grayscale
+    local settings, grayscale, referenceReading
 
     local function readReference()
         local style = {}
         catalog:withReadAccessDo(function()
-            local reference = DevelopReadBack.read(source):require(function(key) return STYLE_KEYS[key] end)
+            referenceReading = DevelopReadBack.read(source)
+            local reference = referenceReading:require(function(key) return STYLE_KEYS[key] end)
             grayscale = reference.ConvertToGrayscale == true
             for key in pairs(STYLE_KEYS) do
                 style[key] = DevelopCurves.read(reference, key)
@@ -1375,13 +1385,10 @@ function DevelopHandler.matchPhotoStyle(args, context)
             entry.kept = "the style was not confirmed stored and recovery snapshot "
                 .. tostring(snapshot.name)
                 .. " was kept"
-            CatalogWrite.developSettings(
-                context,
-                catalog,
-                photo,
-                "Match Photo Style",
-                function() return DevelopCurves.forWrite(settings) end
-            )
+            CatalogWrite.developSettings(context, catalog, photo, "Match Photo Style", function()
+                entry.settings = DevelopCurves.forWrite(settings, DevelopReadBack.read(photo), referenceReading)
+                return entry.settings
+            end)
         end)
         return { written = written, match = { photo_id = photoId, snapshot = snapshot, settings_changed = changed } }
     end
@@ -1424,18 +1431,21 @@ end
 function DevelopHandler.settingsPlan(requested)
     local mode = WhiteBalance.derivedMode(requested)
     local settings = DevelopReadBack.withLabel(requested, requested)
-    local written = DevelopCurves.forWrite(settings)
-    if mode then written.WhiteBalance = nil end
+    local function writtenOn(target)
+        local written = DevelopCurves.forWrite(settings, target)
+        if mode then written.WhiteBalance = nil end
+        return written
+    end
     return {
         settings = settings,
-        written = written,
+        writtenOn = writtenOn,
         mode = mode,
-        reserve = settingsReserve(mode, written),
+        reserve = settingsReserve(mode, writtenOn()),
     }
 end
 
 local function writeSettings(context, catalog, photo, plan, companions, sourcePhotoId)
-    local settings, written = plan.settings, plan.written
+    local settings = plan.settings
     local warningPhotoId = sourcePhotoId or PhotoRecord.idOf(photo)
     local before, compare
     local from = context.ledger:mark()
@@ -1444,7 +1454,7 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
         before = before or reading
     end
     if plan.mode then compare = WhiteBalance.writeMode(context, catalog, photo, plan.mode, check) end
-    if next(written) then
+    if next(plan.writtenOn()) then
         CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
             local reading
             if plan.cropBasis then
@@ -1459,8 +1469,8 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
                 reading = DevelopReadBack.read(photo)
             end
             check(reading)
-            local saved = reading.settings
-            local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
+            local written = plan.writtenOn(reading)
+            local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), reading.settings, written)
             if refusal then Reply.refuse(refusal) end
             return written
         end)

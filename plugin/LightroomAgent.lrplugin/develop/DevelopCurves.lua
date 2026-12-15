@@ -19,16 +19,41 @@ function DevelopCurves.read(settings, key)
     return settings[key]
 end
 
-function DevelopCurves.forWrite(settings)
+function DevelopCurves.carriesCurve(settings)
+    for key in pairs(EXTENDED) do
+        if DevelopCurves.read(settings, key) ~= nil then return true end
+    end
+    return false
+end
+
+local function targetHolds(target, extended) return target:state(extended) ~= "absent" end
+
+local function hdrAfterWrite(settings, target)
+    if settings.HDREditMode ~= nil then return settings.HDREditMode == 1 end
+    local state = target:state("HDREditMode")
+    return state == "unavailable" or state == "settled" and target.settings.HDREditMode == 1
+end
+
+local function sourceHolds(source, extended) return source ~= nil and source:state(extended) == "settled" end
+
+function DevelopCurves.forWrite(settings, target, source)
     local written = {}
     for key, value in pairs(settings) do
         written[key] = value
     end
+    local everyField = target == nil or hdrAfterWrite(settings, target)
     for key, extended in pairs(EXTENDED) do
         local value = DevelopCurves.read(settings, key)
         if value ~= nil then
             written[key] = value
-            written[extended] = value
+            if
+                everyField
+                or settings[extended] ~= nil
+                or targetHolds(target, extended)
+                or sourceHolds(source, extended)
+            then
+                written[extended] = value
+            end
         end
     end
     return written

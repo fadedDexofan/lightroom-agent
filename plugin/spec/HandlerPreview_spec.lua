@@ -635,9 +635,25 @@ describe("rendering a photo with its saved settings", function()
             Tint = 7,
             WhiteBalance = "Custom",
             ToneCurvePV2012 = curve,
-            ExtendedToneCurvePV2012 = curve,
         }, calls.settings)
     end)
+
+    it(
+        "renders an explicit point curve with its Extended companion on a photo that holds the Extended field",
+        function()
+            local curve, identity = { 0, 0, 22, 16, 255, 255 }, { 0, 0, 255, 255 }
+            local _, calls = render("hit", "library", false, {
+                photo_id = 7,
+                before = { Exposure2012 = 1.25, ToneCurvePV2012 = identity, ExtendedToneCurvePV2012 = identity },
+                develop = { settings = { ToneCurvePV2012 = curve } },
+            })
+            assert.are.same({
+                Exposure2012 = 1.25,
+                ToneCurvePV2012 = curve,
+                ExtendedToneCurvePV2012 = curve,
+            }, calls.settings)
+        end
+    )
 
     local function camera(model)
         return {

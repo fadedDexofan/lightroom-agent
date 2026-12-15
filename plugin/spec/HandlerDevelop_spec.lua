@@ -663,7 +663,7 @@ describe("HandlerDevelop.createDevelopPreset", function()
         assert.is_false(catalog.getQueriedInsideReadAccess())
     end)
 
-    it("captures curves Lightroom stores off the 0-255 anchors", function()
+    it("captures curves Lightroom stores off the 0-255 anchors, with the companion a preset always carries", function()
         local photo = helper.fakePhoto({
             id = "7",
             path = "/raw/source.nef",
@@ -6421,7 +6421,6 @@ describe("HandlerDevelop white-balance laws", function()
                 WhiteBalance = "Custom",
                 Temperature = 3500,
                 ToneCurvePV2012 = curve,
-                ExtendedToneCurvePV2012 = curve,
             }, sent)
             assert.are.equal(1, #judged)
             assert.are.equal(sent, judged[1])
@@ -7324,6 +7323,101 @@ describe("HandlerDevelop.copyDevelopSettings", function()
         end)
     end
 
+    it("writes and previews no Extended curve on a full copy when neither source nor target holds one", function()
+        local curve = { 0, 0, 128, 120, 255, 255 }
+        local source = copyPhoto("10", { ToneCurvePV2012 = curve })
+        local target = copyPhoto("11", { ToneCurvePV2012 = { 0, 0, 255, 255 } })
+        local _, Handler = setup({ photos = { source, target } })
+
+        local preview = copySettings(Handler, nil, { "11" }, true).data
+        local reply = copySettings(Handler, nil, { "11" })
+
+        assert.are.same({ ToneCurvePV2012 = 1 }, preview.setting_totals)
+        assert.is_nil(reply.unknown)
+        assert.are.same({ ToneCurvePV2012 = curve }, target.getRawMetadata(target, "__appliedSettings"))
+        assert.is_nil(target:getDevelopSettings().ExtendedToneCurvePV2012)
+    end)
+
+    for _, case in ipairs({
+        { what = "a named curve", settings = { "ToneCurvePV2012" } },
+        { what = "the full copy", settings = nil },
+    }) do
+        it("writes and previews the Extended companion on a target that holds one with " .. case.what, function()
+            local curve = { 0, 0, 128, 120, 255, 255 }
+            local identity = { 0, 0, 255, 255 }
+            local source = copyPhoto("10", { ToneCurvePV2012 = curve })
+            local target = copyPhoto("11", { ToneCurvePV2012 = identity, ExtendedToneCurvePV2012 = identity })
+            local _, Handler = setup({ photos = { source, target } })
+
+            local preview = copySettings(Handler, case.settings, { "11" }, true).data
+            local reply = copySettings(Handler, case.settings, { "11" })
+
+            assert.are.same({ ToneCurvePV2012 = 1, ExtendedToneCurvePV2012 = 1 }, preview.setting_totals)
+            assert.is_nil(reply.unknown)
+            local applied = target.getRawMetadata(target, "__appliedSettings")
+            assert.are.same(curve, applied.ToneCurvePV2012)
+            assert.are.same(curve, applied.ExtendedToneCurvePV2012)
+        end)
+    end
+
+    for _, case in ipairs({
+        { what = "a named curve", settings = { "ToneCurvePV2012" } },
+        { what = "the full copy", settings = nil },
+    }) do
+        it("writes the Extended companion a target gains before the copy's write gate with " .. case.what, function()
+            local curve = { 0, 0, 128, 120, 255, 255 }
+            local identity = { 0, 0, 255, 255 }
+            local source = copyPhoto("10", { ToneCurvePV2012 = curve })
+            local target = copyPhoto("11", { ToneCurvePV2012 = identity })
+            local catalog, Handler = setup({ photos = { source, target } })
+            local gate = catalog.withWriteAccessDo
+            catalog.withWriteAccessDo = function(self, title, fn, ...)
+                if title == "Copy Develop Settings" then
+                    target:getDevelopSettings().ExtendedToneCurvePV2012 = identity
+                end
+                return gate(self, title, fn, ...)
+            end
+
+            local reply = copySettings(Handler, case.settings, { "11" })
+
+            assert.is_nil(reply.unknown)
+            local applied = target.getRawMetadata(target, "__appliedSettings")
+            assert.are.same({ curve, curve }, { applied.ToneCurvePV2012, applied.ExtendedToneCurvePV2012 })
+        end)
+    end
+
+    it("copies a source curve held only in its Extended field to every target, the base curve included", function()
+        local curve = { 0, 0, 128, 120, 255, 255 }
+        local source = copyPhoto("10", { ExtendedToneCurvePV2012 = curve })
+        local first = copyPhoto("11", { ToneCurvePV2012 = { 0, 0, 64, 70, 255, 255 } })
+        local second = copyPhoto("12", { ToneCurvePV2012 = { 0, 0, 255, 255 } })
+        local _, Handler = setup({ photos = { source, first, second } })
+
+        local reply = copySettings(Handler, nil, { "11", "12" })
+
+        assert.is_nil(reply.unknown)
+        assert.are.equal(2, reply.data.copied)
+        for _, target in ipairs({ first, second }) do
+            local applied = target.getRawMetadata(target, "__appliedSettings")
+            assert.are.same({ curve, curve }, { applied.ToneCurvePV2012, applied.ExtendedToneCurvePV2012 })
+        end
+    end)
+
+    it("previews a copy onto targets of which one holds an unavailable Extended curve", function()
+        local curve = { 0, 0, 128, 120, 255, 255 }
+        local identity = { 0, 0, 255, 255 }
+        local source = copyPhoto("10", { ToneCurvePV2012 = curve })
+        local unread = copyPhoto("11", { ToneCurvePV2012 = identity, ExtendedToneCurvePV2012 = -999999 })
+        local plain = copyPhoto("12", { ToneCurvePV2012 = identity })
+        local _, Handler = setup({ photos = { source, unread, plain } })
+
+        local preview = copySettings(Handler, { "ToneCurvePV2012" }, { "11", "12" }, true).data
+
+        assert.are.equal(2, preview.targets)
+        assert.are.same({ ToneCurvePV2012 = 2 }, preview.setting_totals)
+        assert.are.same({ { photo_id = "11", keys = { "ExtendedToneCurvePV2012" } } }, preview.unavailable)
+    end)
+
     it("copies HSL settings by whitelist", function()
         local source = helper.fakePhoto({
             id = "22",
@@ -8211,7 +8305,7 @@ describe("HandlerDevelop.setDevelopSettings", function()
         assert.are.same(red, applied.ToneCurvePV2012Red)
     end)
 
-    it("writes each point curve with its Extended companion holding the same points", function()
+    it("writes each point curve without an Extended field the photo does not hold", function()
         local p = helper.fakePhoto({ id = "1", path = "/a.jpg" })
         local _, Handler = setup({ photos = { p } })
         local composite = { 0, 0, 64, 48, 192, 210, 255, 255 }
@@ -8225,11 +8319,104 @@ describe("HandlerDevelop.setDevelopSettings", function()
         assert.is_nil(r.problem)
         assert.are.same({
             ToneCurvePV2012 = composite,
-            ExtendedToneCurvePV2012 = composite,
+            ToneCurvePV2012Blue = blue,
+        }, p.getRawMetadata(p, "__appliedSettings"))
+        assert.are.same(composite, r.data.settings.ToneCurvePV2012)
+    end)
+
+    it("writes a point curve with its Extended companion on a photo that holds the Extended field", function()
+        local identity = { 0, 0, 255, 255 }
+        local p = helper.fakePhoto({
+            id = "1",
+            path = "/a.jpg",
+            developSettings = { ToneCurvePV2012Blue = identity, ExtendedToneCurvePV2012Blue = identity },
+        })
+        local _, Handler = setup({ photos = { p } })
+        local composite = { 0, 0, 64, 48, 192, 210, 255, 255 }
+        local blue = { 0, 4, 128, 132, 255, 250 }
+
+        local r = Handler.setDevelopSettings({
+            photo_id = "1",
+            settings = { ToneCurvePV2012 = composite, ToneCurvePV2012Blue = blue },
+        })
+
+        assert.is_nil(r.problem)
+        assert.are.same({
+            ToneCurvePV2012 = composite,
             ToneCurvePV2012Blue = blue,
             ExtendedToneCurvePV2012Blue = blue,
         }, p.getRawMetadata(p, "__appliedSettings"))
-        assert.are.same(composite, r.data.settings.ToneCurvePV2012)
+        assert.are.same(blue, r.data.settings.ToneCurvePV2012Blue)
+    end)
+
+    for _, case in ipairs({
+        { what = "a write that turns HDR on, on an SDR photo", held = {}, mode = 1, companion = true },
+        {
+            what = "a write that turns HDR on, on a photo that reads HDREditMode 0",
+            held = { HDREditMode = 0 },
+            mode = 1,
+            companion = true,
+        },
+        {
+            what = "a write of HDREditMode 1 on a photo that already reads it and holds no Extended curve yet",
+            held = { HDREditMode = 1 },
+            mode = 1,
+            companion = true,
+        },
+        {
+            what = "a curve alone on a photo that reads HDREditMode 1 and holds no Extended curve yet",
+            held = { HDREditMode = 1 },
+            companion = true,
+        },
+        {
+            what = "a curve alone on a photo whose HDREditMode reads unavailable",
+            held = { HDREditMode = -999999 },
+            companion = true,
+        },
+        {
+            what = "a write that turns HDR off, on a photo that reads HDREditMode 1",
+            held = { HDREditMode = 1 },
+            mode = 0,
+            companion = false,
+        },
+    }) do
+        it((case.companion and "writes" or "does not write") .. " the Extended companion for " .. case.what, function()
+            local p = helper.fakePhoto({ id = "1", path = "/a.jpg", developSettings = case.held })
+            local _, Handler = setup({ photos = { p } })
+            local curve = { 0, 0, 64, 40, 192, 215, 255, 255 }
+
+            local r = Handler.setDevelopSettings({
+                photo_id = "1",
+                settings = { HDREditMode = case.mode, ToneCurvePV2012 = curve },
+            })
+
+            assert.is_nil(r.problem)
+            assert.are.same({
+                HDREditMode = case.mode,
+                ToneCurvePV2012 = curve,
+                ExtendedToneCurvePV2012 = case.companion and curve or nil,
+            }, p.getRawMetadata(p, "__appliedSettings"))
+        end)
+    end
+
+    it("writes the Extended companion a photo gains before the setter's write gate", function()
+        local identity = { 0, 0, 255, 255 }
+        local p = helper.fakePhoto({ id = "1", path = "/a.jpg", developSettings = { ToneCurvePV2012 = identity } })
+        local catalog, Handler = setup({ photos = { p } })
+        local gate = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(self, title, fn, ...)
+            if title == "Set Develop Settings" then p:getDevelopSettings().ExtendedToneCurvePV2012 = identity end
+            return gate(self, title, fn, ...)
+        end
+        local curve = { 0, 0, 64, 48, 192, 210, 255, 255 }
+
+        local r = Handler.setDevelopSettings({ photo_id = "1", settings = { ToneCurvePV2012 = curve } })
+
+        assert.is_nil(r.problem)
+        assert.are.same(
+            { ToneCurvePV2012 = curve, ExtendedToneCurvePV2012 = curve },
+            p.getRawMetadata(p, "__appliedSettings")
+        )
     end)
 
     it(
