@@ -33,6 +33,8 @@ local function outsideAI(value, holder) return isText(value) and holder.What ~= 
 local SAMPLED_RANGE_TYPES = { [2] = true, [-1] = true }
 local function sampledRange(value, holder) return isText(value) and SAMPLED_RANGE_TYPES[holder.Type] == true end
 
+local OWNED = { entry = { CorrectionReferenceX = true, CorrectionReferenceY = true } }
+
 local FILLS = {
     entry = {
         CorrectionSyncID = anyValue,
@@ -56,6 +58,11 @@ local function placeOf(holder, holderName)
         return "component"
     end
     return nil
+end
+
+local function isOwned(name, holder, holderName)
+    local fields = OWNED[placeOf(holder, holderName)]
+    return fields ~= nil and fields[name] == true
 end
 
 local function isFill(name, value, holder, holderName)
@@ -401,7 +408,10 @@ local function compareValue(name, expected, actual, parent, problems, valueIsWri
         for key, value in pairs(expected) do
             if key == "Dabs" and type(value) == "table" and type(actual[key]) == "table" then
                 compareDabs(expected, actual, pathOf(where, key), problems)
-            elseif not (expected.What == AIMaskData.KIND and AIMaskData.isComputed(key)) then
+            elseif
+                not (expected.What == AIMaskData.KIND and AIMaskData.isComputed(key))
+                and not isOwned(key, expected, name)
+            then
                 compareValue(
                     key,
                     value,
@@ -449,17 +459,26 @@ local function withoutFills(expected, actual, holderName)
     local kept = {}
     for name, value in pairs(actual) do
         local wanted = expected[name]
-        if wanted ~= nil then
+        if wanted ~= nil and not isOwned(name, actual, holderName) then
             kept[name] = withoutFills(wanted, value, name)
-        elseif type(name) ~= "string" or not isFill(name, value, actual, holderName) then
+        elseif wanted == nil and (type(name) ~= "string" or not isFill(name, value, actual, holderName)) then
             kept[name] = value
         end
     end
     return kept
 end
 
+function GuardedMaskWrite.withoutOwned(value, holderName)
+    if type(value) ~= "table" then return value end
+    local kept = {}
+    for name, item in pairs(value) do
+        if not isOwned(name, value, holderName) then kept[name] = GuardedMaskWrite.withoutOwned(item, name) end
+    end
+    return kept
+end
+
 function GuardedMaskWrite.differences(expected, actual)
-    return JsonValue.differences(expected, withoutFills(expected, actual))
+    return JsonValue.differences(withoutFills(expected, expected), withoutFills(expected, actual))
 end
 
 local function mismatchesFor(plan)

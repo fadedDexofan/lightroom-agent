@@ -1195,7 +1195,9 @@ function M.temporaryRender(develop, opts)
         local applyPreset = copy.applyDevelopPreset
         copy.applyDevelopPreset = function(self, ...)
             trial.beforePreset = copiedValue(self:getDevelopSettings())
-            return applyPreset(self, ...)
+            local applied = applyPreset(self, ...)
+            if opts.afterPreset then opts.afterPreset(self:getDevelopSettings()) end
+            return applied
         end
         photos[3] = copy
         source.virtualCopies = { copy }

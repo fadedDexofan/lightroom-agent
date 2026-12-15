@@ -244,7 +244,7 @@
     },
     {
       "name": "compare_develop_presets",
-      "description": "Compare two Develop presets and return a deterministic per-setting diff for iterative style matching"
+      "description": "Compare two Develop presets and return a deterministic per-setting diff for iterative style matching."
     },
     {
       "name": "create_develop_preset",
