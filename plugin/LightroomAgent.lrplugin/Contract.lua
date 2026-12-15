@@ -603,6 +603,6 @@ return {
     DEFAULT_REQUEST_PORT = 58763,
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
-    VERSION = "0.8.1",
-    BUILD = "80fe5d00f8afe9de",
+    VERSION = "0.9.0",
+    BUILD = "e2bcdb8b5317b445",
 }
