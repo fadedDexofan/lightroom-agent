@@ -374,6 +374,11 @@ function problemOf(
   return null;
 }
 
+export function requireRemoval(answer, count) {
+  if (answer.outcome !== "done") throw new Error(errorOf(answer) ?? answer.outcome);
+  if (answer.data?.removed !== count) throw new Error(`confirmed ${answer.data?.removed ?? 0} of ${count}`);
+}
+
 export async function cleanupCopies(session, copies, evidence, readRaw, log) {
   const passed = [];
   for (const id of copies) {
@@ -393,8 +398,7 @@ export async function cleanupCopies(session, copies, evidence, readRaw, log) {
   if (!passed.length) return;
   try {
     const answer = await session.tool("remove_photos_from_catalog", { photo_ids: passed, confirm: true });
-    if (answer.outcome !== "done" || answer.data?.removed !== passed.length)
-      throw new Error(errorOf(answer) ?? `confirmed ${answer.data?.removed ?? 0} of ${passed.length}`);
+    requireRemoval(answer, passed.length);
   } catch (error) {
     await session.stop();
     throw new Error(`Unconfirmed removal of copies ${passed.join(", ")}: ${error.message}`, { cause: error });

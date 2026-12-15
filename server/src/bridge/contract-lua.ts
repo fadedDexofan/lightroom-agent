@@ -20,6 +20,7 @@ import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "./ports.js";
 import { BATCH_REPLY_RESERVE_MS, SAVED_SETTINGS_REPLY_RESERVE_MS } from "../tools/input-batch.js";
 import { VERSION } from "../version.js";
 import { DISPATCHED_ACTIONS } from "../tools/tool-contracts.js";
+import { SETTINGS_BATCH_SECONDS } from "../tools/contracts/develop-settings.js";
 import {
   AI_MASK_COMPUTE_WAIT_SECONDS,
   CATALOG_WRITE_WAIT_SECONDS,
@@ -137,6 +138,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     INTERNAL_RENDITION_EDGE,
     DEFAULT_PAGE_LIMIT,
     CATALOG_WRITE_WAIT_SECONDS,
+    SETTINGS_BATCH_SECONDS,
     AI_MASK_COMPUTE_WAIT_SECONDS,
     AUTO_CHANGE_WAIT_SECONDS,
     RESET_LANDING_WAIT_SECONDS,

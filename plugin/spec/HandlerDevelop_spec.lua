@@ -577,7 +577,7 @@ describe("HandlerDevelop.createDevelopPreset", function()
         end
     )
 
-    it("refuses a mode with explicit preset values but can capture the stored pair", function()
+    it("refuses a mode with explicit preset values and captures only the mode from a photo", function()
         local stored = { WhiteBalance = "As Shot", Temperature = 5000, Tint = 10 }
         local source = helper.fakePhoto({ id = "7", fileFormat = "RAW", developSettings = stored })
         local _, Handler, state = setup({ photos = { source } })
@@ -593,7 +593,7 @@ describe("HandlerDevelop.createDevelopPreset", function()
             preset_name = "Captured",
             settings = { "WhiteBalance", "Temperature", "Tint" },
         }, helper.requestContext())
-        assert.are.same(stored, state.pluginPresets[1]:getSetting())
+        assert.are.same({ WhiteBalance = "As Shot" }, state.pluginPresets[1]:getSetting())
     end)
 
     it("resolves the source photo OUTSIDE the read-access gate", function()
@@ -3890,7 +3890,6 @@ describe("HandlerDevelop.copyDevelopSettings white balance", function()
         for _, case in ipairs({
             { HALF, { "Temperature", "Tint" }, { WhiteBalance = "Custom", Temperature = 6800 }, "Tint" },
             { HALF, { "Tint", "Exposure2012" }, { Exposure2012 = 1 }, "Tint" },
-            { HALF, { "WhiteBalance", "Temperature" }, { WhiteBalance = "As Shot", Temperature = 6800 } },
             { { WhiteBalance = "Cloudy" }, { "WhiteBalance" }, { WhiteBalance = "Cloudy" } },
             { UNLABELLED, { "WhiteBalance", "Temperature" }, { Temperature = 6800 }, "WhiteBalance" },
             { UNLABELLED, nil, UNLABELLED },
@@ -5030,7 +5029,7 @@ describe("HandlerDevelop white-balance laws", function()
         it("named_copy_refuses_half_a_white_balance: " .. case.name, function()
             local function photos()
                 local source = case.source
-                    or { WhiteBalance = "As Shot", Temperature = 6800, Tint = 15, Exposure2012 = 1 }
+                    or { WhiteBalance = "Custom", Temperature = 6800, Tint = 15, Exposure2012 = 1 }
                 local targets = {}
                 for index, stored in ipairs(WITHOUT_PAIR) do
                     targets[index] = photo(tostring(10 + index), "RAW", stored)
@@ -5144,12 +5143,11 @@ describe("HandlerDevelop white-balance laws", function()
     local DNG_INCREMENTS = { WhiteBalance = "Custom", IncrementalTemperature = 3, IncrementalTint = -1 }
 
     it("leaves incompatible DNG white balance in a full copy and its preview", function()
-        local auto = { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, Temperature = 7500, Tint = 22 }
+        local custom = { WhiteBalance = "Custom", Temperature = 7500, Tint = 22 }
         for _, case in ipairs({
-            { "RAW", AS_SHOT_PAIR, "DNG", DNG_INCREMENTS },
-            { "RAW", auto, "DNG", AS_SHOT_INCREMENTS },
+            { "RAW", custom, "DNG", DNG_INCREMENTS },
             { "DNG", DNG_INCREMENTS, "RAW", AS_SHOT_PAIR },
-            { "DNG", AS_SHOT_PAIR, "DNG", {} },
+            { "DNG", custom, "DNG", {} },
         }) do
             local source = photo("10", case[1], merged(case[2], { Exposure2012 = 1 }))
             local target = photo("11", case[3], case[4])
@@ -5183,13 +5181,15 @@ describe("HandlerDevelop white-balance laws", function()
     local JPEG_AUTO =
         { WhiteBalance = "Auto", AutoWhiteVersion = 134348800, IncrementalTemperature = -25, IncrementalTint = 17 }
 
-    local function modePhoto(kind, before, after)
-        local target = photo("11", kind, before)
+    local function modePhoto(kind, before, after, id)
+        local target = photo(id or "11", kind, before)
         local writes, apply = {}, target.applyDevelopSettings
         target.applyDevelopSettings = function(self, settings, title, flatten, native)
             writes[#writes + 1] = { settings, native = native, flatten = flatten }
             apply(self, settings, title, flatten)
-            if after and settings.WhiteBalance then self:setRawMetadata("developSettings", deepCopy(after)) end
+            if after and native and settings.WhiteBalance ~= "Custom" then
+                self:setRawMetadata("developSettings", deepCopy(after))
+            end
         end
         return target, writes
     end
@@ -5262,22 +5262,120 @@ describe("HandlerDevelop white-balance laws", function()
             end)
         end
 
-        for _, mode in ipairs({ "As Shot", "Auto" }) do
-            it("leaves white balance unchanged for an existing " .. mode .. " label by the " .. route, function()
-                local before = merged(CUSTOM, { WhiteBalance = mode })
-                local target = photo("11", "RAW", before)
-                local class, reason, warnings = ROUTES[route](target, { WhiteBalance = mode })
+        for _, case in ipairs({
+            { "stale raw", "RAW", merged(CUSTOM, { WhiteBalance = "As Shot" }), AS_SHOT_PAIR },
+            { "healthy raw", "RAW", AS_SHOT_PAIR, AS_SHOT_PAIR },
+            { "Auto raw", "RAW", RAW_AUTO, RAW_AUTO },
+            { "healthy JPEG", "JPG", AS_SHOT_INCREMENTS, AS_SHOT_INCREMENTS },
+            { "incremental DNG", "DNG", merged(DNG_INCREMENTS, { WhiteBalance = "As Shot" }), AS_SHOT_INCREMENTS },
+        }) do
+            it("re-derives a matching label on the " .. case[1] .. " by the " .. route, function()
+                local target, writes = modePhoto(case[2], case[3], case[4])
+                local mode = case[4].WhiteBalance
+                local class, reason, warnings = ROUTES[route](target, { WhiteBalance = mode, Exposure2012 = 1 })
                 assert.are.equal("done", class, reason)
-                assertUnwritten(target, before)
-                assert.matches("white balance.*11.*unchanged", warnings[1])
+                assert.are.same({
+                    { { WhiteBalance = "Custom" }, flatten = false, native = true },
+                    { { WhiteBalance = mode }, flatten = false, native = true },
+                    { { Exposure2012 = 1 } },
+                }, writes)
+                assert.are.same(merged(case[4], { Exposure2012 = 1 }), target:getDevelopSettings())
+                assert.are.same({}, warnings or {})
             end)
         end
     end
 
     for _, case in ipairs({
+        {
+            "Auto marker",
+            "RAW",
+            RAW_AUTO,
+            { WhiteBalance = "Auto", Temperature = 7500, Tint = 22 },
+            "AutoWhiteVersion",
+        },
+        {
+            "zero increments",
+            "JPG",
+            AS_SHOT_INCREMENTS,
+            merged(AS_SHOT_INCREMENTS, { IncrementalTint = 1 }),
+            "increments at zero",
+        },
+    }) do
+        it("requires " .. case[1] .. " after refreshing a matching label", function()
+            local target = modePhoto(case[2], case[3], case[4])
+            local class, reason = ROUTES.setter(target, { WhiteBalance = case[3].WhiteBalance })
+            assert.are.equal("unknown", class)
+            assert.matches(case[5], reason)
+        end)
+    end
+
+    for _, stop in ipairs({ "cancel", "busy", "raise", "read" }) do
+        it("reports only submitted steps when re-derivation stops at " .. stop, function()
+            local target, writes = modePhoto("RAW", merged(CUSTOM, { WhiteBalance = "As Shot" }), AS_SHOT_PAIR)
+            local catalog, Handler = setup({ photos = { target } })
+            local context = helper.requestContext()
+            local apply = target.applyDevelopSettings
+            target.applyDevelopSettings = function(self, values, ...)
+                apply(self, values, ...)
+                if values.WhiteBalance == "Custom" then
+                    if stop == "cancel" then context.cancelled = true end
+                    if stop == "busy" then catalog.withWriteAccessDo = function() return "aborted" end end
+                elseif stop == "raise" then
+                    error("submitted but raised")
+                elseif stop == "read" then
+                    self.getDevelopSettings = function() error("mode read failed") end
+                end
+            end
+            local class, reason = helper.outcomeOf(
+                function(ctx)
+                    return Handler.setDevelopSettings({ photo_id = "11", settings = { WhiteBalance = "As Shot" } }, ctx)
+                end,
+                context
+            )
+            assert.are.equal("unknown", class)
+            if stop == "cancel" or stop == "busy" then
+                assert.are.same({ "Set White Balance Custom" }, context.ledger:live())
+                assert.matches("written before this stopped: Set White Balance Custom$", reason)
+                assert.matches("request As Shot again", reason)
+                assert.are.same(CUSTOM, target:getDevelopSettings())
+                assert.are.equal(1, #writes)
+            else
+                assert.matches(
+                    "written before this stopped: Set White Balance Custom, Set White Balance As Shot",
+                    reason
+                )
+                assert.matches("read the photo before any retry", reason)
+                assert.matches(stop == "raise" and "submitted but raised" or "mode read failed", reason)
+                assert.are.equal(2, #writes)
+            end
+        end)
+    end
+
+    it("stops before the mode if the native Custom step did not land", function()
+        local target, writes = modePhoto("RAW", AS_SHOT_PAIR, AS_SHOT_PAIR)
+        local apply = target.applyDevelopSettings
+        target.applyDevelopSettings = function(self, ...)
+            apply(self, ...)
+            self:getDevelopSettings().WhiteBalance = "As Shot"
+        end
+        local class, reason = ROUTES.setter(target, { WhiteBalance = "As Shot" })
+        assert.are.equal("unknown", class)
+        assert.matches("Custom", reason)
+        assert.are.equal(1, #writes)
+    end)
+
+    it("asks for a read when first-time As Shot matches the previous slider values", function()
+        local target = modePhoto("RAW", CUSTOM, merged(CUSTOM, { WhiteBalance = "As Shot" }))
+        local class, reason = ROUTES.setter(target, { WhiteBalance = "As Shot", Exposure2012 = 1 })
+        assert.are.equal("unknown", class)
+        assert.is_nil(target:getDevelopSettings().Exposure2012)
+        assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
+        assert.matches("equal.*stored before the write.*may already be at As Shot.*read the photo before", reason)
+    end)
+
+    for _, case in ipairs({
         { "absolute values on a rendered file", "PSD", {}, AS_SHOT_PAIR },
         { "missing increments", "JPG", STRAY, { WhiteBalance = "As Shot" } },
-        { "old raw values", "RAW", CUSTOM, { WhiteBalance = "As Shot", Temperature = 6000, Tint = 5 } },
         { "missing raw tint", "RAW", CUSTOM, { WhiteBalance = "As Shot", Temperature = 5700 } },
         { "wrong mode", "RAW", CUSTOM, { WhiteBalance = "Custom", Temperature = 5700, Tint = 15 } },
         { "stray temperature", "JPG", STRAY, merged(AS_SHOT_INCREMENTS, { Temperature = 4600 }) },
@@ -5370,14 +5468,6 @@ describe("HandlerDevelop white-balance laws", function()
         assert.is_nil(reply.unknown)
     end)
 
-    it("writes the other keys alone when the mode already matches", function()
-        local target, writes = modePhoto("RAW", AS_SHOT_PAIR)
-        local class, reason, warnings = ROUTES.batch(target, { WhiteBalance = "As Shot", Exposure2012 = 1 })
-        assert.are.equal("done", class, reason)
-        assert.are.same({ { { Exposure2012 = 1 } } }, writes)
-        assert.matches("white balance.*11.*unchanged", warnings[1])
-    end)
-
     for _, case in ipairs({
         { "RAW", CUSTOM, AS_SHOT_PAIR },
         { "JPG", STRAY, AS_SHOT_INCREMENTS },
@@ -5394,24 +5484,106 @@ describe("HandlerDevelop white-balance laws", function()
         end)
     end
 
-    it("reserves both catalog gates before starting a mixed settings batch item", function()
+    it("reserves the two native gates and ordinary gate before starting a mixed batch item", function()
         local target = photo("11", "RAW", CUSTOM)
         local _, Handler = setup({ photos = { target } })
         local reply = Handler.setDevelopSettingsBatch({
             photos = { { photo_id = "11", settings = { WhiteBalance = "As Shot", Exposure2012 = 1 } } },
-        }, helper.requestContext(25))
+        }, helper.requestContext(35))
         assertUnwritten(target, CUSTOM)
         assert.are.same({ "11" }, reply.remaining)
     end)
 
-    it("refuses a raw Auto label without values in an ordinary copy", function()
-        for _, kind in ipairs({ "RAW", "DNG" }) do
-            local target = photo("11", kind, AS_SHOT_PAIR)
-            local class, reason = ROUTES.copy(target, { WhiteBalance = "Auto" })
-            assert.are.equal("failed", class, kind)
-            assert.matches("apply_auto_adjustments.*white_balance", reason)
-            assertUnwritten(target, AS_SHOT_PAIR)
+    it("reserves both native writes even for a copy of the label alone", function()
+        local target = photo("11", "RAW", AS_SHOT_PAIR)
+        local _, Handler = setup({ photos = { photo("10", "RAW", AS_SHOT_PAIR), target } })
+        local reply = copySettings(Handler, { "WhiteBalance" }, nil, false, helper.requestContext(25))
+        assertUnwritten(target, AS_SHOT_PAIR)
+        assert.are.same({ "11" }, reply.remaining)
+    end)
+
+    for _, case in ipairs({
+        { "As Shot", AS_SHOT_PAIR, { WhiteBalance = "As Shot", Temperature = 5700, Tint = 15 } },
+        { "Auto", RAW_AUTO, { WhiteBalance = "Auto", Temperature = 7100, Tint = 16, AutoWhiteVersion = 42 } },
+    }) do
+        local mode, sourcePair, derived = unpack(case)
+        for _, names in ipairs({ { "WhiteBalance" }, FAMILY, { "WhiteBalance", "Temperature" }, false }) do
+            local label = names and table.concat(names, ",") or "full"
+            it("copies only the native " .. mode .. " mode for " .. label, function()
+                local source = photo("10", "RAW", merged(sourcePair, { Exposure2012 = 1 }))
+                local target, writes = modePhoto("RAW", CUSTOM, derived)
+                local stale, repair = modePhoto("RAW", merged(CUSTOM, { WhiteBalance = mode }), derived, "12")
+                local _, Handler = setup({ photos = { source, target, stale } })
+                local reply = copySettings(Handler, names or nil, { "11", "12" })
+                local native = { { WhiteBalance = mode }, flatten = false, native = true }
+                local ordinary = not names and { { Exposure2012 = 1 } } or nil
+                assert.are.same({ native, ordinary }, writes)
+                assert.are.same(
+                    { { { WhiteBalance = "Custom" }, flatten = false, native = true }, native, ordinary },
+                    repair
+                )
+                assert.is_nil(reply.unknown)
+                assert.is_nil(reply.failed)
+                assert.is_nil(reply.problem)
+                assert.are.equal(2, reply.data.copied)
+                local expected = names and derived or merged(derived, { Exposure2012 = 1 })
+                assert.are.same(expected, target:getDevelopSettings())
+                assert.are.same(expected, stale:getDevelopSettings())
+            end)
         end
+
+        it("previews " .. mode .. " and names the derived values without predicting them", function()
+            local source = photo("10", "RAW", sourcePair)
+            local target = photo("11", "RAW", CUSTOM)
+            local _, Handler = setup({ photos = { source, target } })
+            for _, names in ipairs({ FAMILY, false }) do
+                local preview = copySettings(Handler, names or nil, nil, true).data
+                assert.are.same({ WhiteBalance = 1 }, preview.setting_totals)
+                assert.are.same({
+                    {
+                        id = "11",
+                        derived_on_write = { "Temperature", "Tint" },
+                        changes = {
+                            {
+                                key = "WhiteBalance",
+                                before = "Custom",
+                                after = mode,
+                                before_present = true,
+                                after_present = true,
+                            },
+                        },
+                    },
+                }, preview.details)
+                assertUnwritten(target, CUSTOM)
+            end
+        end)
+    end
+
+    it("discards increments and the Auto marker in a full copy from an incremental DNG to a raw", function()
+        local target, writes = modePhoto("RAW", CUSTOM, RAW_AUTO)
+        local _, Handler = setup({ photos = { photo("10", "DNG", JPEG_AUTO), target } })
+        local reply = copySettings(Handler)
+        assert.are.same({ { { WhiteBalance = "Auto" }, native = true, flatten = false } }, writes)
+        assert.is_nil(reply.unknown)
+        assert.are.equal(1, reply.data.copied)
+        assert.are.same(RAW_AUTO, target:getDevelopSettings())
+    end)
+
+    it("reports drift since the native read even when only the mode was copied", function()
+        local target = modePhoto("RAW", CUSTOM, AS_SHOT_PAIR)
+        local read = target.getDevelopSettings
+        local seen = false
+        target.getDevelopSettings = function(self)
+            local settings = read(self)
+            if settings.WhiteBalance == "As Shot" then
+                if seen then settings.Tint = 17 end
+                seen = true
+            end
+            return settings
+        end
+        local class, reason = ROUTES.copy(target, { WhiteBalance = "As Shot" })
+        assert.are.equal("unknown", class)
+        assert.matches("white balance changed after the mode check.*Tint", reason)
     end)
 
     for _, route in ipairs({ "setter", "batch", "copy" }) do
@@ -5752,19 +5924,21 @@ describe("HandlerDevelop white-balance laws", function()
         end)
     end
 
-    it("copies a named white balance label as an ordinary key", function()
+    it("copies a mode without requiring a stored pair or transferring values between DNG pair types", function()
         for _, case in ipairs({
-            { "RAW", { WhiteBalance = "Custom", Temperature = 6000, Tint = 5 }, { WhiteBalance = "As Shot" } },
-            { "RAW", {}, { WhiteBalance = "As Shot" } },
-            { "DNG", AS_SHOT_PAIR, { WhiteBalance = "As Shot" } },
-            { "JPG", AS_SHOT_INCREMENTS, { WhiteBalance = "As Shot" } },
-            { "JPG", AS_SHOT_INCREMENTS, { WhiteBalance = "Auto" } },
-            { "TIFF", {}, { WhiteBalance = "As Shot" } },
+            { "RAW", {}, AS_SHOT_PAIR },
+            { "DNG", {}, AS_SHOT_INCREMENTS },
+            { "DNG", DNG_INCREMENTS, AS_SHOT_INCREMENTS },
+            { "DNG", AS_SHOT_PAIR, RAW_AUTO },
+            { "JPG", AS_SHOT_INCREMENTS, JPEG_AUTO },
+            { "TIFF", {}, AS_SHOT_INCREMENTS },
         }) do
-            local target = photo("11", case[1], case[2])
-            assert.are.equal("done", (ROUTES.copy(target, case[3])))
-            assert.are.same(case[3], target:getRawMetadata("__appliedSettings"))
-            assert.are.same({ "apply" }, target:getRawMetadata("__writes"))
+            local target, writes = modePhoto(unpack(case))
+            local settings = { WhiteBalance = case[3].WhiteBalance }
+            local class, reason = ROUTES.copy(target, settings)
+            assert.are.equal("done", class, reason)
+            assert.are.same({ { settings, flatten = false, native = true } }, writes)
+            assert.are.same(case[3], target:getDevelopSettings())
         end
     end)
 
@@ -5797,13 +5971,6 @@ describe("HandlerDevelop white-balance laws", function()
             end
         end)
     end
-
-    it("kept_white_balance_writes_are_unchanged: a named copy of a pair keeps the source's label", function()
-        local target = photo("11", "RAW", {})
-
-        assert.are.equal("done", (ROUTES.copy(target, AS_SHOT_PAIR)))
-        assert.are.same(AS_SHOT_PAIR, target:getRawMetadata("__appliedSettings"))
-    end)
 
     it("kept_white_balance_writes_are_unchanged: full copies and copies between raw and non-raw", function()
         for _, case in ipairs({
