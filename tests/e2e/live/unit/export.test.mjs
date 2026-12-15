@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -155,6 +156,45 @@ for (const problem of ["no warning", "cold miss not exercised", "transport error
     assert.ok(fs.existsSync(original));
   });
 }
+
+test("Smart Preview refuses an original that is a symbolic link before any tool runs", async (t) => {
+  const directory = scratch(t);
+  const root = fs.mkdtempSync(path.join(directory, "lragent-preview-"));
+  const target = path.join(directory, "portrait-target.jpg");
+  fs.copyFileSync(path.join(BUNDLED_FIXTURES_DIR, "portrait_cc0.jpg"), target);
+  const original = path.join(root, "portrait.jpg");
+  fs.symlinkSync(target, original);
+  const seen = [];
+  const session = {
+    async photoMetadata(id) {
+      return { photo_id: id, path: original, is_virtual_copy: false, virtual_copy: { copy_photo_ids: [] } };
+    },
+    async tool(tool) {
+      seen.push(tool);
+      return { outcome: "done", data: {}, envelope: { warnings: [] } };
+    },
+  };
+  await assert.rejects(checkPreview(session, directory, "7", directory), { code: "ELOOP" });
+  assert.deepEqual(seen, []);
+});
+
+test("Smart Preview refuses an original that is a FIFO without waiting for a writer", (t) => {
+  const directory = scratch(t);
+  const root = fs.mkdtempSync(path.join(directory, "lragent-preview-"));
+  const original = path.join(root, "portrait.jpg");
+  assert.equal(spawnSync("mkfifo", [original]).status, 0);
+  const check = [
+    `import { checkPreview } from ${JSON.stringify(new URL("../lib/export-checks.mjs", import.meta.url).href)};`,
+    `const session = { photoMetadata: async (id) => id === "7" ? { photo_id: id, path: ${JSON.stringify(original)}, is_virtual_copy: false, virtual_copy: { copy_photo_ids: ["8"] } } : process.exit(4) };`,
+    `await checkPreview(session, ${JSON.stringify(directory)}, "7", ${JSON.stringify(directory)}).then(`,
+    `  () => process.exit(2),`,
+    `  (error) => process.exit(error.code === "ERR_ASSERTION" ? 0 : 3),`,
+    `);`,
+  ].join("\n");
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", check], { timeout: 5000 });
+  assert.equal(result.signal, null, "checkPreview waited on the FIFO");
+  assert.equal(result.status, 0, result.stderr.toString());
+});
 
 for (const problem of ["unrelated error", "unexpected file", "empty SDR", null]) {
   test(`preset and format checks with ${problem ?? "all steps passing"}`, async () => {
