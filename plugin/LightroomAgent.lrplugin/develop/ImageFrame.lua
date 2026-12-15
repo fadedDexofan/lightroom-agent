@@ -1,5 +1,7 @@
 local PluginLoader = require "PluginLoader"
+local Contract = PluginLoader.load "Contract"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local JsonValue = PluginLoader.load "shared/JsonValue"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
 local Reply = PluginLoader.load "shared/Reply"
@@ -403,6 +405,33 @@ function ImageFrame.readInGate(photo)
         settings = reading.settings,
         reading = reading,
     }
+end
+
+function ImageFrame.cropBasis(frame, read, relativeTo)
+    local basis = {
+        relative_to = relativeTo,
+        orientation = read.orientation,
+        width = frame.storedSize.width,
+        height = frame.storedSize.height,
+    }
+    if relativeTo == "crop" then
+        basis.crop = {}
+        for key in pairs(CROP_DEFAULTS) do
+            basis.crop[key] = settingOf(read.settings, key)
+        end
+    end
+    return basis
+end
+
+function ImageFrame.requireSameMapping(planned, current)
+    if not JsonValue.equal(planned, current) then Reply.refuse(Contract.FRAME_CHANGED) end
+end
+
+function ImageFrame.confirmInGate(planned, photo, map)
+    local read = ImageFrame.readInGate(photo)
+    local frame = ImageFrame.of(read)
+    ImageFrame.requireSameMapping(planned, map(frame, read))
+    return frame, read.reading
 end
 
 function ImageFrame.read(catalog, photo)

@@ -24,6 +24,7 @@ local AIMaskCompute = PluginLoader.load "masks/AIMaskCompute"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local HandlerEnhance = PluginLoader.load "develop/HandlerEnhance"
 local HandlerSnapshots = PluginLoader.load "develop/HandlerSnapshots"
+local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local LensProfile = PluginLoader.load "develop/LensProfile"
 local Log = PluginLoader.load "shared/Log"
 local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
@@ -1287,7 +1288,18 @@ local function writeSettings(context, catalog, photo, plan, companions, sourcePh
     if plan.mode then compare = WhiteBalance.writeMode(context, catalog, photo, plan.mode, check, warningPhotoId) end
     if next(written) then
         CatalogWrite.developSettings(context, catalog, photo, "Set Develop Settings", function()
-            local reading = DevelopReadBack.read(photo)
+            local reading
+            if plan.cropBasis then
+                local frame
+                frame, reading = ImageFrame.confirmInGate(
+                    plan.cropBasis,
+                    photo,
+                    function(current, read) return ImageFrame.cropBasis(current, read, plan.cropBasis.relative_to) end
+                )
+                if frame.warning then context:warn(frame.warning) end
+            else
+                reading = DevelopReadBack.read(photo)
+            end
             check(reading)
             local saved = reading.settings
             local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), saved, written)
@@ -1306,7 +1318,9 @@ end
 function DevelopHandler.setDevelopSettings(args, context)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local written = writeSettings(context, catalog, photo, settingsPlan(args.settings))
+    local plan = settingsPlan(args.settings)
+    plan.cropBasis = args.crop_basis
+    local written = writeSettings(context, catalog, photo, plan)
     local checked = DevelopReadBack.check(context, catalog, { written })
     local failed, unknown = DevelopReadBack.classify(checked)
     local report = DevelopReadBack.report(checked, { photo_id = checked[1].photo_id, settings = checked[1].stored })

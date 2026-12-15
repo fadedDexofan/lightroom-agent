@@ -69,30 +69,39 @@ function BrushStrokes.parseStrokes(strokes)
     return parsed
 end
 
-function BrushStrokes.storedPath(frame, stroke, field, radiusKey)
+function BrushStrokes.storedPath(frame, stroke, radiusKey)
     local stored = { points = {}, radius = rounded(frame.longEdgeToStored(stroke[radiusKey]), STORED_SCALE) }
-    if stored.radius <= 0 then fail(field .. "." .. radiusKey .. " is too small to paint") end
-    local count = 1
     for index, point in ipairs(stroke.points) do
         local x, y = frame.toStored(point.x, point.y)
         stored.points[index] = { x = x, y = y }
-        if index > 1 then
-            count = count + stepsBetween(stored.points[index - 1], stored.points[index], stored.radius)
-        end
+    end
+    return stored
+end
+
+function BrushStrokes.requirePaintable(stored, field, radiusKey)
+    if stored.radius <= 0 then fail(field .. "." .. radiusKey .. " is too small to paint") end
+    local count = 1
+    for index = 2, #stored.points do
+        count = count + stepsBetween(stored.points[index - 1], stored.points[index], stored.radius)
     end
     requireDabBudget(field, count, stored.radius)
-    return stored
 end
 
 function BrushStrokes.toStoredFrame(strokes, frame)
     local mapped = {}
     for index, stroke in ipairs(strokes) do
-        local stored = BrushStrokes.storedPath(frame, stroke, "strokes[" .. index .. "]", "radius")
+        local stored = BrushStrokes.storedPath(frame, stroke, "radius")
         stored.flow, stored.centerWeight = stroke.flow, stroke.centerWeight
         stored.density, stored.erase = stroke.density, stroke.erase
         mapped[index] = stored
     end
     return mapped
+end
+
+function BrushStrokes.requirePaintableStrokes(strokes)
+    for index, stroke in ipairs(strokes) do
+        BrushStrokes.requirePaintable(stroke, "strokes[" .. index .. "]", "radius")
+    end
 end
 
 local function clampUnit(value) return math.min(1, math.max(0, value)) end

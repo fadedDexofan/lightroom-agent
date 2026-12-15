@@ -6845,6 +6845,79 @@ describe("HandlerDevelop.setDevelopSettingsBatch", function()
 end)
 
 describe("HandlerDevelop.setDevelopSettings", function()
+    for _, case in ipairs({
+        { relative = "crop", change = "crop", refuses = true },
+        { relative = "crop", change = "mirror", refuses = true },
+        { relative = "crop", change = "warp" },
+        { change = "orientation", refuses = true },
+        { relative = "photo", change = "size", refuses = true },
+        { relative = "photo", change = "crop" },
+        { relative = "photo", change = "warp" },
+    }) do
+        local mode = case.relative or "default"
+        it("checks the " .. mode .. " crop basis inside the write gate after a change of " .. case.change, function()
+            local meta = {
+                id = "1",
+                orientation = "AB",
+                dimensions = { width = 1500, height = 1000 },
+                developSettings = { CropLeft = 0.2, CropRight = 0.8 },
+            }
+            local photo = helper.fakePhoto(meta)
+            local catalog, Handler = setup({ photos = { photo } })
+            package.loaded["develop/HandlerCrop"] = nil
+            local context = helper.requestContext()
+            local plan = require("develop/HandlerCrop").plan({
+                photo_id = "1",
+                relative_to = case.relative,
+                rectangle = { left = 0, top = 0, right = 0.4, bottom = 1 },
+                angle = 0,
+            }, helper.requestContext())
+            local gate = catalog.withWriteAccessDo
+            catalog.withWriteAccessDo = function(...)
+                if case.change == "crop" then
+                    meta.developSettings.CropLeft = 0.3
+                elseif case.change == "mirror" then
+                    meta.orientation = "BA"
+                elseif case.change == "orientation" then
+                    meta.orientation = "BC"
+                    meta.dimensions = { width = 1000, height = 1500 }
+                elseif case.change == "size" then
+                    meta.dimensions = { width = 3000, height = 2000 }
+                else
+                    meta.developSettings.PerspectiveVertical = 12
+                end
+                return gate(...)
+            end
+            local function write()
+                return Handler.setDevelopSettings({
+                    photo_id = "1",
+                    settings = plan.settings,
+                    crop_basis = plan.crop_basis,
+                }, context)
+            end
+
+            if case.refuses then
+                assert.are.equal(
+                    "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview",
+                    helper.failedOf(write)
+                )
+                assert.is_nil(photo:getRawMetadata("__appliedHistoryName"))
+            else
+                write()
+                assert.are.equal("Set Develop Settings", photo:getRawMetadata("__appliedHistoryName"))
+                if case.change == "warp" then
+                    assert.are.equal(1, #context.warnings)
+                    assert.matches("PerspectiveVertical 12", context.warnings[1], 1, true)
+                else
+                    assert.are.same(
+                        { CropLeft = 0, CropTop = 0, CropRight = 0.4, CropBottom = 1, CropAngle = 0 },
+                        photo:getRawMetadata("__appliedSettings")
+                    )
+                end
+            end
+        end)
+    end
+
     it("names the history step", function()
         local photo = helper.fakePhoto({ id = "1" })
         local _, Handler = setup({ photos = { photo } })

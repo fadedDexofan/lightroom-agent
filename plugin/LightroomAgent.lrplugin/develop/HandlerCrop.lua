@@ -18,8 +18,8 @@ local function stated(frame, args)
     return { center = crop.center, width = crop.width * scale, height = crop.height * scale, angle = crop.angle }
 end
 
-local function cropFor(read, args)
-    if args.relative_to ~= "crop" then return stated(read, args) end
+local function cropFor(read, basis, args)
+    if not basis.crop then return stated(read, args) end
     local current = ImageFrame.currentCrop(read)
     local inner = stated({ dimensions = { width = current.width, height = current.height } }, args)
     return ImageFrame.withinCrop(read, current, inner)
@@ -38,24 +38,25 @@ local function described(photo, read, crop)
     }
 end
 
-local function opened(photoId, context)
+local function opened(photoId)
     local catalog = LrApplication.activeCatalog()
     local photo = PhotoLookup.requireOne(catalog, photoId)
     local read = ImageFrame.read(catalog, photo)
-    local warning = ImageFrame.of(read).warning
-    if warning then context:warn(warning) end
-    return photo, read
+    return photo, read, ImageFrame.of(read)
 end
 
 function Handler.read(args, context)
-    local photo, read = opened(args.photo_ids[1], context)
+    local photo, read, frame = opened(args.photo_ids[1])
+    if frame.warning then context:warn(frame.warning) end
     return described(photo, read, ImageFrame.currentCrop(read))
 end
 
-function Handler.plan(args, context)
-    local photo, read = opened(args.photo_id, context)
-    local crop = cropFor(read, args)
+function Handler.plan(args)
+    local photo, read, frame = opened(args.photo_id)
+    local basis = ImageFrame.cropBasis(frame, read, args.relative_to or "photo")
+    local crop = cropFor(read, basis, args)
     local plan = described(photo, read, crop)
+    plan.crop_basis = basis
     plan.settings = ImageFrame.cropSettingsFor(read, crop)
     return plan
 end

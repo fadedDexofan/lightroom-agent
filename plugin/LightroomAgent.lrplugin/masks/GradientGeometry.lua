@@ -19,7 +19,6 @@ local STORED_COORDINATES = {
     [LINEAR] = { "FullX", "FullY", "ZeroX", "ZeroY" },
     [RADIAL] = { "Angle", "Left", "Right", "Top", "Bottom", "Feather" },
 }
-local POINT_FIELDS = { [LINEAR] = { "start", "end" }, [RADIAL] = { "center" } }
 local OTHER_SHAPE = { [LINEAR] = RADIAL, [RADIAL] = LINEAR }
 
 local AREA_INSIDE = "inside"
@@ -43,18 +42,6 @@ local function givenFields(args, fields)
         changes[field] = args[field]
     end
     return changes
-end
-
-local function copyGeometry(geometry)
-    local copy = {}
-    for key, value in pairs(geometry) do
-        if type(value) == "table" then
-            copy[key] = { x = value.x, y = value.y }
-        else
-            copy[key] = value
-        end
-    end
-    return copy
 end
 
 local function samePoint(left, right)
@@ -103,11 +90,15 @@ function GradientGeometry.parseUpdate(args) return { toolId = args.tool_id, chan
 
 local function round(value) return math.floor(value * STORED_SCALE + 0.5) / STORED_SCALE end
 
-local function mappedPoints(shape, geometry, mapPoint)
-    local carried = copyGeometry(geometry)
-    for _, field in ipairs(POINT_FIELDS[shape]) do
-        local x, y = mapPoint(geometry[field].x, geometry[field].y)
-        carried[field] = { x = round(x), y = round(y) }
+local function mappedPoints(geometry, mapPoint)
+    local carried = {}
+    for field, value in pairs(geometry) do
+        if type(value) == "table" then
+            local x, y = mapPoint(value.x, value.y)
+            carried[field] = { x = round(x), y = round(y) }
+        else
+            carried[field] = value
+        end
     end
     return carried
 end
@@ -120,21 +111,21 @@ local function turnWithin45(rotation)
     return turn > 0 and turn - QUARTER_TURN_DEGREES or turn + QUARTER_TURN_DEGREES, true
 end
 
-function GradientGeometry.toStoredFrame(shape, geometry, frame)
-    local stored = mappedPoints(shape, geometry, frame.toStored)
-    if shape == RADIAL then
-        stored.width = geometry.width * frame.displayedSize.width / frame.storedSize.width
-        stored.height = geometry.height * frame.displayedSize.height / frame.storedSize.height
-        stored.rotation = round(frame.turnToStored(geometry.rotation))
-    end
+function GradientGeometry.toStoredFrame(geometry, frame)
+    local stored = mappedPoints(geometry, frame.toStored)
+    if geometry.width then stored.width = geometry.width * frame.displayedSize.width / frame.storedSize.width end
+    if geometry.height then stored.height = geometry.height * frame.displayedSize.height / frame.storedSize.height end
+    if geometry.rotation then stored.rotation = round(frame.turnToStored(geometry.rotation)) end
     return stored
 end
 
+local function displayedTurn(rotation, frame) return turnWithin45(round(frame.turnToDisplayed(rotation))) end
+
 function GradientGeometry.toDisplayedFrame(shape, geometry, frame)
-    local displayed = mappedPoints(shape, geometry, frame.toDisplayed)
+    local displayed = mappedPoints(geometry, frame.toDisplayed)
     if shape == RADIAL then
         local width, height = geometry.width * frame.storedSize.width, geometry.height * frame.storedSize.height
-        local turn, swapped = turnWithin45(round(frame.turnToDisplayed(geometry.rotation)))
+        local turn, swapped = displayedTurn(geometry.rotation, frame)
         if swapped then
             width, height = height, width
         end
@@ -146,6 +137,21 @@ function GradientGeometry.toDisplayedFrame(shape, geometry, frame)
 end
 
 function GradientGeometry.shapeOf(component) return SHAPE_OF_WHAT[component.What] end
+
+local function radialGeometry(component, ratio)
+    local radians = math.rad(component.Angle)
+    local cosine, sine = math.cos(radians), math.sin(radians)
+    local boxHalfWidth = (component.Right - component.Left) / 2 * ratio
+    local boxHalfHeight = (component.Bottom - component.Top) / 2
+    return {
+        center = { x = (component.Left + component.Right) / 2, y = (component.Top + component.Bottom) / 2 },
+        width = 2 * math.abs(boxHalfWidth * cosine + boxHalfHeight * sine) / ratio,
+        height = 2 * math.abs(boxHalfHeight * cosine - boxHalfWidth * sine),
+        rotation = component.Angle,
+        feather = component.Feather,
+        area = MaskTypes.polarityOf(component) and AREA_OUTSIDE or AREA_INSIDE,
+    }
+end
 
 function GradientGeometry.geometryOf(component, ratio)
     local shape = GradientGeometry.shapeOf(component)
@@ -160,22 +166,11 @@ function GradientGeometry.geometryOf(component, ratio)
                 ["end"] = { x = round(component.ZeroX), y = round(component.ZeroY) },
             }
     end
-    local radians = math.rad(component.Angle)
-    local cosine, sine = math.cos(radians), math.sin(radians)
-    local boxHalfWidth = (component.Right - component.Left) / 2 * ratio
-    local boxHalfHeight = (component.Bottom - component.Top) / 2
-    return shape,
-        {
-            center = {
-                x = round((component.Left + component.Right) / 2),
-                y = round((component.Top + component.Bottom) / 2),
-            },
-            width = round(2 * math.abs(boxHalfWidth * cosine + boxHalfHeight * sine) / ratio),
-            height = round(2 * math.abs(boxHalfHeight * cosine - boxHalfWidth * sine)),
-            rotation = round(component.Angle),
-            feather = round(component.Feather),
-            area = MaskTypes.polarityOf(component) and AREA_OUTSIDE or AREA_INSIDE,
-        }
+    local radial = radialGeometry(component, ratio)
+    radial.center = { x = round(radial.center.x), y = round(radial.center.y) }
+    radial.width, radial.height = round(radial.width), round(radial.height)
+    radial.rotation, radial.feather = round(radial.rotation), round(radial.feather)
+    return shape, radial
 end
 
 function GradientGeometry.mergeChanges(shape, geometry, changes, operation)
@@ -214,12 +209,28 @@ function GradientGeometry.mergeChanges(shape, geometry, changes, operation)
             )
         )
     end
-    local merged = copyGeometry(geometry)
+    local merged = givenFields(geometry, SHAPE_FIELDS[shape])
     for field, value in pairs(changes) do
         merged[field] = value
     end
     validateGeometry(shape, merged)
     return merged
+end
+
+function GradientGeometry.storedResize(component, changes, frame)
+    local _, swapped = displayedTurn(round(component.Angle), frame)
+    local ratio = frame.storedSize.width / frame.storedSize.height
+    local resize = givenFields(changes, ALL_FIELDS)
+    if swapped then
+        resize.width = changes.height and changes.height / ratio
+        resize.height = changes.width and changes.width * ratio
+    end
+    return GradientGeometry.mergeChanges(
+        RADIAL,
+        radialGeometry(component, ratio),
+        resize,
+        MaskTypes.operationOf(component)
+    )
 end
 
 local function placeGeometry(shape, component, geometry, ratio)

@@ -106,6 +106,7 @@ return {
         write_exports = { "export/HandlerExport", "exportPhotos" },
         write_profile = { "develop/HandlerDevelop", "setProfile" },
     },
+    FRAME_CHANGED = "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview",
     REFUSED_WHILE_CROPPING = { "apply_auto_adjustments", "apply_denoise", "apply_develop_snapshot", "apply_guided_upright", "create_range_mask", "create_spot", "create_virtual_copies", "delete_develop_snapshot", "delete_spot", "enhance_photo", "get_lens_blur", "list_spots", "read_develop_ranges", "remove_distracting_people", "remove_photos_from_catalog", "render_copy", "reset_develop_adjustments", "set_lens_blur", "set_process_version", "set_reflection_removal", "set_treatment", "show_module", "start_slideshow", "stop_slideshow", "update_spot" },
     DEVELOP_KEYS = {
         {
@@ -516,5 +517,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.8.1",
-    BUILD = "d3d1ed66bce8a047",
+    BUILD = "c90b4c260ce4a611",
 }

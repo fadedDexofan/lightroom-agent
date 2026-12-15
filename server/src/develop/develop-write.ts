@@ -117,26 +117,21 @@ function refusalFor(settings: Record<string, unknown>, stored: Record<string, un
 }
 
 export async function writeDevelopSettings(
-  photoId: Input,
-  settings: Record<string, unknown>,
+  write: { photo_id: Input; settings: Record<string, unknown>; crop_basis?: unknown },
   dispatcher: Pick<Dispatcher, "call">,
   budgetMs: number,
   options?: CallOptions,
 ): Promise<PluginReply> {
   const deadline = performance.now() + budgetMs;
-  const read = await judgedAll([{ photo_id: photoId, settings }], dispatcher, budgetMs, options);
+  const { photo_id: photoId } = write;
+  const read = await judgedAll([write], dispatcher, budgetMs, options);
   if ("reply" in read) return read.reply;
   const [item] = read.judged;
   if ("remaining" in item) return { result: { remaining: [photoId] } };
   if ("notFound" in item) return { result: { not_found: [photoId] } };
   if ("unread" in item) return { result: { failed: [{ photo_id: item.known, reason: item.unread }] } };
   if ("refused" in item) return { error: item.refused, effect: "none" };
-  return await dispatcher.call(
-    "write_develop_settings",
-    { photo_id: photoId, settings },
-    deadline - performance.now(),
-    options,
-  );
+  return await dispatcher.call("write_develop_settings", write, deadline - performance.now(), options);
 }
 
 export async function setDevelopSettings(
@@ -146,7 +141,7 @@ export async function setDevelopSettings(
   options?: CallOptions,
 ): Promise<PluginReply> {
   const { settings, rounded } = roundToPrecision(args.settings);
-  const reply = await writeDevelopSettings(args.photo_ids[0], settings, dispatcher, budgetMs, options);
+  const reply = await writeDevelopSettings({ photo_id: args.photo_ids[0], settings }, dispatcher, budgetMs, options);
   return withWarnings(reply, roundingNote(rounded));
 }
 

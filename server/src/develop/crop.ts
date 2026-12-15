@@ -22,6 +22,7 @@ export interface CropArgs {
 
 interface PlannedCrop {
   settings: Record<string, number>;
+  crop_basis: unknown;
   rectangle: Rectangle;
   angle: number;
   size: { width: number; height: number };
@@ -58,8 +59,13 @@ export async function setCrop(
     return { error: `This frame needs ${needs.join("; ")}; nothing was written`, effect: "none" };
   }
   const written = withWarnings(
-    await writeDevelopSettings(photoId, settings, dispatcher, deadline - performance.now(), options),
-    [...(plan.result?.warnings ?? []), ...roundingNote(requested.rounded)],
+    await writeDevelopSettings(
+      { photo_id: photoId, settings, crop_basis: planned.crop_basis },
+      dispatcher,
+      deadline - performance.now(),
+      options,
+    ),
+    roundingNote(requested.rounded),
   );
   if (finishReply(false, written).outcome !== "done") return written;
   const { rectangle, angle, size } = planned;

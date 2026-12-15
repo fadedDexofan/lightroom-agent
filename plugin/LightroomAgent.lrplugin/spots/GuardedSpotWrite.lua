@@ -261,7 +261,7 @@ local function ellipse(stored)
 end
 
 local function storedOf(frame, request)
-    if request.stroke then return BrushStrokes.storedPath(frame, request.stroke, "stroke", "size") end
+    if request.stroke then return BrushStrokes.storedPath(frame, request.stroke, "size") end
     local x, y = frame.toStored(request.position.x, request.position.y)
     local stored = { x = x, y = y, size = frame.longEdgeToStored(request.size) }
     if request.source then
@@ -751,7 +751,9 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
     requireAdmissible(route, previousSpots, reading.settings)
     requireCurrent(photo)
     requireTime(context, route, request)
-    local planned = storedOf(ImageFrame.forPhoto(catalog, photo), request)
+    local function map(frame) return storedOf(frame, request) end
+    local planned = map(ImageFrame.forPhoto(catalog, photo))
+    if request.stroke then BrushStrokes.requirePaintable(planned, "stroke", "size") end
     local admission = MaskWriteAdmission.status(catalog)
     local state = { earlier = {} }
     state.written = GuardedSettingsWrite.submit(context, catalog, photo, SPOTS, {
@@ -765,15 +767,8 @@ function GuardedSpotWrite.create(context, catalog, photo, request)
                 settings.ProcessVersion,
                 request.stroke and "strokes" or "spots"
             )
-            state.frame = ImageFrame.of(ImageFrame.readInGate(photo))
-            local stored = storedOf(state.frame, request)
-            if not JsonValue.equal(planned, stored) then
-                Reply.refuse(
-                    "The photo's crop or orientation changed while the call waited for the catalog; read the"
-                        .. " position from a fresh preview"
-                )
-            end
-            state.entry = route.entry(request, stored)
+            state.frame = ImageFrame.confirmInGate(planned, photo, map)
+            state.entry = route.entry(request, planned)
             local areas = deepClone(previous.RetouchAreas or {})
             areas[#areas + 1] = state.entry
             return { RetouchAreas = areas }

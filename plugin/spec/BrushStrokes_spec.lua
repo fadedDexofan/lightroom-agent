@@ -229,7 +229,9 @@ describe("BrushStrokes.toStoredFrame", function()
     end
 
     local function stored(strokes, frame)
-        return BrushStrokes.toStoredFrame(BrushStrokes.parseStrokes(strokes), frame or frameOf("AB"))
+        local mapped = BrushStrokes.toStoredFrame(BrushStrokes.parseStrokes(strokes), frame or frameOf("AB"))
+        BrushStrokes.requirePaintableStrokes(mapped)
+        return mapped
     end
 
     it("budgets dabs on the stored radius, so a hard brush on a long path is refused", function()

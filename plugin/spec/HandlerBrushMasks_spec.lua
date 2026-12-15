@@ -37,6 +37,23 @@ local function existingBrush()
 end
 
 describe("HandlerBrushMasks.createBrushMask", function()
+    for _, method in ipairs({ "createBrushMask", "addBrushStrokes" }) do
+        it(method .. " refuses a crop change before the write", function()
+            local Handler, stores, _, catalog = setup({ photos = { { id = "1", entries = existingBrush() } } })
+            local args = createRequest()
+            if method == "addBrushStrokes" then args.tool_id = "C1T1" end
+            Store.expectMovedFrame(catalog, stores["1"], function() Handler[method](args) end)
+        end)
+    end
+
+    it("reports the warp that appeared while waiting to paint", function()
+        local Handler, stores, _, catalog = setup()
+        Store.beforeWrite(catalog, function() stores["1"].settings.PerspectiveVertical = 12 end)
+        local context = helper.requestContext()
+        Handler.createBrushMask(createRequest(), context)
+        assert.matches("PerspectiveVertical 12", context.warnings[1], 1, true)
+    end)
+
     it(
         "writes the requested adjustments into the new mask as Lightroom stores them, in the one guarded write",
         function()
@@ -201,6 +218,7 @@ describe("HandlerBrushMasks.createBrushMask", function()
         )
 
         assert.is_truthy(message:find("dabs along its path", 1, true))
+        assert.are.equal(0, stores["1"].readsInsideWrite)
         assert.are.equal(0, #stores["1"].writes)
     end)
 
@@ -406,6 +424,7 @@ describe("HandlerBrushMasks.addBrushStrokes", function()
         )
 
         assert.is_truthy(message:find("dabs along its path", 1, true))
+        assert.are.equal(0, stores["1"].readsInsideWrite)
         assert.are.equal(0, #stores["1"].writes)
     end)
 
