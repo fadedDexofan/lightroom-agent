@@ -74,7 +74,7 @@ export async function inputBatch<T>(
     try {
       const input = inputs[reached];
       const item = await read(input, left + BATCH_REPLY_RESERVE_MS);
-      if ("failed" in item && performance.now() >= deadline) break;
+      if ("failed" in item && reached > 0 && performance.now() >= deadline) break;
       if ("notFound" in item) batch.notFound.push(item.notFound);
       else if ("failed" in item) fail(item.failed);
       else if ("value" in item && (await accept(item.value, fail, input)) === false) break;
