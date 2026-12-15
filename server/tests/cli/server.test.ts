@@ -659,6 +659,11 @@ describe('createMcpServer', () => {
         'lapses 300 s',
       ],
       create_brush_mask: ['more than 2,000 dabs'],
+      get_subject_box: [
+        'The box comes from the computed Subject components',
+        'A pending or failed Subject beside a computed one is left out, and a reply with a box names each one in a warning',
+        "a pending one as not computed yet and a failed one with Lightroom's ErrorReason",
+      ],
       match_photo_style: [
         'Each target keeps its own exposure (Exposure2012), sharpening (Sharpness and the Sharpen keys) and noise reduction',
         'tone apart from exposure',
