@@ -101,10 +101,11 @@ describe("HandlerRangeMasks.createRangeMask", function()
     )
 
     it("writes a luminance range as a new mask and returns the stored range", function()
-        local Handler, stores = setup({ photos = { { id = "1", transformWrite = lightroomFillsDepthInfo } } })
+        local Handler, stores, calls = setup({ photos = { { id = "1", transformWrite = lightroomFillsDepthInfo } } })
 
         local result = Handler.createRangeMask(luminanceRequest({ name = "Highlights" }))
 
+        assert.are.same({}, calls.modules)
         local written = stores["1"].writes[1]
         assert.are.equal(1, #written)
         assert.are.equal("Highlights", written[1].CorrectionName)
@@ -139,10 +140,11 @@ describe("HandlerRangeMasks.createRangeMask", function()
     end)
 
     it("writes a color range with exactly one PointModels entry", function()
-        local Handler, stores = setup()
+        local Handler, stores, calls = setup()
 
         local result = Handler.createRangeMask(colorRequest())
 
+        assert.are.same({}, calls.modules)
         local range = stores["1"].writes[1][1].CorrectionMasks[1].CorrectionRangeMask
         assert.are.equal(1, range.Type)
         assert.are.equal(0.4, range.ColorAmount)
@@ -255,11 +257,50 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.are.equal(written[2].CorrectionID, result.mask_id)
     end)
 
-    it("writes a depth range as a new mask and returns the stored range", function()
-        local Handler, stores = setup({ photos = { { id = "1", transformWrite = lightroomFillsDepthInfo } } })
+    it("writes and confirms depth with the photo active in Develop, then restores the view", function()
+        local Handler, stores, calls, catalog, photos = setup({
+            photos = { { id = "2" }, { id = "1", transformWrite = lightroomFillsDepthInfo, lagReadsAfterWrite = 1 } },
+        })
+        local target = photos[2]
+        local selection = catalog.getTargetPhotos
+        catalog.getTargetPhotos = function(...)
+            assert.is_false(stores["1"].insideWrite)
+            return selection(...)
+        end
+        local sources = { "collection" }
+        catalog.getActiveSources = function() return sources end
+        catalog.setActiveSources = function(_, shown) sources = shown end
+        local selectPhotos = catalog.setSelectedPhotos
+        catalog.setSelectedPhotos = function(self, photo, selected)
+            if photo == target and sources[1] == "collection" then
+                helper.clock = helper.clock + 3
+                return
+            end
+            selectPhotos(self, photo, selected)
+        end
+        local observations = {}
+        local function observe(step)
+            local module = calls.modules[#calls.modules] or "library"
+            observations[step] = { module, catalog:getTargetPhoto().localIdentifier }
+        end
+        local apply, read = target.applyDevelopSettings, target.getDevelopSettings
+        target.applyDevelopSettings = function(...)
+            observe("write")
+            return apply(...)
+        end
+        target.getDevelopSettings = function(...)
+            local settings = read(...)
+            if settings.MaskGroupBasedCorrections then observe("confirmed") end
+            return settings
+        end
 
         local result = Handler.createRangeMask(depthRequest({ name = "Subject" }))
 
+        assert.are.same({ write = { "develop", "1" }, confirmed = { "develop", "1" } }, observations)
+        assert.are.same({ "develop", "library" }, calls.modules)
+        assert.are.same({ "collection" }, sources)
+        assert.are.equal(photos[1], catalog:getTargetPhoto())
+        assert.are.same(photos, catalog:getTargetPhotos())
         local written = stores["1"].writes[1]
         assert.are.equal(1, #written)
         assert.are.equal("Subject", written[1].CorrectionName)
@@ -272,13 +313,117 @@ describe("HandlerRangeMasks.createRangeMask", function()
         assert.is_nil(result.color)
     end)
 
+    it("waits for the depth sample when the first read only echoes the written range", function()
+        local Handler, stores, _, _, photos = setup({ photos = { { id = "1", entries = existingGradient() } } })
+        local store = stores["1"]
+        local read = photos[1].getDevelopSettings
+        photos[1].getDevelopSettings = function(...)
+            local settings = read(...)
+            if #store.writes == 1 and store.readsSinceWrite == 1 then lightroomFillsDepthInfo(store.entries, 1) end
+            return settings
+        end
+
+        local result = Handler.createRangeMask(depthRequest({ mask_id = "C1", mode = "add" }))
+
+        assert.are.equal("depth", result.type)
+        assert.are.equal(2, store.readsSinceWrite)
+        assert.are.equal(1, #store.writes)
+    end)
+
+    for _, change in ipairs({
+        {
+            what = "Lightroom leaves Develop",
+            switch = function() (import "LrApplicationView").switchToModule("library") end,
+            reason = "Develop",
+        },
+        {
+            what = "another photo joins the selection",
+            switch = function(catalog, photos) catalog:setSelectedPhotos(photos[2], photos) end,
+            reason = "only one selected",
+        },
+    }) do
+        it("refuses depth without writing when " .. change.what .. " during the settle", function()
+            local Handler, stores, _, catalog, photos = setup({
+                photos = { { id = "2" }, { id = "1", transformWrite = lightroomFillsDepthInfo } },
+            })
+            local tasks = import "LrTasks"
+            local sleep = tasks.sleep
+            tasks.sleep = function(seconds)
+                sleep(seconds)
+                if seconds == 0.5 then change.switch(catalog, photos) end
+            end
+
+            local message = helper.failedOf(function() Handler.createRangeMask(depthRequest()) end)
+
+            assert.is_truthy(message:find(change.reason, 1, true))
+            assert.are.equal(0, stores["1"].attempts)
+            assert.are.equal(photos[1], catalog:getTargetPhoto())
+        end)
+
+        for _, raises in ipairs({ false, true }) do
+            local step = raises and "a failed depth read" or "depth confirmation"
+            it("answers unknown when " .. change.what .. " during " .. step, function()
+                local Handler, stores, _, catalog, photos = setup({
+                    photos = { { id = "2" }, { id = "1", transformWrite = lightroomFillsDepthInfo } },
+                })
+                local read = photos[2].getDevelopSettings
+                photos[2].getDevelopSettings = function(...)
+                    local settings = read(...)
+                    if settings.MaskGroupBasedCorrections then
+                        change.switch(catalog, photos)
+                        if raises then error("saved settings unavailable", 0) end
+                    end
+                    return settings
+                end
+
+                local message = helper.unknownOf(function() Handler.createRangeMask(depthRequest()) end)
+
+                assert.is_truthy(message:find(change.reason, 1, true))
+                assert.is_nil(message:find("no depth map", 1, true))
+                assert.are.equal(1, #stores["1"].writes)
+                assert.are.equal(photos[1], catalog:getTargetPhoto())
+            end)
+        end
+    end
+
+    it("answers unknown if the active photo changes as the depth write gate returns", function()
+        local Handler, stores, _, catalog, photos = setup({ photos = { { id = "2" }, { id = "1" } } })
+        local write = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(...)
+            local result = write(...)
+            catalog:setSelectedPhotos(photos[1], { photos[1] })
+            return result
+        end
+
+        local message = helper.unknownOf(function() Handler.createRangeMask(depthRequest()) end)
+
+        assert.is_truthy(message:find("only one selected", 1, true))
+        assert.is_nil(message:find("no depth map", 1, true))
+        assert.are.equal(1, #stores["1"].writes)
+        assert.are.same(photos, catalog:getTargetPhotos())
+    end)
+
+    it("refuses depth before switching photos if there is no time to open and settle the photo", function()
+        local Handler, stores, calls = setup({ photos = { { id = "1", transformWrite = lightroomFillsDepthInfo } } })
+
+        local message = helper.failedOf(
+            function() Handler.createRangeMask(depthRequest(), helper.requestContext(30)) end
+        )
+
+        assert.is_truthy(message:find("too little time", 1, true))
+        assert.are.same({}, calls.modules)
+        assert.are.equal(0, stores["1"].attempts)
+    end)
+
     it("refuses a depth range on a photo without a depth map and restores the previous masks", function()
-        local Handler, stores = setup({ photos = { { id = "1", entries = existingGradient() } } })
+        local Handler, stores, calls = setup({ photos = { { id = "1", entries = existingGradient() } } })
 
         local message = helper.failedOf(function() Handler.createRangeMask(depthRequest()) end)
 
         assert.is_truthy(message:find("no depth map for this photo", 1, true))
-        assert.is_truthy(message:find("open it there as the active photo", 1, true))
+        assert.is_truthy(message:find("depth photo", 1, true))
+        assert.is_nil(message:find("Develop", 1, true))
+        assert.are.same({ "develop", "library" }, calls.modules)
         assert.is_truthy(message:find("previous masks were restored", 1, true))
         assert.are.equal(2, #stores["1"].writes)
         assert.are.equal(1, #stores["1"].entries)

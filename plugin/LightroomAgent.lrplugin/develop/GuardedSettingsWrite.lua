@@ -3,6 +3,7 @@ local LrTasks = import "LrTasks"
 local PluginLoader = require "PluginLoader"
 local CatalogWrite = PluginLoader.load "catalog/CatalogWrite"
 local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local DevelopSession = PluginLoader.load "develop/DevelopSession"
 
 local GuardedSettingsWrite = {}
 
@@ -76,9 +77,15 @@ local function pollUntil(catalog, photo, part, read, seconds, problemsOf)
     end
 end
 
-function GuardedSettingsWrite.readBack(catalog, photo, part, problemsOf)
+function GuardedSettingsWrite.readBack(catalog, photo, part, problemsOf, requirePhoto)
     if part.settleSeconds then LrTasks.sleep(part.settleSeconds) end
-    return pollUntil(catalog, photo, part, GuardedSettingsWrite.read, part.readBackSeconds, problemsOf)
+    local read = GuardedSettingsWrite.read
+    if requirePhoto then
+        read = function(...)
+            return DevelopSession.readBackWith(requirePhoto, catalog, photo, GuardedSettingsWrite.read, ...)
+        end
+    end
+    return pollUntil(catalog, photo, part, read, part.readBackSeconds, problemsOf)
 end
 
 function GuardedSettingsWrite.restore(context, catalog, photo, part, previous)
@@ -110,6 +117,7 @@ end
 
 function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
     local previous, payload, sent, reading
+    if spec.requirePhoto then spec.requirePhoto(catalog, photo, spec.description) end
     local mark = context.ledger:mark()
     local wrote, writeError = LrTasks.pcall(spec.write, context, catalog, photo, spec.description, function()
         reading = DevelopReadBack.read(photo)
@@ -143,8 +151,10 @@ function GuardedSettingsWrite.submit(context, catalog, photo, part, spec)
         return result
     end
     result.written = context.ledger:mark()
-    local read, actual, problems = LrTasks.pcall(GuardedSettingsWrite.readBack, catalog, photo, part, spec.mismatches)
+    local read, actual, problems =
+        LrTasks.pcall(GuardedSettingsWrite.readBack, catalog, photo, part, spec.mismatches, spec.requirePhoto)
     if not read then
+        DevelopSession.rethrowSwitch(actual)
         result.problems = { "the " .. part.noun .. " could not be read back: " .. tostring(actual) }
     else
         result.actual, result.problems = actual, problems

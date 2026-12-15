@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   certificationResult,
@@ -241,10 +242,15 @@ async function check({
     if (spot) entry.catalog = { before: await flushedTrace(photoId) };
     const waited = Date.now();
     const shows = expectsChange ? (before, current) => renderPasses(render(before, current)) : () => true;
-    const { answer, answered, pixels } = await observeCall(session, photoId, call, {
+    const { answer, answered, pixels, rangeView } = await observeCall(session, photoId, call, {
+      rangeLog:
+        name === DEPTH_STEP || name === "luminance range"
+          ? path.join(os.homedir(), "Documents", "LrClassicLogs", "LightroomAgent.log")
+          : undefined,
       readOnAnswer: spot ? readRaw : undefined,
       measure: render ? { settleMs: RENDER_WAIT_CAP_MS, shows, ...SETTLED } : undefined,
     });
+    if (rangeView) entry.rangeView = rangeView;
     if (spot) entry.answered = answered;
     if (render) {
       entry.render_wait_ms = Date.now() - waited;
@@ -479,16 +485,18 @@ await check({
   ),
 });
 if (depthPhoto !== null) {
+  let copy;
   await check({
     name: DEPTH_STEP,
-    photoId: String(depthPhoto),
+    setup: async () => (copy = await createCopy(String(depthPhoto), DEPTH_STEP)),
     added: 1,
-    call: tool("create_range_mask", {
-      photo_ids: [String(depthPhoto)],
-      type: "depth",
-      depth: { min: 0, max: 0.3 },
-      adjustments: { local_Exposure: -1 },
-    }),
+    call: () =>
+      session.tool("create_range_mask", {
+        photo_ids: [copy],
+        type: "depth",
+        depth: { min: 0, max: 0.3 },
+        adjustments: { local_Exposure: -1 },
+      }),
     render: regionsChange(
       [
         { name: "near", x0: 0.55, y0: 0.88, x1: 0.95, y1: 0.98 },

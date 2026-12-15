@@ -16,6 +16,7 @@ local MaskWriteAdmission = PluginLoader.load "masks/MaskWriteAdmission"
 local GuardedMaskWrite = {}
 
 local READ_BACK_TIMEOUT_SECONDS = 3
+GuardedMaskWrite.RESERVE_SECONDS = 2 * (CatalogWrite.WAIT_SECONDS + READ_BACK_TIMEOUT_SECONDS)
 
 local PAINT_WHAT = BrushStrokes.PAINT_WHAT
 local LOCAL_ADJUSTMENT_PREFIX = "Local"
@@ -585,6 +586,7 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
     local written = GuardedSettingsWrite.submit(context, catalog, photo, MASKS, {
         description = spec.description,
         write = CatalogWrite.developSettings,
+        requirePhoto = spec.requirePhoto,
         build = function(previous, settings)
             requireNamed(previous)
             proposed = spec.build(previous, settings)
@@ -594,12 +596,9 @@ function GuardedMaskWrite.submit(context, catalog, photo, spec)
         mismatches = function(actual) return spec.mismatches(proposed, actual) end,
     })
     if written.rejected then Reply.refuse(written.problems[1]) end
-    local mismatches = written.problems
-    if #mismatches == 0 and proposed ~= nil and spec.readBackProblem then
-        local problem = spec.readBackProblem(written.actual)
-        if problem then mismatches = { problem } end
+    if #written.problems > 0 then
+        failAfterRollback(context, catalog, photo, written.previous, written.problems, written.mark)
     end
-    if #mismatches > 0 then failAfterRollback(context, catalog, photo, written.previous, mismatches, written.mark) end
     return { previous = written.previous, entries = written.actual, reading = written.reading }
 end
 
@@ -608,6 +607,7 @@ function GuardedMaskWrite.apply(context, catalog, photo, spec)
     local admission = MaskWriteAdmission.status(catalog)
     return GuardedMaskWrite.submit(context, catalog, photo, {
         description = spec.description,
+        requirePhoto = spec.requirePhoto,
         build = function(entries, settings)
             MaskWriteAdmission.requireAdmitted(admission, settings.ProcessVersion, "masks")
             local read = deepClone(entries)
@@ -617,8 +617,12 @@ function GuardedMaskWrite.apply(context, catalog, photo, spec)
             plan = planConstruction(read, proposed)
             return proposed
         end,
-        mismatches = function(expected, actual) return mismatchesFor(plan)(expected, actual) end,
-        readBackProblem = spec.readBackProblem,
+        mismatches = function(expected, actual)
+            local problems = mismatchesFor(plan)(expected, actual)
+            if #problems > 0 or not spec.readBackProblem then return problems end
+            local problem, final = spec.readBackProblem(actual)
+            return { problem }, final
+        end,
     })
 end
 

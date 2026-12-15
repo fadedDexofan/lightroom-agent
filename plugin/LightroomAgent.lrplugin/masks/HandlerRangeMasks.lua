@@ -2,6 +2,8 @@ local LrApplication = import "LrApplication"
 
 local PluginLoader = require "PluginLoader"
 local PhotoLookup = PluginLoader.load "catalog/PhotoLookup"
+local DevelopReadBack = PluginLoader.load "develop/DevelopReadBack"
+local DevelopSession = PluginLoader.load "develop/DevelopSession"
 local GuardedMaskWrite = PluginLoader.load "masks/GuardedMaskWrite"
 local ImageFrame = PluginLoader.load "develop/ImageFrame"
 local Log = PluginLoader.load "shared/Log"
@@ -15,15 +17,17 @@ local RangeMaskHandler = {}
 
 local SAMPLE_EDGE = 1600
 local STORED_PIN_TOLERANCE = 0.01 + 1e-9
+local DEPTH_RESERVE_SECONDS = DevelopSession.PHOTO_OPEN_SECONDS
+    + GuardedMaskWrite.RESERVE_SECONDS
+    + DevelopSession.VIEW_RESTORE.timeoutSeconds
+    + DevelopReadBack.REPLY_SECONDS
+
+local function drivesDevelop(args) return args.type == RangeMaskGeometry.DEPTH end
+
+RangeMaskHandler.drivesDevelop = { createRangeMask = drivesDevelop }
 
 local NO_DEPTH_MAP_PROBLEM = "Lightroom read no depth map for this photo, so a depth range would select nothing;"
-    .. " it reads one only from a depth photo such as an iPhone Portrait HEIC, and only once the photo"
-    .. " has been open in Develop: open it there as the active photo and retry"
-
-local function problemUnlessDepthMapFound(kind, component)
-    if kind ~= "depth" or component.CorrectionRangeMask.LuminanceDepthSampleInfo ~= nil then return nil end
-    return NO_DEPTH_MAP_PROBLEM
-end
+    .. " it reads one only from a depth photo such as an iPhone Portrait HEIC"
 
 local function sourceComponent(entries, maskId, toolId)
     local maskIndex = MaskAddressing.findMask(entries, maskId)
@@ -169,16 +173,28 @@ function RangeMaskHandler.createRangeMask(args, context)
     request.adjustments = args.adjustments
 
     local location
-    local written = GuardedMaskWrite.apply(context, catalog, photo, {
+    local spec = {
         description = "Create range mask",
         build = function(entries)
             location = MaskAddressing.place(photo, entries, RangeMaskGeometry.newComponent(request), request)
             return entries
         end,
-        readBackProblem = function(actual)
-            return problemUnlessDepthMapFound(request.kind, actual[location.entry].CorrectionMasks[location.component])
-        end,
-    })
+    }
+    local function write() return GuardedMaskWrite.apply(context, catalog, photo, spec) end
+    local written
+    if drivesDevelop(args) then
+        if context:timeLeft() < DEPTH_RESERVE_SECONDS then
+            Reply.refuse("too little time is left to open the photo in Develop and confirm the depth range")
+        end
+        spec.requirePhoto = DevelopSession.requireDevelopPhoto
+        spec.readBackProblem = function(actual)
+            local component = actual[location.entry].CorrectionMasks[location.component]
+            if component.CorrectionRangeMask.LuminanceDepthSampleInfo == nil then return NO_DEPTH_MAP_PROBLEM end
+        end
+        written = DevelopSession.withPhoto(context, catalog, photo, write)
+    else
+        written = write()
+    end
 
     local result = resultFor(photoId, written.entries, location, frame)
     result.new_mask = request.maskId == nil

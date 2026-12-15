@@ -552,6 +552,7 @@ describe("HandlerMaskInvert.invertMask copy read-back", function()
         },
         {
             what = "the copy's added radial kept the strength of a subtract",
+            immediate = true,
             reason = "MaskValue",
             entry = gradientMinusRadial,
             maskId = "mask-t",
@@ -583,9 +584,12 @@ describe("HandlerMaskInvert.invertMask copy read-back", function()
         },
     }) do
         it("inverted_copy_is_confirmed_by_the_read_back: fails and puts the masks back when " .. case.what, function()
-            local Handler, store = setup({
+            local Handler, store
+            local reads = {}
+            Handler, store = setup({
                 entries = { case.entry() },
                 transformWrite = function(stored, number)
+                    reads[number] = store.reads
                     if number == 1 then case.change(stored) end
                     return stored
                 end,
@@ -595,6 +599,7 @@ describe("HandlerMaskInvert.invertMask copy read-back", function()
             local message = helper.failedOf(function() invert(Handler, case.maskId, "copy") end)
 
             assert.truthy(message:find(case.reason, 1, true), message)
+            if case.immediate then assert.are.equal(1, reads[2] - reads[1]) end
             assert.are.same(before, store.entries)
         end)
     end

@@ -318,6 +318,7 @@ const LONG_TOOLS = [
   'copy_develop_settings',
   'create_mask',
   'create_mask_batch',
+  'create_range_mask',
   'create_spot',
   'create_virtual_copies',
   'enhance_photo',

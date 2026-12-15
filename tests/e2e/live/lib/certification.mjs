@@ -588,7 +588,21 @@ export function missingDepthMap(name, outcome, error) {
   return name === DEPTH_STEP && outcome === "failed" && /\bno depth map\b/.test(error);
 }
 
+function rangeViewProblem({ name, answer, rangeView: { switched, before, after, phases } }) {
+  if (switched) return "the range write did not return to Library";
+  if (!isDeepStrictEqual(before, after)) return "the range write changed the selection";
+  if (answer.text.includes("could not restore the view")) return answer.text;
+  const expected = name === DEPTH_STEP ? ["photo_open", "view_restore", "handler"] : ["handler"];
+  if (!isDeepStrictEqual(phases, expected))
+    return `expected range phases ${expected.join(", ")}, saw ${phases.join(", ") || "none"}`;
+  return null;
+}
+
 export function evaluateStep(step, thresholds = THRESHOLDS) {
+  if (step.rangeView && !step.failure) {
+    const problem = rangeViewProblem(step);
+    if (problem) return { name: step.name, passed: false, problem };
+  }
   if (!step.failure && step.answer && missingDepthMap(step.name, step.answer.outcome, errorOf(step.answer)))
     return { name: step.name, notExercised: `${step.name} (Lightroom found no depth map in the supplied depth photo)` };
   const spot = Object.hasOwn(SPOT_STEPS, step.name);
@@ -615,19 +629,45 @@ export function evaluateStep(step, thresholds = THRESHOLDS) {
   return step.expectRefusal ? { ...passed, refusal: refusalClass(step.answer) } : passed;
 }
 
-export async function observeCall(session, photoId, call, { readOnAnswer, measure } = {}) {
+async function librarySelection(session) {
+  const {
+    data: { switched },
+  } = await session.toolOrThrow("show_module", { module: "library" });
+  const selection = [];
+  for (;;) {
+    const { data } = await session.toolOrThrow("get_selected_photos", { offset: selection.length });
+    for (const photo of data.photos) selection.push(photo.photo_id);
+    if (!data.has_more) return { switched, selection: selection.sort() };
+  }
+}
+
+function rangePhases(log, start) {
+  const current = fs.readFileSync(log);
+  const bytes = fs.statSync(log).ino === start.ino ? current : Buffer.concat([fs.readFileSync(log + ".1"), current]);
+  const lines = bytes.subarray(start.size).toString();
+  return Array.from(
+    lines.matchAll(/Phase id=\S+ action=create_range_mask phase=(photo_open|view_restore|handler)\b/g),
+    (match) => match[1],
+  );
+}
+
+export async function observeCall(session, photoId, call, { readOnAnswer, measure, rangeLog } = {}) {
   let answer;
   let answered;
+  const rangeView = rangeLog ? { before: (await librarySelection(session)).selection } : undefined;
   const respond = async () => {
+    const start = rangeLog && fs.statSync(rangeLog);
     answer = await call();
+    if (rangeView) {
+      const { switched, selection } = await librarySelection(session);
+      Object.assign(rangeView, { switched, after: selection, phases: rangePhases(rangeLog, start) });
+    }
     if (readOnAnswer) answered = await readOnAnswer(photoId);
   };
-  if (!measure) {
-    await respond();
-    return { answer, answered };
-  }
-  const pixels = await measureChange(session, photoId, respond, measure);
-  return { answer, answered, pixels };
+  let pixels;
+  if (measure) pixels = await measureChange(session, photoId, respond, measure);
+  else await respond();
+  return { answer, answered, pixels, rangeView };
 }
 
 export function judgeRun(evidence, thresholds = THRESHOLDS) {
