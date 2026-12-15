@@ -39,6 +39,7 @@ async function simulate(fault, calls = [], wait = {}) {
   const timing = { withinMs: 50, pollMs: 1, readMs: 0, ...wait };
   let now = 0;
   const profileReads = [];
+  const uprightReads = [];
   const inputs = {
     1: { ...wide, LensProfileEnable: 1 },
     2: { LensProfileEnable: 0, PerspectiveUpright: 0 },
@@ -67,6 +68,15 @@ async function simulate(fault, calls = [], wait = {}) {
           photos.set(copy, { base: id, settings: { ...(photo?.settings ?? inputs[id]) } });
           return done({ copies: [{ master_photo_id: id, copy_photo_id: copy }] });
         }
+        case "get_photo_preview":
+          assert.equal(args.size, 256);
+          photo.previewedAt = now;
+          if (photo.upright !== undefined && fault !== "unrendered upright")
+            photo.uprightAt = { at: now + (timing.uprightAfterMs ?? 0), matrix: photo.upright };
+          delete photo.upright;
+          if (photo.custom) photo.settings.LensProfileSetup = "Custom";
+          delete photo.custom;
+          return done({ photos: [{ photo_id: id }] });
         case "get_photo_metadata":
           return done({
             photos: args.photo_ids.map((photo_id) => {
@@ -77,22 +87,31 @@ async function simulate(fault, calls = [], wait = {}) {
         case "get_develop_settings": {
           const start = now;
           now += Math.min(timing.readMs, timeoutMs);
-          if (args.keys.join() === "LensProfileName")
-            profileReads.push({ id, start, end: now, deadline: photo.enabledAt + timing.withinMs });
+          if (photo.uprightAt && now >= photo.uprightAt.at) {
+            photo.settings.UprightTransform_1 = photo.uprightAt.matrix;
+            delete photo.uprightAt;
+          }
+          const profileRead = args.keys.join() === "LensProfileName";
+          if (profileRead) profileReads.push({ id, start, end: now, deadline: photo.enabledAt + timing.withinMs });
+          else if (photo.previewedAt !== undefined)
+            uprightReads.push({ id, start, end: now, renderedAt: photo.previewedAt });
           if (timing.readMs > timeoutMs) throw new RpcTimeout("rpc timeout after " + timeoutMs + " ms: tools/call");
+          if (
+            fault === (profileRead ? "failed profile read" : "failed upright read") &&
+            (profileRead || photo.previewedAt !== undefined)
+          )
+            throw new Error("connection reset");
           if (photo.settings.LensProfileEnable === 1 && !photo.settings.LensProfileName && profiles[photo.base]) {
             const resolved =
               timing.resolveAfterMs === undefined
                 ? photo.unresolvedReads-- <= 0
                 : now >= photo.enabledAt + timing.resolveAfterMs;
-            if (resolved) Object.assign(photo.settings, profiles[photo.base]);
+            if (resolved) {
+              Object.assign(photo.settings, profiles[photo.base]);
+              if (photo.held) photo.settings.LensProfileSetup = "Custom";
+            }
           }
-          const settings = { ...photo.settings };
-          if (photo.late) {
-            delete settings.UprightTransform_1;
-            photo.late = false;
-          }
-          return done({ photos: [{ photo_id: id, settings }] });
+          return done({ photos: [{ photo_id: id, settings: { ...photo.settings } }] });
         }
         case "set_develop_settings":
           Object.assign(photo.settings, args.settings);
@@ -101,16 +120,16 @@ async function simulate(fault, calls = [], wait = {}) {
             photo.unresolvedReads = readsBeforeProfile(photo.base);
             photo.enabledAt = now;
           }
-          if ("LensProfileDistortionScale" in args.settings)
-            photo.settings.LensProfileSetup = photo.settings.LensProfileName ? "Custom" : "LensDefaults";
+          if ("LensProfileDistortionScale" in args.settings) {
+            if (args.settings.LensProfileEnable === 1) photo.held = true;
+            else photo.custom = Boolean(photo.settings.LensProfileName);
+          }
           if (args.settings.PerspectiveUpright === 1) {
-            photo.settings.UprightTransform_1 =
+            photo.upright =
               photo.base === "1" ? auto : photo.settings.LensProfileEnable === 1 ? target : "0.9,0,0.1,0,1,0,0,0,1";
-            if (photo.base === "2" && fault === "flat target") photo.settings.UprightTransform_1 = "1,0,0,0,1,0,0,0,1";
-            if (photo.base === "1" && fault === "near identity")
-              photo.settings.UprightTransform_1 = "1.000000001,0,0,0,1,0,0,0,1";
-            if (photo.base === "1" && fault === "empty coefficient")
-              photo.settings.UprightTransform_1 = "1,,0.2,0,1,0,0,0,1";
+            if (photo.base === "2" && fault === "flat target") photo.upright = "1,0,0,0,1,0,0,0,1";
+            if (photo.base === "1" && fault === "near identity") photo.upright = "1.000000001,0,0,0,1,0,0,0,1";
+            if (photo.base === "1" && fault === "empty coefficient") photo.upright = "1,,0.2,0,1,0,0,0,1";
           }
           return done({});
         case "apply_guided_upright":
@@ -148,9 +167,10 @@ async function simulate(fault, calls = [], wait = {}) {
           photo.settings = { ...source };
           if (label === "Auto") {
             if (fault !== "foreign lens") Object.assign(photo.settings, own);
-            if (fault !== "foreign matrix") photo.settings.UprightTransform_1 = target;
-            if (fault === "equivalent matrix") photo.settings.UprightTransform_1 = "1.0,0,0.10000001,0,1,0,0,0,1";
-            if (fault === "late matrix") photo.late = true;
+            if (fault !== "foreign matrix") {
+              delete photo.settings.UprightTransform_1;
+              photo.upright = fault === "equivalent matrix" ? "1.0,0,0.10000001,0,1,0,0,0,1" : target;
+            }
             if (fault === "extra matrix") photo.settings.UprightTransform_4 = auto;
           }
           if (label === "Custom" && fault === "lost profile") delete photo.settings.LensProfileFilename;
@@ -232,7 +252,7 @@ async function simulate(fault, calls = [], wait = {}) {
       },
     },
   });
-  return { rows, removed, profileReads };
+  return { rows, removed, profileReads, uprightReads };
 }
 
 test("checks target renders, all three presence paths and both snapshot modules", async () => {
@@ -279,12 +299,117 @@ for (const [fault, row, role] of [
   });
 }
 
-for (const spelling of ["equivalent matrix", "late matrix"]) {
-  test("accepts the target's " + spelling, async () => {
-    const { rows } = await simulate(spelling);
-    assert.equal(rows.get("Auto").passed, true, rows.get("Auto").error);
+test("accepts the target's equivalent matrix", async () => {
+  const { rows } = await simulate("equivalent matrix");
+  assert.equal(rows.get("Auto").passed, true, rows.get("Auto").error);
+});
+
+test("renders each Auto copy before reading the Upright matrices Lightroom computes at a render", async () => {
+  const { rows } = await simulate();
+  const { calls, copies } = rows.get("Auto");
+  const previews = calls.filter(({ tool }) => tool === "get_photo_preview").map(({ args }) => args.photo_ids[0]);
+  assert.deepEqual(previews, [copies[0], copies[1], copies[2]]);
+});
+
+const uprightReadsAfterPreviews = (calls) =>
+  calls.flatMap(({ tool, args }, i) => {
+    if (tool !== "get_photo_preview") return [];
+    const reads = [];
+    for (const call of calls.slice(i + 1)) {
+      if (call.tool !== "get_develop_settings" || call.args.photo_ids[0] !== args.photo_ids[0]) break;
+      reads.push(call.reply.data.photos[0].settings.UprightTransform_1);
+    }
+    return [reads];
+  });
+
+test("reads each Auto copy once when its Upright matrix is there on the first read after its render", async () => {
+  const { rows } = await simulate();
+  const auto = rows.get("Auto");
+  assert.equal(auto.passed, true, auto.error);
+  assert.deepEqual(uprightReadsAfterPreviews(auto.calls), [
+    ["1,0,0.2,0,1,0,0,0,1"],
+    ["1,0,0.1,0,1,0,0,0,1"],
+    ["1,0,0.1,0,1,0,0,0,1"],
+  ]);
+});
+
+for (const [latency, wait] of [
+  ["instant reads", { uprightAfterMs: 4_000 }],
+  ["reads that take 100 ms", { withinMs: 30_000, readMs: 100, uprightAfterMs: 4_850 }],
+]) {
+  test(
+    "reads an Auto copy again until its Upright matrix appears within 5 s of its render with " + latency,
+    async () => {
+      const { rows } = await simulate(undefined, [], wait);
+      const auto = rows.get("Auto");
+      assert.equal(auto.passed, true, auto.error);
+      const reads = uprightReadsAfterPreviews(auto.calls);
+      assert.deepEqual(
+        reads.map((matrices) => matrices.at(-1)),
+        ["1,0,0.2,0,1,0,0,0,1", "1,0,0.1,0,1,0,0,0,1", "1,0,0.1,0,1,0,0,0,1"],
+      );
+      for (const matrices of reads) {
+        assert.ok(matrices.length > 1);
+        assert.ok(matrices.slice(0, -1).every((matrix) => matrix === undefined));
+      }
+    },
+  );
+}
+
+for (const [path, wait] of [
+  ["a poll the sleep carries to it", { withinMs: 30_000, readMs: 100, uprightAfterMs: 5_050 }],
+  ["a read that runs past it", { withinMs: 30_000, readMs: 6_000, uprightAfterMs: 5_700 }],
+  ["a read that answers at it", { withinMs: 30_000, readMs: 2_250, uprightAfterMs: 4_900 }],
+]) {
+  test("refuses an Upright matrix read at or after 5 s from its render through " + path, async () => {
+    const { rows, removed, uprightReads } = await simulate(undefined, [], wait);
+    const auto = rows.get("Auto");
+    assert.equal(auto.passed, false, "Auto accepted a late Upright matrix");
+    const [copy] = auto.copies;
+    assert.equal(auto.error, `No UprightTransform_1 on photo ${copy} after its render`);
+    const deadline = uprightReads.find(({ id }) => id === copy).renderedAt + 5_000;
+    assert.equal(auto.at, deadline, "Auto did not fail at its deadline");
+    for (const { id, start, end, renderedAt } of uprightReads) {
+      assert.ok(start < renderedAt + 5_000, `an Upright read of ${id} started at ${start} ms, past its deadline`);
+      assert.ok(end <= renderedAt + 5_000, `an Upright read of ${id} ran to ${end} ms, past its deadline`);
+    }
+    for (const id of auto.copies) assert.ok(!removed.includes(id));
   });
 }
+
+for (const [fault, failing] of [
+  ["failed profile read", ["Auto", "Custom"]],
+  ["failed upright read", ["Auto"]],
+]) {
+  test("reports a read error other than a timeout as itself for a " + fault, async () => {
+    const { rows, removed } = await simulate(fault);
+    for (const row of failing) {
+      const failed = rows.get(row);
+      assert.equal(failed.passed, false, row + " passed");
+      assert.equal(failed.error, "connection reset");
+      for (const id of failed.copies) assert.ok(!removed.includes(id));
+    }
+  });
+}
+
+test("writes the --custom scale with LensProfileEnable so the product renders the copy, with no render of its own", async () => {
+  const { rows } = await simulate();
+  const { calls, copies } = rows.get("Custom");
+  const writes = calls.filter(({ tool, args }) => tool === "set_develop_settings" && args.photo_ids[0] === copies[0]);
+  assert.deepEqual(
+    writes.map(({ args }) => args.settings),
+    [{ LensProfileEnable: 1, LensProfileDistortionScale: 150 }],
+  );
+  assert.ok(!calls.some(({ tool }) => tool === "get_photo_preview"));
+});
+
+test("names a render after which Lightroom shows no Upright matrix", async () => {
+  const { rows } = await simulate("unrendered upright");
+  const auto = rows.get("Auto");
+  assert.equal(auto.passed, false);
+  assert.equal(auto.error, `No UprightTransform_1 on photo ${auto.copies[0]} after its render`);
+  assert.equal(auto.at, 5_000);
+});
 
 for (const [fault, row] of [
   ["foreign lens", "Auto"],
@@ -345,18 +470,13 @@ for (const [fault, message] of [
   });
 }
 
-test("names the --custom fixture and writes no scale when its lens profile never resolves", async () => {
+test("names the --custom fixture when its lens profile never resolves", async () => {
   const { rows, removed } = await simulate("unresolved custom");
   const custom = rows.get("Custom");
   assert.equal(custom.passed, false);
   assert.match(
     custom.error,
     /^fixture: --custom \(photo 3\) has no resolved LensProfileName 0\.05 s after LensProfileEnable 1 on its copy \d+; give a lens Lightroom has a profile for$/,
-  );
-  assert.ok(
-    !custom.calls.some(
-      ({ tool, args }) => tool === "set_develop_settings" && "LensProfileDistortionScale" in args.settings,
-    ),
   );
   for (const id of custom.copies) assert.ok(!removed.includes(id));
 });
@@ -385,19 +505,32 @@ for (const [path, wait, seconds] of [
         row + " did not fail at its deadline",
       );
     }
-    assert.ok(
-      !rows
-        .get("Custom")
-        .calls.some(
-          ({ tool, args }) => tool === "set_develop_settings" && "LensProfileDistortionScale" in args.settings,
-        ),
-    );
     for (const { start, end, deadline } of profileReads) {
       assert.ok(start < deadline, `a profile read started at ${start} ms, past its deadline ${deadline} ms`);
       assert.ok(end <= deadline, `a profile read ran to ${end} ms, past its deadline ${deadline} ms`);
     }
   });
 }
+
+test("accepts a lens profile that a read taking 200 ms returns before the deadline", async () => {
+  const { rows, profileReads } = await simulate(undefined, [], {
+    withinMs: 1200,
+    pollMs: 300,
+    readMs: 200,
+    resolveAfterMs: 650,
+  });
+  for (const row of ["Auto", "Custom"]) assert.equal(rows.get(row).passed, true, rows.get(row).error);
+  for (const copy of [rows.get("Auto").copies[1], rows.get("Custom").copies[0]]) {
+    const reads = profileReads.filter(({ id }) => id === copy);
+    assert.deepEqual(
+      reads.map(({ start, end }) => [start - reads[0].start, end - reads[0].start]),
+      [
+        [0, 200],
+        [500, 700],
+      ],
+    );
+  }
+});
 
 test("records the copy row as not exercised when the presence source stores no missing key", async () => {
   const { rows, removed } = await simulate("unstored source");

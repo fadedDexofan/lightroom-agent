@@ -32,6 +32,7 @@ const guides = [
   { start: { x: 0.78, y: 0.1 }, end: { x: 0.86, y: 0.9 } },
 ];
 
+const uprightWait = { withinMs: 5_000, pollMs: 500 };
 const matrixTolerance = 1e-7;
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
@@ -138,33 +139,46 @@ export async function runReadBack(
         assert.equal(photo.file_format, "RAW");
         assert.ok(photo.lens && photo.camera_model);
       }
-      const enableLens = async (id, role, base) => {
-        await set(id, { LensProfileEnable: 1 });
-        const deadline = clock.now() + profileWait.withinMs;
+      const readUntil = async ({ id, keys, wait, ready, failure }) => {
+        const deadline = clock.now() + wait.withinMs;
         const remaining = () => deadline - clock.now();
-        const unresolved = (cause) =>
-          new Error(
-            `fixture: ${role} (photo ${base}) has no resolved LensProfileName ${profileWait.withinMs / 1000} s after LensProfileEnable 1 on its copy ${id}; give a lens Lightroom has a profile for`,
-            { cause },
-          );
         for (;;) {
-          if (remaining() <= 0) throw unresolved();
+          if (remaining() <= 0) throw failure();
           let settings;
           try {
-            settings = await read(id, ["LensProfileName"], remaining());
+            settings = await read(id, keys, remaining());
           } catch (error) {
-            throw error instanceof RpcTimeout ? unresolved(error) : error;
+            throw error instanceof RpcTimeout ? failure(error) : error;
           }
-          if (remaining() <= 0) throw unresolved();
-          if (settings.LensProfileName) return;
-          await clock.sleep(Math.min(profileWait.pollMs, remaining()));
+          if (remaining() <= 0) throw failure();
+          if (ready(settings)) return settings;
+          await clock.sleep(Math.min(wait.pollMs, remaining()));
         }
       };
+      const enableLens = async (id, role, base, settings = {}) => {
+        await set(id, { LensProfileEnable: 1, ...settings });
+        await readUntil({
+          id,
+          keys: ["LensProfileName"],
+          wait: profileWait,
+          ready: ({ LensProfileName }) => LensProfileName,
+          failure: (cause) =>
+            new Error(
+              `fixture: ${role} (photo ${base}) has no resolved LensProfileName ${profileWait.withinMs / 1000} s after LensProfileEnable 1 on its copy ${id}; give a lens Lightroom has a profile for`,
+              { cause },
+            ),
+        });
+      };
       const readGeometry = async (id) => {
-        const settings = await read(id);
-        if (mode !== "Auto" || settings[matrices[1]] !== undefined) return settings;
-        await clock.sleep(2000);
-        return read(id);
+        if (mode !== "Auto") return read(id);
+        await answer("get_photo_preview", { photo_ids: [id], size: 256 });
+        return readUntil({
+          id,
+          keys: geometry,
+          wait: uprightWait,
+          ready: (settings) => settings[matrices[1]] !== undefined,
+          failure: (cause) => new Error(`No ${matrices[1]} on photo ${id} after its render`, { cause }),
+        });
       };
       const applyGuides = async (id) => {
         const reply = await answer("apply_guided_upright", { photo_ids: [id], guides });
@@ -186,8 +200,7 @@ export async function runReadBack(
         await set(from, { PerspectiveUpright: 1 });
         await enableLens(to, "--target", ids.target);
       } else if (mode === "Custom") {
-        await enableLens(from, "--custom", ids.custom);
-        await set(from, { LensProfileDistortionScale: 150 });
+        await enableLens(from, "--custom", ids.custom, { LensProfileDistortionScale: 150 });
       } else if (mode === "Guided") {
         await set(from, { LensProfileEnable: 0, PerspectiveUpright: 0 });
       }
