@@ -4,18 +4,11 @@ use num_traits::ToPrimitive;
 use serde::{Deserialize, Serialize};
 
 use crate::crop::PixelBox;
-use crate::profile::{applied, srgb_decode};
+use crate::profile::{D65, Space, applied, srgb_decode, to_xyz, xyz_of};
 use crate::refusal::Refusal;
 
 const EPSILON: f64 = 0.0001;
 const STEPS: u16 = 10;
-const SRGB_TO_XYZ: [[f64; 3]; 3] = [
-    [0.4124, 0.3576, 0.1805],
-    [0.2126, 0.7152, 0.0722],
-    [0.0193, 0.1192, 0.9505],
-];
-const D65_X: f64 = 0.95047;
-const D65_Z: f64 = 1.08883;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +151,8 @@ impl Request {
         linear: &[f64; 256],
         count: f64,
     ) -> Result<Measures, Refusal> {
+        let srgb_to_xyz = to_xyz(Space::Srgb);
+        let [white_x, _, white_z] = xyz_of(D65);
         let mut colour = Colour::default();
         let (mut neutral, mut a_sum, mut b_sum) = (0.0, 0.0, 0.0);
         let (mut near, mut full, mut dark, mut gamut) = (0.0, 0.0, 0.0, 0.0);
@@ -169,13 +164,13 @@ impl Request {
             else {
                 return Err(Refusal::because("The sRGB transfer table is incomplete."));
             };
-            let [x, luminance, z] = applied(&SRGB_TO_XYZ, &[linear_red, linear_green, linear_blue]);
+            let [x, luminance, z] = applied(&srgb_to_xyz, &[linear_red, linear_green, linear_blue]);
             colour.add(rgb, luminance);
             let fy = lab_curve(luminance);
             let lightness = l_star(fy);
             let opponents = || {
-                let fx = lab_curve(x / D65_X);
-                let fz = lab_curve(z / D65_Z);
+                let fx = lab_curve(x / white_x);
+                let fz = lab_curve(z / white_z);
                 (500.0 * (fx - fy), 200.0 * (fy - fz))
             };
             match self.mode {
@@ -254,5 +249,35 @@ impl Request {
             }
         };
         Ok(colour.finish(count, detail))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_neutral_white_and_a_neutral_grey_have_no_cast() -> Result<(), Box<dyn std::error::Error>> {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "width": 2,
+            "boxes": [{"x":0,"y":0,"width":1,"height":1}, {"x":1,"y":0,"width":1,"height":1}],
+            "mode": {"grid": {"min":0, "max":101, "chroma":10, "min_fraction":0}}
+        }))?;
+        let measures = request
+            .measure(&[255, 255, 255, 255, 128, 128, 128, 255])
+            .map_err(|refusal| format!("{refusal:?}"))?;
+        let casts = serde_json::to_value(&measures)?;
+        for (pixel, name) in ["white", "grey"].into_iter().enumerate() {
+            for opponent in ["a", "b"] {
+                assert_eq!(
+                    Some(0.0),
+                    casts
+                        .pointer(&format!("/{pixel}/cast/{opponent}"))
+                        .and_then(serde_json::Value::as_f64),
+                    "{name} {opponent}*: {casts}"
+                );
+            }
+        }
+        Ok(())
     }
 }

@@ -35,7 +35,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const ids = values.raw ?? [];
   assert.ok(ids.length > 0, "give --raw at least one raw photo id");
   for (const id of ids) assert.match(id, /^\d+$/, "raw");
-  const report = createReport("Profiles", ["--evidence", values.evidence]);
+  const report = createReport("Profiles");
   const { session } = await openLiveSession();
   try {
     await checkCameraMatching(session, report, ids);

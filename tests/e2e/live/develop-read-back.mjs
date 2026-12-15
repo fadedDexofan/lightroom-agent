@@ -313,7 +313,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const { values } = parseArgs({ options: Object.fromEntries(options.map((key) => [key, { type: "string" }])) });
   for (const key of options) assert.ok(values[key], "Missing --" + key);
   for (const key of photos) assert.match(values[key], /^\d+$/, key);
-  const report = createReport("Develop read-back", ["--evidence", values.evidence]);
+  const report = createReport("Develop read-back");
   const { session } = await openLiveSession();
   try {
     await runReadBack(session, report, values);

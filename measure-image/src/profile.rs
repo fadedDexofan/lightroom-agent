@@ -10,7 +10,7 @@ use crate::refusal::{Refusal, Remedy};
 type Matrix = [[f64; 3]; 3];
 type Chromaticity = (f64, f64);
 
-const D65: Chromaticity = (0.3127, 0.329);
+pub(crate) const D65: Chromaticity = (0.3127, 0.329);
 const D50: Chromaticity = (0.3457, 0.3585);
 const COLORANT_TOLERANCE: f64 = 0.003;
 const CURVE_TOLERANCE: f64 = 0.004;
@@ -104,7 +104,7 @@ fn srgb_encode(v: f64) -> f64 {
     }
 }
 
-fn xyz_of((x, y): Chromaticity) -> [f64; 3] {
+pub(crate) fn xyz_of((x, y): Chromaticity) -> [f64; 3] {
     [x / y, 1.0, (1.0 - x - y) / y]
 }
 
@@ -156,7 +156,7 @@ fn inverse(m: &Matrix) -> Matrix {
     ]
 }
 
-fn to_xyz(space: Space) -> Matrix {
+pub(crate) fn to_xyz(space: Space) -> Matrix {
     let m = transpose(&space.primaries().map(xyz_of));
     multiply(&m, &diagonal(applied(&inverse(&m), &xyz_of(D65))))
 }

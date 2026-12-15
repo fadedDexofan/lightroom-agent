@@ -7,9 +7,9 @@ import { constants as zlib, deflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { withLocalTools } from '../../src/tools/local-tools.js';
-import { decodeReference } from '../../src/catalog/image-codec.js';
+import { decodedGrid, decodeReference } from '../../src/catalog/image-codec.js';
 import { photoStats } from '../../src/catalog/photo-stats.js';
-import { fullResolutionMeasures, MEASURE_EDGE, measures } from '../../src/catalog/image-measures.js';
+import { fullResolutionMeasures, MEASURE_EDGE, measures, sharpness } from '../../src/catalog/image-measures.js';
 import transfer from '../fixtures/srgb-transfer.json' with { type: 'json' };
 import { resampledToEdge } from '../helpers/area-resample.js';
 import { jpegOfPixels } from '../helpers/jpeg.js';
@@ -161,8 +161,8 @@ describe('measure_image', () => {
 
     expect(result).toMatchObject({
       colourfulness: 93.020428,
-      log_average_lightness: 56.885877,
-      full_resolution: { colourfulness: 198.854889, log_average_lightness: 65.909246 },
+      log_average_lightness: 56.887211,
+      full_resolution: { colourfulness: 198.854889, log_average_lightness: 65.909773 },
       regions: [
         {
           name: 'white',
@@ -173,10 +173,38 @@ describe('measure_image', () => {
         {
           name: 'stripes',
           colourfulness: 42.932505,
-          log_average_lightness: 29.7821,
-          full_resolution: { colourfulness: 272.618694, log_average_lightness: 41.830751 },
+          log_average_lightness: 29.783778,
+          full_resolution: { colourfulness: 272.618694, log_average_lightness: 41.831495 },
         },
       ],
+    });
+  });
+
+  it.each([
+    [
+      'a 16-bit PNG turned upright, larger than 512 px',
+      png(700, 500, scene(700, 500), { kind: 'rgb16', exif: { orientation: 6 } }),
+    ],
+    ['a PNG smaller than 512 px', png(400, 300, scene(400, 300))],
+  ])('measures from one decode what two decodes measure: %s', async (name, bytes) => {
+    const subject = { name: 'subject', x: 0.25, y: 0.375, width: 0.5, height: 0.25 };
+    const result = await measured({ path: await file(`${name}.png`, bytes), regions: [subject] });
+    const { width, height, grid } = await decodedGrid(bytes, { edge: MEASURE_EDGE });
+    const { grid: native } = await decodedGrid(bytes, { cells: { width, height } });
+    const [frame, top, bottom, region] = await measures(grid, [TOP_THIRD, BOTTOM_THIRD, subject]);
+    const [fullFrame, fullRegion] = await fullResolutionMeasures(native, [subject]);
+    const band = ({ colourfulness: _colour, log_average_lightness: _lightness, ...rest }: typeof frame) => rest;
+
+    expect(result).toEqual({
+      path: expect.any(String) as unknown,
+      width,
+      height,
+      profile: expect.any(Object) as unknown,
+      ...frame,
+      sharpness: sharpness(grid),
+      full_resolution: fullFrame,
+      bands: { top_third: band(top), bottom_third: band(bottom) },
+      regions: [{ name: 'subject', ...region, full_resolution: fullRegion }],
     });
   });
 
@@ -882,6 +910,7 @@ describe('measure_image', () => {
         height,
         profile: { name: null, space: 'sRGB', assumed: true, conversion: null },
         ...frame,
+        sharpness: sharpness(grid),
         bands: { top_third: measuresOf(top), bottom_third: measuresOf(bottom) },
         regions: regions.map(({ name }, i) => ({ name, ...areas[i] })),
       }),

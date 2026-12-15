@@ -36,7 +36,8 @@ pub(crate) fn sized_to_edge(
     long_edge: usize,
     edge: usize,
 ) -> Option<(usize, usize)> {
-    let scale = f64::from(u32::try_from(edge).ok()?) / f64::from(u32::try_from(long_edge).ok()?);
+    let scale = f64::from(u32::try_from(edge.min(long_edge)).ok()?)
+        / f64::from(u32::try_from(long_edge).ok()?);
     let side = |v: usize| {
         (f64::from(u32::try_from(v).ok()?) * scale + 0.5)
             .floor()
@@ -267,6 +268,34 @@ impl Rows for Sampler {
             Self::Exact(exact) => exact.add_rows(block),
             Self::Averaged(accumulator) => accumulator.add_rows(block),
         }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct GridWithNative {
+    grid: Sampler,
+    native: Exact,
+}
+
+impl GridWithNative {
+    pub(crate) fn new(source: (usize, usize), cells: (usize, usize)) -> Result<Self, Refusal> {
+        let (width, height) = source;
+        Ok(Self {
+            grid: Sampler::new(source, cells)?,
+            native: Exact::new(Stored { width, height })?,
+        })
+    }
+
+    pub(crate) fn finish(self, orientation: Orientation) -> Result<(Grid, Grid), Refusal> {
+        let native = self.native.finish(orientation)?;
+        Ok((self.grid.finish(orientation)?, native))
+    }
+}
+
+impl Rows for GridWithNative {
+    fn add_rows(&mut self, block: RowBlock<'_>) -> Result<(), Refusal> {
+        self.grid.add_rows(block)?;
+        self.native.add_rows(block)
     }
 }
 

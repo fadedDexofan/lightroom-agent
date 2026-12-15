@@ -71,14 +71,16 @@ pub(crate) struct Crops {
 impl Crop {
     fn new(area: PixelBox, stored: Stored, edge: Option<usize>) -> Result<Self, Refusal> {
         area.check(stored.width, stored.height)?;
-        let long_edge = stored.width.max(stored.height);
-        let target = match edge.filter(|&edge| long_edge > edge) {
-            Some(edge) => {
-                let cells = sized_to_edge((area.width, area.height), long_edge, edge)
-                    .ok_or_else(|| Refusal::because("The crop is too large to scale."))?;
-                Target::Averaged(Accumulator::new((area.width, area.height), cells)?)
-            }
-            None => Target::Copied(vec![0; area.width * area.height * 3]),
+        let size = (area.width, area.height);
+        let cells = match edge {
+            Some(edge) => sized_to_edge(size, stored.width.max(stored.height), edge)
+                .ok_or_else(|| Refusal::because("The crop is too large to scale."))?,
+            None => size,
+        };
+        let target = if cells == size {
+            Target::Copied(vec![0; area.width * area.height * 3])
+        } else {
+            Target::Averaged(Accumulator::new(size, cells)?)
         };
         Ok(Self { area, target })
     }

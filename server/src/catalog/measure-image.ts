@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { reasonOf } from "../tools/input-batch.js";
 import type { PluginReply } from "../tools/tool-result.js";
-import { fullResolutionMeasures, MEASURE_EDGE, measures, type NamedRegion } from "./image-measures.js";
-import { decodeReference, type GridSize, type Remedy } from "./image-codec.js";
+import { fullResolutionMeasures, MEASURE_EDGE, measures, type NamedRegion, sharpness } from "./image-measures.js";
+import { decodeWithNative, type Remedy } from "./image-codec.js";
 
 const BANDS = {
   top_third: { x: 0, y: 0, width: 1, height: 1 / 3 },
@@ -67,25 +67,21 @@ export async function measureImage({
 }): Promise<PluginReply> {
   try {
     const file = await readReference(filePath);
-    const decode = async (size: GridSize) => {
-      const decoded = await decodeReference(file, MAX_MEGAPIXELS * 1e6, size);
-      if (decoded.kind === "too_many_pixels") {
-        const { width, height } = decoded;
-        throw new Error(
-          `The image is ${width}×${height} (${((width * height) / 1e6).toFixed(1)} megapixels); measure_image reads images up to ${MAX_MEGAPIXELS} megapixels: ${SMALLER}.`,
-        );
-      }
-      if (decoded.kind === "out_of_memory") {
-        throw new Error(`Decoding this image needs more memory than measure_image's decoder may use: ${SMALLER}.`);
-      }
-      if (decoded.kind === "unmeasurable") {
-        const { reason, remedy } = decoded;
-        throw new Error(remedy ? `${reason.replace(/\.$/, "")}; ${REFERENCE_REMEDIES[remedy]}` : reason);
-      }
-      return decoded;
-    };
-    const { width, height, profile, grid } = await decode({ edge: MEASURE_EDGE });
-    const { grid: native } = await decode({ cells: { width, height } });
+    const decoded = await decodeWithNative(file, MAX_MEGAPIXELS * 1e6, MEASURE_EDGE);
+    if (decoded.kind === "too_many_pixels") {
+      const { width, height } = decoded;
+      throw new Error(
+        `The image is ${width}×${height} (${((width * height) / 1e6).toFixed(1)} megapixels); measure_image reads images up to ${MAX_MEGAPIXELS} megapixels: ${SMALLER}.`,
+      );
+    }
+    if (decoded.kind === "out_of_memory") {
+      throw new Error(`Decoding this image needs more memory than measure_image's decoder may use: ${SMALLER}.`);
+    }
+    if (decoded.kind === "unmeasurable") {
+      const { reason, remedy } = decoded;
+      throw new Error(remedy ? `${reason.replace(/\.$/, "")}; ${REFERENCE_REMEDIES[remedy]}` : reason);
+    }
+    const { width, height, profile, grid, native } = decoded;
     const [frame, top, bottom, ...areas] = await measures(grid, [BANDS.top_third, BANDS.bottom_third, ...regions]);
     const [full_resolution, ...nativeAreas] = await fullResolutionMeasures(native, regions);
     const band = ({ colourfulness: _colour, log_average_lightness: _lightness, ...rest }: typeof frame) => rest;
@@ -97,6 +93,7 @@ export async function measureImage({
           height,
           profile,
           ...frame,
+          sharpness: sharpness(grid),
           full_resolution,
           bands: { top_third: band(top), bottom_third: band(bottom) },
           ...(regions.length

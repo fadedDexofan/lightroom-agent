@@ -8,6 +8,7 @@ import { encodeJpegWithSips } from "./lib/jpeg.mjs";
 import { encodePng } from "./lib/png.mjs";
 import {
   ORIENTATIONS,
+  SMALL_CHECKER,
   buildChart80,
   buildCheckerboard,
   buildMarkers,
@@ -44,6 +45,11 @@ const checkerboard = buildCheckerboard();
 write("checkerboard", "checkerboard.png", encodePng(checkerboard), {
   width: checkerboard.width,
   height: checkerboard.height,
+});
+const smallChecker = buildCheckerboard(SMALL_CHECKER.width, SMALL_CHECKER.height);
+write(SMALL_CHECKER.key, `${SMALL_CHECKER.key}.png`, encodePng(smallChecker), {
+  width: smallChecker.width,
+  height: smallChecker.height,
 });
 for (const card of [...STACK_CARDS, FLAT_FIELD]) {
   write(card.key, `${card.key}.png`, encodePng(createCanvas(card.width, card.height, card.color)), {

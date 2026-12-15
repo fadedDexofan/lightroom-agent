@@ -85,7 +85,7 @@ export async function measures(image: RgbaImage, regions: readonly NormalizedReg
   });
 }
 
-export async function fullResolutionMeasures(image: RgbaImage, regions: readonly NamedRegion[] = []) {
+export async function fullResolutionMeasures(image: RgbaImage, regions: readonly NormalizedRegion[] = []) {
   const values = await colourMeasures(image.data, {
     width: image.width,
     boxes: boxesOf(image, regions),

@@ -313,7 +313,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     options: { outdated: { type: "string" }, evidence: { type: "string" } },
   });
   if (values.outdated) assert.match(values.outdated, /^\d+$/, "outdated");
-  const report = createReport("AI compute collateral", ["--evidence", values.evidence]);
+  const report = createReport("AI compute collateral");
   const { session, marker } = await openLiveSession();
   try {
     const outcome = await runCollateral(session, report, {

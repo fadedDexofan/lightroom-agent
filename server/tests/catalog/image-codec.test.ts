@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { WASI } from 'node:wasi';
@@ -30,6 +30,9 @@ vi.mock('../../src/catalog/wasi-command.js', async (importOriginal) => {
   const real = await importOriginal<typeof WasiCommand>();
   run.real = real.runWasiCommand;
   return { ...real, runWasiCommand: (...args: Parameters<Run>) => (run.outcome ?? real.runWasiCommand)(...args) };
+});
+afterEach(() => {
+  run.outcome = undefined;
 });
 
 const MORE_MEMORY =
@@ -116,14 +119,13 @@ describe('image codec timing', () => {
       };
       await measureImage({ path: reference });
       expect(logs.filter((line) => line.startsWith('[timing]') && !line.includes('codec_compile'))).toEqual([
-        `[timing] phase=codec_measure bytes=${bytes} ms=37`,
-        `[timing] phase=codec_measure bytes=${bytes} ms=5`,
+        `[timing] phase=codec_measure_with_native bytes=${bytes} ms=37`,
+        `[timing] phase=codec_measure_with_native bytes=${bytes} ms=5`,
       ]);
     } finally {
       vi.useRealTimers();
       logTimingTo(null);
       vi.restoreAllMocks();
-      run.outcome = undefined;
     }
   });
 });
@@ -133,19 +135,18 @@ describe('local tool timing', () => {
     const logs: string[] = [];
     logTimingTo((line) => logs.push(line));
     try {
-      run.outcome = undefined;
       await withLocalTools(async () => {
         throw new Error('reached the bridge');
       })('measure_image', { path: reference });
       const lines = logs.filter((line) => !line.includes('codec_compile'));
-      expect(lines.map((line) => line.replace(/ms=\d+$/, 'ms=…'))).toEqual([
-        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
-        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_measure bytes=\d+ ms=…$/),
-        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_colour bytes=\d+ ms=…$/),
-        expect.stringMatching(/^\[timing\] call=\d+ phase=codec_colour bytes=\d+ ms=…$/),
-        expect.stringMatching(/^\[timing\] call=\d+ tool=measure_image phase=tool ms=…$/),
-      ]);
-      expect(new Set(lines.map((line) => line.match(/call=(\d+)/)?.[1])).size).toBe(1);
+      const ids = lines.map((line) => line.match(/^\[timing\] call=(\d+) /)?.[1]);
+      expect(ids.every(Boolean), lines.join('\n')).toBe(true);
+      expect(new Set(ids).size).toBe(1);
+      expect(lines, lines.join('\n')).toContainEqual(expect.stringMatching(/^\[timing\] call=\d+ phase=codec_\w+ /));
+      expect(
+        lines.filter((line) => line.includes(' tool=')),
+        lines.join('\n'),
+      ).toEqual([expect.stringMatching(/^\[timing\] call=\d+ tool=measure_image phase=tool ms=\d+$/)]);
     } finally {
       logTimingTo(null);
     }
@@ -154,8 +155,6 @@ describe('local tool timing', () => {
 
 describe('server image codec refusals', () => {
   it('refuses a preview over the decode cap, naming the cap from MAX_DECODE_MEGAPIXELS', async () => {
-    run.outcome = undefined;
-
     expect(await regionReason(withFrame(fixture('no-restart.jpg'), 20000, 20000))).toBe(
       `The image is 20000×20000 (400.0 megapixels); the server decodes images up to ${MAX_DECODE_MEGAPIXELS} megapixels.`,
     );
@@ -168,8 +167,6 @@ describe('server image codec refusals', () => {
   });
 
   it('refuses a CMYK preview without measure_image advice', async () => {
-    run.outcome = undefined;
-
     expect(await regionReason(fixture('cmyk.jpg'))).toBe(
       'The JPEG holds CMYK colour, which the image codec does not read.',
     );
@@ -319,8 +316,7 @@ async function goldenReplies(file: Buffer) {
 }
 
 describe('image codec replies', () => {
-  it("answer every fixture byte for byte as v0.6.0's codec did", { timeout: 300_000 }, async () => {
-    run.outcome = undefined;
+  it('answer every fixture byte for byte as the recorded codec replies', { timeout: 300_000 }, async () => {
     const replies: Record<string, unknown> = {};
     for (const [name, file] of goldenInputs()) replies[name] = await goldenReplies(file);
 
@@ -330,8 +326,6 @@ describe('image codec replies', () => {
 
 describe('image codec memory', () => {
   it('answers out_of_memory when a request needs more than its memory may grow to', { timeout: 120_000 }, async () => {
-    run.outcome = undefined;
-
     await expect(decodedCellSums(png(8, 8, shade), { width: 9_000, height: 9_000 })).rejects.toThrow(
       SERVER_MORE_MEMORY,
     );

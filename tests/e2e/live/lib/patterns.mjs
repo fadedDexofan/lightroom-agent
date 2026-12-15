@@ -256,6 +256,8 @@ export function buildPano(width = 2400, height = 240) {
   return canvas;
 }
 
+export const SMALL_CHECKER = { key: "small_checker", width: 400, height: 300 };
+
 export function buildCheckerboard(width = 1200, height = 800) {
   const canvas = createCanvas(width, height);
   for (let y = 0; y < height; y++) {
