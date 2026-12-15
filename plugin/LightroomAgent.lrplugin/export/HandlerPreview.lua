@@ -193,7 +193,7 @@ local function frameFor(photo, develop)
         if develop.base then overlay(merged, develop.base) end
         DevelopHandler.checkCompanions(merged, develop.companions)
         if develop.settings then
-            local written = DevelopHandler.settingsPlan(develop.settings).written
+            local written = DevelopHandler.settingsPlan(develop.settings).writtenOn(DevelopReadBack.fromValues(merged))
             local refusal = WhiteBalance.refusal(photo:getRawMetadata("fileFormat"), frame.settings, written, merged)
             if refusal then Reply.refuse(refusal) end
             overlay(merged, written)

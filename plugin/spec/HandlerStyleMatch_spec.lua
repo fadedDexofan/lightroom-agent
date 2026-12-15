@@ -107,7 +107,6 @@ describe("reference style matching", function()
             Highlights2012 = 0.5,
             Contrast2012 = 20,
             ToneCurvePV2012 = { 0, 0, 255, 255 },
-            ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
             FixtureLook = 3,
         }, applied["2"])
     end)
@@ -227,6 +226,32 @@ describe("reference style matching", function()
         assert.same(long, applied["2"].ExtendedToneCurvePV2012)
     end)
 
+    it("writes the Extended companion only to a target that holds the Extended field", function()
+        local curve = { 0, 0, 128, 140, 255, 255 }
+        reference:getDevelopSettings().ToneCurvePV2012 = curve
+        targets[2]:getDevelopSettings().ExtendedToneCurvePV2012 = { 0, 0, 255, 255 }
+        local reply = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2", "3" } })
+        assert.is_nil(reply.unknown)
+        assert.same({ curve, nil }, { applied["2"].ToneCurvePV2012, applied["2"].ExtendedToneCurvePV2012 })
+        assert.same({ curve, curve }, { applied["3"].ToneCurvePV2012, applied["3"].ExtendedToneCurvePV2012 })
+    end)
+
+    it("writes the Extended companion a target gains before the match's write gate", function()
+        local curve = { 0, 0, 128, 127, 255, 255 }
+        reference:getDevelopSettings().ToneCurvePV2012 = curve
+        local gate = catalog.withWriteAccessDo
+        catalog.withWriteAccessDo = function(self, title, fn, ...)
+            if title == "Match Photo Style" then
+                targets[1]:getDevelopSettings().ExtendedToneCurvePV2012 = { 0, 0, 255, 255 }
+            end
+            return gate(self, title, fn, ...)
+        end
+        local reply = handler.matchPhotoStyle({ reference_photo_id = "1", photo_ids = { "2" } })
+        assert.is_nil(reply.unknown)
+        assert.is_nil(reply.problem)
+        assert.same({ curve, curve }, { applied["2"].ToneCurvePV2012, applied["2"].ExtendedToneCurvePV2012 })
+    end)
+
     it("requires reference sliders before creating a snapshot", function()
         reference:getDevelopSettings().Highlights2012 = -999999
         local ok, reason = pcall(handler.matchPhotoStyle, { reference_photo_id = "1", photo_ids = { "2" } })
@@ -249,7 +274,6 @@ describe("reference style matching", function()
             Highlights2012 = 0.5,
             Contrast2012 = 20,
             ToneCurvePV2012 = { 0, 0, 255, 255 },
-            ExtendedToneCurvePV2012 = { 0, 0, 255, 255 },
         }, applied["2"])
         assert.equals(2, result.data.matched)
         assert.equals(2, result.data.results[1].settings_changed)
