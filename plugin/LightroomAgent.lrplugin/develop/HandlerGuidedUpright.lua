@@ -1,5 +1,4 @@
 local LrApplication = import "LrApplication"
-local LrFileUtils = import "LrFileUtils"
 local LrTasks = import "LrTasks"
 
 local PluginLoader = require "PluginLoader"
@@ -45,10 +44,8 @@ local RESTORE_SECONDS = CatalogWrite.WAIT_SECONDS
 local RESERVE_SECONDS = CatalogWrite.WAIT_SECONDS
     + GUIDES_SETTLE_SECONDS
     + DevelopReadBack.WRITE_SETTLE_SECONDS
-    + HandlerExport.PHOTO_RESERVE_SECONDS
     + RESTORE_SECONDS
 local NAMED_CHANGES = 10
-local EXPORTS = Contract.GUIDED_UPRIGHT_EXPORTS
 
 local READ_FIRST = ": read the photo before retrying"
 
@@ -76,12 +73,16 @@ local function imageDataOf(content)
     error("Lightroom's rendition cannot be compared: it is not a complete JPEG", 0)
 end
 
-local function renderedImage(context, photo, run)
-    local render, problem = HandlerExport.render(context, photo, run, { long_edge = Contract.INTERNAL_RENDITION_EDGE })
-    if not render then error(problem, 0) end
-    local read, content = LrTasks.pcall(LrFileUtils.readFile, render.path)
-    HandlerExport.discardRender(render)
-    if not read then error(content, 0) end
+local function renderedImage(context, photo, notes)
+    local content, smartPreview = HandlerExport.privateImage(context, photo)
+    if smartPreview and not notes.warnedPreview then
+        context:warn(
+            "Photo "
+                .. PhotoRecord.idOf(photo)
+                .. ": Guided Upright confirmation rendered from a Smart Preview (original missing)"
+        )
+        notes.warnedPreview = true
+    end
     return imageDataOf(content)
 end
 
@@ -181,10 +182,10 @@ local function heldAlready(previous, reading, guides)
         )
 end
 
-local function confirmComputed(context, catalog, photo, run, guides, imageBefore, previous)
+local function confirmComputed(context, catalog, photo, notes, guides, imageBefore, previous)
     local reading = readBack(context, catalog, photo)
     requireComputed(reading.settings, guides)
-    local image = DevelopSession.readBack(catalog, photo, renderedImage, context, photo, run)
+    local image = DevelopSession.readBack(catalog, photo, renderedImage, context, photo, notes)
     if image == imageBefore then
         if not heldAlready(previous, reading, guides) then error("the rendered image did not change", 0) end
         context:warn(
@@ -283,8 +284,6 @@ local function described(photo, previous, reading)
         upright_transform = settings[TRANSFORM],
         crop = ImageFrame.storedCrop(settings),
         reset = resetsOf(previous, reading),
-        left_on_photo = HandlerExport.LEFT_BY_EXPORT,
-        exports = EXPORTS,
     }
 end
 
@@ -294,10 +293,11 @@ local function requireTime(context)
     end
 end
 
-local function applyGuides(context, catalog, photo, run, map, guides)
+local function applyGuides(context, catalog, photo, map, guides)
     if context:isCanceled() then Reply.refuse("the call was cancelled before the guides were written") end
     requireTime(context)
-    local imageBefore = renderedImage(context, photo, run)
+    local notes = {}
+    local imageBefore = renderedImage(context, photo, notes)
     requireTime(context)
     local previous, frame, payload
     DevelopSession.requireActive(catalog, photo, "the guides were written")
@@ -313,7 +313,7 @@ local function applyGuides(context, catalog, photo, run, map, guides)
         error(Reply.messageOf(result) .. "; the guides stay stored and the Upright mode is unchanged" .. READ_FIRST, 0)
     end
     if set then
-        set, result = LrTasks.pcall(confirmComputed, context, catalog, photo, run, guides, imageBefore, previous)
+        set, result = LrTasks.pcall(confirmComputed, context, catalog, photo, notes, guides, imageBefore, previous)
     end
     if not set then stopRestored(context, catalog, photo, previous, payload, result) end
     return described(photo, previous, result)
@@ -328,14 +328,12 @@ function Handler.apply(args, context)
     end
     local source = ImageFrame.read(catalog, photo)
     local guides = map(ImageFrame.of(source), source)
-    return HandlerExport.withExportLock(context.title, function(run)
-        return DevelopSession.withPhoto(
-            context,
-            catalog,
-            photo,
-            function() return applyGuides(context, catalog, photo, run, map, guides) end
-        )
-    end)
+    return DevelopSession.withPhoto(
+        context,
+        catalog,
+        photo,
+        function() return applyGuides(context, catalog, photo, map, guides) end
+    )
 end
 
 return Handler

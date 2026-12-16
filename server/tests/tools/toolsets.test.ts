@@ -126,13 +126,14 @@ describe('preflight tools', () => {
 describe('get_subject_box', () => {
   const listed = (readOnly: boolean) => listToolsHandler(new Set(parseToolsets(undefined)), readOnly).tools;
 
-  it('is a core tool that writes the export trace and waits for Develop calls', () => {
+  it('is a core tool that writes a temporary copy and drives Develop', () => {
     const tool = listed(false).find((candidate) => candidate.name === 'get_subject_box');
     expect(tool?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
     const contract = TOOL_CONTRACTS.find((candidate) => candidate.name === 'get_subject_box');
     expect(contract).toMatchObject({
       toolset: 'core',
-      develop: 'reads',
+      duration: 'long',
+      develop: 'drives',
       run: { plugin: 'masks/HandlerSubjectBox.read' },
     });
   });

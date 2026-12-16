@@ -2,7 +2,7 @@
 import timers from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { DEFAULT_FILL_WARNING } from "../../../server/dist/export/photo-render.js";
+import { DEFAULT_FILL_WARNING } from "../../../server/dist/export/unmarked-render.js";
 import { showLightroomModule } from "./lib/ax.mjs";
 import { FIXTURE_BASELINE_KEYS, fixtureBaselineProblems, requireThrowaway, THRESHOLDS } from "./lib/certification.mjs";
 import { openLiveSession, requireFixtureId } from "./lib/live-catalog.mjs";

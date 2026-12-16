@@ -24,11 +24,11 @@ import { MAX_IMAGE_BYTES } from "../export/preview-sizes.js";
 import { DETAIL_RENDER_FOLDER, WRITTEN_BEFORE_STOP } from "../tools/tool-result.js";
 import { DETAIL_RENDER_STALE_MS } from "../tools/tool-durations.js";
 import {
-  DEFAULT_FILL_WARNING,
   EXPORT_PHOTO_RESERVE_SECONDS,
   INTERNAL_RENDITION_EDGE,
   RENDITION_JPEG_QUALITY,
 } from "../export/photo-render.js";
+import { DEFAULT_FILL_WARNING } from "../export/unmarked-render.js";
 import { HEARTBEAT_INTERVAL_SECONDS } from "./plugin-liveness.js";
 import { DEFAULT_REQUEST_PORT, DEFAULT_RESPONSE_PORT } from "./ports.js";
 import {
@@ -38,11 +38,7 @@ import {
 } from "../tools/input-batch.js";
 import { VERSION } from "../version.js";
 import { DISPATCHED_ACTIONS } from "../tools/tool-contracts.js";
-import {
-  GUIDED_UPRIGHT_EXPORTS,
-  POINT_COLORS_SETTLE_SECONDS,
-  SETTINGS_BATCH_SECONDS,
-} from "../tools/contracts/develop-settings.js";
+import { POINT_COLORS_SETTLE_SECONDS, SETTINGS_BATCH_SECONDS } from "../tools/contracts/develop-settings.js";
 import { SUBJECT_BOX_SIDECAR_WAIT_SECONDS } from "../tools/contracts/photo-inspection.js";
 import { METADATA_FILE_VERSION } from "../tools/contracts/import-export.js";
 import { CROP_ARGUMENT_DEFAULTS } from "../develop/crop.js";
@@ -182,7 +178,6 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     PROFILE_UNIT,
     UPRIGHT_MODES,
     WARP_NEUTRALS: WARP_NEUTRALS.map((warp): LuaValue => ({ ...warp })),
-    GUIDED_UPRIGHT_EXPORTS,
     CROP_ARGUMENT_DEFAULTS,
     SUBJECT_BOX_SIDECAR_WAIT_SECONDS,
     DRY_RUN_LIMITS,

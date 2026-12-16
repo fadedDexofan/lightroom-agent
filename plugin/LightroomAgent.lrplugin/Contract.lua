@@ -65,6 +65,7 @@ return {
         read_photo_metadata = { "catalog/HandlerMetadata", "getPhotoMetadata" },
         read_photos_by_file_name = { "catalog/HandlerSearch", "photosByFileName" },
         read_profile_choices = { "develop/HandlerDevelop", "profileChoices" },
+        read_render_frame = { "export/HandlerExport", "renderFrame" },
         read_settings_by_input = { "develop/HandlerRawDevelopSettings", "byInput" },
         remove_distracting_people = { "spots/HandlerRemovePanel", "removeDistractingPeople" },
         remove_from_collection = { "catalog/HandlerCollections", "removeFromCollection" },
@@ -75,7 +76,6 @@ return {
         render_duplicate_preview = { "export/HandlerPreview", "renderDuplicatePreview" },
         render_preview = { "export/HandlerPreview", "renderPreview" },
         render_saved = { "export/HandlerExport", "renderSaved" },
-        render_source = { "export/HandlerExport", "renderSource" },
         reset_develop_adjustments = { "develop/HandlerDevelop", "resetDevelopAdjustments" },
         rotate_photos = { "develop/HandlerRotate", "rotate" },
         search_photos = { "catalog/HandlerSearch", "searchPhotos" },
@@ -105,7 +105,7 @@ return {
         write_profile = { "develop/HandlerDevelop", "setProfile" },
     },
     FRAME_CHANGED = "the photo's crop or orientation changed while the call waited for the catalog; read the position from a fresh preview",
-    REFUSED_WHILE_CROPPING = { "apply_auto_adjustments", "apply_denoise", "apply_develop_snapshot", "apply_guided_upright", "create_range_mask", "create_spot", "create_virtual_copies", "delete_develop_snapshot", "delete_spot", "enhance_photo", "get_lens_blur", "list_spots", "read_develop_ranges", "remove_distracting_people", "remove_photos_from_catalog", "render_copy", "reset_develop_adjustments", "set_lens_blur", "set_process_version", "set_reflection_removal", "set_treatment", "update_spot" },
+    REFUSED_WHILE_CROPPING = { "apply_auto_adjustments", "apply_denoise", "apply_develop_snapshot", "apply_guided_upright", "create_range_mask", "create_spot", "create_virtual_copies", "delete_develop_snapshot", "delete_spot", "enhance_photo", "get_lens_blur", "get_subject_box", "list_spots", "read_develop_ranges", "remove_distracting_people", "remove_photos_from_catalog", "render_copy", "reset_develop_adjustments", "set_lens_blur", "set_process_version", "set_reflection_removal", "set_treatment", "update_spot" },
     DEVELOP_KEYS = {
         {
             name = "WhiteBalance",
@@ -550,7 +550,6 @@ return {
         { key = "PerspectiveY", neutral = 0, guidedUpright = "refused" },
         { key = "LensManualDistortionAmount", neutral = 0, guidedUpright = "refused" },
     },
-    GUIDED_UPRIGHT_EXPORTS = 2,
     CROP_ARGUMENT_DEFAULTS = { scale = 1, angle = 0 },
     SUBJECT_BOX_SIDECAR_WAIT_SECONDS = 2,
     DRY_RUN_LIMITS = { detail_targets = 5, detail_bytes = 12000, missing_bytes = 4000, listed_bytes = 6000, data_bytes = 20000, string_characters = 128 },
@@ -604,5 +603,5 @@ return {
     DEFAULT_RESPONSE_PORT = 58764,
     MAX_BULK_PHOTO_IDS = 1000,
     VERSION = "0.9.1",
-    BUILD = "66a8ce679811b1b4",
+    BUILD = "1a33ac95b1fab102",
 }

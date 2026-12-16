@@ -78,6 +78,8 @@ local function jpegQuality(quality) return quality / 100 end
 
 local RENDITION_FORMAT = "JPEG"
 local RENDITION_QUALITY = jpegQuality(Contract.RENDITION_JPEG_QUALITY)
+local DETAIL_QUALITY = jpegQuality(Contract.DETAIL_RENDER.jpeg_quality)
+local FULL_RESOLUTION = "Full resolution requires the original file; only a Smart Preview is available"
 
 local function defaultSettings(args)
     local format = ExportOutput.session(args.format)
@@ -156,7 +158,7 @@ local function settingsForPhoto(baseSettings, photo, index, total)
     return settings
 end
 
-ExportHandler.PHOTO_RESERVE_SECONDS = Contract.EXPORT_PHOTO_RESERVE_SECONDS
+local PHOTO_RESERVE_SECONDS = Contract.EXPORT_PHOTO_RESERVE_SECONDS
 
 local function prepareExport(args)
     local preset
@@ -303,7 +305,7 @@ local function preparePhotoFolder(context, plan, photo)
     if not plan.fixedFolder then CatalogWrite.trackFolders(context, plan.pendingFolders, folder) end
 end
 
-ExportHandler.LEFT_BY_EXPORT = Contract.LEFT_BY_EXPORT
+local LEFT_BY_EXPORT = Contract.LEFT_BY_EXPORT
 
 local function versionMismatch(plan, name, path)
     if plan.version and PathForms.fileKey(path) ~= name.key then
@@ -354,9 +356,7 @@ local function allocatedItems(plan, session, items, byId)
         if not seen or seen[item] then
             if not item.problem then
                 item.problem, item.smartPreview = sourceProblem(item.photo, item.settings.LR_format)
-                if item.smartPreview and plan.fullResolution then
-                    item.problem = "Full resolution requires the original file; only a Smart Preview is available"
-                end
+                if item.smartPreview and plan.fullResolution then item.problem = FULL_RESOLUTION end
             end
             if item.problem then
                 changed = true
@@ -399,7 +399,7 @@ local function exportRenditions(context, run, plan, items, reserve)
         local id = PhotoRecord.idOf(item.photo)
         byId[id] = item
         item.index = index
-        item.write = "Export photo " .. id .. " (" .. table.concat(ExportHandler.LEFT_BY_EXPORT, " and ") .. ")"
+        item.write = "Export photo " .. id .. " (" .. table.concat(LEFT_BY_EXPORT, " and ") .. ")"
         item.renditions = {}
     end
     local session, allocated, finished = planSession(plan, items, byId, #items)
@@ -503,7 +503,7 @@ local function runExport(args, plan, context, run)
     local destinationProblem
     local batch = PhotoBatch.run(context, catalog, {
         inputs = args.photo_ids,
-        reserveSeconds = ExportHandler.PHOTO_RESERVE_SECONDS,
+        reserveSeconds = PHOTO_RESERVE_SECONDS,
         progress = "Exporting photos",
         held = function(entry) return holds[entry] or (destinationProblem and { reason = destinationProblem }) end,
         around = function(body, entries)
@@ -610,13 +610,13 @@ local currentRun = nil
 
 local function refuseWhileRunning(now)
     if not currentRun then return end
-    local allowance = Contract.EXPORT_LOCK_STALE_SECONDS + (currentRun.size - 1) * ExportHandler.PHOTO_RESERVE_SECONDS
+    local allowance = Contract.EXPORT_LOCK_STALE_SECONDS + (currentRun.size - 1) * PHOTO_RESERVE_SECONDS
     if now - currentRun.startedAt < allowance then
         Reply.refuse(currentRun.tool .. " is already running; wait for it to finish, then call again")
     end
 end
 
-function ExportHandler.withExportLock(tool, body)
+local function withExportLock(tool, body)
     local now = LrDate.currentTime()
     refuseWhileRunning(now)
     local run = { startedAt = now, size = 1, tool = tool }
@@ -634,7 +634,7 @@ function ExportHandler.exportPhotos(args, context)
         refuseWhileRunning(LrDate.currentTime())
         return { needs_hdr_modes = true }
     end
-    return ExportHandler.withExportLock("export_photos", function(run) return runExport(args, plan, context, run) end)
+    return withExportLock("export_photos", function(run) return runExport(args, plan, context, run) end)
 end
 
 local detailRenders = 0
@@ -655,7 +655,7 @@ end
 local function detailSettings(directory)
     return {
         LR_format = RENDITION_FORMAT,
-        LR_jpeg_quality = jpegQuality(Contract.DETAIL_RENDER.jpeg_quality),
+        LR_jpeg_quality = DETAIL_QUALITY,
         LR_export_colorSpace = Contract.DETAIL_RENDER.color_space,
         LR_size_doConstrain = false,
         LR_outputSharpeningOn = Contract.DETAIL_RENDER.output_sharpening ~= "off",
@@ -733,10 +733,15 @@ local function checkRenderAI(context, photo, temporary)
     return ready, issue
 end
 
+local function renditionProblem(photo, rendition)
+    local problem, smartPreview = sourceProblem(photo, rendition.format or RENDITION_FORMAT)
+    if smartPreview and not rendition.long_edge then return FULL_RESOLUTION end
+    return problem
+end
+
 local function renderFile(context, photo, run, rendition)
-    local beforeFolder = context.ledger:mark()
     local ready, directory = LrTasks.pcall(newDetailDirectory, context)
-    if not ready then return nil, directory, beforeFolder, "prepared" end
+    if not ready then return nil, directory end
     local plan = { files = {}, destination = directory, fullResolution = not rendition.long_edge }
     local beforeExport = context.ledger:mark()
     local item = { photo = photo, settings = exportSettingsFor(directory, rendition) }
@@ -744,28 +749,17 @@ local function renderFile(context, photo, run, rendition)
     local render = { directory = directory, original = rendition.format == "ORIGINAL", afterFolder = beforeExport }
     if rendered and #plan.files == 1 and not item.problem then
         if item.smartPreview and not run.warnedPreview then
-            local id = rendition.sourceId or PhotoRecord.idOf(photo)
-            local purpose = context.title == "apply_guided_upright" and "Guided Upright confirmation " or ""
-            context:warn("Photo " .. id .. ": " .. purpose .. "rendered from a Smart Preview (original missing)")
+            context:warn("Photo " .. rendition.sourceId .. ": rendered from a Smart Preview (original missing)")
             run.warnedPreview = true
         end
         render.path = plan.files[1].path
         return render
     end
-    local attempted = context.ledger:mark() > beforeExport
-    if attempted and #item.renditions == 1 then LrTasks.pcall(removeRendition, render, item.renditions[1]) end
+    if context.ledger:mark() > beforeExport and #item.renditions == 1 then
+        LrTasks.pcall(removeRendition, render, item.renditions[1])
+    end
     if rendered and outcome.finished == 0 then item.problem = "Too little time to export and finish cleanup" end
-    return nil,
-        not rendered and outcome or item.problem or "Lightroom rendered no file",
-        beforeFolder,
-        attempted and "attempted" or "prepared",
-        beforeExport
-end
-
-function ExportHandler.render(context, photo, run, rendition)
-    local ready, issue = checkRenderAI(context, photo, rendition.sourceId ~= nil)
-    if not ready then return nil, issue, context.ledger:mark(), "refused" end
-    return renderFile(context, photo, run, rendition)
+    return nil, not rendered and outcome or item.problem or "Lightroom rendered no file", beforeExport
 end
 
 local function sheetFileName(args, photo)
@@ -789,7 +783,7 @@ local function sourceFor(args, context, serve)
 end
 
 local CLEANUP_RESERVE = Removal.CLEANUP_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
-local COPY_EXPORT_RESERVE = CLEANUP_RESERVE + ExportHandler.PHOTO_RESERVE_SECONDS
+local COPY_EXPORT_RESERVE = CLEANUP_RESERVE + PHOTO_RESERVE_SECONDS
 local COPY_START_SECONDS = COPY_EXPORT_RESERVE + TemporaryCopy.SETTLE_SECONDS + VirtualCopies.RESERVE_SECONDS
 
 local function temporaryRender(context, catalog, state, photo, args, run, development, reserve)
@@ -805,12 +799,14 @@ local function temporaryRender(context, catalog, state, photo, args, run, develo
     local ok, value = LrTasks.pcall(function()
         TemporaryCopy.develop(context, catalog, copy, createdAt, development, state, COPY_EXPORT_RESERVE)
         beforeFolder = ledger:mark()
-        local render, problem, _, _, folderEnd = ExportHandler.render(
-            context,
-            copy,
-            run,
-            { long_edge = args.long_edge, reserve = COPY_EXPORT_RESERVE, sourceId = photoId }
-        )
+        local ready, issue = checkRenderAI(context, copy, true)
+        if not ready then error(issue, 0) end
+        local render, problem, folderEnd = renderFile(context, copy, run, {
+            long_edge = args.long_edge,
+            format = args.format,
+            reserve = COPY_EXPORT_RESERVE,
+            sourceId = photoId,
+        })
         afterFolder = folderEnd
         if not render then error(problem, 0) end
         afterFolder = render.afterFolder
@@ -845,21 +841,18 @@ local function temporaryRender(context, catalog, state, photo, args, run, develo
     return Reply.parts({ data = data, [class] = { { photo_id = photoId, copy_photo_id = id, reason = message } } })
 end
 
-function ExportHandler.renderCopy(args, context)
-    local catalog = LrApplication.activeCatalog()
-    local photo = PhotoLookup.requireOne(catalog, args.photo_id)
-    local apply, longestStep =
-        DevelopHandler.temporaryDevelopment(context, catalog, args.develop, PhotoRecord.idOf(photo))
+local function renderOnCopy(context, catalog, photo, args, develop, tool)
+    local apply, longestStep = DevelopHandler.temporaryDevelopment(context, catalog, develop, PhotoRecord.idOf(photo))
     local development = { apply = apply, longest = longestStep }
     local reserve = longestStep + COPY_EXPORT_RESERVE + TemporaryCopy.SETTLE_SECONDS
     if context:stopping(longestStep + COPY_START_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end
-    local problem = sourceProblem(photo, RENDITION_FORMAT)
+    local problem = renditionProblem(photo, args)
     if problem then Reply.refuse(problem) end
     local ready, issue = checkRenderAI(context, photo)
     if not ready then error(issue, 0) end
-    return ExportHandler.withExportLock("render_photo", function(run)
+    return withExportLock(tool, function(run)
         return DevelopSession.run(
             context,
             catalog,
@@ -869,28 +862,105 @@ function ExportHandler.renderCopy(args, context)
     end)
 end
 
+function ExportHandler.renderCopy(args, context)
+    local catalog = LrApplication.activeCatalog()
+    local photo = PhotoLookup.requireOne(catalog, args.photo_id)
+    return renderOnCopy(context, catalog, photo, args, args.develop or {}, args.tool)
+end
+
+function ExportHandler.renderOriginalOnCopy(context, catalog, photo, tool)
+    return renderOnCopy(context, catalog, photo, { photo_id = PhotoRecord.idOf(photo), format = "ORIGINAL" }, {}, tool)
+end
+
 local WARM_UP_SECONDS = DevelopSession.PHOTO_OPEN_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
+
+local function wholeFrameOf(photo)
+    local cropped = photo:getRawMetadata("croppedDimensions")
+    if type(cropped) ~= "table" or not cropped.width or not cropped.height then return nil end
+    return { width = math.floor(cropped.width + 0.5), height = math.floor(cropped.height + 0.5) }
+end
+
+local function writtenRender(context, photo, jpeg)
+    local directory = newDetailDirectory(context)
+    local path = LrPathUtils.child(directory, PhotoRecord.idOf(photo) .. ".jpg")
+    local beforeFile = context.ledger:mark()
+    local file, problem = CatalogWrite.invoke(context, path, io.open, path, "wb")
+    if file then
+        local written, writeProblem = file:write(jpeg)
+        local closed, closeProblem = file:close()
+        if written and closed then
+            context.ledger:undone(beforeFile)
+            return path
+        end
+        problem = not written and writeProblem or closeProblem
+        LrTasks.pcall(LrFileUtils.delete, path)
+    end
+    if not LrFileUtils.exists(path) then context.ledger:undone(beforeFile) end
+    error("Could not write the render " .. path .. ": " .. tostring(problem), 0)
+end
+
+local NO_FRAME = "Lightroom reported no cropped dimensions for this photo"
+
+function ExportHandler.renderFrame(args)
+    local photo = PhotoLookup.requireOne(LrApplication.activeCatalog(), args.photo_id)
+    local frame = wholeFrameOf(photo)
+    if not frame then Reply.refuse(NO_FRAME) end
+    return { photo_id = PhotoRecord.idOf(photo), width = frame.width, height = frame.height }
+end
+
+local function privateWholeFrame(context, photo)
+    local frame = wholeFrameOf(photo)
+    if not frame then return nil, NO_FRAME end
+    local rendered, reason = PreviewHandler.privateJpeg(photo, math.max(frame.width, frame.height), DETAIL_QUALITY)
+    if not rendered then return nil, reason end
+    if rendered.width ~= frame.width or rendered.height ~= frame.height then
+        return nil,
+            string.format(
+                "Lightroom's negative rendered %dx%d, not the whole %dx%d frame",
+                rendered.width,
+                rendered.height,
+                frame.width,
+                frame.height
+            )
+    end
+    return {
+        photo_id = PhotoRecord.idOf(photo),
+        path = writtenRender(context, photo, rendered.jpeg),
+        route = "private",
+        left_on_photo = {},
+        width = rendered.width,
+        height = rendered.height,
+    }
+end
 
 function ExportHandler.renderSaved(args, context)
     local function remaining() return Reply.parts({ remaining = { args.label or args.photo_id } }) end
     if context:stopping(WARM_UP_SECONDS) then return remaining() end
     return sourceFor(args, context, function(photo)
         local photoId = PhotoRecord.idOf(photo)
+        local wholeFrame = not args.long_edge
+        local problem = wholeFrame and renditionProblem(photo, args)
+        if problem then return stoppedOf(context, photo)(problem, context.ledger:mark()) end
         local fileName = sheetFileName(args, photo)
         if args.develop and args.develop.settings and WhiteBalance.derivedMode(args.develop.settings) then
             return { photo_id = photoId, needs_copy = true }
         end
         local warned = {}
         local function private()
-            local data, reason = context:timed(
-                "render",
-                "photo " .. photoId,
-                PreviewHandler.privateRender,
-                photo,
-                args.long_edge,
-                RENDITION_QUALITY,
-                args.develop
-            )
+            local data, reason
+            if wholeFrame then
+                data, reason = context:timed("render", "photo " .. photoId, privateWholeFrame, context, photo)
+            else
+                data, reason = context:timed(
+                    "render",
+                    "photo " .. photoId,
+                    PreviewHandler.privateRender,
+                    photo,
+                    args.long_edge,
+                    RENDITION_QUALITY,
+                    args.develop
+                )
+            end
             if data then
                 data.label = args.label
                 data.file_name = fileName
@@ -912,19 +982,26 @@ function ExportHandler.renderSaved(args, context)
     end)
 end
 
-function ExportHandler.renderSource(args, context)
-    return ExportHandler.withExportLock(args.tool, function(run)
-        return sourceFor(args, context, function(photo)
-            local render, problem, mark = renderFile(context, photo, run, {})
-            if not render then return stoppedOf(context, photo)(problem, mark) end
-            return {
-                photo_id = PhotoRecord.idOf(photo),
-                path = render.path,
-                route = "export",
-                left_on_photo = ExportHandler.LEFT_BY_EXPORT,
-            }
-        end)
-    end)
+function ExportHandler.privateImage(context, photo)
+    local ready, issue = checkRenderAI(context, photo)
+    if not ready then error(issue, 0) end
+    local problem, smartPreview = sourceProblem(photo, RENDITION_FORMAT)
+    if problem then error(problem, 0) end
+    local rendered, reason = context:timed(
+        "render",
+        "photo " .. PhotoRecord.idOf(photo),
+        PreviewHandler.privateJpeg,
+        photo,
+        Contract.INTERNAL_RENDITION_EDGE,
+        RENDITION_QUALITY
+    )
+    if not rendered then
+        error(
+            "Lightroom held no final-quality image of the photo open in Develop" .. (reason and ": " .. reason or ""),
+            0
+        )
+    end
+    return rendered.jpeg, smartPreview
 end
 
 function ExportHandler.listExportPresets(args)

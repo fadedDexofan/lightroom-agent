@@ -721,6 +721,7 @@ describe("rendering a photo with its saved settings", function()
                         return "JPEG"
                     end,
                 })
+                if unit and unit.rendered then return blob, unit.rendered[1], unit.rendered[2] end
                 return blob, case == "oversize" and 865 or 864, 531
             end,
         }, raw)
@@ -748,6 +749,8 @@ describe("rendering a photo with its saved settings", function()
             settings.Temperature, settings.Tint = 5500, unit.photo_id
             if unit.before then meta.developSettings = unit.before end
         end
+        if unit then meta.croppedDimensions = unit.cropped end
+        if unit and unit.offline then meta.smartPreviewInfo = { smartPreviewPath = "/previews/7.dng" } end
         if case == "unavailable" then settings.IncrementalTint = -999999 end
         if case == "no orientation" then meta.orientation = nil end
         if case == "AI check raises" then
@@ -772,9 +775,17 @@ describe("rendering a photo with its saved settings", function()
         end
         catalog.getActiveSources = function() return view.sources end
         catalog.setActiveSources = function(_, sources) view.sources = sources end
-        local files = { ["/tmp"] = "directory", ["/p/a.arw"] = "file" }
-        local function exists(path) return files[path] end
+        local files = { ["/tmp"] = "directory", ["/p/a.arw"] = not (unit and unit.offline) and "file" or nil }
+        local function exists(path) return files[path] or false end
         local exports = helper.fakeExports({ exists = exists, write = function(path) files[path] = "file" end })
+        local temp = "/tmp"
+        if unit and unit.full then
+            temp = os.tmpname()
+            os.remove(temp)
+            assert.are.equal(0, os.execute("mkdir -p '" .. temp .. "'"))
+            finally(function() os.execute("rm -rf '" .. temp .. "'") end)
+            files[temp], calls.temp = "directory", temp
+        end
         helper.installImport({
             LrApplication = {
                 activeCatalog = function() return catalog end,
@@ -805,7 +816,7 @@ describe("rendering a photo with its saved settings", function()
             LrTasks = { pcall = pcall, sleep = function() end },
             LrStringUtils = { lower = string.lower, encodeBase64 = function(s) return "b64(" .. s .. ")" end },
             LrPathUtils = {
-                getStandardFilePath = function() return "/tmp" end,
+                getStandardFilePath = function() return temp end,
                 child = function(dir, name) return dir .. "/" .. name end,
                 parent = function(path) return path:match("^(.+)/[^/]+$") end,
             },
@@ -813,6 +824,7 @@ describe("rendering a photo with its saved settings", function()
                 exists = exists,
                 createAllDirectories = function(path)
                     files[path] = "directory"
+                    if unit and unit.full and not unit.unwritable then os.execute("mkdir -p '" .. path .. "'") end
                     return true, true
                 end,
             },
@@ -850,15 +862,16 @@ describe("rendering a photo with its saved settings", function()
             end
             return handler.renderSaved({
                 photo_id = unit and unit.photo_id or 7,
-                long_edge = 864,
-                tool = "render_photo",
+                long_edge = not (unit and unit.full) and 864 or nil,
+                tool = unit and unit.full and "get_photo_detail" or "render_photo",
                 develop = develop,
                 label = unit and unit.label,
                 sheet = unit and unit.sheet,
             }, context)
         end
         if unit then
-            local class, reply = helper.outcomeOf(saved, context)
+            local class, reply
+            class, reply, calls.created = helper.outcomeOf(saved, context)
             assert.are.same({}, context.ledger:live())
             assert.are.equal(0, #exports.sessions)
             assert.are.same(
@@ -869,10 +882,32 @@ describe("rendering a photo with its saved settings", function()
         end
         local result
         if locked then
-            handler.withExportLock("export_photos", function()
-                local class, reply = helper.outcomeOf(saved, context)
-                result = { class = class, reply = reply }
-            end)
+            handler.exportPhotos(
+                { photo_ids = { "7" }, destination = "/tmp/out" },
+                helper.requestContext(nil, {
+                    title = "export_photos",
+                    isCanceled = function()
+                        if not result then
+                            local before = #exports.sessions
+                            local class, reply = helper.outcomeOf(saved, context)
+                            result = { class = class, reply = reply }
+                            if class == "answered" and reply.data and reply.data.needs_copy then
+                                local copyContext = helper.requestContext()
+                                local copyClass, copyReply = helper.outcomeOf(
+                                    function()
+                                        return handler.renderCopy({ photo_id = 7, tool = "render_photo" }, copyContext)
+                                    end,
+                                    copyContext
+                                )
+                                result.copy =
+                                    { class = copyClass, reply = copyReply, written = copyContext.ledger:live() }
+                            end
+                            result.sessions = #exports.sessions - before
+                        end
+                        return false
+                    end,
+                })
+            )
         else
             result = saved()
         end
@@ -1001,6 +1036,108 @@ describe("rendering a photo with its saved settings", function()
     it("names the original photo for a private sheet cell", function()
         local reply = render("hit", "library", false, { photo_id = 7, sheet = true })
         assert.are.equal("a.arw", reply.data.file_name)
+    end)
+
+    local FULL = { photo_id = 7, full = true, cropped = { width = 6000, height = 4000 }, rendered = { 6000, 4000 } }
+
+    local function full(overrides)
+        local unit = {}
+        for key, value in pairs(FULL) do
+            unit[key] = value
+        end
+        for key, value in pairs(overrides or {}) do
+            unit[key] = value
+        end
+        return unit
+    end
+
+    it("renders get_photo_detail's whole cropped frame privately into a file of its own, exporting nothing", function()
+        local reply, calls, class = render("hit", "library", false, full())
+        assert.are.equal("answered", class, tostring(reply))
+        local folder = calls.temp .. "/lightroom-agent-detail/0-1"
+        assert.are.same({
+            photo_id = "7",
+            path = folder .. "/7.jpg",
+            route = "private",
+            left_on_photo = {},
+            width = 6000,
+            height = 4000,
+        }, reply.data)
+        local file = assert(io.open(folder .. "/7.jpg", "rb"))
+        assert.are.equal("JPEG", file:read("*a"))
+        file:close()
+        assert.are.same({ folder }, calls.created)
+        assert.are.same({ 6000, 6000, 1, "sRGB", false }, {
+            calls.options.width,
+            calls.options.height,
+            calls.options.quality,
+            calls.options.colorSpace,
+            calls.options.allowUpsampling,
+        })
+    end)
+
+    it("asks the negative for the rounded long edge of a fractional cropped frame and keeps that frame", function()
+        local reply, calls = render(
+            "hit",
+            "library",
+            false,
+            full({ cropped = { width = 11999.999999999998, height = 8000 }, rendered = { 12000, 8000 } })
+        )
+        assert.are.same({ "request", 12000, 12000 }, calls[1])
+        assert.are.same({ "load", 12000, 12000 }, calls[2])
+        assert.are.same({ "private", 12000, 8000 }, { reply.data.route, reply.data.width, reply.data.height })
+    end)
+
+    for _, rendered in ipairs({ { 2560, 1707 }, { 6000, 3999 } }) do
+        it(
+            "sends a full-frame render the negative gives at "
+                .. rendered[1]
+                .. "x"
+                .. rendered[2]
+                .. " to the temporary copy, writing no file",
+            function()
+                local reply, calls = render("hit", "develop", false, full({ rendered = rendered }))
+                assert.are.same({ photo_id = "7", needs_copy = true }, reply.data)
+                assert.are.same({}, calls.created or {})
+            end
+        )
+    end
+
+    it("sends a photo with no cropped dimensions to the temporary copy for its whole frame", function()
+        local reply, calls, _, warnings = render("hit", "library", false, full({ cropped = false }))
+        assert.are.same({ photo_id = "7", needs_copy = true }, reply.data)
+        assert.is_nil(calls.options)
+        assert.are.same(
+            { "Private render unavailable: Lightroom reported no cropped dimensions for this photo" },
+            warnings
+        )
+    end)
+
+    it(
+        "refuses a full-frame render of a photo whose original is missing before any negative or Develop open",
+        function()
+            local reply, calls = render("cold", "library", false, full({ offline = true }))
+            assert.are.same({
+                {
+                    photo_id = "7",
+                    reason = "Full resolution requires the original file; only a Smart Preview is available",
+                },
+            }, reply.failed)
+            assert.is_nil(calls[1])
+            assert.is_nil(calls.modules)
+        end
+    )
+
+    it("fails a full-frame render whose file cannot be written, handing its folder to the server", function()
+        local reply, calls, class = render("hit", "library", false, full({ unwritable = true }))
+        assert.are.equal("failed", class)
+        assert.matches(
+            "Could not write the render " .. calls.temp .. "/lightroom-agent-detail/0-1/7.jpg",
+            reply,
+            1,
+            true
+        )
+        assert.are.same({ calls.temp .. "/lightroom-agent-detail/0-1" }, calls.created)
     end)
 
     local film = { preset_name = "Film" }
@@ -1672,23 +1809,45 @@ describe("rendering a photo with its saved settings", function()
         )
     end)
 
-    it("needs no export lock: a hit renders and a miss goes to the copy route while export_photos holds it", function()
-        local hit, _, _, hitSessions = render("hit", "library", true)
-        assert.are.equal("answered", hit.class)
-        assert.are.equal("private", hit.reply.data.route)
-        assert.are.equal(0, #hitSessions)
-        local miss, calls, _, missSessions = render("miss", "library", true)
-        assert.are.equal("answered", miss.class)
-        assert.are.same({ photo_id = "7", needs_copy = true }, miss.reply.data)
-        assert.are.same({
-            { "request", 864, 864 },
-            { "load", 864, 864 },
-            { "request", 864, 864 },
-            { "load", 864, 864 },
-            modules = { "develop", "library" },
-        }, calls)
-        assert.are.equal(0, #missSessions)
-    end)
+    it(
+        "needs no export lock to render privately, also for a cold photo it opens while export_photos holds it",
+        function()
+            local hit = render("hit", "library", true)
+            assert.are.equal("answered", hit.class)
+            assert.are.equal("private", hit.reply.data.route)
+            assert.are.equal(0, hit.sessions)
+            local cold, calls = render("cold", "library", true)
+            assert.are.equal("answered", cold.class)
+            assert.are.equal("private", cold.reply.data.route)
+            assert.are.same({ "develop", "7" }, calls.warmedIn)
+            assert.are.same({ "develop", "library" }, calls.modules)
+            assert.is_nil(cold.copy)
+            assert.are.equal(0, cold.sessions)
+        end
+    )
+
+    it(
+        "sends a photo still missed after its open to the copy route, which refuses while export_photos holds the lock",
+        function()
+            local miss, calls = render("miss", "library", true)
+            assert.are.equal("answered", miss.class)
+            assert.are.same({ photo_id = "7", needs_copy = true }, miss.reply.data)
+            assert.are.same({
+                { "request", 864, 864 },
+                { "load", 864, 864 },
+                { "request", 864, 864 },
+                { "load", 864, 864 },
+                modules = { "develop", "library" },
+            }, calls)
+            assert.are.equal("failed", miss.copy.class)
+            assert.are.equal(
+                "export_photos is already running; wait for it to finish, then call again",
+                miss.copy.reply
+            )
+            assert.are.same({}, miss.copy.written)
+            assert.are.equal(0, miss.sessions)
+        end
+    )
 
     for _, case in ipairs({
         { "request raises", {} },

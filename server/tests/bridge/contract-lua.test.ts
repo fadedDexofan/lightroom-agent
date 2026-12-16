@@ -24,7 +24,6 @@ describe('constants shared with the plug-in', () => {
     ['    STRAIGHT_CURVE = { 0, 0, 255, 255 },'],
     ['    POINT_CURVE_MIN_PAIRS = 2,'],
     ['    WRITE_SETTLE_SECONDS = 2,'],
-    ['    GUIDED_UPRIGHT_EXPORTS = 2,'],
     ['    SUBJECT_BOX_SIDECAR_WAIT_SECONDS = 2,'],
     ['    MAX_DABS_PER_STROKE = 2000,'],
     ['    DAB_SPACING_IN_RADII = 0.5,'],

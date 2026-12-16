@@ -1142,8 +1142,8 @@ describe('one JPEG codec', () => {
         {
           call: pluginCaller({
             call: async (action: string): Promise<PluginResponse> =>
-              action === 'get_crop'
-                ? { id: 'crop', result: { data: { size: { width: decoded.width, height: decoded.height } } } }
+              action === 'read_render_frame'
+                ? { id: 'frame', result: { data: { photo_id: '914', width: decoded.width, height: decoded.height } } }
                 : { id: 'render', result: { data: { photo_id: 914, path, source: 'fixture', left_on_photo: [] } } },
           }),
         },

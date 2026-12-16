@@ -62,7 +62,7 @@ Check each exported file for clipping inside the subject, where clipping matters
 
 **Steps.**
 
-1. **Read the box.** Call `get_subject_box` on the id that was exported (a virtual copy made for a format has its own crop), after that photo's last Develop change, with no Develop change between the read and the export: the box and the file then share one frame. The tool leaves an Export history step and the exported mark on the photo.
+1. **Read the box.** Call `get_subject_box` on the id that was exported (a virtual copy made for a format has its own crop), after that photo's last Develop change, with no Develop change between the read and the export: the box and the file then share one frame. The tool reads the box from a temporary copy and leaves no Export history step or exported mark on the photo.
 2. **Build the regions** from `box` (`x`, `y`, `width`, `height`, normalized in the displayed frame, which is the export's frame). When the reply carries the warning that Upright, Transform or manual distortion can move the box, pad the box by 0.05 on each side first, clipped to the frame, and say so in the report. Then name five regions: `subject` (the box) and four surround strips outside its edges, each a quarter of the box's width (`left`, `right`) or height (`above`, `below`), clipped to the frame. Leave out a strip with no area left after clipping.
 3. **Measure** the exported file with `measure_image` and those regions, and read each region's `full_resolution` (counted on the file's own pixels; the 512 px measures beside it average narrow clipping away).
 4. **Flag** the subject when its `full_resolution` exceeds a threshold:

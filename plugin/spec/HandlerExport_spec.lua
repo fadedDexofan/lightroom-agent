@@ -509,10 +509,10 @@ describe("HandlerExport.exportPhotos", function()
     end)
 
     for _, case in ipairs({ { size = 1, allowance = 300 }, { size = 10, allowance = 840 } }) do
-        it("admits a render at the lock allowance for " .. case.size .. " photos", function()
+        it("admits another export at the lock allowance for " .. case.size .. " photos", function()
             local photos, now = numbered(case.size), 1000
             local _, Handler, before, at
-            local function render() return Handler.renderSource({ tool = "get_photo_detail", photo_id = "404" }) end
+            local function render() return Handler.exportPhotos({ photo_ids = { "404" }, destination = "/out" }) end
             _, Handler = setup({
                 photos = photos,
                 clock = function() return now end,
@@ -3289,7 +3289,8 @@ describe("HandlerExport.exportPhotoMetadata", function()
     end)
 end)
 
-describe("HandlerExport.renderSource", function()
+describe("HandlerExport.renderSaved of the whole frame", function()
+    local REAL_OPEN = io.open
     local DETAIL = { photo_id = 7, tool = "get_photo_detail" }
     local function detailSetup(opts)
         opts = opts or {}
@@ -3302,9 +3303,38 @@ describe("HandlerExport.renderSource", function()
             localIdentifier = 7,
             path = "/p/a.arw",
             fileName = "a.arw",
+            orientation = "AB",
+            croppedDimensions = { width = 6000, height = 4000 },
+            developSettings = { Exposure2012 = 0 },
             __aiSettings = opts.ai,
             smartPreviewInfo = opts.smartPreviewInfo,
         })
+        local negative = {
+            isFinalQuality = function() return true end,
+            makeParametersFromSettings = function() return {} end,
+            renderToJPEGBlob = function()
+                return setmetatable({}, { __tostring = function() return "JPEG" end }), 6000, 4000
+            end,
+            invalidateReference = function() end,
+        }
+        photo.requestJpegThumbnail = function()
+            return { requestSet = { loadNegativeInfo = function() return { negative = negative } end } }
+        end
+        finally(function() io.open = REAL_OPEN end)
+        io.open = function(path, mode)
+            if path:sub(1, 5) ~= "/tmp/" then return REAL_OPEN(path, mode) end
+            files[path] = true
+            return {
+                write = function()
+                    if opts.writeFails then return nil, opts.writeFails end
+                    return true
+                end,
+                close = function()
+                    if opts.closeFails then return nil, opts.closeFails end
+                    return true
+                end,
+            }
+        end
         local catalog = helper.fakeCatalog({ photos = { photo } })
         helper.installImport({
             LrApplication = { activeCatalog = function() return catalog end },
@@ -3401,27 +3431,17 @@ describe("HandlerExport.renderSource", function()
         return require "export/HandlerExport", sessions, files, deleted, folders, photo
     end
 
-    it("leaves an offline render prepared without an Export write", function()
-        local Handler, _, files, _, folders, photo = detailSetup({ offline = true, noBase = true })
-        local context = helper.requestContext()
-        local render, problem, _, stage = Handler.render(context, photo, {}, {})
-        assert.are.equal("prepared", stage)
-        assert.is_nil(render)
-        assert.are.equal("The file could not be found.", problem)
-        assert.are.same({}, context.ledger:live())
-        assert.are.same({}, files)
-        assert.are.same({ ["/tmp/lightroom-agent-detail"] = true, ["/tmp/lightroom-agent-detail/0-1"] = true }, folders)
-    end)
-
     local RENDER = { photo_id = 7, long_edge = 1728, tool = "render_photo" }
 
     local function renderWith(args, opts)
         local Handler, sessions, files, _, folders = detailSetup(opts)
         local context = helper.requestContext()
-        local render = args == RENDER and Handler.renderSaved or Handler.renderSource
-        local class, reply, created = helper.outcomeOf(function() return render(args, context) end, context)
-        assert.are.equal("answered", class)
+        local class, reply, created = helper.outcomeOf(
+            function() return Handler.renderSaved(args, context) end,
+            context
+        )
         return {
+            class = class,
             reply = reply,
             sessions = sessions,
             files = files,
@@ -3430,16 +3450,6 @@ describe("HandlerExport.renderSource", function()
             written = context.ledger:live(),
         }
     end
-
-    local preview = { offline = true, smartPreviewInfo = { smartPreviewPath = "/previews/7.dng" } }
-
-    it("refuses full-resolution detail from a Smart Preview before exporting", function()
-        local run = renderWith(DETAIL, preview)
-        assert.is_nil(run.reply.data)
-        assert.matches("Smart Preview", run.reply.failed[1].reason, 1, true)
-        assert.are.same({}, run.written)
-        assert.are.same({}, run.files)
-    end)
 
     local function assertRefusedRender(args)
         for _, opts in ipairs({ {}, { deleteFails = true }, { noBase = true, deleteFails = true } }) do
@@ -3466,124 +3476,76 @@ describe("HandlerExport.renderSource", function()
         function() assertRefusedRender(RENDER) end
     )
 
-    for _, args in ipairs({ DETAIL }) do
-        for _, case in ipairs({
-            { what = "reads false", ai = { stale = false } },
-            { what = "cannot be read in this Lightroom", ai = { methodMissing = true } },
-        }) do
-            it(
-                "current_ai_settings_render_unchanged: "
-                    .. args.tool
-                    .. " renders the same when the state "
-                    .. case.what,
-                function()
-                    local before, run = renderWith(args, {}), renderWith(args, { ai = case.ai })
-                    assert.are.equal("7", run.reply.data.photo_id)
-                    assert.are.equal(1, #run.sessions)
-                    assert.are.equal(1, #run.written)
-                    assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
-                    assert.are.same(before.reply, run.reply)
-                    assert.are.same(plainSessions(before.sessions), plainSessions(run.sessions))
-                    assert.are.same(before.written, run.written)
-                end
-            )
-        end
-
-        it("unreadable_ai_state_warns: " .. args.tool .. " renders and names the photo and the cause", function()
-            local run = renderWith(args, { ai = { answer = function() error("the query failed", 0) end } })
-            assert.are.equal("7", run.reply.data.photo_id)
-            assert.are.equal(args == RENDER and 2 or 1, #(run.reply.warnings or {}))
-            assert.truthy(run.reply.warnings[1]:find("photo 7", 1, true))
-            assert.truthy(run.reply.warnings[1]:find("the query failed", 1, true))
-        end)
+    for _, case in ipairs({
+        { what = "reads false", ai = { stale = false } },
+        { what = "cannot be read in this Lightroom", ai = { methodMissing = true } },
+    }) do
+        it(
+            "current_ai_settings_render_unchanged: get_photo_detail renders the same when the state " .. case.what,
+            function()
+                local before, run = renderWith(DETAIL, {}), renderWith(DETAIL, { ai = case.ai })
+                assert.are.equal("private", run.reply.data.route)
+                assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
+                assert.are.same(before.reply, run.reply)
+                assert.are.same({}, run.written)
+                assert.are.equal(0, #run.sessions)
+            end
+        )
     end
 
-    it(
-        "renders the photo at full size with the contract's detail settings, unimported, into its own temporary folder",
-        function()
-            local contract = require "Contract"
-            finally(function() package.loaded.Contract = contract end)
-            package.loaded.Contract = setmetatable({
-                DETAIL_RENDER = { jpeg_quality = 90, color_space = "AdobeRGB", output_sharpening = "off" },
-            }, { __index = contract })
-            local Handler, sessions, _, _, _, photo = detailSetup()
+    it("unreadable_ai_state_warns: get_photo_detail renders and names the photo and the cause", function()
+        local run = renderWith(DETAIL, { ai = { answer = function() error("the query failed", 0) end } })
+        assert.are.equal("7", run.reply.data.photo_id)
+        assert.are.equal(1, #(run.reply.warnings or {}))
+        assert.truthy(run.reply.warnings[1]:find("photo 7", 1, true))
+        assert.truthy(run.reply.warnings[1]:find("the query failed", 1, true))
+    end)
 
-            local r = Handler.renderSource({ photo_id = "/p/a.arw", tool = "get_photo_detail" })
-
-            assert.are.equal(1, #sessions[1].photosToExport)
-            assert.are.equal(photo, sessions[1].photosToExport[1])
-            local folder = sessions[1].exportSettings.LR_export_destinationPathPrefix
-            assert.matches("^/tmp/lightroom%-agent%-detail/[^/]+$", folder)
-            assert.are.same({
-                photo_id = "7",
-                path = folder .. "/a.jpg",
-                route = "export",
-                left_on_photo = { "one Export history step", "the exported mark" },
-            }, r)
-            local s = sessions[1].exportSettings
-            assert.are.same({ "JPEG", 0.9, "AdobeRGB", false, false, false, "specificFolder", folder, false }, {
-                s.LR_format,
-                s.LR_jpeg_quality,
-                s.LR_export_colorSpace,
-                s.LR_size_doConstrain,
-                s.LR_outputSharpeningOn,
-                s.LR_reimportExportedPhoto,
-                s.LR_export_destinationType,
-                s.LR_export_destinationPathPrefix,
-                s.LR_export_useSubfolder,
-            })
-            assert.is_falsy(s.LR_jpeg_useLimitSize)
-            assert.is_nil(s.LR_jpeg_limitSize)
-        end
-    )
-
-    it("logs_the_export_render: one phase line naming the photo", function()
+    it("logs_the_private_render: one phase line naming the photo", function()
         local phases = helper.capturePhases(finally)
         local Handler = detailSetup()
 
-        Handler.renderSource(DETAIL)
+        Handler.renderSaved(DETAIL)
 
         assert.are.same({ "render (photo 7)" }, phases)
     end)
 
     it("renders each call into a folder of its own and leaves other calls' files alone", function()
         local Handler, sessions, files, deleted = detailSetup({ leftovers = { "other/b.jpg" } })
-        local first = Handler.renderSource(DETAIL)
-        local second = Handler.renderSource(DETAIL)
-        assert.are_not.equal(
-            sessions[1].exportSettings.LR_export_destinationPathPrefix,
-            sessions[2].exportSettings.LR_export_destinationPathPrefix
-        )
-        assert.are_not.equal(first.path, second.path)
+        local first = Handler.renderSaved(DETAIL)
+        local second = Handler.renderSaved(DETAIL)
+        assert.are.equal(0, #sessions)
+        assert.are.same({ "/tmp/lightroom-agent-detail/0-1/7.jpg", "/tmp/lightroom-agent-detail/0-2/7.jpg" }, {
+            first.path,
+            second.path,
+        })
         assert.is_true(files[first.path])
         assert.is_true(files["/tmp/lightroom-agent-detail/other/b.jpg"])
         assert.are.same({}, deleted)
     end)
 
     for _, case in ipairs({
-        { name = "already exists", leftovers = { "0-1/user.jpg" }, sessionError = "refused" },
+        { name = "already exists", leftovers = { "0-1/user.jpg" } },
         { name = "appears during creation", collision = true },
     }) do
         it("refuses an unowned render folder that " .. case.name, function()
-            local Handler, sessions, files, deleted = detailSetup(case)
-            local class, reply = helper.outcomeOf(function(context) return Handler.renderSource(DETAIL, context) end)
-            assert.are.equal("answered", class)
-            assert.is_true(files["/tmp/lightroom-agent-detail/0-1/user.jpg"])
-            assert.are.same({}, deleted)
-            assert.are.same({}, sessions)
-            assert.are.equal("7", reply.failed[1].photo_id)
-            assert.is_nil(reply.written)
+            local run = renderWith(DETAIL, case)
+            assert.are.equal("failed", run.class)
+            assert.is_true(run.files["/tmp/lightroom-agent-detail/0-1/user.jpg"])
+            assert.is_nil(run.files["/tmp/lightroom-agent-detail/0-1/7.jpg"])
+            assert.are.same({}, run.written)
         end)
     end
 
     for _, name in ipairs({ ".DS_Store", "user.jpg" }) do
-        it("removes only the confirmed rendition beside " .. name, function()
-            local Handler, _, files, deleted, folders, photo = detailSetup()
-            local context = helper.requestContext()
-            local render = Handler.render(context, photo, {}, {})
+        it("removes only the given rendition beside " .. name, function()
+            local Handler, _, files, deleted, folders = detailSetup()
+            local render =
+                { directory = "/tmp/lightroom-agent-detail/0-1", path = "/tmp/lightroom-agent-detail/0-1/a.jpg" }
+            folders[render.directory] = true
+            files[render.path] = true
             local other = render.directory .. "/" .. name
             files[other] = true
-            (import "LrFileUtils").isEmptyDirectory = function() return true end
             Handler.discardRender(render)
             assert.is_true(files[other])
             assert.is_nil(files[render.path])
@@ -3592,46 +3554,27 @@ describe("HandlerExport.renderSource", function()
         end)
     end
 
-    it("removes the planned file but keeps the Export write when Lightroom did not confirm the render", function()
-        local run = renderWith(DETAIL, { renderMessage = "render failed", unconfirmedFile = true })
-        assert.is_nil(run.files["/tmp/lightroom-agent-detail/0-1/a.jpg"])
-        assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
-        assert.are.same({
-            unknown = {
-                {
-                    photo_id = "7",
-                    reason = "render failed; written before this stopped: Export photo 7 (one Export history step and the exported mark)",
-                },
-            },
-        }, run.reply)
-    end)
-
-    it("removes only the failed Original and its own sidecars", function()
-        local opts = { renderMessage = "render failed", unconfirmedFile = true }
-        local Handler, _, files, deleted, _, photo = detailSetup(opts)
+    it("removes an Original and its own sidecars and nothing else", function()
+        local Handler, _, files, deleted = detailSetup()
         local folder = "/tmp/lightroom-agent-detail/0-1/"
-        opts.duringRender = function()
-            for _, name in ipairs({ "a.acr", "a.xmp", "other.xmp", "a.jpg" }) do
-                files[folder .. name] = true
-            end
+        for _, name in ipairs({ "a.arw", "a.acr", "a.xmp", "other.xmp", "a.jpg" }) do
+            files[folder .. name] = true
         end
-        local render, problem = Handler.render(helper.requestContext(), photo, {}, { format = "ORIGINAL" })
-        assert.is_nil(render)
-        assert.are.equal("render failed", problem)
+        Handler.discardRender({ directory = folder:sub(1, -2), path = folder .. "a.arw", original = true })
         assert.are.same({ folder .. "a.acr", folder .. "a.arw", folder .. "a.xmp" }, deleted)
         assert.are.same({ [folder .. "other.xmp"] = true, [folder .. "a.jpg"] = true }, files)
     end)
 
     it("hands only the child to the server when the shared base is new", function()
         local run = renderWith(DETAIL, { noBase = true })
-        assert.are.equal("/tmp/lightroom-agent-detail/0-1/a.jpg", run.reply.data.path)
+        assert.are.equal("/tmp/lightroom-agent-detail/0-1/7.jpg", run.reply.data.path)
         assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
         assert.is_true(run.folders["/tmp/lightroom-agent-detail"])
     end)
 
     it("leaves pre-existing render folders untouched regardless of age", function()
         local base = "/tmp/lightroom-agent-detail/"
-        local Handler, sessions, files = detailSetup({
+        local Handler, _, files = detailSetup({
             now = 1000,
             leftovers = {
                 "700000-1/abandoned.jpg",
@@ -3640,122 +3583,151 @@ describe("HandlerExport.renderSource", function()
             },
         })
 
-        Handler.renderSource(DETAIL)
+        local r = Handler.renderSaved(DETAIL)
 
         assert.is_true(files[base .. "700000-1/abandoned.jpg"])
         assert.is_true(files[base .. "700001-2/recent.jpg"])
         assert.is_true(files[base .. "other/b.jpg"])
-        assert.is_true(files[sessions[1].exportSettings.LR_export_destinationPathPrefix .. "/a.jpg"])
+        assert.is_true(files[r.path])
     end)
 
     for _, case in ipairs({
-        { name = "an export error", opts = { renderError = "render engine failed" }, reason = "render engine failed" },
-        {
-            name = "a refused render",
-            opts = { renderMessage = "AI Updates Recommended: Cancel" },
-            reason = "AI Updates Recommended: Cancel",
-        },
+        { step = "write", writeFails = "no space left" },
+        { step = "close", closeFails = "no space left" },
     }) do
-        for _, args in ipairs({ DETAIL }) do
-            it(
-                "reports "
-                    .. case.name
-                    .. " of a "
-                    .. args.tool
-                    .. " render as unknown, naming the export, and leaves no"
-                    .. " file behind",
-                function()
-                    local Handler, _, files = detailSetup(case.opts)
-                    local r = Handler.renderSource(args)
-                    assert.is_nil(r.data)
-                    assert.is_nil(r.failed)
-                    assert.are.same({
-                        {
-                            photo_id = "7",
-                            reason = case.reason
-                                .. "; written before this stopped: Export photo 7 (one Export history step and the"
-                                .. " exported mark)",
-                        },
-                    }, r.unknown)
-                    assert.are.same({}, files)
-                end
-            )
-        end
-    end
-
-    for _, case in ipairs({ { name = "existing base" }, { name = "new base", noBase = true } }) do
-        it("hands cleanup to the server after session refusal with " .. case.name, function()
-            local run = renderWith(DETAIL, { sessionError = "session refused", noBase = case.noBase })
-            assert.are.same({ failed = { { photo_id = "7", reason = "session refused" } } }, run.reply)
-            assert.are.same({}, run.files)
-            assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
+        it("removes the private file whose " .. case.step .. " failed and fails with nothing left", function()
+            local run = renderWith(DETAIL, case)
+            assert.are.equal("failed", run.class)
+            assert.matches("no space left", run.reply, 1, true)
+            assert.is_nil(run.files["/tmp/lightroom-agent-detail/0-1/7.jpg"])
             assert.are.same({}, run.written)
-            assert.are.same(
-                { ["/tmp/lightroom-agent-detail"] = true, ["/tmp/lightroom-agent-detail/0-1"] = true },
-                run.folders
-            )
+            assert.are.same({ "/tmp/lightroom-agent-detail/0-1" }, run.created)
         end)
     end
 
-    it("answers an unknown photo with not_found", function()
-        local Handler = detailSetup()
-        assert.are.same({ 404 }, Handler.renderSource({ photo_id = 404, tool = "get_photo_detail" }).not_found)
+    it("names the private file it could not remove after a failed write", function()
+        local run = renderWith(DETAIL, { writeFails = "no space left", deleteFails = true })
+        assert.are.equal("unknown", run.class)
+        assert.matches("/tmp/lightroom-agent-detail/0-1/7.jpg", run.reply, 1, true)
+        assert.is_true(run.files["/tmp/lightroom-agent-detail/0-1/7.jpg"])
+        assert.are.same({ "/tmp/lightroom-agent-detail/0-1/7.jpg" }, run.written)
     end)
 
-    for _, args in ipairs({ DETAIL }) do
-        it(
-            "refuses a " .. args.tool .. " render while export_photos holds the lock, naming it and exporting nothing",
-            function()
-                local Handler, sessions = detailSetup()
-                local inner
-                local context = helper.requestContext(nil, {
-                    title = "an_internal_action",
-                    isCanceled = function()
-                        inner = helper.failedOf(function() Handler.renderSource(args) end)
-                        return false
-                    end,
-                })
-                Handler.exportPhotos({ photo_ids = { "7" }, destination = "/tmp/lightroom-agent-detail" }, context)
-                assert.are.equal("export_photos is already running; wait for it to finish, then call again", inner)
-                assert.are.equal(1, #sessions)
-            end
-        )
-    end
+    it("answers an unknown photo with not_found", function()
+        local Handler = detailSetup()
+        assert.are.same({ 404 }, Handler.renderSaved({ photo_id = 404, tool = "get_photo_detail" }).not_found)
+    end)
 
-    for _, tool in ipairs({ "get_photo_detail" }) do
-        it(
-            "names " .. tool .. ", the tool the call gives, not its internal action, when its render holds the lock",
-            function()
-                local Handler
-                local inner
-                Handler = detailSetup({
-                    duringRender = function()
-                        inner = helper.failedOf(
-                            function()
-                                Handler.exportPhotos(
-                                    { photo_ids = { "7" }, destination = "/tmp/out" },
-                                    helper.requestContext(nil, { title = "export_photos" })
-                                )
-                            end
-                        )
-                    end,
-                })
-                Handler.renderSource(
-                    { photo_id = 7, tool = tool },
-                    helper.requestContext(nil, { title = "render_source" })
-                )
-                assert.are.equal(tool .. " is already running; wait for it to finish, then call again", inner)
-            end
-        )
-    end
+    it("reads as the render's frame the size it accepts a private render at", function()
+        local Handler, _, _, _, _, photo = detailSetup()
+        photo:setRawMetadata("croppedDimensions", { width = 5999.999999999998, height = 4000.4 })
 
-    it("exports the original only at full resolution, whatever long edge the request names", function()
+        assert.are.same({ photo_id = "7", width = 6000, height = 4000 }, Handler.renderFrame({ photo_id = 7 }))
+        assert.are.equal("private", Handler.renderSaved(DETAIL).route)
+    end)
+
+    it("refuses the frame read when Lightroom reports no cropped dimensions, and an unknown photo", function()
+        local Handler, _, _, _, _, photo = detailSetup()
+        assert.are.equal("404", tostring(helper.notFoundOf(function() Handler.renderFrame({ photo_id = 404 }) end)))
+        photo:setRawMetadata("croppedDimensions", nil)
+
+        assert.are.equal(
+            "Lightroom reported no cropped dimensions for this photo",
+            helper.failedOf(function() Handler.renderFrame({ photo_id = 7 }) end)
+        )
+    end)
+
+    it("needs no export lock: renders the whole frame while export_photos holds it", function()
         local Handler, sessions = detailSetup()
-        Handler.renderSource(DETAIL)
-        local Sized, sizedSessions = detailSetup()
-        Sized.renderSource({ photo_id = 7, long_edge = 864, tool = "get_photo_detail" })
-        assert.is_false(sizedSessions[1].exportSettings.LR_size_doConstrain)
-        assert.are.same(plainSessions(sessions), plainSessions(sizedSessions))
+        local inner
+        local context = helper.requestContext(nil, {
+            title = "an_internal_action",
+            isCanceled = function()
+                inner = inner or Handler.renderSaved(DETAIL)
+                return false
+            end,
+        })
+        Handler.exportPhotos({ photo_ids = { "7" }, destination = "/tmp/lightroom-agent-detail" }, context)
+        assert.are.equal("private", inner.route)
+        assert.are.equal(1, #sessions)
+    end)
+end)
+
+describe("HandlerExport.renderCopy of the whole frame", function()
+    it(
+        "exports get_photo_detail's temporary copy at full size with the contract's detail settings, unimported",
+        function()
+            local contract = require "Contract"
+            finally(function() package.loaded.Contract = contract end)
+            package.loaded.Contract = setmetatable({
+                DETAIL_RENDER = { jpeg_quality = 90, color_space = "AdobeRGB", output_sharpening = "off" },
+            }, { __index = contract })
+            local trial = helper.temporaryRender({}, { wholeFrame = true, tool = "get_photo_detail" })
+            assert.are.equal("answered", trial.class, tostring(trial.answer))
+            assert.are.equal("9", trial.exported)
+            local s = trial.sessions[1].exportSettings
+            assert.are.same({ "JPEG", 0.9, "AdobeRGB", false, false, false, "specificFolder", false }, {
+                s.LR_format,
+                s.LR_jpeg_quality,
+                s.LR_export_colorSpace,
+                s.LR_size_doConstrain,
+                s.LR_outputSharpeningOn,
+                s.LR_reimportExportedPhoto,
+                s.LR_export_destinationType,
+                s.LR_export_useSubfolder,
+            })
+            assert.is_falsy(s.LR_jpeg_useLimitSize)
+            assert.are.same({ "temporary_copy", {} }, { trial.answer.data.route, trial.answer.data.left_on_photo })
+            assert.are.same({ "9" }, trial.removed)
+        end
+    )
+
+    it("refuses get_photo_detail's whole frame from a Smart Preview before creating a copy", function()
+        local trial = helper.temporaryRender({}, {
+            wholeFrame = true,
+            tool = "get_photo_detail",
+            offline = true,
+            smartPreviewInfo = { smartPreviewPath = "/previews/7.dng" },
+        })
+        assert.are.equal("failed", trial.class)
+        assert.matches("Full resolution requires the original file", trial.answer, 1, true)
+        assert.are.equal(0, trial.created)
+        assert.are.same({}, trial.written)
+    end)
+
+    it("names get_photo_detail, the tool the call gives, while its copy's export holds the lock", function()
+        local trial = helper.temporaryRender({}, {
+            wholeFrame = true,
+            tool = "get_photo_detail",
+            duringExport = function(running)
+                running.inner = helper.failedOf(
+                    function()
+                        running.handler.exportPhotos(
+                            { photo_ids = { "7" }, destination = "/tmp/out" },
+                            helper.requestContext(nil, { title = "export_photos" })
+                        )
+                    end
+                )
+            end,
+        })
+        assert.are.equal("get_photo_detail is already running; wait for it to finish, then call again", trial.inner)
+    end)
+
+    it("removes the planned file of a render Lightroom did not confirm, and the copy", function()
+        local trial = helper.temporaryRender({}, { wholeFrame = true, renderMessage = "render failed" })
+        assert.are.equal("failed", trial.class)
+        assert.matches("Render failed: render failed", trial.answer, 1, true)
+        assert.is_nil(trial.files[trial.renderPath])
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
+    it("hands cleanup to the server after a session refusal", function()
+        local trial = helper.temporaryRender({}, { wholeFrame = true, sessionError = "session refused" })
+        assert.are.equal("failed", trial.class)
+        assert.matches("Render failed: session refused", trial.answer, 1, true)
+        assert.are.equal(1, #trial.createdFolders)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({}, trial.written)
     end)
 end)
 

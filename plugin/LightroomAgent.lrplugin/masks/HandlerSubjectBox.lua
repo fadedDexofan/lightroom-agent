@@ -86,9 +86,7 @@ local function gridOf(component)
     return grid
 end
 
-local function undecodable(photoId, detail, leftOnPhoto)
-    return { photo_id = photoId, absent = "undecodable", detail = detail, left_on_photo = leftOnPhoto }
-end
+local function undecodable(photoId, detail) return { photo_id = photoId, absent = "undecodable", detail = detail } end
 
 local function requireGridOfFrame(component, grid, storedSize)
     local width, height = grid.right - grid.left, grid.bottom - grid.top
@@ -218,7 +216,6 @@ local function storedText(stored)
 end
 
 local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
-    local left = HandlerExport.LEFT_BY_EXPORT
     local sidecarPath = LrPathUtils.replaceExtension(renditionPath, "acr")
     if not waitForSidecar(sidecarPath) then
         return {
@@ -229,7 +226,6 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
                 LrPathUtils.leafName(renditionPath),
                 SIDECAR_WAIT_SECONDS
             ),
-            left_on_photo = left,
         }
     end
     local digests = {}
@@ -245,7 +241,7 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
         )
     end
     local sizes, problem = AcrSidecar.maskSizes(bytes, digests)
-    if not sizes then return undecodable(photoId, "The .acr sidecar could not be read: " .. problem, left) end
+    if not sizes then return undecodable(photoId, "The .acr sidecar could not be read: " .. problem) end
     if #sizes.missing > 0 then
         return {
             photo_id = photoId,
@@ -255,7 +251,6 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
                 table.concat(sizes.missing, ", "),
                 #sizes.fingerprints > 0 and table.concat(sizes.fingerprints, ", ") or "no blocks"
             ),
-            left_on_photo = left,
         }
     end
     for _, candidate in ipairs(plan.candidates) do
@@ -277,8 +272,7 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
                     tostring(grid.top),
                     tostring(grid.right),
                     tostring(grid.bottom)
-                ),
-                left
+                )
             )
         end
     end
@@ -295,7 +289,6 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
                 detail = "The computed Subject masks cover different rectangles: "
                     .. table.concat(named, "; ")
                     .. ". Delete the stale Subject mask, then call again",
-                left_on_photo = left,
             }
         end
     end
@@ -307,13 +300,12 @@ local function boxFromSidecar(context, photoId, plan, frame, renditionPath)
             photo_id = photoId,
             absent = "outside_frame",
             detail = "The Subject lies outside the cropped frame: " .. storedText(stored),
-            left_on_photo = left,
         }
     end
     for _, text in ipairs(plan.notComputed) do
         context:warn("A Subject mask beside the computed one has no result and was left out: " .. text)
     end
-    return { photo_id = photoId, box = box, left_on_photo = left }
+    return { photo_id = photoId, box = box }
 end
 
 function HandlerSubjectBox.read(args, context)
@@ -326,17 +318,23 @@ function HandlerSubjectBox.read(args, context)
     local frame = ImageFrame.of(read)
     local mismatch = gridMismatch(photoId, plan, frame)
     if mismatch then return mismatch end
-    return HandlerExport.withExportLock("get_subject_box", function(run)
-        local render, problem, mark = HandlerExport.render(context, photo, run, { format = "ORIGINAL" })
-        if not render then
-            local class, item = Reply.stoppedItem({ photo_id = photoId }, problem, context.ledger:since(mark))
-            return Reply.parts({ [class] = { item } })
-        end
-        local ok, result = LrTasks.pcall(boxFromSidecar, context, photoId, plan, frame, render.path)
-        HandlerExport.discardRender(render)
+    local reply = HandlerExport.renderOriginalOnCopy(context, catalog, photo, "get_subject_box")
+    local rendered = Reply.dataOf(reply)
+    if not (rendered and rendered.path) then return reply end
+    local ok, result = LrTasks.pcall(boxFromSidecar, context, photoId, plan, frame, rendered.path)
+    HandlerExport.discardRender({ directory = LrPathUtils.parent(rendered.path), path = rendered.path, original = true })
+    if rendered == reply then
         if not ok then error(result, 0) end
         return result
-    end)
+    end
+    if ok then
+        reply.data = result
+        return reply
+    end
+    local item = (reply.unknown or reply.failed)[1]
+    item.reason = item.reason .. "; the subject box could not be read: " .. Reply.messageOf(result)
+    reply.data = nil
+    return reply
 end
 
 return HandlerSubjectBox

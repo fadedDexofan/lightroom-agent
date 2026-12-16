@@ -3,7 +3,7 @@ local helper = require "spec_helper"
 local DIGEST_A = "A99F7395834D15B95C44C01A6CB8E27F"
 local DIGEST_B = "0123456789ABCDEF0123456789ABCDEF"
 local BASE = "/tmp/lightroom-agent-detail"
-local LEFT = { "one Export history step", "the exported mark" }
+local LONG_BUDGET_SECONDS = 300
 
 local function u16(value) return string.char(value % 256, math.floor(value / 256) % 256) end
 
@@ -106,113 +106,56 @@ local function withSubjects(settings, components)
     return settings
 end
 
-local function setup(opts)
-    local files, folders, sessions = {}, { [BASE] = true }, {}
-    local photo = helper.fakePhoto({
-        localIdentifier = 156874,
-        path = "/p/f70-bird-a.cr3",
-        fileFormat = "RAW",
+local function readWith(opts)
+    local function writer(world)
+        return setmetatable({}, {
+            __newindex = function(_, path, content)
+                world.files[path], world.contents[path] = "file", content
+            end,
+        })
+    end
+    local trial = helper.temporaryRender({}, {
+        source = {
+            id = "156874",
+            path = "/p/f70-bird-a.cr3",
+            fileName = "f70-bird-a.cr3",
+            orientation = opts.orientation or "AB",
+            dimensions = opts.dimensions or { width = 6960, height = 4640 },
+            __aiSettings = opts.ai or {},
+        },
+        saved = opts.settings or birdA(),
+        offline = opts.offline,
         smartPreviewInfo = opts.smartPreviewInfo,
-        orientation = opts.orientation or "AB",
-        dimensions = opts.dimensions or { width = 6960, height = 4640 },
-        developSettings = opts.settings or birdA(),
-        __aiSettings = opts.ai,
-    })
-    local catalog = helper.fakeCatalog({ photos = { photo } })
-    local function under(path, directory) return path:sub(1, #directory + 1) == directory .. "/" end
-    helper.installImport({
-        LrApplication = { activeCatalog = function() return catalog end },
-        LrTasks = { pcall = pcall, sleep = function() end },
-        LrFileUtils = {
-            exists = function(path)
-                if path == "/p/f70-bird-a.cr3" and not opts.offline then return "file" end
-                if opts.onExists then opts.onExists(path, files) end
-                if path == "/tmp" or folders[path] then return "directory" end
-                for name in pairs(files) do
-                    if under(name, path) then return "directory" end
-                end
-                return files[path] and "file" or false
-            end,
-            files = function(directory)
-                local list = {}
-                for path in pairs(files) do
-                    if under(path, directory) and not path:find("/", #directory + 2, true) then
-                        list[#list + 1] = path
-                    end
-                end
-                table.sort(list)
-                local i = 0
-                return function()
-                    i = i + 1
-                    return list[i]
-                end
-            end,
-            directoryEntries = function()
-                return function() return nil end
-            end,
-            delete = function(path)
-                for name in pairs(files) do
-                    if name == path or under(name, path) then files[name] = nil end
-                end
-                folders[path] = nil
-            end,
-            createAllDirectories = function(path)
-                folders[path] = true
-                return true, true
-            end,
-            readFile = function(path) return files[path] end,
-        },
-        LrPathUtils = {
-            parent = function(path) return path:match("^(.+)/[^/]+$") end,
-            child = function(dir, name) return dir .. "/" .. name end,
-            leafName = function(path) return path:match("[^/]+$") end,
-            replaceExtension = function(path, extension) return (path:gsub("%.[^./]*$", "")) .. "." .. extension end,
-            getStandardFilePath = function() return "/tmp" end,
-        },
-        LrExportSession = function(args)
-            sessions[#sessions + 1] = args
-            return {
-                doExportOnCurrentTask = function() end,
-                renditions = function()
-                    local done = false
-                    return function()
-                        if done then return nil end
-                        done = true
-                        local directory = args.exportSettings.LR_export_destinationPathPrefix
-                        local path = directory .. "/f70-bird-a.cr3"
-                        files[path] = "raw"
-                        files[directory .. "/f70-bird-a.xmp"] = "<x:xmpmeta/>"
-                        if opts.sidecar and not opts.sidecarLater then
-                            files[directory .. "/f70-bird-a.acr"] = opts.sidecar
-                        end
-                        return 1,
-                            {
-                                photo = args.photosToExport[1],
-                                waitForRender = function()
-                                    local problem = helper.aiUpdatesCancelled(args.photosToExport[1])
-                                    if problem then return false, problem end
-                                    return true, path
-                                end,
-                            }
-                    end
-                end,
-            }
+        locked = opts.locked,
+        seconds = opts.seconds or LONG_BUDGET_SECONDS,
+        unconfirmed = opts.unconfirmed,
+        staleAI = opts.copyStaleAI,
+        renderMessage = opts.renderMessage,
+        onWritten = function(path, _, world)
+            local stem = path:gsub("%.[^./]*$", "")
+            world.files[stem .. ".xmp"], world.contents[stem .. ".xmp"] = "file", "<x:xmpmeta/>"
+            if opts.sidecar and not opts.sidecarLater then writer(world)[stem .. ".acr"] = opts.sidecar end
+            if opts.sidecarUnreadable then world.files[stem .. ".acr"] = "file" end
+        end,
+        onExists = opts.onExists and function(path, world) opts.onExists(path, writer(world)) end,
+        call = function(context)
+            return require("masks/HandlerSubjectBox").read({ photo_ids = { opts.input or "156874" } }, context)
         end,
     })
-    for _, name in ipairs({ "export/ExportPresets", "export/HandlerExport", "masks/HandlerSubjectBox" }) do
-        package.loaded[name] = nil
+    local state = {
+        trial = trial,
+        class = trial.class,
+        reply = trial.answer,
+        context = trial.context,
+        created = trial.createdFolders,
+        sessions = trial.sessions,
+        files = {},
+        folders = {},
+    }
+    for path, kind in pairs(trial.files) do
+        if kind == "file" and path ~= "/p/f70-bird-a.cr3" then state.files[path] = true end
+        if kind == "directory" and path ~= "/tmp" then state.folders[path] = true end
     end
-    return require "masks/HandlerSubjectBox", { files = files, folders = folders, sessions = sessions }
-end
-
-local function readWith(opts)
-    local Handler, state = setup(opts)
-    local context = helper.requestContext()
-    local class, reply, created = helper.outcomeOf(
-        function() return Handler.read({ photo_ids = { "156874" } }, context) end,
-        context
-    )
-    state.class, state.reply, state.context, state.created = class, reply, context, created
     return state
 end
 
@@ -220,8 +163,9 @@ local function assertRenderGone(state)
     for path in pairs(state.files) do
         assert.is_nil(path:find(BASE .. "/", 1, true), "left behind: " .. path)
     end
-    assert.are.same({ BASE .. "/0-1" }, state.created)
-    assert.are.same({ [BASE] = true, [BASE .. "/0-1"] = true }, state.folders)
+    assert.are.equal(1, #state.created)
+    assert.matches("^" .. BASE:gsub("%-", "%%-") .. "/%d+%-1$", state.created[1])
+    assert.are.same({ [BASE] = true, [state.created[1]] = true }, state.folders)
 end
 
 local function assertNear(expected, actual)
@@ -248,7 +192,7 @@ describe("HandlerSubjectBox.read", function()
         for key, value in pairs({ x = 0.5861, y = 0.2700, width = 0.3384, height = 0.2457 }) do
             assert.is_true(math.abs(data.box[key] - value) <= 1e-4 + 1e-9, key)
         end
-        assert.are.same(LEFT, data.left_on_photo)
+        assert.is_nil(data.left_on_photo)
         assert.is_nil(data.absent)
         assert.are.same({}, state.context.warnings)
         assertRenderGone(state)
@@ -265,8 +209,9 @@ describe("HandlerSubjectBox.read", function()
 
     it("cannot export an offline original from its Smart Preview", function()
         local state = readWith({ offline = true, smartPreviewInfo = { smartPreviewPath = "/previews/a.dng" } })
-        assert.are.same({ { photo_id = "156874", reason = "The file could not be found." } }, state.reply.failed)
-        assert.is_nil(state.reply.data)
+        assert.are.equal("failed", state.class)
+        assert.are.equal("The file could not be found.", state.reply)
+        assert.are.equal(0, state.trial.created)
         assert.are.same({}, state.context.ledger:live())
     end)
 
@@ -422,13 +367,12 @@ describe("HandlerSubjectBox.read", function()
             local data = state.reply.data
             assert.are.equal(case.absent, data.absent)
             assert.is_nil(data.box)
-            assert.is_nil(data.left_on_photo)
             for _, name in ipairs(case.names) do
                 assert.truthy(data.detail:find(name, 1, true), data.detail)
             end
             assert.are.equal(0, #state.sessions)
             assert.are.same({}, state.context.ledger:live())
-            assert.are.same({ [BASE] = true }, state.folders)
+            assert.are.same({}, state.folders)
         end)
     end
 
@@ -458,7 +402,7 @@ describe("HandlerSubjectBox.read", function()
             data.detail
         )
         assert.truthy(data.detail:find("S2 at 1300,671 size 653x401", 1, true), data.detail)
-        assert.are.same(LEFT, data.left_on_photo)
+        assert.is_nil(data.left_on_photo)
         assertRenderGone(state)
     end)
 
@@ -541,7 +485,7 @@ describe("HandlerSubjectBox.read", function()
             for _, name in ipairs(case.names) do
                 assert.truthy(data.detail:find(name, 1, true), data.detail)
             end
-            assert.are.same(LEFT, data.left_on_photo)
+            assert.is_nil(data.left_on_photo)
             assert.are.equal(1, #state.sessions)
             assertRenderGone(state)
         end)
@@ -588,12 +532,12 @@ describe("HandlerSubjectBox.read", function()
         end)
 
         it("computed_subject_needs_the_frame: fails before the export with " .. case.what, function()
-            local Handler, state =
-                setup({ sidecar = BIRD_SIDECAR, orientation = case.orientation, dimensions = case.dimensions })
-            local context = helper.requestContext()
-            helper.failedOf(function() Handler.read({ photo_ids = { "156874" } }, context) end)
+            local state =
+                readWith({ sidecar = BIRD_SIDECAR, orientation = case.orientation, dimensions = case.dimensions })
+            assert.are.equal("failed", state.class)
             assert.are.equal(0, #state.sessions)
-            assert.are.same({}, context.ledger:live())
+            assert.are.equal(0, state.trial.created)
+            assert.are.same({}, state.context.ledger:live())
         end)
     end
 
@@ -602,7 +546,7 @@ describe("HandlerSubjectBox.read", function()
         local data = state.reply.data
         assert.are.equal("outside_frame", data.absent)
         assert.truthy(data.detail:find("left 0.4427, top 0.3495, right 0.6694, bottom 0.5583", 1, true), data.detail)
-        assert.are.same(LEFT, data.left_on_photo)
+        assert.is_nil(data.left_on_photo)
         assertRenderGone(state)
     end)
 
@@ -613,31 +557,85 @@ describe("HandlerSubjectBox.read", function()
         assertFits(box)
     end)
 
-    it("outdated_ai_settings_export_nothing: fails before the export", function()
+    it("outdated_ai_settings_export_nothing: fails before the copy", function()
         local state = readWith({ sidecar = BIRD_SIDECAR, ai = { stale = true } })
-        assert.are.equal("answered", state.class)
-        assert.is_nil(state.reply.data)
-        assert.are.equal("156874", state.reply.failed[1].photo_id)
-        assert.truthy(state.reply.failed[1].reason:find("update_ai_settings", 1, true))
+        assert.are.equal("failed", state.class)
+        assert.truthy(state.reply:find("update_ai_settings", 1, true), state.reply)
         assert.are.equal(0, #state.sessions)
+        assert.are.equal(0, state.trial.created)
         assert.are.same({}, state.context.ledger:live())
     end)
 
-    it("running_export_refuses: fails with nothing exported while another export runs", function()
-        local Handler, state = setup({ sidecar = BIRD_SIDECAR })
-        local HandlerExport = require "export/HandlerExport"
-        local context = helper.requestContext()
-        HandlerExport.withExportLock("export_photos", function()
-            local reason = helper.failedOf(function() Handler.read({ photo_ids = { "156874" } }, context) end)
-            assert.truthy(reason:find("export_photos is already running", 1, true), reason)
-        end)
+    it("outdated_copy_ai_settings: removes the copy without exporting it", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR, copyStaleAI = true })
+        assert.are.equal("failed", state.class)
+        assert.truthy(state.reply:find("temporary copy's AI settings are out of date", 1, true), state.reply)
         assert.are.equal(0, #state.sessions)
-        assert.are.same({}, context.ledger:live())
+        assert.are.same({ "9" }, state.trial.removed)
+        assert.are.same({}, state.context.ledger:live())
+    end)
+
+    it("running_export_refuses: fails with no copy and nothing exported while another export runs", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR, locked = true })
+        assert.are.equal("failed", state.class)
+        assert.truthy(state.reply:find("export_photos is already running", 1, true), state.reply)
+        assert.are.equal(0, state.trial.renderSessions)
+        assert.are.equal(0, state.trial.created)
+        assert.are.same({}, state.context.ledger:live())
     end)
 
     it("unknown_photo: is not_found with nothing exported", function()
-        local Handler, state = setup({ sidecar = BIRD_SIDECAR })
-        helper.notFoundOf(function() Handler.read({ photo_ids = { "999" } }, helper.requestContext()) end)
+        local state = readWith({ sidecar = BIRD_SIDECAR, input = "999" })
+        assert.are.same({ "999" }, state.reply.not_found)
         assert.are.equal(0, #state.sessions)
+    end)
+
+    it("boxes a computed Subject within the long budget the server dispatches (300 s)", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR, seconds = 300 })
+        assert.are.equal("answered", state.class, tostring(state.reply))
+        assertNear({ x = 0.5861, y = 0.2699, width = 0.3385, height = 0.2458 }, state.reply.data.box)
+        assert.are.equal(1, state.trial.created)
+    end)
+
+    it("cannot start the temporary copy within a quick 30 s budget and leaves the photo remaining", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR, seconds = 30 })
+        assert.are.same({ "156874" }, state.reply.remaining)
+        assert.are.equal(0, state.trial.created)
+        assert.are.equal(0, #state.sessions)
+    end)
+
+    it("exports only a temporary copy of the photo, never the photo itself, and removes the copy", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR })
+        assert.are.equal("answered", state.class, tostring(state.reply))
+        assert.are.equal(1, #state.sessions)
+        assert.are.equal("9", state.sessions[1].photosToExport[1].localIdentifier)
+        assert.are.equal("Lightroom Agent temporary render", state.trial.name)
+        assert.are.same({ "9" }, state.trial.removed)
+        assert.are.same({}, state.context.ledger:live())
+    end)
+
+    it("keeps the box beside a copy whose removal was not confirmed, naming the copy", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR, unconfirmed = true })
+        assertNear({ x = 0.5861, y = 0.2699, width = 0.3385, height = 0.2458 }, state.reply.data.box)
+        local item = (state.reply.unknown or state.reply.failed)[1]
+        assert.are.equal("9", item.copy_photo_id)
+        assertRenderGone(state)
+    end)
+
+    it("names an unreadable sidecar beside a copy whose removal was not confirmed", function()
+        local state = readWith({ sidecarUnreadable = true, unconfirmed = true })
+        assert.is_nil(state.reply.data)
+        local item = (state.reply.unknown or state.reply.failed)[1]
+        assert.are.equal("9", item.copy_photo_id)
+        assert.truthy(item.reason:find("the subject box could not be read", 1, true), item.reason)
+        assertRenderGone(state)
+    end)
+
+    it("removes a failed Original's sidecars and the copy", function()
+        local state = readWith({ sidecar = BIRD_SIDECAR, renderMessage = "render failed" })
+        assert.are.equal("failed", state.class)
+        assert.truthy(state.reply:find("Render failed: render failed", 1, true), state.reply)
+        assert.are.same({ "9" }, state.trial.removed)
+        assertRenderGone(state)
     end)
 end)

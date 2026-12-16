@@ -1139,6 +1139,9 @@ function M.temporaryRender(develop, opts)
         developSettings = opts.saved or { CameraProfile = "Adobe Standard", Exposure2012 = 0 },
         __aiSettings = { stale = opts.sourceStaleAI },
     }
+    for key, value in pairs(opts.source or {}) do
+        source[key] = value
+    end
     local original = M.fakePhoto(source)
     source.masterPhoto = original
     source.virtualCopies = {}
@@ -1262,17 +1265,22 @@ function M.temporaryRender(develop, opts)
     end
     local files = { ["/tmp"] = "directory" }
     if not opts.offline then files[source.path] = "file" end
-    trial.files = files
-    local function exists(path) return files[path] or false end
+    trial.files, trial.contents = files, {}
+    local function exists(path)
+        if opts.onExists then opts.onExists(path, trial) end
+        return files[path] or false
+    end
     local exports = M.fakeExports({
         exists = exists,
-        write = function(path)
+        write = function(path, photo)
             files[path] = "file"
             trial.renderPath = path
+            if opts.onWritten then opts.onWritten(path, photo, trial) end
         end,
     }, {
         renderMessage = opts.renderMessage,
         onSession = function()
+            if opts.sessionError then error(opts.sessionError, 0) end
             if opts.slowPlan then M.clock = M.clock + 260 end
         end,
         onExport = function(photo)
@@ -1349,9 +1357,12 @@ function M.temporaryRender(develop, opts)
             getStandardFilePath = function() return "/tmp" end,
             child = function(dir, name) return dir .. "/" .. name end,
             parent = function(path) return path:match("^(.+)/[^/]+$") end,
+            leafName = function(path) return path:match("[^/]+$") end,
+            replaceExtension = function(path, extension) return M.removeExtension(path) .. "." .. extension end,
         },
         LrFileUtils = {
             exists = exists,
+            readFile = function(path) return trial.contents[path] end,
             createAllDirectories = function(path)
                 files[path] = "directory"
                 return true, true
@@ -1363,7 +1374,11 @@ function M.temporaryRender(develop, opts)
                 end
                 return next, paths
             end,
-            delete = function(path) files[path] = nil end,
+            delete = function(path)
+                files[path] = nil
+                trial.deleted = trial.deleted or {}
+                trial.deleted[#trial.deleted + 1] = path
+            end,
         },
         LrExportSession = exports.LrExportSession,
     })
@@ -1381,23 +1396,40 @@ function M.temporaryRender(develop, opts)
         "export/TemporaryCopy",
         "masks/PresetMasks",
         "masks/AIMaskCompute",
+        "masks/HandlerSubjectBox",
     }) do
         package.loaded[module] = nil
     end
     M.admitMaskWrites(opts.admission)
     context = M.requestContext(opts.seconds or 300)
+    trial.context = context
     local handler = require "export/HandlerExport"
     trial.handler, trial.sessions = handler, exports.sessions
     local function renderCopy()
-        return handler.renderCopy(
-            { photo_id = "7", long_edge = 864, tool = "render_photo", sheet = opts.sheet, develop = develop },
-            context
-        )
+        if opts.call then return opts.call(context, trial) end
+        return handler.renderCopy({
+            photo_id = "7",
+            long_edge = not opts.wholeFrame and 864 or nil,
+            tool = opts.tool or "render_photo",
+            sheet = opts.sheet,
+            develop = develop,
+        }, context)
     end
     local function render()
         if not opts.locked then return M.outcomeOf(renderCopy, context) end
         local outcome
-        handler.withExportLock("export_photos", function() outcome = { M.outcomeOf(renderCopy, context) } end)
+        local exporting = M.requestContext(nil, {
+            title = "export_photos",
+            isCanceled = function()
+                if not outcome then
+                    local before = #exports.sessions
+                    outcome = { M.outcomeOf(renderCopy, context) }
+                    trial.renderSessions = #exports.sessions - before
+                end
+                return false
+            end,
+        })
+        handler.exportPhotos({ photo_ids = { source.id }, destination = "/tmp/out" }, exporting)
         return unpack(outcome)
     end
     trial.class, trial.answer, trial.createdFolders = render()

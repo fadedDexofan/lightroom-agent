@@ -19,6 +19,11 @@ end
 
 local function isParts(value) return type(value) == "table" and getmetatable(value) == PARTS end
 
+function Reply.dataOf(value)
+    if isParts(value) then return value.data end
+    return value
+end
+
 function Reply.refuse(message, cause) error(setmetatable({ message = message, cause = cause }, REFUSAL), 0) end
 
 local function refusalOf(value)
