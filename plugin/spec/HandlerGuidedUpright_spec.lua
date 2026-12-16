@@ -12,7 +12,6 @@ local FACADE_STORED = {
     "0.264694859,0.120000017,0.225915470,0.879999983",
     "0.736431971,0.120000017,0.775305118,0.879999983",
 }
-local EXPORT = "Export photo 1 (one Export history step and the exported mark)"
 local DEVELOP_LOADS_SECONDS = 1.4
 local CONTROLLER_LANDS_SECONDS = 1.5
 
@@ -100,6 +99,38 @@ local function setup(opts)
         counts[kind] = counts[kind] + 1
         local hook = opts[kind .. counts[kind]]
         if hook then return hook(world) end
+    end
+
+    photo.requestJpegThumbnail = function(_, width)
+        return {
+            requestSet = {
+                loadNegativeInfo = function()
+                    return {
+                        negative = {
+                            isFinalQuality = function() return world.final ~= false end,
+                            makeParametersFromSettings = function(_, read) return { settings = read } end,
+                            renderToJPEGBlob = function(_, options)
+                                record({ render = options.width })
+                                local rendered = options.parameters.settings
+                                local image = opts.sameImage and "image"
+                                    or table.concat({
+                                        tostring(rendered.PerspectiveUpright),
+                                        tostring(rendered.UprightTransform_5),
+                                        tostring(rendered.PerspectiveVertical),
+                                        tostring(rendered.CropAngle),
+                                    }, ";")
+                                local content = jpeg("rendition " .. counts.render, image)
+                                local answer = happen("render")
+                                if answer and answer.failed then return nil end
+                                local blob = answer and answer.content or content
+                                return setmetatable({}, { __tostring = function() return blob end }), width, 576
+                            end,
+                            invalidateReference = function() end,
+                        },
+                    }
+                end,
+            },
+        }
     end
 
     world.catalog, world.photo, world.other = catalog, photo, other
@@ -240,46 +271,7 @@ local function setup(opts)
             pcall = pcall,
             sleep = function(seconds) world.now = world.now + seconds end,
         },
-        LrExportSession = function(session)
-            return {
-                doExportOnCurrentTask = function()
-                    record({ export = session.exportSettings.LR_size_maxWidth, photos = session.photosToExport })
-                end,
-                renditions = function()
-                    local index = 0
-                    return function()
-                        index = index + 1
-                        local rendered = session.photosToExport[index]
-                        if not rendered then return nil end
-                        local path = session.exportSettings.LR_export_destinationPathPrefix
-                            .. "/"
-                            .. rendered.localIdentifier
-                            .. ".jpg"
-                        return index,
-                            {
-                                photo = rendered,
-                                waitForRender = function()
-                                    land()
-                                    local s = rendered == photo and world.settings or rendered:getDevelopSettings()
-                                    local image = opts.sameImage and "image"
-                                        or table.concat({
-                                            tostring(s.PerspectiveUpright),
-                                            tostring(s.UprightTransform_5),
-                                            tostring(s.PerspectiveVertical),
-                                            tostring(s.CropAngle),
-                                        }, ";")
-                                    local content = jpeg("rendition " .. counts.render, image)
-                                    local answer = happen("render")
-                                    local problem = answer and answer.failed or helper.aiUpdatesCancelled(rendered)
-                                    if problem then return false, problem end
-                                    world.files[path] = answer and answer.content or content
-                                    return true, path
-                                end,
-                            }
-                    end
-                end,
-            }
-        end,
+        LrExportSession = function() error("Guided Upright exports nothing", 0) end,
     })
     for _, name in ipairs({
         "develop/DevelopSession",
@@ -287,6 +279,7 @@ local function setup(opts)
         "develop/DevelopReadBack",
         "develop/ImageFrame",
         "export/ExportPresets",
+        "export/HandlerPreview",
         "export/HandlerExport",
         "develop/HandlerGuidedUpright",
     }) do
@@ -311,7 +304,7 @@ end
 local function geometryEvents(world)
     local found = {}
     for _, event in ipairs(world.events) do
-        if not event.export then found[#found + 1] = event end
+        if not event.render then found[#found + 1] = event end
     end
     return found
 end
@@ -347,19 +340,15 @@ describe("HandlerGuidedUpright.apply", function()
 
         local class, reply = world.call()
 
-        assert.are.equal("answered", class)
+        assert.are.equal("answered", class, tostring(reply))
         local events = world.events
         assert.are.equal(4, #events)
-        assert.are.equal(864, events[1].export)
+        assert.are.equal(864, events[1].render)
         assert.are.equal(2, events[2].apply.UprightFourSegmentsCount)
         assert.are.equal("0.264700000,0.120000000,0.225900000,0.880000000", events[2].apply.UprightFourSegments_0)
         assert.is_nil(events[2].apply.PerspectiveUpright)
         assert.are.same({ set = "PerspectiveUpright", value = 5, active = true }, events[3])
-        assert.are.equal(864, events[4].export)
-        for _, event in ipairs({ events[1], events[4] }) do
-            assert.are.equal(1, #event.photos)
-            assert.are.equal(world.photo, event.photos[1])
-        end
+        assert.are.equal(864, events[4].render)
         assert.are.same({ photo_id = "1" }, { photo_id = reply.data.photo_id })
         assert.are.equal(COMPUTED, reply.data.upright_transform)
         assert.are.same(
@@ -368,8 +357,8 @@ describe("HandlerGuidedUpright.apply", function()
         )
         assert.are.same({ CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0 }, reply.data.crop)
         assert.is_nil(reply.data.reset)
-        assert.are.same({ "one Export history step", "the exported mark" }, reply.data.left_on_photo)
-        assert.are.equal(2, reply.data.exports)
+        assert.is_nil(reply.data.left_on_photo)
+        assert.is_nil(reply.data.exports)
         assert.is_nil(reply.warnings)
         assert.are.same({}, world.files)
     end)
@@ -500,9 +489,9 @@ describe("HandlerGuidedUpright.apply", function()
 
         local class, problem = world.call()
 
-        assert.are.equal("unknown", class)
+        assert.are.equal("failed", class)
         contains(problem, "PerspectiveScale 90")
-        assert.are.equal(EXPORT, problem:match("written before this stopped: (.*)$"))
+        lacks(problem, "written before this stopped")
         assert.are.same({}, geometryEvents(world))
     end)
 
@@ -541,7 +530,7 @@ describe("HandlerGuidedUpright.apply", function()
             "cannot be compared",
             { render2 = function() return { content = jpeg("cut", "image"):sub(1, -3) } end },
         },
-        { "no space left", { render2 = function() return { failed = "no space left" } end } },
+        { "no final-quality image", { render2 = function() return { failed = true } end } },
         { "Lightroom could not set it", { setValueRaises = true } },
     }) do
         local reason, opts = case[1], case[2]
@@ -560,8 +549,7 @@ describe("HandlerGuidedUpright.apply", function()
             assert.are.equal(4, #events)
             contains(
                 problem,
-                "written before this stopped: "
-                    .. table.concat({ EXPORT, events[1].title, "setValue", events[4].title }, ", ")
+                "written before this stopped: " .. table.concat({ events[1].title, "setValue", events[4].title }, ", ")
             )
             assert.are.same({ set = "PerspectiveUpright", value = 1, active = true }, events[3])
             assert.are.same({
@@ -621,9 +609,15 @@ describe("HandlerGuidedUpright.apply", function()
     end)
 
     it("guided_upright_restores_held_keys_only: puts back the turned crop and writes no default", function()
-        local world = setup({ sameImage = true, settings = TURNED, unturned = UNTURNED })
+        local world = setup({
+            sameImage = true,
+            settings = TURNED,
+            unturned = UNTURNED,
+            render1 = function(w)
+                w.settings.IncrementalTint, w.settings.IncrementalTemperature = -999999, -999999
+            end,
+        })
         world.settings.PerspectiveX = nil
-        world.settings.IncrementalTint, world.settings.IncrementalTemperature = -999999, -999999
 
         local _, problem = world.call()
 
@@ -679,10 +673,10 @@ describe("HandlerGuidedUpright.apply", function()
 
         local class, problem = world.call()
 
-        assert.are.equal("unknown", class)
+        assert.are.equal("failed", class)
         contains(problem, "another photo became active before the guides were written")
         lacks(problem, "the guides stay stored")
-        assert.are.equal(EXPORT, problem:match("written before this stopped: (.*)$"))
+        lacks(problem, "written before this stopped")
         assert.are.same({}, geometryEvents(world))
     end)
 
@@ -712,29 +706,29 @@ describe("HandlerGuidedUpright.apply", function()
 
             local class, problem = world.call()
 
-            assert.are.equal("unknown", class)
+            assert.are.equal("failed", class)
             contains(problem, "crop or orientation changed")
             contains(problem, "fresh preview")
-            assert.are.equal(EXPORT, problem:match("written before this stopped: (.*)$"))
+            lacks(problem, "written before this stopped")
             assert.are.same({}, geometryEvents(world))
         end)
     end
 
     for _, case in ipairs({
         { "before the first rendition", "failed", 0, 0, {} },
-        { "before the time check", "unknown", 1, 0, { render1 = function(w) w.context.cancelled = true end } },
-        { "while the guide gate waits", "unknown", 1, 1, { gate1 = function(w) w.context.cancelled = true end } },
+        { "before the time check", "failed", 1, 0, { render1 = function(w) w.context.cancelled = true end } },
+        { "while the guide gate waits", "failed", 1, 1, { gate1 = function(w) w.context.cancelled = true end } },
     }) do
-        local when, outcome, exports, gates, opts = case[1], case[2], case[3], case[4], case[5]
+        local when, outcome, renders, gates, opts = case[1], case[2], case[3], case[4], case[5]
         it("guided_upright_cancel_writes_no_guides: stops when cancelled " .. when, function()
             local world = setup(opts)
-            world.context.cancelled = exports == 0
+            world.context.cancelled = renders == 0
 
             local class, problem = world.call()
 
             assert.are.equal(outcome, class)
             contains(problem, "cancelled")
-            assert.are.equal(exports, #world.events)
+            assert.are.equal(renders, #world.events)
             assert.are.equal(gates, world.counts.gate)
             assert.are.same({}, geometryEvents(world))
         end)
@@ -771,44 +765,38 @@ describe("HandlerGuidedUpright.apply", function()
     for _, case in ipairs({
         { name = "successful", class = "answered" },
         { name = "failed", class = "unknown", sameImage = true },
-        { name = "file removal refused", class = "answered", deleteFails = true },
     }) do
-        it("hands both render directories to the server on a " .. case.name .. " Guided Upright call", function()
-            local world = setup({ deleteFails = case.deleteFails, sameImage = case.sameImage })
+        it("creates no render folder or file on a " .. case.name .. " Guided Upright call", function()
+            local world = setup({ sameImage = case.sameImage })
             local class, reply, folders = world.call()
             assert.are.equal(case.class, class)
-            if case.sameImage then
-                contains(reply, "the rendered image did not change")
-                contains(reply, "written before this stopped: Export photo 1")
-                lacks(reply, "/tmp/lightroom-agent-detail")
-            else
-                assert.is_nil(reply.warnings)
-            end
-            assert.is_true(world.folders["/tmp/lightroom-agent-detail"])
-            assert.are.same({
-                "/tmp/lightroom-agent-detail/600-1",
-                "/tmp/lightroom-agent-detail/4100-2",
-            }, folders)
-            for _, folder in ipairs(folders) do
-                assert.is_true(world.folders[folder])
-            end
-            if not case.deleteFails then assert.are.same({}, world.files) end
+            assert.are.same({}, folders or {})
+            assert.are.same({}, world.folders)
+            assert.are.same({}, world.files)
+            if case.sameImage then contains(reply, "the rendered image did not change") end
         end)
     end
 
-    it("guided_upright_takes_the_export_lock_first: names the export when both are held", function()
+    it("needs no export lock: confirms Guided Upright while export_photos holds it", function()
         local world = setup()
-        local DevelopSession, HandlerExport = require "develop/DevelopSession", require "export/HandlerExport"
-        local class, problem
+        local HandlerExport = require "export/HandlerExport"
+        local class, reply
 
-        HandlerExport.withExportLock("export_photos", function()
-            DevelopSession.run(helper.requestContext(nil, { title = "apply_denoise" }), nil, nil, function()
-                class, problem = world.call()
-            end)
-        end)
+        HandlerExport.exportPhotos(
+            { photo_ids = { "1" }, destination = "/tmp/out" },
+            helper.requestContext(nil, {
+                title = "export_photos",
+                isCanceled = function()
+                    if not class then
+                        class, reply = world.call()
+                    end
+                    return false
+                end,
+            })
+        )
 
-        assert.are.equal("failed", class)
-        contains(problem, "export_photos is already running")
+        assert.are.equal("answered", class, tostring(reply))
+        assert.are.equal(2, world.counts.render)
     end)
 
     local PREVIOUS_GUIDED = {
@@ -898,12 +886,12 @@ describe("HandlerGuidedUpright.apply", function()
             contains(problem, "another photo became active before setValue")
             contains(problem, "the guides stay stored and the Upright mode is unchanged")
             contains(problem, "read the photo before retrying")
-            assert.are.equal(EXPORT .. ", " .. events[1].title, problem:match("written before this stopped: (.*)$"))
+            assert.are.equal(events[1].title, problem:match("written before this stopped: (.*)$"))
         end)
     end
 
     for _, case in ipairs({
-        { "the settings read-back", { read3 = function(w) w.switch() end } },
+        { "the settings read-back", { read4 = function(w) w.switch() end } },
         { "the second rendition", { render2 = function(w) w.switch() end } },
         {
             "a second rendition that fails",
@@ -933,10 +921,10 @@ describe("HandlerGuidedUpright.apply", function()
 
     for _, case in ipairs({
         { "before its first write", 2, {}, { setValueRaises = "switched" } },
-        { "between its writes", 3, { "setValue" }, { read4 = function(w) w.switch() end } },
-        { "just before its settings write", 3, { "setValue" }, { read4 = function(w) w.switchAfterChecks() end } },
+        { "between its writes", 3, { "setValue" }, { read6 = function(w) w.switch() end } },
+        { "just before its settings write", 3, { "setValue" }, { read6 = function(w) w.switchAfterChecks() end } },
         { "while its gate waits", 4, { "setValue", "title" }, { gate2 = function(w) w.switch() end } },
-        { "in its final read", 4, { "setValue", "title" }, { read5 = function(w) w.switch() end } },
+        { "in its final read", 4, { "setValue", "title" }, { read7 = function(w) w.switch() end } },
     }) do
         local when, writes, made, opts = case[1], case[2], case[3], case[4]
         it("guided_upright_switch_stops_the_restore: " .. when, function()
@@ -957,33 +945,33 @@ describe("HandlerGuidedUpright.apply", function()
     end
 
     it("guided_upright_keeps_time_to_restore: writes no geometry when the rest would not fit", function()
-        local world = setup({ render1 = function(w) w.now = w.now + 210 end })
+        local world = setup({ render1 = function(w) w.now = w.now + 280 end })
 
         local class, problem = world.call()
 
-        assert.are.equal("unknown", class)
-        contains(problem, "written before this stopped: " .. EXPORT)
+        assert.are.equal("failed", class)
+        contains(problem, "too little time is left")
+        assert.are.same({}, world.context.ledger:live())
         assert.are.same({}, geometryEvents(world))
-        assert.are.same({}, world.files)
     end)
 
     for _, case in ipairs({
-        { "refuses with nothing written when the rest would not fit", 90, "failed", 0 },
-        { "goes on when the rest still fits", 110, "answered", 2 },
+        { "refuses with nothing written when the rest would not fit", 30, "failed", 0 },
+        { "goes on when the rest still fits", 50, "answered", 2 },
     }) do
-        local what, budget, outcome, exports = case[1], case[2], case[3], case[4]
-        it("guided_upright_checks_the_time_before_exporting: " .. what, function()
+        local what, budget, outcome, renders = case[1], case[2], case[3], case[4]
+        it("guided_upright_checks_the_time_before_rendering: " .. what, function()
             local world = setup({ budget = budget })
 
             local class, answer = world.call()
 
             assert.are.equal(outcome, class)
-            if exports == 0 then
+            if renders == 0 then
                 contains(answer, "too little time is left")
                 assert.are.same({}, world.context.ledger:live())
                 assert.are.same({}, geometryEvents(world))
             end
-            assert.are.equal(exports, world.counts.render)
+            assert.are.equal(renders, world.counts.render)
         end)
     end
 
@@ -999,7 +987,7 @@ describe("HandlerGuidedUpright.apply", function()
     end)
 
     for _, case in ipairs({
-        { "fails", "no space left", { failed = "no space left" } },
+        { "misses", "no final-quality image", { failed = true } },
         { "cannot be parsed", "cannot be compared", { content = "\255\216\255" } },
     }) do
         local how, reason, answer = case[1], case[2], case[3]
@@ -1008,10 +996,10 @@ describe("HandlerGuidedUpright.apply", function()
 
             local class, problem = world.call()
 
-            assert.are.equal("unknown", class)
+            assert.are.equal("failed", class)
             contains(problem, reason)
+            assert.are.same({}, world.context.ledger:live())
             assert.are.same({}, geometryEvents(world))
-            assert.are.same({}, world.files)
         end)
     end
 
@@ -1049,7 +1037,7 @@ describe("HandlerGuidedUpright.apply", function()
         assert.are.equal(5, #world.events)
         assert.are.equal(1, world.counts.render)
         assert.are.equal(
-            table.concat({ EXPORT, events[1].title, "setValue", events[4].title }, ", "),
+            table.concat({ events[1].title, "setValue", events[4].title }, ", "),
             problem:match("written before this stopped: (.*)$")
         )
         assert.are.equal(0, world.settings.PerspectiveUpright)
@@ -1061,7 +1049,7 @@ describe("HandlerGuidedUpright.apply", function()
         local world = setup({
             ai = ai,
             afterCompute = function() ai.stale = true end,
-            read3 = function(w) w.now = w.now + 280 end,
+            read4 = function(w) w.now = w.now + 280 end,
         })
 
         local class, problem = world.call()
@@ -1103,7 +1091,7 @@ describe("HandlerGuidedUpright.apply", function()
         for _, warning in ipairs(reply.warnings) do
             contains(warning, "the query failed")
         end
-        assert.are.equal(2, reply.data.exports)
+        assert.is_nil(reply.data.exports)
     end)
 
     it("guided_upright_asks_for_ai_state_outside_gates: asks before each rendition", function()

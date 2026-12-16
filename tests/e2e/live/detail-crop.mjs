@@ -22,7 +22,6 @@ const COCOA_EPOCH_MS = Date.UTC(2001, 0, 1);
 const STALE_RENDER_MS = 300_000;
 const ANGLE = 8;
 const UPRIGHT = { PerspectiveUpright: 4, PerspectiveVertical: -20 };
-const EXPORT_LEAVES = ["one Export history step", "the exported mark"];
 
 const detailDirectory = path.join(
   execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim(),
@@ -113,12 +112,21 @@ function removePlanted() {
 
 const sameSize = (render, width, height) =>
   Math.abs(render.width - width) <= 1 && Math.abs(render.height - height) <= 1;
-const planned = async (photoId) => (await data("get_crop", { photo_ids: [photoId] })).size;
-const sizes = (render, frame) => ({
-  render: `${render.width}x${render.height}`,
-  get_crop: `${frame.width}x${frame.height}`,
-  equal: render.width === frame.width && render.height === frame.height,
-});
+const roundedOnce = (value) => Math.floor(value + 0.5);
+async function sizes(render, photoId) {
+  const [photo] = (await data("get_photo_metadata", { photo_ids: [photoId] })).photos;
+  const frame = {
+    width: roundedOnce(photo.cropped_dimensions.width),
+    height: roundedOnce(photo.cropped_dimensions.height),
+  };
+  const crop = (await data("get_crop", { photo_ids: [photoId] })).size;
+  return {
+    render: `${render.width}x${render.height}`,
+    measured_frame: `${frame.width}x${frame.height}`,
+    get_crop: `${crop.width}x${crop.height}`,
+    equal: render.width === frame.width && render.height === frame.height,
+  };
+}
 
 try {
   const before = await state();
@@ -163,16 +171,13 @@ try {
   const tracesAfter = await pollCatalog(traces, () => false);
   const added = tracesAfter.history.slice(tracesBefore.history.length);
   report.check(
-    "one detail render leaves exactly one Export history step and the exported mark on the photo",
-    added.length === 1 &&
-      added[0].name.startsWith("Export") &&
-      tracesAfter.last_export_timestamp !== null &&
-      tracesAfter.last_export_timestamp !== tracesBefore.last_export_timestamp,
+    "a detail render leaves no Export history step and no exported mark on the photo",
+    added.length === 0 && tracesAfter.last_export_timestamp === tracesBefore.last_export_timestamp,
     { before: tracesBefore, after: tracesAfter, added },
   );
   report.check(
-    "the reply names its source and what it left on the photo",
-    board.render.source === "export" && JSON.stringify(board.render.left_on_photo) === JSON.stringify(EXPORT_LEAVES),
+    "the reply names its route and leaves nothing on the photo",
+    ["private", "temporary_copy"].includes(board.render.source) && board.render.left_on_photo.length === 0,
     { source: board.render.source, left_on_photo: board.render.left_on_photo },
   );
   const pixels = decodeJpegBase64(board.images[0].data);
@@ -183,8 +188,12 @@ try {
     crop: report.preview("checkerboard crop", { jpeg: board.images[0].data }),
   });
   report.check("the checkerboard renders at its own size", sameSize(board.render, 1200, 800), board.render);
-  const boardSizes = sizes(board.render, await planned(ids.board));
-  report.check("the checkerboard render is the size get_crop plans with", boardSizes.equal, boardSizes);
+  const boardSizes = await sizes(board.render, ids.board);
+  report.check(
+    "the checkerboard render is the frame the check before the render measures",
+    boardSizes.equal,
+    boardSizes,
+  );
   const suggested = hint && { ...HINT_OFFSET, width: Number(hint[1]), height: Number(hint[2]) };
   const fitted =
     suggested &&
@@ -202,13 +211,13 @@ try {
 
   const wide = await detail(ids.wide, [CENTRE]);
   report.check("an uncropped fixture renders at its displayed size", sameSize(wide.render, 1000, 600), wide.render);
-  const wideSizes = sizes(wide.render, await planned(ids.wide));
-  report.check("the uncropped render is the size get_crop plans with", wideSizes.equal, wideSizes);
+  const wideSizes = await sizes(wide.render, ids.wide);
+  report.check("the uncropped render is the frame the check before the render measures", wideSizes.equal, wideSizes);
 
   const turned = await detail(ids.turned, [CENTRE]);
   report.check("orient_6 renders at its displayed size", sameSize(turned.render, 600, 1000), turned.render);
-  const turnedSizes = sizes(turned.render, await planned(ids.turned));
-  report.check("the orient_6 render is the size get_crop plans with", turnedSizes.equal, turnedSizes);
+  const turnedSizes = await sizes(turned.render, ids.turned);
+  report.check("the orient_6 render is the frame the check before the render measures", turnedSizes.equal, turnedSizes);
 
   const midState = await state();
   await data("set_crop", { photo_ids: [ids.wide], rectangle: CROP });
@@ -218,12 +227,16 @@ try {
     sameSize(cropped.render, 500, 420),
     cropped.render,
   );
-  const croppedSizes = sizes(cropped.render, await planned(ids.wide));
-  report.check("the cropped render is the size get_crop plans with", croppedSizes.equal, croppedSizes);
+  const croppedSizes = await sizes(cropped.render, ids.wide);
+  report.check(
+    "the cropped render is the frame the check before the render measures",
+    croppedSizes.equal,
+    croppedSizes,
+  );
   await data("set_crop", { photo_ids: [ids.wide], rectangle: CROP, angle: ANGLE });
   const angled = await detail(ids.wide, [CENTRE]);
-  const angledSizes = sizes(angled.render, await planned(ids.wide));
-  report.check(`render against get_crop with a crop at ${ANGLE} degrees is recorded`, true, angledSizes);
+  const angledSizes = await sizes(angled.render, ids.wide);
+  report.check(`the render and the measured frame with a crop at ${ANGLE} degrees are recorded`, true, angledSizes);
   await data("set_crop", { photo_ids: [ids.wide], rectangle: { left: 0, top: 0, right: 1, bottom: 1 } });
   const upright = String(
     (await data("create_virtual_copies", { photo_ids: [ids.raw], copy_name: "LRAGENT live detail upright" })).copies[0]
@@ -232,8 +245,8 @@ try {
   copies.push(upright);
   await data("set_develop_settings", { photo_ids: [upright], settings: UPRIGHT });
   const transformed = await detail(upright, [CENTRE]);
-  const uprightSizes = sizes(transformed.render, await planned(upright));
-  report.check("render against get_crop with Upright and a vertical transform is recorded", true, {
+  const uprightSizes = await sizes(transformed.render, upright);
+  report.check("the render and the measured frame with Upright and a vertical transform are recorded", true, {
     ...uprightSizes,
     settings: UPRIGHT,
   });
@@ -247,7 +260,7 @@ try {
     ms: raw.ms,
     peak_temporary_bytes: raw.peakTemporaryBytes,
   });
-  report.check("render against get_crop on the raw is recorded", true, sizes(raw.render, await planned(ids.raw)));
+  report.check("the raw's render and measured frame are recorded", true, await sizes(raw.render, ids.raw));
   const captured = fs.readdirSync(captureDirectory);
   const tables = captured.length > 0 ? jpegQuantTables(fs.readFileSync(path.join(captureDirectory, captured[0]))) : [];
   report.check(

@@ -1833,7 +1833,7 @@ describe("PluginInfoProvider server task", function()
         it("answers with an error for the request when its result cannot be encoded", function()
             local binds, sends, state = serving()
             package.loaded["export/HandlerExport"] = {
-                renderSource = function(_, context)
+                renderSaved = function(_, context)
                     context.ledger:record("/tmp/lightroom-agent-detail/1-1")
                     context.ledger:deferFolderRemoval({ after = context.ledger:mark() })
                     return { score = 0 / 0 }
@@ -1844,7 +1844,7 @@ describe("PluginInfoProvider server task", function()
                 nil,
                 '{"budget_ms":30000,"expires_at_ms":9999999999999,"hello":"'
                     .. state.token
-                    .. '","id":"e2","action":"render_source"}'
+                    .. '","id":"e2","action":"render_saved"}'
             )
 
             assert.are.equal(1, #sends)

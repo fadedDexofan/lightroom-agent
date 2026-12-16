@@ -153,7 +153,7 @@ local function frameFor(photo, develop)
     return frame, problem
 end
 
-function PreviewHandler.privateRender(photo, edge, quality, develop)
+function PreviewHandler.privateJpeg(photo, edge, quality, develop)
     local prepared, problem
     if develop then
         prepared, problem = frameFor(photo, develop)
@@ -183,14 +183,18 @@ function PreviewHandler.privateRender(photo, edge, quality, develop)
             allowUpsampling = false,
         })
         if not blob or not (width > 0 and height > 0 and width <= edge and height <= edge) then return end
-        local jpeg = tostring(blob)
-        if #jpeg > Contract.MAX_IMAGE_BYTES then return end
-        local data = previewOf(photo, jpeg)
-        data.width, data.height = width, height
-        data.route, data.left_on_photo = "private", {}
-        return data
+        return { jpeg = tostring(blob), width = width, height = height }
     end)
     return rendered, reason
+end
+
+function PreviewHandler.privateRender(photo, edge, quality, develop)
+    local rendered, reason = PreviewHandler.privateJpeg(photo, edge, quality, develop)
+    if not rendered or #rendered.jpeg > Contract.MAX_IMAGE_BYTES then return nil, reason end
+    local data = previewOf(photo, rendered.jpeg)
+    data.width, data.height = rendered.width, rendered.height
+    data.route, data.left_on_photo = "private", {}
+    return data
 end
 
 local function preview(photo, args, deadline, context)

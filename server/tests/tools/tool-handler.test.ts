@@ -325,6 +325,7 @@ const LONG_TOOLS = [
   'export_photo_metadata',
   'export_photos',
   'get_photo_detail',
+  'get_subject_box',
   'import_photos',
   'match_photo_style',
   'remove_distracting_people',
@@ -361,9 +362,11 @@ describe('time budget', () => {
         },
       });
       await handler('export_photos', { photo_ids: [1], destination: '/tmp/out' });
+      await handler('get_subject_box', { photo_ids: [1] });
       await handler('list_collections', {});
       expect(budgets).toEqual([
         ['write_exports', 300_000],
+        ['get_subject_box', 300_000],
         ['list_collections', 30_000],
       ]);
     } finally {
@@ -601,89 +604,146 @@ describe('Develop call queue', () => {
     expect(envelopeOf(await render).not_found).toEqual([1]);
   });
 
-  it("queues get_photo_detail's crop read behind a running Develop call and renders outside the queue", async () => {
+  it("reads get_photo_detail's frame after an earlier queued Enhance and refuses an over-limit region before any render", async () => {
     const { pending, handler, settle } = gatedDispatcher();
-    const reset = handler('reset_develop_adjustments', { photo_ids: [1], confirm: true });
-    void handler('get_photo_detail', { photo_ids: [1], regions: [{ x: 0, y: 0, width: 0.1, height: 0.1 }] });
+    const actions = () => pending.map((entry) => entry.action);
+    const enhance = handler('enhance_photo', { photo_ids: [7], mode: 'super_resolution', on: true });
+    const detail = handler('get_photo_detail', {
+      photo_ids: [7],
+      max_edge: 128,
+      regions: [{ x: 0, y: 0, width: 0.2, height: 0.2 }],
+    });
     await settle();
-    expect(pending.map((entry) => entry.action)).toEqual(['reset_develop_adjustments']);
+    expect(actions()).toEqual(['enhance_photo']);
     pending[0].resolve(done('1'));
-    await reset;
+    await enhance;
     await settle();
-    expect(pending.map((entry) => entry.action)).toEqual(['reset_develop_adjustments', 'get_crop']);
-    pending[1].resolve({ id: '2', result: { data: { size: { width: 6000, height: 4000 } } } });
-    await settle();
-    void handler(...develop(2));
-    await settle();
-    expect(pending.map((entry) => entry.action)).toEqual([
-      'reset_develop_adjustments',
-      'get_crop',
-      'render_source',
-      'write_develop_settings',
-    ]);
+    expect(actions()).toEqual(['enhance_photo', 'read_render_frame']);
+    pending[1].resolve({ id: '2', result: { data: { photo_id: '7', width: 1088, height: 816 } } });
+
+    expect(envelopeOf(await detail)).toEqual({
+      outcome: 'failed',
+      error:
+        'region 1 is 218x164 px, over max_edge 128; this photo allows regions up to width 0.1167 and height 0.1556 (full-resolution frame 1088x816); nothing was rendered',
+    });
+    expect(actions()).toEqual(['enhance_photo', 'read_render_frame']);
   });
 
-  it('sends two simultaneous detail renders at once, after their crop reads', async () => {
-    const { pending, handler } = gatedDispatcher();
-    const settle = async () => {
-      for (let i = 0; i < 20; i++) await Promise.resolve();
-    };
+  it('holds a Develop write that arrives after get_photo_detail started until the detail call has finished', async () => {
+    const { pending, handler, settle } = gatedDispatcher();
+    const actions = () => pending.map((entry) => entry.action);
+    const detail = handler('get_photo_detail', {
+      photo_ids: [1],
+      regions: [{ x: 0, y: 0, width: 0.1, height: 0.1 }],
+    });
+    await settle();
+    expect(actions()).toEqual(['read_render_frame']);
+    const write = handler(...develop(1));
+    await settle();
+    expect(actions()).toEqual(['read_render_frame']);
+    pending[0].resolve({ id: '1', result: { data: { photo_id: '1', width: 6000, height: 4000 } } });
+    await settle();
+    await settle();
+    expect(actions()).toEqual(['read_render_frame', 'render_saved']);
+    pending[1].resolve({ id: '2', result: { not_found: [1] } });
+    await detail;
+    await settle();
+    expect(actions()).toEqual(['read_render_frame', 'render_saved', 'write_develop_settings']);
+    pending[2].resolve(done('3'));
+    await write;
+  });
+
+  it('runs two simultaneous detail calls one after the other, each reading its frame in its own turn', async () => {
+    const { pending, handler, settle } = gatedDispatcher();
+    const actions = () => pending.map((entry) => entry.action);
     const detail = { photo_ids: [1], regions: [{ x: 0, y: 0, width: 0.1, height: 0.1 }] };
-    void handler('get_photo_detail', detail);
-    void handler('get_photo_detail', detail);
-    for (let i = 0; i < 2; i++) {
-      await settle();
-      pending
-        .filter((entry) => entry.action === 'get_crop')
-        [i].resolve({ id: String(i), result: { data: { size: { width: 6000, height: 4000 } } } });
-    }
+    const first = handler('get_photo_detail', detail);
+    const second = handler('get_photo_detail', detail);
     await settle();
-    expect(pending.map((entry) => entry.action).sort()).toEqual([
-      'get_crop',
-      'get_crop',
-      'render_source',
-      'render_source',
-    ]);
+    expect(actions()).toEqual(['read_render_frame']);
+    pending[0].resolve({ id: '0', result: { data: { photo_id: '1', width: 6000, height: 4000 } } });
+    await settle();
+    await settle();
+    expect(actions()).toEqual(['read_render_frame', 'render_saved']);
+    pending[1].resolve({ id: '1', result: { not_found: [1] } });
+    await first;
+    await settle();
+    expect(actions()).toEqual(['read_render_frame', 'render_saved', 'read_render_frame']);
+    pending[2].resolve({ id: '2', result: { data: { photo_id: '1', width: 6000, height: 4000 } } });
+    await settle();
+    await settle();
+    expect(actions()).toEqual(['read_render_frame', 'render_saved', 'read_render_frame', 'render_saved']);
+    pending[3].resolve({ id: '3', result: { not_found: [1] } });
+    await second;
   });
 
-  it.each([
-    ['set_crop', 'plan_crop', { photo_ids: [1], aspect: { width: 1, height: 1 } }],
-    ['get_photo_detail', 'get_crop', { photo_ids: [1], regions: [{ x: 0, y: 0, width: 0.1, height: 0.1 }] }],
-  ] as const)(
-    'keeps the Develop turn of %s after its %s timed out until the plug-in has finished it',
-    async (name, action, args) => {
-      let finishLate!: () => void;
-      const calls: string[] = [];
-      const call = async (sent: string) => {
-        calls.push(sent);
-        if (sent === action)
-          throw new PluginTimeoutError(
-            30_000,
-            new Promise<void>((resolve) => {
-              finishLate = resolve;
-            }),
-          );
-        return { id: '2', result: { data: {} } };
-      };
-      const handler = createCallToolHandler({ admitted: () => 0, dispatcher: { call } });
-      const settle = async () => {
-        for (let i = 0; i < 10; i++) await Promise.resolve();
-      };
+  it("keeps get_photo_detail's Develop turn after its render timed out until the plug-in has finished it", async () => {
+    let finishLate!: () => void;
+    const calls: string[] = [];
+    const call = async (sent: string) => {
+      calls.push(sent);
+      if (sent === 'render_saved')
+        throw new PluginTimeoutError(
+          30_000,
+          new Promise<void>((resolve) => {
+            finishLate = resolve;
+          }),
+        );
+      if (sent === 'read_render_frame')
+        return { id: '1', result: { data: { photo_id: '1', width: 6000, height: 4000 } } };
+      return { id: '2', result: { data: {} } };
+    };
+    const handler = createCallToolHandler({ admitted: () => 0, dispatcher: { call } });
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
 
-      const first = await handler(name, args);
-      const next = handler(...develop(2));
-      await settle();
+    const first = await handler('get_photo_detail', {
+      photo_ids: [1],
+      regions: [{ x: 0, y: 0, width: 0.1, height: 0.1 }],
+    });
+    const next = handler(...develop(2));
+    await settle();
 
-      expect(envelopeOf(first)).toMatchObject({
-        outcome: 'failed',
-        error: expect.stringContaining('nothing was written') as unknown,
-      });
-      expect(calls).toEqual([action]);
-      finishLate();
-      await next;
-      expect(calls).toEqual([action, 'write_develop_settings']);
-    },
-  );
+    expect(envelopeOf(first).outcome).not.toBe('done');
+    expect(calls).toEqual(['read_render_frame', 'render_saved']);
+    finishLate();
+    await next;
+    expect(calls).toEqual(['read_render_frame', 'render_saved', 'write_develop_settings']);
+  });
+
+  it('keeps the Develop turn of set_crop after its plan_crop timed out until the plug-in has finished it', async () => {
+    let finishLate!: () => void;
+    const calls: string[] = [];
+    const call = async (sent: string) => {
+      calls.push(sent);
+      if (sent === 'plan_crop')
+        throw new PluginTimeoutError(
+          30_000,
+          new Promise<void>((resolve) => {
+            finishLate = resolve;
+          }),
+        );
+      return { id: '2', result: { data: {} } };
+    };
+    const handler = createCallToolHandler({ admitted: () => 0, dispatcher: { call } });
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+
+    const first = await handler('set_crop', { photo_ids: [1], aspect: { width: 1, height: 1 } });
+    const next = handler(...develop(2));
+    await settle();
+
+    expect(envelopeOf(first)).toMatchObject({
+      outcome: 'failed',
+      error: expect.stringContaining('nothing was written') as unknown,
+    });
+    expect(calls).toEqual(['plan_crop']);
+    finishLate();
+    await next;
+    expect(calls).toEqual(['plan_crop', 'write_develop_settings']);
+  });
 
   it.each(queuedKinds)(
     'gives up on %s without sending anything when its turn does not come within the budget',
@@ -1041,7 +1101,6 @@ describe('get_subject_box', () => {
       {
         photo_id: '156874',
         box: { x: 0.5861, y: 0.2699, width: 0.3385, height: 0.2458 },
-        left_on_photo: ['one Export history step', 'the exported mark'],
       },
     ],
     ['an absence decided before the export', { photo_id: '156874', absent: 'no_subject', detail: 'no Subject mask' }],
@@ -1051,7 +1110,6 @@ describe('get_subject_box', () => {
         photo_id: '156874',
         absent: 'digest_not_in_sidecar',
         detail: 'no block',
-        left_on_photo: ['one Export history step', 'the exported mark'],
       },
     ],
   ])('passes %s through unchanged', async (_what, data) => {
@@ -2709,7 +2767,7 @@ describe('a call bound to the connection admitted on its arrival', () => {
       kind: 'malformed folder',
       action: 'get_subject_box',
       call: ['get_subject_box', { photo_ids: [1] }] as const,
-      budget: 30_000,
+      budget: 300_000,
       reply: { created_folders: [42], result: { data: { photo_id: '1' } } },
     },
     {

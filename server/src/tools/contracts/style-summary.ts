@@ -38,7 +38,7 @@ export const STYLE_SUMMARY_TOOLS: readonly ToolContract[] = [
           type: "boolean",
           default: false,
           description:
-            "Require an exported photo as well as the minimum rating; get_photo_detail, get_subject_box and apply_guided_upright mark their photos exported too; render_photo does not",
+            "Require a photo Lightroom marks exported (raw isExported) as well as the minimum rating. The mark comes from an export of the photo itself, by export_photos or in Lightroom, and stays from earlier exports; render_photo, get_photo_detail, get_subject_box and apply_guided_upright never set it",
         },
         max_photos: {
           type: "integer",

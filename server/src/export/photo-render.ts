@@ -1,6 +1,6 @@
 import { PluginNotSentError, type CallOptions, type Dispatcher } from "../bridge/dispatcher.js";
 import { jpegOf, type RenderedPreview } from "./preview-item.js";
-import { withRenderedFile, type RenderSource } from "./photo-detail.js";
+import { renderUnmarked, type RenderSource } from "./unmarked-render.js";
 import {
   fittedJpeg,
   IMAGE_LIMIT,
@@ -156,7 +156,6 @@ async function prepare(
   }
 }
 
-export const DEFAULT_FILL_WARNING = "Lightroom may fill in default settings on this photo shortly after the call.";
 export const EXPORT_PHOTO_RESERVE_SECONDS = 60;
 export const RENDITION_JPEG_QUALITY = 80;
 export const INTERNAL_RENDITION_EDGE = PREVIEW_SIZES.cull;
@@ -228,43 +227,16 @@ async function renderUnit(
   budgetMs: number,
   options?: CallOptions,
 ): Promise<PluginReply> {
-  const deadline = performance.now() + budgetMs;
   const request = {
     ...unit,
     long_edge: edge,
     ...(sheetSide && { sheet: true }),
     tool: "render_photo",
   };
-  const readRender = withRenderedFile(async (file, source) => {
-    if (file.length > MAX_IMAGE_BYTES) {
-      throw new Error(
-        `Lightroom's rendition is ${file.length} bytes, over the ${IMAGE_LIMIT} image limit; ask for a smaller size`,
-      );
-    }
-    return (await rendition(file, source, sheetSide)).data;
-  });
-  const resolved = (reply: PluginReply) => {
-    const source = reply.result?.data as { photo_id: Input } | undefined;
-    if (source) unit.photo_id = source.photo_id;
-  };
-  const savedOptions: CallOptions = {
-    ...options,
-    consume: async (reply) => {
-      resolved(reply);
-      return { answer: reply };
-    },
-  };
-  const copyOptions: CallOptions = {
-    ...options,
-    consume: (reply) => {
-      resolved(reply);
-      return readRender(reply);
-    },
-  };
-  const copy = () =>
-    dispatcher.call(
-      "render_copy",
-      {
+  return renderUnmarked(
+    {
+      saved: unit.develop?.auto_tone || unit.develop?.copy ? undefined : request,
+      copy: () => ({
         ...request,
         photo_id: unit.photo_id,
         develop: {
@@ -274,44 +246,28 @@ async function renderUnit(
           companions: unit.develop?.companions,
           auto_tone: unit.develop?.auto_tone,
         },
+      }),
+      resolved: (reply) => {
+        const source = reply.result?.data as { photo_id: Input } | undefined;
+        if (source) unit.photo_id = source.photo_id;
       },
-      deadline - performance.now(),
-      copyOptions,
-    );
-  let reply: PluginReply;
-  let earlier: string[] = [];
-  if (unit.develop?.auto_tone || unit.develop?.copy) {
-    reply = await copy();
-  } else {
-    reply = await dispatcher.call("render_saved", request, budgetMs, savedOptions);
-    const data = reply.result?.data as
-      | PrivateRender
-      | { route?: undefined; photo_id: string; needs_copy: true }
-      | undefined;
-    if (data?.route === "private") {
-      const checked = await checkedPrivateRender(data, sheetSide);
-      if (checked) return { result: { ...reply.result, data: checked } };
-    }
-    if (data) {
-      earlier = [...(reply.result?.warnings ?? [])];
-      if (data.route === "private") earlier.push(DEFAULT_FILL_WARNING);
-      try {
-        reply = await copy();
-      } catch (error) {
-        reply =
-          error instanceof PluginNotSentError
-            ? {
-                result: {
-                  failed: [{ photo_id: data.photo_id, reason: reasonOf(error) }],
-                },
-              }
-            : { error: reasonOf(error), effect: "unknown" };
-      }
-    }
-  }
-  if (!earlier.length) return reply;
-  const warnings = [...new Set([...earlier, ...(reply.result?.warnings ?? [])])];
-  return { ...reply, result: { ...reply.result, warnings } };
+      acceptPrivate: async (reply) => {
+        const checked = await checkedPrivateRender(reply.result?.data as PrivateRender, sheetSide);
+        return checked && { result: { ...reply.result, data: checked } };
+      },
+      readCopy: async (file, source) => {
+        if (file.length > MAX_IMAGE_BYTES) {
+          throw new Error(
+            `Lightroom's rendition is ${file.length} bytes, over the ${IMAGE_LIMIT} image limit; ask for a smaller size`,
+          );
+        }
+        return (await rendition(file, source, sheetSide)).data;
+      },
+    },
+    dispatcher,
+    budgetMs,
+    options,
+  );
 }
 
 export async function renderPhoto(

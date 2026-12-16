@@ -164,8 +164,8 @@ export async function checkPreview(session, directory, master, destination) {
   function refused({ outcome, envelope }, id, reason) {
     console.log(envelope);
     assert.equal(outcome, "failed");
-    assert.equal(envelope.failed[0].photo_id, id);
-    assert.match(envelope.failed[0].reason, reason);
+    if (envelope.failed) assert.equal(envelope.failed[0].photo_id, id);
+    assert.match(envelope.failed?.[0].reason ?? envelope.error, reason);
   }
   const options = { timeoutMs: 310000 };
   console.log("Smart Preview evidence", { original, away, destination, master, subject, upright });

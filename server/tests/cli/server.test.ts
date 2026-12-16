@@ -637,12 +637,12 @@ describe('createMcpServer', () => {
       combine_mask: ['intersect', 'inverted true', 'ErrorReason', 'saved settings'],
       get_photo_detail: [
         'render {width, height, jpeg_quality, color_space, output_sharpening, source, left_on_photo}',
-        'a string ("export" today)',
-        'a list of phrases',
-        '"the exported mark"',
+        'source is the route, "private" or "temporary_copy"',
+        'left_on_photo is empty',
+        'never adds an Export history step or the exported mark to the photo',
       ],
       export_photos: [
-        'get_photo_detail or another export',
+        'that render_photo, get_photo_detail or get_subject_box exports',
         'refused, not queued',
         'separator between names (/ on macOS',
       ],
