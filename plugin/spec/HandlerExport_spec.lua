@@ -4341,3 +4341,137 @@ s = {
         end)
     end)
 end)
+
+describe("HandlerExport.renderCopy on a copy Lightroom is still settling", function()
+    local SAVED = {
+        CameraProfile = "Adobe Standard",
+        Exposure2012 = 0,
+        WhiteBalance = "As Shot",
+        Temperature = 5600,
+        Tint = 8,
+        CropLeft = 0.284,
+        CropTop = 0.354,
+        CropRight = 0.816,
+        CropBottom = 0.886,
+    }
+    local DEVELOPMENTS = {
+        {
+            "Auto white balance",
+            { WhiteBalance = "Auto" },
+            'Lightroom did not confirm Auto white balance. expected WhiteBalance "Auto"',
+        },
+        {
+            "crop",
+            { CropLeft = 0.22, CropTop = 0.25, CropRight = 0.9, CropBottom = 0.93 },
+            "Lightroom stored other values than written: CropBottom 0.886 on photo 9 (written 0.93), CropLeft 0.284"
+                .. " on photo 9 (written 0.22), CropRight 0.816 on photo 9 (written 0.9), CropTop 0.354 on photo 9 (written 0.25)",
+        },
+    }
+
+    local function render(settings, opts)
+        local saved = {}
+        for key, value in pairs(SAVED) do
+            saved[key] = value
+        end
+        opts.saved = saved
+        opts.copyApplyAlso = opts.copyApplyAlso or { AutoWhiteVersion = 134348800 }
+        return helper.temporaryRender({ settings = settings }, opts)
+    end
+
+    local function writesOf(trial)
+        local count = 0
+        for _, write in ipairs(trial.copy.__writes or {}) do
+            if write == "apply" then count = count + 1 end
+        end
+        return count
+    end
+
+    local function assertRendered(trial, settings)
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        for key, value in pairs(settings) do
+            assert.are.equal(value, trial.rendered[key], key)
+        end
+        assert.are.same({ "9" }, trial.removed)
+    end
+
+    for _, development in ipairs(DEVELOPMENTS) do
+        local name, settings, replacedReason = development[1], development[2], development[3]
+
+        it("writes " .. name .. " only after Lightroom's late write over the new copy", function()
+            local trial = render(settings, { lateWriteAt = 0.8 })
+            assertRendered(trial, settings)
+            assert.are.equal(1, trial.lateWrites)
+            assert.are.equal(1, writesOf(trial))
+        end)
+
+        it(
+            "fails " .. name .. " through its read-back when Lightroom replaces the write after the copy settled",
+            function()
+                local trial = render(settings, { writesReplaced = 1 })
+                assert.are.equal("failed", trial.class)
+                assert.matches("Temporary copy 9 was removed. Render failed: " .. replacedReason, trial.answer, 1, true)
+                assert.are.equal(1, writesOf(trial))
+                assert.is_nil(trial.exported)
+                assert.are.same({ "9" }, trial.removed)
+                assert.are.same({}, trial.written)
+            end
+        )
+    end
+
+    it("writes once after the new copy's settings stop changing", function()
+        local trial = render(DEVELOPMENTS[2][2], { changingUntil = 1.6, lateWriteAt = 1.6 })
+        assertRendered(trial, DEVELOPMENTS[2][2])
+        assert.are.equal(1, writesOf(trial))
+    end)
+
+    it("fails with Lightroom's stored value when Lightroom adjusted the written values", function()
+        local trial = render(DEVELOPMENTS[2][2], { copyApplyAlso = { CropLeft = 0.3 } })
+        assert.are.equal("failed", trial.class)
+        assert.matches("Lightroom stored other values than written: CropLeft 0.3", trial.answer, 1, true)
+        assert.are.equal(1, writesOf(trial))
+    end)
+
+    it("fails with the refusal when the development is refused before any write", function()
+        local trial = render({ IncrementalTemperature = 10, IncrementalTint = 0 }, {})
+        assert.are.equal("failed", trial.class)
+        assert.matches("Temporary copy 9 was removed. Render failed: IncrementalTemperature", trial.answer, 1, true)
+        assert.are.equal(0, writesOf(trial))
+    end)
+
+    it("leaves the photo remaining before creating a copy when the time left cannot cover the settle wait", function()
+        local trial = render(DEVELOPMENTS[2][2], { seconds = 161 })
+        assert.are.same({ "7" }, trial.answer.remaining)
+        assert.are.equal(0, trial.created)
+        assert.are.same({}, trial.written)
+    end)
+
+    for _, case in ipairs({
+        { "before the settle wait", { cancel = true } },
+        { "during the settle wait", { cancelAt = 0.5 } },
+    }) do
+        it("removes the new copy at once when the call is cancelled " .. case[1], function()
+            local options = { changingUntil = math.huge }
+            for key, value in pairs(case[2]) do
+                options[key] = value
+            end
+            local trial = render(DEVELOPMENTS[1][2], options)
+            assert.are.equal("failed", trial.class)
+            assert.matches("Temporary copy 9 was removed. Render failed: the call was cancelled", trial.answer, 1, true)
+            assert.is_true(trial.sentAt < 1)
+            assert.are.equal(0, writesOf(trial))
+            assert.are.same({ "9" }, trial.removed)
+            assert.are.same({}, trial.written)
+        end)
+    end
+
+    it("removes a new copy whose settings never settle within the call's time", function()
+        local trial = render(DEVELOPMENTS[1][2], { changingUntil = math.huge })
+        assert.are.equal("failed", trial.class)
+        assert.matches("Temporary copy 9 was removed. Render failed:", trial.answer, 1, true)
+        assert.matches("still changing the new copy's settings", trial.answer, 1, true)
+        assert.are.equal(0, writesOf(trial))
+        assert.is_nil(trial.exported)
+        assert.are.same({ "9" }, trial.removed)
+        assert.are.same({}, trial.written)
+    end)
+end)
