@@ -1,3 +1,29 @@
+# lightroom-agent 0.9.1
+
+Two fixes for `render_photo`. A render of saved settings no longer exports the original, so it leaves no Export history step and no exported mark (#192). A render with a temporary development no longer fails on a virtual copy Lightroom is still setting up (#191).
+
+## Install
+
+- For Claude Code, run `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`.
+- For Codex CLI, run `codex plugin marketplace upgrade lightroom-agent` and start a new session.
+- For Claude Desktop, open the `.mcpb` attached to this release.
+- For any MCP client, run `npx -y lightroom-agent@0.9.1` over stdio.
+- If you use `assess_focus`, run `npx -y lightroom-agent@0.9.1 install-focus`: the worker must match the server version.
+
+After updating, restart every client, then restart Lightroom Classic and bring its window to the front once. The plug-in has a new file, and Reload Plug-in misses files added since Lightroom started. Run the mask certification again (`docs/reference.md`).
+
+## Changed contracts
+
+- **`render_photo` without a development** renders from the negative Lightroom holds in memory. When there is none, it opens the photo in Develop for a moment, restores the view and tries again; if that also misses, it renders a temporary virtual copy. `route` is `private` or `temporary_copy` and `left_on_photo` is empty: the original gets no Export history step and no exported mark. A photo that needs that Develop open is refused while Develop shows the crop tool; a photo already in memory still renders (#192).
+
+## Fixes
+
+- `render_photo` with a temporary development waits until its new virtual copy is at least a second old and reads the same twice before writing to it. Writes made sooner could fail ("Lightroom did not confirm Auto white balance") or be replaced by the source's values, such as its crop. Cancelling the call during that wait removes the copy at once (#191).
+
+## Changes
+
+- Dependencies: the MCP TypeScript SDK 2.5.0, oxfmt 0.82.0 and newer CI actions.
+
 # lightroom-agent 0.9.0
 
 This release fixes defects found in an audit of 0.8.1 and changes several contracts. `export_photos` with `on_existing: "overwrite"` no longer reaches a catalog folder through a link or another spelling of its path; in 0.8.1 that deleted a cataloged original (#167). White balance modes copied between photos are applied, not only labelled (#161). Develop writes read back every key they wrote (#162). `match_photo_style` carries only the look (#177). Previews are served at one edge and measures at the image's own size (#165, #166). `assess_focus` develops 12-bit and 16-bit raws correctly (#173). `show_module`, `start_slideshow` and `stop_slideshow` are removed, so this release has 104 tools (#182).
