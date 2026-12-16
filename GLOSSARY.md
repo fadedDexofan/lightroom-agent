@@ -192,7 +192,7 @@ A set of Develop changes for a render only. `render_photo` accepts one `develop`
 
 ### Render route
 
-How `render_photo` made the image. The private render route (`private`) uses a final-quality negative Lightroom holds in memory. If it cannot render the saved settings, the export route (`export`) makes a temporary JPEG through Lightroom's export session. A temporary development that needs a write or cannot render privately uses a temporary copy (`temporary_copy`). Only `export` leaves an Export history step and the exported mark on the requested photo. The reply lists these effects in `left_on_photo`.
+How `render_photo` made the image. The private render route (`private`) uses a final-quality negative Lightroom holds in memory, which for saved settings may first take opening the photo in Develop. A development that needs a write, and any render the private route misses, uses a temporary copy (`temporary_copy`). Neither route adds an Export history step or the exported mark to the requested photo, so `left_on_photo` is empty; a first render of a photo Lightroom never rendered can still fill in its default settings. `get_photo_detail` and `get_subject_box` export the photo itself, which leaves one Export history step and the exported mark.
 
 ### Temporary copy
 

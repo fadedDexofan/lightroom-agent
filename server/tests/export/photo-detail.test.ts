@@ -65,7 +65,12 @@ const exportReply = (
   id: 'r',
   ...(created_folders && { created_folders }),
   result: {
-    data: { photo_id: '7', path, route: 'export', left_on_photo: ['one Export history step', 'the exported mark'] },
+    data: {
+      photo_id: '7',
+      path,
+      route: 'export',
+      left_on_photo: ['one Export history step', 'the exported mark'],
+    },
     warnings,
   },
 });
@@ -73,7 +78,12 @@ function cropOf(width: number, height: number): PluginResponse {
   return {
     id: 'c',
     result: {
-      data: { photo_id: '7', rectangle: { left: 0, top: 0, right: 1, bottom: 1 }, angle: 0, size: { width, height } },
+      data: {
+        photo_id: '7',
+        rectangle: { left: 0, top: 0, right: 1, bottom: 1 },
+        angle: 0,
+        size: { width, height },
+      },
     },
   };
 }
@@ -87,7 +97,10 @@ function handlerFor(reply: PluginResponse, frame: PluginResponse = cropOf(64, 48
     calls.push({ action, params });
     return action === 'get_crop' ? frame : reply;
   };
-  return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), calls };
+  return {
+    handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }),
+    calls,
+  };
 }
 
 describe('pixelBox', () => {
@@ -112,10 +125,14 @@ describe('pixelBox', () => {
 
 const COULD_NOT_CHECK = 'Could not check whether the AI settings of photo 7 are out of date: the query failed';
 
-describe.each<[string, Record<string, unknown>]>([
-  ['get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] }],
-  ['render_photo', { photo_ids: [7] }],
-])('%s with and without plug-in warnings', (tool, args) => {
+const DETAIL_ARGS = {
+  photo_ids: [7],
+  regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+};
+
+describe('get_photo_detail with and without plug-in warnings', () => {
+  const tool = 'get_photo_detail';
+  const args = DETAIL_ARGS;
   async function answer(contents: Buffer | null, warnings: string[] | undefined, folderStays: boolean) {
     const path = renderedFile(contents ?? Buffer.alloc(0));
     if (contents === null) rmSync(path);
@@ -123,7 +140,10 @@ describe.each<[string, Record<string, unknown>]>([
     if (folderStays) chmodSync(base, 0o555);
     try {
       const { handler } = handlerFor(exportReply(path, [dirname(path)], warnings));
-      return { envelope: envelopeOf(await handler(tool, args)), folder: dirname(path) };
+      return {
+        envelope: envelopeOf(await handler(tool, args)),
+        folder: dirname(path),
+      };
     } finally {
       if (folderStays) chmodSync(base, 0o755);
     }
@@ -152,13 +172,7 @@ describe.each<[string, Record<string, unknown>]>([
 
     test.each<[string, Buffer | null, RegExp]>([
       ['cannot be read', null, /^ENOENT/],
-      [
-        'has no frame header',
-        Buffer.from('broken'),
-        tool === 'get_photo_detail'
-          ? /^The JPEG has no frame header/
-          : /^The decoder was given neither a JPEG nor a PNG\./,
-      ],
+      ['has no frame header', Buffer.from('broken'), /^The JPEG has no frame header/],
     ])(
       `render_error_names_plugin_warnings: reports the cause and any warnings${beside} when the file %s`,
       async (_what, contents, cause) => {
@@ -178,10 +192,18 @@ describe.each<[string, Record<string, unknown>]>([
       },
     );
   }
+});
 
+describe.each<[string, Record<string, unknown>]>([
+  ['get_photo_detail', DETAIL_ARGS],
+  ['render_photo', { photo_ids: [7] }],
+])('%s with a plug-in reply without data', (tool, args) => {
   it('reply_without_data_is_unchanged: passes a refused photo and its warning through', async () => {
     const failed = [{ photo_id: '7', reason: 'AI settings are out of date' }];
-    const { handler } = handlerFor({ id: 'r', result: { failed, warnings: [COULD_NOT_CHECK] } });
+    const { handler } = handlerFor({
+      id: 'r',
+      result: { failed, warnings: [COULD_NOT_CHECK] },
+    });
 
     expect(envelopeOf(await handler(tool, args))).toMatchObject({
       outcome: 'failed',
@@ -200,8 +222,15 @@ describe('temporary render folders', () => {
     const child = join(base, '3-4');
     mkdirSync(child, { recursive: true });
     const data = { catalog_name: 'example' };
-    const { handler } = handlerFor({ id: 'r', created_folders: [child], result: { data } });
-    expect(envelopeOf(await handler('get_catalog_info', {}))).toEqual({ outcome: 'done', data });
+    const { handler } = handlerFor({
+      id: 'r',
+      created_folders: [child],
+      result: { data },
+    });
+    expect(envelopeOf(await handler('get_catalog_info', {}))).toEqual({
+      outcome: 'done',
+      data,
+    });
     expect(existsSync(child)).toBe(false);
     expect(existsSync(base)).toBe(true);
   });
@@ -237,7 +266,11 @@ describe('temporary render folders', () => {
     mkdirSync(first, { recursive: true });
     mkdirSync(second);
     const data = { photo_id: '7', exports: 2 };
-    const { handler } = handlerFor({ id: 'r', created_folders: [first, second], result: { data } });
+    const { handler } = handlerFor({
+      id: 'r',
+      created_folders: [first, second],
+      result: { data },
+    });
     const response = await handler('apply_guided_upright', guided);
     expect(envelopeOf(response)).toEqual({ outcome: 'done', data });
     expect(existsSync(first)).toBe(false);
@@ -252,10 +285,18 @@ describe('temporary render folders', () => {
     if (entry === 'hidden file') writeFileSync(foreign, 'keep');
     else mkdirSync(foreign);
     const data = { photo_id: '7', absent: 'no_sidecar' };
-    const { handler } = handlerFor({ id: 'r', created_folders: [folder], result: { data, warnings: ['first'] } });
+    const { handler } = handlerFor({
+      id: 'r',
+      created_folders: [folder],
+      result: { data, warnings: ['first'] },
+    });
     const reply = envelopeOf(await handler('get_subject_box', { photo_ids: [7] }));
     expect(existsSync(foreign)).toBe(true);
-    expect(reply).toEqual({ outcome: 'done', data, warnings: ['first', expect.stringContaining(folder)] });
+    expect(reply).toEqual({
+      outcome: 'done',
+      data,
+      warnings: ['first', expect.stringContaining(folder)],
+    });
   });
 
   it('reports only the retained child when Guided Upright fails after rendering', async () => {
@@ -275,7 +316,10 @@ describe('temporary render folders', () => {
     const reply = envelopeOf(await handler('apply_guided_upright', guided));
     expect(existsSync(child)).toBe(false);
     expect(existsSync(foreign)).toBe(true);
-    expect(reply).toEqual({ outcome: 'unknown', error: 'render failed; written before this stopped: ' + retained });
+    expect(reply).toEqual({
+      outcome: 'unknown',
+      error: 'render failed; written before this stopped: ' + retained,
+    });
   });
 
   it.each([false, true])(
@@ -286,7 +330,11 @@ describe('temporary render folders', () => {
       mkdirSync(child, { recursive: true });
       if (blocked) writeFileSync(join(child, '.keep'), 'keep');
       const failed = [{ photo_id: '7', reason: 'session refused' }];
-      const { handler } = handlerFor({ id: 'r', created_folders: [child], result: { failed } });
+      const { handler } = handlerFor({
+        id: 'r',
+        created_folders: [child],
+        result: { failed },
+      });
       const response = await handler('get_photo_detail', {
         photo_ids: [7],
         regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
@@ -305,7 +353,11 @@ describe('temporary render folders', () => {
     const path = renderedFile(Buffer.from('unconfirmed'));
     const folder = dirname(path);
     const unknown = [{ photo_id: '7', reason: 'render lost' }];
-    const { handler } = handlerFor({ id: 'r', created_folders: [folder], result: { unknown } });
+    const { handler } = handlerFor({
+      id: 'r',
+      created_folders: [folder],
+      result: { unknown },
+    });
     const reply = envelopeOf(await handler('render_photo', { photo_ids: [7, 8] }));
     expect(existsSync(path)).toBe(true);
     expect(reply).toMatchObject({
@@ -319,7 +371,10 @@ describe('temporary render folders', () => {
 
 describe('get_photo_detail', () => {
   it('accepts max_edge up to 2048 px', () => {
-    const args = { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] };
+    const args = {
+      photo_ids: [7],
+      regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+    };
     expect(validateToolArgs('get_photo_detail', { ...args, max_edge: 2048 })).toBeNull();
     expect(validateToolArgs('get_photo_detail', { ...args, max_edge: 2049 })).toMatch(/max_edge.*2048/);
   });
@@ -381,7 +436,10 @@ describe('get_photo_detail', () => {
     writeFileSync(path, render(64, 48));
     writeFileSync(join(other, 'b.jpg'), 'x');
     const { handler } = handlerFor(exportReply(path));
-    await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] });
+    await handler('get_photo_detail', {
+      photo_ids: [7],
+      regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+    });
     expect(existsSync(own)).toBe(false);
     expect(existsSync(join(other, 'b.jpg'))).toBe(true);
   });
@@ -434,7 +492,10 @@ describe('get_photo_detail', () => {
     const path = join(tempRoot(), 'a.jpg');
     writeFileSync(path, render(64, 48));
     const { handler } = handlerFor(exportReply(path));
-    await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] });
+    await handler('get_photo_detail', {
+      photo_ids: [7],
+      regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+    });
     expect(existsSync(path)).toBe(true);
   });
 
@@ -475,10 +536,19 @@ describe('get_photo_detail', () => {
     );
 
     expect(envelope.outcome).toBe('done');
-    const regions = (envelope.data as { regions: { box: unknown; clamped_region?: Record<string, number> }[] }).regions;
+    const regions = (
+      envelope.data as {
+        regions: { box: unknown; clamped_region?: Record<string, number> }[];
+      }
+    ).regions;
     expect(regions[0]).not.toHaveProperty('clamped_region');
     expect(regions[0].box).toEqual({ x: 64, y: 64, width: 128, height: 64 });
-    expect(regions[1].clamped_region).toEqual({ x: (1 - 127 / 256) / 2, y: 0.25, width: 127 / 256, height: 0.5 });
+    expect(regions[1].clamped_region).toEqual({
+      x: (1 - 127 / 256) / 2,
+      y: 0.25,
+      width: 127 / 256,
+      height: 0.5,
+    });
   });
 
   it('fit clamp shrinks a region over max_edge to the largest allowed size around its centre', async () => {
@@ -499,7 +569,11 @@ describe('get_photo_detail', () => {
 
     expect(envelope.outcome).toBe('done');
     expect(calls.map(({ action }) => action)).toEqual(['get_crop', 'render_source']);
-    const regions = (envelope.data as { regions: { box: unknown; clamped_region?: Record<string, number> }[] }).regions;
+    const regions = (
+      envelope.data as {
+        regions: { box: unknown; clamped_region?: Record<string, number> }[];
+      }
+    ).regions;
     expect(regions.map((region) => region.box)).toEqual([
       { x: 0, y: 0, width: 60, height: 40 },
       { x: 86, y: 0, width: 128, height: 100 },
@@ -515,7 +589,11 @@ describe('get_photo_detail', () => {
   it.each<[string, () => Promise<PluginResponse>, string]>([
     [
       'an error answer',
-      async () => ({ id: 'c', error: 'attempt to index a nil value', effect: 'unknown' }),
+      async () => ({
+        id: 'c',
+        error: 'attempt to index a nil value',
+        effect: 'unknown',
+      }),
       'attempt to index a nil value; nothing was written',
     ],
     [
@@ -533,7 +611,10 @@ describe('get_photo_detail', () => {
         calls.push(action);
         return action === 'get_crop' ? crop() : { id: 'r', result: {} };
       };
-      const handler = createCallToolHandler({ admitted: () => 0, dispatcher: { call } });
+      const handler = createCallToolHandler({
+        admitted: () => 0,
+        dispatcher: { call },
+      });
 
       const response = await handler('get_photo_detail', {
         photo_ids: [7],
@@ -548,7 +629,10 @@ describe('get_photo_detail', () => {
   it('suggests a region size that fits max_edge wherever the region starts', async () => {
     const { handler, calls } = handlerFor({ id: 'r', result: {} }, cropOf(6000, 4000));
     const refused = envelopeOf(
-      await handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }] }),
+      await handler('get_photo_detail', {
+        photo_ids: [7],
+        regions: [{ x: 0, y: 0, width: 0.5, height: 0.5 }],
+      }),
     );
     const suggested = /up to width ([\d.]+) and height ([\d.]+)/.exec(String(refused.error));
     expect(suggested).not.toBeNull();
@@ -556,7 +640,14 @@ describe('get_photo_detail', () => {
 
     await handler('get_photo_detail', {
       photo_ids: [7],
-      regions: [{ x: 0.0168, y: 0.0251, width: Number(suggested?.[1]), height: Number(suggested?.[2]) }],
+      regions: [
+        {
+          x: 0.0168,
+          y: 0.0251,
+          width: Number(suggested?.[1]),
+          height: Number(suggested?.[2]),
+        },
+      ],
     });
 
     expect(calls.map(({ action }) => action)).toEqual(['get_crop', 'render_source']);
@@ -610,18 +701,27 @@ describe('get_photo_detail', () => {
 
   it('answers a render that went wrong as unknown and an unknown photo as failed', async () => {
     const unknown = [
-      { photo_id: '7', reason: 'AI Updates Recommended: Cancel; the photo may have gained one Export history step' },
+      {
+        photo_id: '7',
+        reason: 'AI Updates Recommended: Cancel; the photo may have gained one Export history step',
+      },
     ];
     const rendered = handlerFor({ id: 'r', result: { unknown } });
     const renderEnvelope = envelopeOf(
-      await rendered.handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 1, height: 1 }] }),
+      await rendered.handler('get_photo_detail', {
+        photo_ids: [7],
+        regions: [{ x: 0, y: 0, width: 1, height: 1 }],
+      }),
     );
     expect(renderEnvelope.outcome).toBe('unknown');
     expect(renderEnvelope.unknown).toEqual(unknown);
 
     const missing = handlerFor({ id: 'r', result: {} }, { id: 'c', result: { not_found: [404] } });
     const missingEnvelope = envelopeOf(
-      await missing.handler('get_photo_detail', { photo_ids: [7], regions: [{ x: 0, y: 0, width: 1, height: 1 }] }),
+      await missing.handler('get_photo_detail', {
+        photo_ids: [7],
+        regions: [{ x: 0, y: 0, width: 1, height: 1 }],
+      }),
     );
     expect(missingEnvelope.outcome).toBe('failed');
     expect(missingEnvelope.not_found).toEqual([404]);
@@ -659,7 +759,11 @@ describe('get_photo_detail byte limit', () => {
   async function detail(file: Buffer, frame: number, regions: Record<string, number>[]) {
     const path = renderedFile(file);
     const { handler } = handlerFor(exportReply(path), cropOf(frame, frame));
-    const response = await handler('get_photo_detail', { photo_ids: [7], max_edge: frame, regions });
+    const response = await handler('get_photo_detail', {
+      photo_ids: [7],
+      max_edge: frame,
+      regions,
+    });
     const images = response.content.slice(1).map((block) => Buffer.from((block as { data: string }).data, 'base64'));
     return { envelope: envelopeOf(response), images };
   }

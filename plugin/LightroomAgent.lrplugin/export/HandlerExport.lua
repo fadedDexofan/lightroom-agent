@@ -772,33 +772,25 @@ local function sheetFileName(args, photo)
     if args.sheet then return photo:getFormattedMetadata("fileName") end
 end
 
+local function stoppedOf(context, photo)
+    return function(problem, mark)
+        local class, item =
+            Reply.stoppedItem({ photo_id = PhotoRecord.idOf(photo) }, problem, context.ledger:since(mark))
+        return Reply.parts({ [class] = { item } })
+    end
+end
+
 local function sourceFor(args, context, serve)
     local photo = PhotoLookup.resolveOne(LrApplication.activeCatalog(), args.photo_id)
     if not photo then return Reply.parts({ not_found = { args.photo_id } }) end
-    local photoId = PhotoRecord.idOf(photo)
-    local function stopped(problem, mark)
-        local class, item = Reply.stoppedItem({ photo_id = photoId }, problem, context.ledger:since(mark))
-        return Reply.parts({ [class] = { item } })
-    end
     local ready, issue = checkRenderAI(context, photo)
-    if not ready then return stopped(issue, context.ledger:mark()) end
-    local fileName = sheetFileName(args, photo)
-    local function exported(run)
-        local render, problem, mark = renderFile(context, photo, run, { long_edge = args.long_edge })
-        if not render then return stopped(problem, mark) end
-        return {
-            photo_id = photoId,
-            file_name = fileName,
-            path = render.path,
-            route = "export",
-            left_on_photo = ExportHandler.LEFT_BY_EXPORT,
-        }
-    end
-    return serve(photo, exported, fileName)
+    if not ready then return stoppedOf(context, photo)(issue, context.ledger:mark()) end
+    return serve(photo)
 end
 
 local CLEANUP_RESERVE = Removal.CLEANUP_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
 local COPY_EXPORT_RESERVE = CLEANUP_RESERVE + ExportHandler.PHOTO_RESERVE_SECONDS
+local COPY_START_SECONDS = COPY_EXPORT_RESERVE + TemporaryCopy.SETTLE_SECONDS + VirtualCopies.RESERVE_SECONDS
 
 local function temporaryRender(context, catalog, state, photo, args, run, development, reserve)
     local ledger = context.ledger
@@ -860,7 +852,7 @@ function ExportHandler.renderCopy(args, context)
         DevelopHandler.temporaryDevelopment(context, catalog, args.develop, PhotoRecord.idOf(photo))
     local development = { apply = apply, longest = longestStep }
     local reserve = longestStep + COPY_EXPORT_RESERVE + TemporaryCopy.SETTLE_SECONDS
-    if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
+    if context:stopping(longestStep + COPY_START_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end
     local problem = sourceProblem(photo, RENDITION_FORMAT)
@@ -877,42 +869,61 @@ function ExportHandler.renderCopy(args, context)
     end)
 end
 
-local function exportSource(args, render)
-    if args.develop then Reply.refuse("Cannot export the original with a temporary development") end
-    return ExportHandler.withExportLock(args.tool, render)
-end
+local WARM_UP_SECONDS = DevelopSession.PHOTO_OPEN_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
 
 function ExportHandler.renderSaved(args, context)
-    if context:stopping(ExportHandler.PHOTO_RESERVE_SECONDS) then
-        return Reply.parts({ remaining = { args.label or args.photo_id } })
-    end
-    return sourceFor(args, context, function(photo, exported, fileName)
+    local function remaining() return Reply.parts({ remaining = { args.label or args.photo_id } }) end
+    if context:stopping(WARM_UP_SECONDS) then return remaining() end
+    return sourceFor(args, context, function(photo)
+        local photoId = PhotoRecord.idOf(photo)
+        local fileName = sheetFileName(args, photo)
         if args.develop and args.develop.settings and WhiteBalance.derivedMode(args.develop.settings) then
-            return { photo_id = PhotoRecord.idOf(photo), needs_copy = true }
+            return { photo_id = photoId, needs_copy = true }
         end
-        local data, reason = context:timed(
-            "render",
-            "photo " .. PhotoRecord.idOf(photo),
-            PreviewHandler.privateRender,
-            photo,
-            args.long_edge,
-            RENDITION_QUALITY,
-            args.develop
-        )
-        if data then
-            data.label = args.label
-            data.file_name = fileName
-            return data
+        local warned = {}
+        local function private()
+            local data, reason = context:timed(
+                "render",
+                "photo " .. photoId,
+                PreviewHandler.privateRender,
+                photo,
+                args.long_edge,
+                RENDITION_QUALITY,
+                args.develop
+            )
+            if data then
+                data.label = args.label
+                data.file_name = fileName
+                return data
+            end
+            local warning = reason and "Private render unavailable: " .. reason or PrivateNegative.DEFAULT_FILL_WARNING
+            if not warned[warning] then
+                warned[warning] = true
+                context:warn(warning)
+            end
         end
-        context:warn(reason and "Private render unavailable: " .. reason or PrivateNegative.DEFAULT_FILL_WARNING)
-        if args.develop then return { photo_id = PhotoRecord.idOf(photo), needs_copy = true } end
-        return exportSource(args, exported)
+        local data = private()
+        if not data and not args.develop then
+            if context:stopping(WARM_UP_SECONDS + COPY_START_SECONDS) then return remaining() end
+            DevelopSession.refuseWhileCropping()
+            data = DevelopSession.withPhoto(context, LrApplication.activeCatalog(), photo, private)
+        end
+        return data or { photo_id = photoId, needs_copy = true }
     end)
 end
 
 function ExportHandler.renderSource(args, context)
-    return exportSource(args, function(run)
-        return sourceFor(args, context, function(_, exported) return exported(run) end)
+    return ExportHandler.withExportLock(args.tool, function(run)
+        return sourceFor(args, context, function(photo)
+            local render, problem, mark = renderFile(context, photo, run, {})
+            if not render then return stoppedOf(context, photo)(problem, mark) end
+            return {
+                photo_id = PhotoRecord.idOf(photo),
+                path = render.path,
+                route = "export",
+                left_on_photo = ExportHandler.LEFT_BY_EXPORT,
+            }
+        end)
     end)
 end
 

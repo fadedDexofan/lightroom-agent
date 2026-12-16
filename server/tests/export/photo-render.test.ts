@@ -51,22 +51,32 @@ function renderedFile(contents: Buffer): string {
   return file;
 }
 
-const LEFT_ON_PHOTO = ['one Export history step', 'the exported mark'];
 const DEFAULT_FILL = 'Lightroom may fill in default settings on this photo shortly after the call.';
-const LEFT = `; the render left one Export history step and the exported mark on the photo; ${DEFAULT_FILL}`;
-const source = (
-  path: string,
-  route: 'export' | 'temporary_copy' = 'export',
-  parts: PluginResponse['result'] = {},
-): PluginResponse => ({
+const source = (path: string, parts: PluginResponse['result'] = {}): PluginResponse => ({
   id: 'r',
   created_folders: [dirname(path)],
   result: {
-    data: { photo_id: '914', file_name: 'a.arw', path, route, left_on_photo: route === 'export' ? LEFT_ON_PHOTO : [] },
-    ...(route === 'export' && { warnings: [DEFAULT_FILL] }),
+    data: {
+      photo_id: '914',
+      file_name: 'a.arw',
+      path,
+      route: 'temporary_copy',
+      left_on_photo: [],
+    },
     ...parts,
   },
 });
+const NEEDS_COPY: PluginResponse = {
+  id: 'r',
+  result: {
+    data: { photo_id: '914', needs_copy: true },
+    warnings: [DEFAULT_FILL],
+  },
+};
+const copied =
+  (path: string, parts: PluginResponse['result'] = {}) =>
+  async (action: string): Promise<PluginResponse> =>
+    action === 'render_saved' ? NEEDS_COPY : source(path, parts);
 
 type Call = (action: string, params: unknown, timeoutMs?: number, options?: CallOptions) => Promise<PluginResponse>;
 
@@ -76,7 +86,10 @@ function handlerFor(answer: Call) {
     calls.push([action, params]);
     return answer(action, params, timeoutMs, options);
   };
-  return { handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }), calls };
+  return {
+    handler: createCallToolHandler({ admitted: () => 0, dispatcher: { call } }),
+    calls,
+  };
 }
 
 describe('render_photo', () => {
@@ -88,7 +101,11 @@ describe('render_photo', () => {
   it('is a write of the core toolset that never destroys anything', () => {
     const contract = TOOL_CONTRACTS.find((tool) => tool.name === 'render_photo');
     expect(contract?.toolset).toBe('core');
-    expect(contract?.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(contract?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      openWorldHint: false,
+    });
   });
 
   it.each<[unknown, number]>([
@@ -99,9 +116,12 @@ describe('render_photo', () => {
   ])(
     'asks the plug-in for one saved rendition of size %o at a long edge of %o, naming itself for the lock',
     async (size, edge) => {
-      const path = renderedFile(await jpegOf(48, 32));
-      const { handler, calls } = handlerFor(async () => source(path));
-      await handler('render_photo', { photo_ids: ['/p/a.arw'], ...(size === undefined ? {} : { size }) });
+      const file = await jpegOf(48, 32);
+      const { handler, calls } = handlerFor(async () => privateReply(file));
+      await handler('render_photo', {
+        photo_ids: ['/p/a.arw'],
+        ...(size === undefined ? {} : { size }),
+      });
       expect(calls).toEqual([['render_saved', { photo_id: '/p/a.arw', long_edge: edge, tool: 'render_photo' }]]);
     },
   );
@@ -143,11 +163,18 @@ describe('render_photo', () => {
       [2, 160, 80, 200, 0, 256, '111001010010010'],
     ] as const;
     const { handler } = handlerFor(async (_action, params) => {
-      const { photo_id, sheet } = params as { photo_id: number; sheet?: boolean };
+      const { photo_id, sheet } = params as {
+        photo_id: number;
+        sheet?: boolean;
+      };
       const frame = frames.find(([id]) => id === photo_id);
       if (!frame) throw new Error(`Unexpected photo ${photo_id}`);
       const [id, width, height, level] = frame;
-      const jpeg = await jpegOfPixels({ width, height, data: Buffer.alloc(width * height * 4, level) });
+      const jpeg = await jpegOfPixels({
+        width,
+        height,
+        data: Buffer.alloc(width * height * 4, level),
+      });
       const reply = privateReply(jpeg, width, height);
       return {
         id: 'r',
@@ -160,7 +187,11 @@ describe('render_photo', () => {
         },
       };
     });
-    const response = await handler('render_photo', { photo_ids: [9, 4, 8, 1, 7, 5, 2], size: 383, sheet: true });
+    const response = await handler('render_photo', {
+      photo_ids: [9, 4, 8, 1, 7, 5, 2],
+      size: 383,
+      sheet: true,
+    });
     expect(response.content).toHaveLength(2);
     const image = response.content[1];
     if (image.type !== 'image') throw new Error('No sheet JPEG');
@@ -205,7 +236,15 @@ describe('render_photo', () => {
       const data = Buffer.alloc(width * height * 4, 255);
       for (let at = 0; at < data.length; at += 4) data.set(rgb, at);
       const reply = privateReply(await jpegOfPixels({ width, height, data }), width, height);
-      return { id: 'r', result: { data: { ...(reply.result?.data as object), photo_id: String(photo_id) } } };
+      return {
+        id: 'r',
+        result: {
+          data: {
+            ...(reply.result?.data as object),
+            photo_id: String(photo_id),
+          },
+        },
+      };
     });
   }
 
@@ -217,7 +256,9 @@ describe('render_photo', () => {
   }
 
   it('centres a render smaller than its cell at its own size instead of enlarging it', async () => {
-    const { handler } = framesOf({ 7: { width: 40, height: 20, rgb: [200, 200, 200] } });
+    const { handler } = framesOf({
+      7: { width: 40, height: 20, rgb: [200, 200, 200] },
+    });
     const pixel = await sheetPixels(await handler('render_photo', { photo_ids: [7], size: 127, sheet: true }));
     for (const [x, y] of [
       [45, 63],
@@ -242,7 +283,13 @@ describe('render_photo', () => {
       1: { width: 128, height: 128, rgb: [255, 0, 0] },
       2: { width: 128, height: 128, rgb: [0, 0, 255] },
     });
-    const pixel = await sheetPixels(await handler('render_photo', { photo_ids: [1, 2], size: 255, sheet: true }));
+    const pixel = await sheetPixels(
+      await handler('render_photo', {
+        photo_ids: [1, 2],
+        size: 255,
+        sheet: true,
+      }),
+    );
     for (const [x, expected] of [
       [63, [255, 0, 0]],
       [191, [0, 0, 255]],
@@ -253,11 +300,17 @@ describe('render_photo', () => {
     }
   });
 
-  it('keeps a numbered blank on a sheet between two variants and preserves export effects', async () => {
+  it('keeps a numbered blank on a sheet between two variants and names the temporary copy route', async () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async () => {
-      if (calls.length === 2) return { id: 'r', result: { failed: [{ photo_id: '914', reason: 'unavailable' }] } };
-      return calls.length === 1 ? source(renderedFile(file)) : privateReply(file);
+      if (calls.length === 1) return NEEDS_COPY;
+      if (calls.length === 2) return source(renderedFile(file));
+      if (calls.length === 3)
+        return {
+          id: 'r',
+          result: { failed: [{ photo_id: '914', reason: 'unavailable' }] },
+        };
+      return privateReply(file);
     });
     const response = await handler('render_photo', {
       photo_ids: ['/p/a.arw'],
@@ -276,11 +329,17 @@ describe('render_photo', () => {
             label: 'saved',
             photo_id: '914',
             file_name: 'a.arw',
-            route: 'export',
-            left_on_photo: LEFT_ON_PHOTO,
+            route: 'temporary_copy',
+            left_on_photo: [],
           },
           { index: 2, label: 'b', photo_id: '914' },
-          { index: 3, label: 'c', photo_id: '914', file_name: 'a.arw', route: 'private' },
+          {
+            index: 3,
+            label: 'c',
+            photo_id: '914',
+            file_name: 'a.arw',
+            route: 'private',
+          },
         ],
       },
     });
@@ -296,13 +355,30 @@ describe('render_photo', () => {
     ['failed', 'partial'],
     ['unknown', 'unknown'],
   ] as const)('fills a sheet cell from a temporary copy when cleanup is %s', async (key, outcome) => {
-    const jpeg = await jpegOfPixels({ width: 128, height: 128, data: Buffer.alloc(128 * 128 * 4, 185) });
+    const jpeg = await jpegOfPixels({
+      width: 128,
+      height: 128,
+      data: Buffer.alloc(128 * 128 * 4, 185),
+    });
     const path = renderedFile(jpeg);
-    const issue = { photo_id: '914', copy_photo_id: '915', reason: 'Check copy 915' };
+    const issue = {
+      photo_id: '914',
+      copy_photo_id: '915',
+      reason: 'Check copy 915',
+    };
     const { handler, calls } = handlerFor(async (action) => {
       if (action === 'render_saved')
-        return { id: 'p', result: { data: { photo_id: '914', needs_copy: true }, warnings: [DEFAULT_FILL] } };
-      return source(path, 'temporary_copy', { [key]: [issue], warnings: ['Check the catalog'] });
+        return {
+          id: 'p',
+          result: {
+            data: { photo_id: '914', needs_copy: true },
+            warnings: [DEFAULT_FILL],
+          },
+        };
+      return source(path, {
+        [key]: [issue],
+        warnings: ['Check the catalog'],
+      });
     });
     const response = await handler('render_photo', {
       photo_ids: ['/p/a.arw'],
@@ -311,7 +387,11 @@ describe('render_photo', () => {
       develop: { settings: { Exposure2012: 1 } },
     });
     expect(calls.map(([action]) => action)).toEqual(['render_saved', 'render_copy']);
-    expect(calls[1][1]).toMatchObject({ sheet: true, photo_id: '914', develop: { settings: { Exposure2012: 1 } } });
+    expect(calls[1][1]).toMatchObject({
+      sheet: true,
+      photo_id: '914',
+      develop: { settings: { Exposure2012: 1 } },
+    });
     expect(envelopeOf(response)).toMatchObject({
       outcome,
       [key]: [issue],
@@ -319,7 +399,15 @@ describe('render_photo', () => {
       data: {
         width: 127,
         height: 127,
-        cells: [{ index: 1, photo_id: '914', file_name: 'a.arw', route: 'temporary_copy', left_on_photo: [] }],
+        cells: [
+          {
+            index: 1,
+            photo_id: '914',
+            file_name: 'a.arw',
+            route: 'temporary_copy',
+            left_on_photo: [],
+          },
+        ],
       },
     });
     expect(response.content).toHaveLength(2);
@@ -334,14 +422,23 @@ describe('render_photo', () => {
     'keeps a failed copy without inventing pixels on a sheet with a saved frame: %s',
     async (withSaved) => {
       const file = await jpegOf(48, 32);
-      const issue = { photo_id: '914', copy_photo_id: '915', reason: 'Copy 915 left in the catalog' };
+      const issue = {
+        photo_id: '914',
+        copy_photo_id: '915',
+        reason: 'Copy 915 left in the catalog',
+      };
       const { handler } = handlerFor(async (action) =>
         action === 'render_saved'
           ? privateReply(file)
           : {
               id: 'c',
               result: {
-                data: { photo_id: '914', copy_photo_id: '915', route: 'temporary_copy', left_on_photo: [] },
+                data: {
+                  photo_id: '914',
+                  copy_photo_id: '915',
+                  route: 'temporary_copy',
+                  left_on_photo: [],
+                },
                 failed: [issue],
               },
             },
@@ -351,7 +448,9 @@ describe('render_photo', () => {
         size: 255,
         sheet: true,
         ...(withSaved
-          ? { variants: [{ label: 'saved' }, { label: 'trial', auto_tone: true }] }
+          ? {
+              variants: [{ label: 'saved' }, { label: 'trial', auto_tone: true }],
+            }
           : { develop: { auto_tone: true } }),
       });
       if (!withSaved) {
@@ -381,22 +480,33 @@ describe('render_photo', () => {
     },
   );
 
-  it('keeps the original identity and effects if composing a single exported sheet fails', async () => {
+  it('keeps the original identity and route if composing a single sheet from a temporary copy fails', async () => {
     const path = renderedFile(await jpegOf(48, 32));
-    const { handler } = handlerFor(async () => source(path));
+    const { handler } = handlerFor(copied(path));
     const real = await vi.importActual<typeof WasiCommand>('../../src/catalog/wasi-command.js');
     vi.mocked(runWasiCommand)
       .mockImplementationOnce(real.runWasiCommand)
       .mockImplementationOnce(() => {
         throw new Error('codec interrupted');
       });
-    const response = await handler('render_photo', { photo_ids: ['/p/a.arw'], sheet: true });
+    const response = await handler('render_photo', {
+      photo_ids: ['/p/a.arw'],
+      sheet: true,
+    });
     expect(response.content).toHaveLength(1);
     expect(envelopeOf(response)).toMatchObject({
       outcome: 'partial',
       error: 'Could not compose the sheet: codec interrupted',
       data: {
-        cells: [{ index: 1, photo_id: '914', file_name: 'a.arw', route: 'export', left_on_photo: LEFT_ON_PHOTO }],
+        cells: [
+          {
+            index: 1,
+            photo_id: '914',
+            file_name: 'a.arw',
+            route: 'temporary_copy',
+            left_on_photo: [],
+          },
+        ],
       },
     });
     expect(existsSync(path)).toBe(false);
@@ -411,7 +521,10 @@ describe('render_photo', () => {
       size: 64,
     });
     expect(calls).toHaveLength(20);
-    expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { width: 64, height: 51 } });
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'done',
+      data: { width: 64, height: 51 },
+    });
     expect(response.content).toHaveLength(2);
     const image = response.content[1];
     if (image.type !== 'image') throw new Error('No sheet JPEG');
@@ -439,7 +552,10 @@ describe('render_photo', () => {
       return {
         id: 'r',
         result: {
-          data: { ...(reply.result?.data as object), photo_id: String((params as { photo_id: number }).photo_id) },
+          data: {
+            ...(reply.result?.data as object),
+            photo_id: String((params as { photo_id: number }).photo_id),
+          },
         },
       };
     });
@@ -461,7 +577,10 @@ describe('render_photo', () => {
     const variants = ['base', 'b', 'c', 'd', 'e', 'f', 'g', 'last'].map((label) => ({ label }));
     const response = await withinReplyLimit(handler, isReadOnlyTool)('render_photo', { photo_ids: [914], variants });
     expect(calls).toHaveLength(7);
-    expect(envelopeOf(response)).toMatchObject({ outcome: 'partial', remaining: ['last'] });
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'partial',
+      remaining: ['last'],
+    });
     expect(response.content).toHaveLength(8);
   });
 
@@ -470,7 +589,7 @@ describe('render_photo', () => {
     const { handler, calls } = handlerFor(async (action) =>
       action === 'render_saved'
         ? { id: 'p', result: { data: { photo_id: '914', needs_copy: true } } }
-        : source(renderedFile(file), 'temporary_copy'),
+        : source(renderedFile(file)),
     );
     const settings = { WhiteBalance: mode };
     const result = envelopeOf(
@@ -503,7 +622,7 @@ describe('render_photo', () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async (action, params) =>
       action === 'render_copy'
-        ? source(renderedFile(file), 'temporary_copy')
+        ? source(renderedFile(file))
         : privateReply(file, (params as { label: string }).label === 'cool' ? 47 : 48),
     );
     const reply = await handler('render_photo', {
@@ -548,9 +667,16 @@ describe('render_photo', () => {
     ['unknown', 'unknown', 'removal unconfirmed'],
   ] as const)('keeps the image and copy id when cleanup is %s', async (key, outcome, detail) => {
     const path = renderedFile(await jpegOf(48, 32));
-    const problem = { photo_id: '914', copy_photo_id: '915', reason: 'Copy 915 ' + detail };
-    const { handler, calls } = handlerFor(async () => source(path, 'temporary_copy', { [key]: [problem] }));
-    const response = await handler('render_photo', { photo_ids: [914], develop: { auto_tone: true } });
+    const problem = {
+      photo_id: '914',
+      copy_photo_id: '915',
+      reason: 'Copy 915 ' + detail,
+    };
+    const { handler, calls } = handlerFor(async () => source(path, { [key]: [problem] }));
+    const response = await handler('render_photo', {
+      photo_ids: [914],
+      develop: { auto_tone: true },
+    });
     expect(envelopeOf(response)).toMatchObject({
       outcome,
       [key]: [problem],
@@ -567,14 +693,21 @@ describe('render_photo', () => {
     ['removed', false, 'failed', ''],
     ['removed', true, 'unknown', ''],
   ] as const)('counts a broken file once (copy %s, sibling %s)', async (cleanup, retained, outcome, detail) => {
-    const issue = { photo_id: '914', copy_photo_id: '915', reason: 'Copy 915 ' + detail };
+    const issue = {
+      photo_id: '914',
+      copy_photo_id: '915',
+      reason: 'Copy 915 ' + detail,
+    };
     const path = renderedFile(Buffer.from('broken'));
     const sibling = join(dirname(path), '.DS_Store');
     if (retained) writeFileSync(sibling, 'keep');
-    const { handler } = handlerFor(async () =>
-      source(path, 'temporary_copy', cleanup === 'removed' ? {} : { [cleanup]: [issue] }),
+    const { handler } = handlerFor(async () => source(path, cleanup === 'removed' ? {} : { [cleanup]: [issue] }));
+    const result = envelopeOf(
+      await handler('render_photo', {
+        photo_ids: [914],
+        develop: { auto_tone: true },
+      }),
     );
-    const result = envelopeOf(await handler('render_photo', { photo_ids: [914], develop: { auto_tone: true } }));
     expect(result.outcome).toBe(outcome);
     expect(existsSync(path)).toBe(false);
     expect(existsSync(dirname(path))).toBe(retained);
@@ -602,14 +735,19 @@ describe('render_photo', () => {
     const { handler, calls } = handlerFor(async (_action, params) =>
       (params as { photo_id: number }).photo_id === 913
         ? { id: 'c', error, effect: 'none', created_folders: [folder] }
-        : source(path, 'temporary_copy'),
+        : source(path),
     );
-    const reply = await handler('render_photo', { photo_ids: [913, 914], develop: { auto_tone: true } });
+    const reply = await handler('render_photo', {
+      photo_ids: [913, 914],
+      develop: { auto_tone: true },
+    });
     expect(calls).toEqual([913, 914].map((photo_id) => ['render_copy', expect.objectContaining({ photo_id })]));
     expect(envelopeOf(reply)).toMatchObject({
       outcome: 'partial',
       failed: [{ photo_id: '913', reason: error }],
-      data: { results: [{ photo_id: '914', route: 'temporary_copy', image_index: 1 }] },
+      data: {
+        results: [{ photo_id: '914', route: 'temporary_copy', image_index: 1 }],
+      },
     });
     expect(reply.content).toHaveLength(2);
     expect(existsSync(folder)).toBe(false);
@@ -633,7 +771,10 @@ describe('render_photo', () => {
         : { id: 'c', result: { remaining: ['914'] } },
     );
     const result = envelopeOf(
-      await handler('render_photo', { photo_ids: [914, 915], develop: { preset: { preset_name: 'Masks' } } }),
+      await handler('render_photo', {
+        photo_ids: [914, 915],
+        develop: { preset: { preset_name: 'Masks' } },
+      }),
     );
     expect(calls[1]).toMatchObject(['render_copy', { photo_id: '914', develop: { preset: { preset_name: 'Masks' } } }]);
     expect(result.remaining).toEqual([914, 915]);
@@ -651,17 +792,34 @@ describe('render_photo', () => {
       if (action === 'render_saved')
         return {
           id: 'p',
-          result: { data: { photo_id: '914', needs_copy: true }, warnings: ['AI check failed', DEFAULT_FILL] },
+          result: {
+            data: { photo_id: '914', needs_copy: true },
+            warnings: ['AI check failed', DEFAULT_FILL],
+          },
         };
       if (failure === 'not sent') throw new PluginNotSentError(message);
       if (failure === 'lost') throw new Error(message);
-      if (failure === 'rejected') return { id: 'c', result: { failed: [{ photo_id: '914', reason: message }] } };
-      return { id: 'c', error: message, effect: failure === 'crop preflight' ? 'none' : 'unknown' };
+      if (failure === 'rejected')
+        return {
+          id: 'c',
+          result: { failed: [{ photo_id: '914', reason: message }] },
+        };
+      return {
+        id: 'c',
+        error: message,
+        effect: failure === 'crop preflight' ? 'none' : 'unknown',
+      };
     });
     const result = envelopeOf(
-      await handler('render_photo', { photo_ids: [914], develop: { settings: { Exposure2012: 1 } } }),
+      await handler('render_photo', {
+        photo_ids: [914],
+        develop: { settings: { Exposure2012: 1 } },
+      }),
     );
-    expect(result).toMatchObject({ outcome, warnings: ['AI check failed', DEFAULT_FILL] });
+    expect(result).toMatchObject({
+      outcome,
+      warnings: ['AI check failed', DEFAULT_FILL],
+    });
     expect(JSON.stringify(result)).toContain(message);
   });
 
@@ -672,20 +830,37 @@ describe('render_photo', () => {
       throw new PluginNotSentError('not sent');
     });
     expect(
-      envelopeOf(await handler('render_photo', { photo_ids: [914], develop: { settings: { Exposure2012: 1 } } })),
+      envelopeOf(
+        await handler('render_photo', {
+          photo_ids: [914],
+          develop: { settings: { Exposure2012: 1 } },
+        }),
+      ),
     ).toMatchObject({ outcome: 'failed', warnings: [DEFAULT_FILL] });
   });
 
   it('keeps the cold miss warning when there is no time for a copy', async () => {
     const { handler } = handlerFor(async (action) =>
       action === 'render_saved'
-        ? { id: 'p', result: { data: { photo_id: '914', needs_copy: true }, warnings: [DEFAULT_FILL] } }
+        ? {
+            id: 'p',
+            result: {
+              data: { photo_id: '914', needs_copy: true },
+              warnings: [DEFAULT_FILL],
+            },
+          }
         : { id: 'c', result: { remaining: ['914'] } },
     );
     const result = envelopeOf(
-      await handler('render_photo', { photo_ids: [914], develop: { settings: { Exposure2012: 1 } } }),
+      await handler('render_photo', {
+        photo_ids: [914],
+        develop: { settings: { Exposure2012: 1 } },
+      }),
     );
-    expect(result).toMatchObject({ remaining: [914], warnings: [DEFAULT_FILL] });
+    expect(result).toMatchObject({
+      remaining: [914],
+      warnings: [DEFAULT_FILL],
+    });
   });
 
   it('leaves the current variant and the suffix remaining when a dispatch is not sent', async () => {
@@ -709,7 +884,11 @@ describe('render_photo', () => {
   it('does not retry a failed dispatch or skip over a plug-in time stop', async () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async () => {
-      if (calls.length === 1) return { id: 'r', result: { failed: [{ photo_id: '1', reason: 'missing preset' }] } };
+      if (calls.length === 1)
+        return {
+          id: 'r',
+          result: { failed: [{ photo_id: '1', reason: 'missing preset' }] },
+        };
       if (calls.length === 3) return { id: 'r', result: { remaining: [3] } };
       return privateReply(file);
     });
@@ -725,19 +904,46 @@ describe('render_photo', () => {
 
   it.each([
     [
-      { variants: [{ label: 'base' }, { label: 'bad', settings: { WhiteBalance: 'Auto', IncrementalTint: 0 } }] },
+      {
+        variants: [
+          { label: 'base' },
+          {
+            label: 'bad',
+            settings: { WhiteBalance: 'Auto', IncrementalTint: 0 },
+          },
+        ],
+      },
       'Custom',
     ],
     [{ develop: { settings: { CropLeft: 0.8, CropRight: 0.2 } } }, 'CropLeft'],
-    [{ variants: [{ label: 'base' }, { label: 'broken', settings: { CropTop: 0.8, CropBottom: 0.2 } }] }, 'CropTop'],
+    [
+      {
+        variants: [{ label: 'base' }, { label: 'broken', settings: { CropTop: 0.8, CropBottom: 0.2 } }],
+      },
+      'CropTop',
+    ],
     [{ develop: { settings: { Glow: 0.1, GlowStyle: 2 } } }, 'GlowStyle'],
     [
-      { develop: { settings: { DefringePurpleHueLo: 50, DefringePurpleHueHi: 52, GrayMixerRed: 20 } } },
+      {
+        develop: {
+          settings: {
+            DefringePurpleHueLo: 50,
+            DefringePurpleHueHi: 52,
+            GrayMixerRed: 20,
+          },
+        },
+      },
       'DefringePurpleHueHi',
     ],
   ] as const)('refuses self-contained contradictions before dispatch: %o', async (args, why) => {
-    const { handler, calls } = handlerFor(async () => ({ id: 'r', error: 'too late' }));
-    const reply = await handler('render_photo', { photo_ids: [914], ...args });
+    const { handler, calls } = handlerFor(async () => ({
+      id: 'r',
+      error: 'too late',
+    }));
+    const reply = await handler('render_photo', {
+      photo_ids: [914],
+      ...args,
+    });
     expect(calls).toHaveLength(0);
     expect(envelopeOf(reply).error).toContain(why);
   });
@@ -753,7 +959,10 @@ describe('render_photo', () => {
       variants: [{ label: 'base' }, { label: 'trial', preset: { preset_name: 'Missing' } }],
     });
     expect(calls.map(([action]) => action)).toEqual(['prepare_renders']);
-    expect(calls[0][1]).toMatchObject({ photo_ids: [914], developments: [{}, { preset: { preset_name: 'Missing' } }] });
+    expect(calls[0][1]).toMatchObject({
+      photo_ids: [914],
+      developments: [{}, { preset: { preset_name: 'Missing' } }],
+    });
     expect(envelopeOf(result).error).toContain('Missing');
   });
 
@@ -775,7 +984,14 @@ describe('render_photo', () => {
       const file = await jpegOf(48, 32);
       const { handler, calls } = handlerFor(async (action) =>
         action === 'prepare_renders'
-          ? { id: 'p', result: { data: { rows: [{ photo_id: '914' }, { photo_id: '914', companions }] } } }
+          ? {
+              id: 'p',
+              result: {
+                data: {
+                  rows: [{ photo_id: '914' }, { photo_id: '914', companions }],
+                },
+              },
+            }
           : privateReply(file),
       );
       const reply = envelopeOf(
@@ -799,7 +1015,10 @@ describe('render_photo', () => {
   it('preserves a single prepared path when the plug-in runs out of reserve', async () => {
     const { handler, calls } = handlerFor(async (action) =>
       action === 'prepare_renders'
-        ? { id: 'p', result: { data: { rows: [{ photo_id: '7', base: { Glow: 32 } }] } } }
+        ? {
+            id: 'p',
+            result: { data: { rows: [{ photo_id: '7', base: { Glow: 32 } }] } },
+          }
         : { id: 'r', result: { remaining: ['7'] } },
     );
     const reply = await handler('render_photo', {
@@ -807,7 +1026,10 @@ describe('render_photo', () => {
       develop: { preset: { preset_name: 'Film' } },
     });
     expect(calls[1][1]).toMatchObject({ photo_id: '7' });
-    expect(envelopeOf(reply)).toMatchObject({ outcome: 'failed', remaining: ['/a.cr3'] });
+    expect(envelopeOf(reply)).toMatchObject({
+      outcome: 'failed',
+      remaining: ['/a.cr3'],
+    });
   });
 
   it('keeps the checked Glow separate from edits when a queued write runs before rendering', async () => {
@@ -818,23 +1040,41 @@ describe('render_photo', () => {
     const { handler, calls } = handlerFor(async (action) => {
       if (action === 'prepare_renders') {
         await prepared;
-        return { id: 'p', result: { data: { rows: [{ photo_id: '7', companions: [{ key: 'Glow', value: 32 }] }] } } };
+        return {
+          id: 'p',
+          result: {
+            data: {
+              rows: [{ photo_id: '7', companions: [{ key: 'Glow', value: 32 }] }],
+            },
+          },
+        };
       }
       if (action === 'write_develop_settings') return { id: 'w', result: { data: { photo_id: '7' } } };
       return { id: 'r', error: 'Glow changed', effect: 'none' };
     });
-    const render = handler('render_photo', { photo_ids: [7], develop: { settings: { GlowStyle: 2 } } });
+    const render = handler('render_photo', {
+      photo_ids: [7],
+      develop: { settings: { GlowStyle: 2 } },
+    });
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    const write = handler('set_develop_settings', { photo_ids: [7], settings: { Glow: 0, Exposure2012: 1 } });
+    const write = handler('set_develop_settings', {
+      photo_ids: [7],
+      settings: { Glow: 0, Exposure2012: 1 },
+    });
     release();
     const [reply] = await Promise.all([render, write]);
     expect(calls.map(([action]) => action)).toEqual(['prepare_renders', 'write_develop_settings', 'render_saved']);
-    expect(calls[1][1]).toMatchObject({ settings: { Glow: 0, Exposure2012: 1 } });
+    expect(calls[1][1]).toMatchObject({
+      settings: { Glow: 0, Exposure2012: 1 },
+    });
     expect((calls[2][1] as { develop: unknown }).develop).toEqual({
       settings: { GlowStyle: 2 },
       companions: [{ key: 'Glow', value: 32 }],
     });
-    expect(envelopeOf(reply)).toMatchObject({ outcome: 'failed', error: 'Glow changed' });
+    expect(envelopeOf(reply)).toMatchObject({
+      outcome: 'failed',
+      error: 'Glow changed',
+    });
   });
 
   it('uses the resolved preset and canonical identity when the preset supplies a valid companion', async () => {
@@ -846,7 +1086,11 @@ describe('render_photo', () => {
             result: {
               data: {
                 rows: [
-                  { photo_id: '914', base: { Glow: 32, Exposure2012: 1 }, companions: [{ key: 'Glow', value: 32 }] },
+                  {
+                    photo_id: '914',
+                    base: { Glow: 32, Exposure2012: 1 },
+                    companions: [{ key: 'Glow', value: 32 }],
+                  },
                 ],
               },
             },
@@ -860,7 +1104,10 @@ describe('render_photo', () => {
     expect(calls).toEqual([
       [
         'prepare_renders',
-        { photo_ids: ['/a.cr3'], developments: [{ preset: { preset_name: 'Film' }, keys: ['Glow'] }] },
+        {
+          photo_ids: ['/a.cr3'],
+          developments: [{ preset: { preset_name: 'Film' }, keys: ['Glow'] }],
+        },
       ],
       [
         'render_saved',
@@ -882,7 +1129,7 @@ describe('render_photo', () => {
   it('attributes the cold warning and reports rounded values by label', async () => {
     const file = await jpegOf(48, 32);
     const { handler, calls } = handlerFor(async () =>
-      calls.length === 1 ? source(renderedFile(file)) : privateReply(file),
+      calls.length === 1 ? NEEDS_COPY : calls.length === 2 ? source(renderedFile(file)) : privateReply(file),
     );
     const reply = await handler('render_photo', {
       photo_ids: [914],
@@ -892,13 +1139,18 @@ describe('render_photo', () => {
       'base: ' + DEFAULT_FILL,
       'lift: Rounded to the precision Lightroom keeps: Exposure2012 0.126 -> 0.13',
     ]);
-    expect(calls[1][1]).toMatchObject({ develop: { settings: { Exposure2012: 0.13 } } });
+    expect(calls[2][1]).toMatchObject({
+      develop: { settings: { Exposure2012: 0.13 } },
+    });
   });
 
   it('attributes warnings to the input when the render failed', async () => {
     const { handler } = handlerFor(async () => ({
       id: '1',
-      result: { failed: [{ photo_id: '7', reason: 'locked' }], warnings: [DEFAULT_FILL] },
+      result: {
+        failed: [{ photo_id: '7', reason: 'locked' }],
+        warnings: [DEFAULT_FILL],
+      },
     }));
     expect(envelopeOf(await handler('render_photo', { photo_ids: [7, 8] })).warnings).toEqual([
       '7: ' + DEFAULT_FILL,
@@ -961,7 +1213,12 @@ describe('render_photo', () => {
       const { handler, calls } = handlerFor(async (action) =>
         action === 'prepare_renders' ? { id: 'p', result: { data: { rows } } } : privateReply(file),
       );
-      const reply = envelopeOf(await handler('render_photo', { photo_ids: [7, 8, 9], develop: { settings } }));
+      const reply = envelopeOf(
+        await handler('render_photo', {
+          photo_ids: [7, 8, 9],
+          develop: { settings },
+        }),
+      );
       expect(calls.map(([action, params]) => [action, (params as { photo_id?: string }).photo_id])).toEqual([
         ['prepare_renders', undefined],
         ['render_saved', '7'],
@@ -976,10 +1233,20 @@ describe('render_photo', () => {
   );
 
   it('lists a missing photo once for every variant combined', async () => {
-    const { handler, calls } = handlerFor(async () => ({ id: 'r', result: { not_found: [7] } }));
-    const response = await handler('render_photo', { photo_ids: [7], variants: [{ label: 'a' }, { label: 'b' }] });
+    const { handler, calls } = handlerFor(async () => ({
+      id: 'r',
+      result: { not_found: [7] },
+    }));
+    const response = await handler('render_photo', {
+      photo_ids: [7],
+      variants: [{ label: 'a' }, { label: 'b' }],
+    });
     expect(calls).toHaveLength(1);
-    expect(envelopeOf(response)).toEqual({ outcome: 'failed', not_found: [7], error: '1 not found' });
+    expect(envelopeOf(response)).toEqual({
+      outcome: 'failed',
+      not_found: [7],
+      error: '1 not found',
+    });
   });
 
   it('distinguishes a refused path and a sent path with a lost reply from catalog ids', async () => {
@@ -987,36 +1254,46 @@ describe('render_photo', () => {
       if (calls.length === 1) return { id: 'r', error: 'refused', effect: 'none' };
       throw new Error('lost');
     });
-    const reply = await handler('render_photo', { photo_ids: ['/a.cr3', '/b.cr3'] });
+    const reply = await handler('render_photo', {
+      photo_ids: ['/a.cr3', '/b.cr3'],
+    });
     expect(envelopeOf(reply)).toMatchObject({
       failed: [{ path: '/a.cr3', reason: 'refused' }],
       unknown: [{ path: '/b.cr3', reason: 'lost' }],
     });
   });
 
-  it('keeps the resolved photo id when the exported JPEG cannot be read', async () => {
+  it("keeps the resolved photo id when the temporary copy's JPEG cannot be read", async () => {
     const path = renderedFile(Buffer.alloc(0));
     rmSync(path);
-    const { handler } = handlerFor(async () => source(path));
+    const { handler } = handlerFor(copied(path));
     const result = envelopeOf(await handler('render_photo', { photo_ids: ['/a.cr3', '/b.cr3'] }));
     expect(result).toMatchObject({
-      outcome: 'unknown',
-      unknown: [{ photo_id: '914', reason: expect.stringContaining('ENOENT') as unknown }],
-      remaining: ['/b.cr3'],
+      outcome: 'failed',
+      failed: [
+        {
+          photo_id: '914',
+          reason: expect.stringContaining('ENOENT') as unknown,
+        },
+        {
+          photo_id: '914',
+          reason: expect.stringContaining('ENOENT') as unknown,
+        },
+      ],
     });
     expect(existsSync(dirname(path))).toBe(false);
   });
 
-  it('keeps the resolved id for an unsent export fallback after a started private render', async () => {
+  it('keeps the resolved id for an unsent copy fallback after a started private render', async () => {
     const file = await jpegOf(48, 32);
     const { handler } = handlerFor(async (action) => {
       if (action === 'render_saved') return privateReply(file, 47);
-      throw new PluginNotSentError('export not sent');
+      throw new PluginNotSentError('copy not sent');
     });
     const result = envelopeOf(await handler('render_photo', { photo_ids: ['/a.cr3', '/b.cr3'] }));
     expect(result.failed).toEqual([
-      { photo_id: '914', reason: 'export not sent' },
-      { photo_id: '914', reason: 'export not sent' },
+      { photo_id: '914', reason: 'copy not sent' },
+      { photo_id: '914', reason: 'copy not sent' },
     ]);
     expect(result.remaining).toBeUndefined();
   });
@@ -1027,7 +1304,9 @@ describe('render_photo', () => {
       if (action === 'render_saved') return privateReply(file, 47);
       throw new Error('lost after sending');
     });
-    const reply = await handler('render_photo', { photo_ids: ['/a.cr3', '/b.cr3'] });
+    const reply = await handler('render_photo', {
+      photo_ids: ['/a.cr3', '/b.cr3'],
+    });
     expect(envelopeOf(reply)).toMatchObject({
       unknown: [{ photo_id: '914', reason: 'lost after sending' }],
       remaining: ['/b.cr3'],
@@ -1040,14 +1319,25 @@ describe('render_photo', () => {
       action === 'prepare_renders'
         ? { id: 'p', result: { data: { rows: [{ photo_id: '914' }] } } }
         : action === 'render_saved'
-          ? { id: 'r', result: { data: { photo_id: '914', needs_copy: true }, warnings: [DEFAULT_FILL] } }
-          : source(renderedFile(file), 'temporary_copy'),
+          ? {
+              id: 'r',
+              result: {
+                data: { photo_id: '914', needs_copy: true },
+                warnings: [DEFAULT_FILL],
+              },
+            }
+          : source(renderedFile(file)),
     );
     const result = envelopeOf(
-      await handler('render_photo', { photo_ids: [914], develop: { preset: { preset_name: 'Empty' } } }),
+      await handler('render_photo', {
+        photo_ids: [914],
+        develop: { preset: { preset_name: 'Empty' } },
+      }),
     );
     expect(calls.map(([action]) => action)).toEqual(['prepare_renders', 'render_saved', 'render_copy']);
-    expect(calls[2][1]).toMatchObject({ develop: { preset: { preset_name: 'Empty' } } });
+    expect(calls[2][1]).toMatchObject({
+      develop: { preset: { preset_name: 'Empty' } },
+    });
     expect(result).toMatchObject({ outcome: 'done', warnings: [DEFAULT_FILL] });
   });
 
@@ -1093,9 +1383,16 @@ describe('render_photo', () => {
         develop: { preset: { preset_name: 'Film' } },
       });
       expect(calls.map(([action]) => action)).toEqual(['prepare_renders', 'render_saved']);
-      expect(calls[0][1]).toMatchObject({ developments: [{ preset: { preset_name: 'Film' } }] });
-      expect(calls[1][1]).toMatchObject({ develop: { base: { Exposure2012: 1 } } });
-      expect(envelopeOf(reply)).toMatchObject({ outcome: 'partial', remaining: [2, 3] });
+      expect(calls[0][1]).toMatchObject({
+        developments: [{ preset: { preset_name: 'Film' } }],
+      });
+      expect(calls[1][1]).toMatchObject({
+        develop: { base: { Exposure2012: 1 } },
+      });
+      expect(envelopeOf(reply)).toMatchObject({
+        outcome: 'partial',
+        remaining: [2, 3],
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -1118,7 +1415,11 @@ describe('render_photo', () => {
         left_on_photo: [],
       },
     });
-    expect(response.content[1]).toEqual({ type: 'image', mimeType: 'image/jpeg', data: file.toString('base64') });
+    expect(response.content[1]).toEqual({
+      type: 'image',
+      mimeType: 'image/jpeg',
+      data: file.toString('base64'),
+    });
     expect(calls).toHaveLength(1);
     expect(runWasiCommand).toHaveBeenCalledOnce();
   });
@@ -1135,52 +1436,124 @@ describe('render_photo', () => {
         return privateReply(broken);
       },
     ],
-  ] as const)('exports the resolved photo once after the private renderer returns %s', async (_what, invalid) => {
+  ] as const)(
+    'renders a temporary copy of the resolved photo once the private renderer returns %s',
+    async (_what, invalid) => {
+      const file = await jpegOf(48, 32);
+      const path = renderedFile(file);
+      const { handler, calls } = handlerFor(async (action) =>
+        action === 'render_saved' ? invalid(file) : source(path),
+      );
+      const response = await handler('render_photo', {
+        photo_ids: ['/p/a.arw'],
+        size: 64,
+      });
+      expect(calls).toEqual([
+        ['render_saved', { photo_id: '/p/a.arw', long_edge: 64, tool: 'render_photo' }],
+        ['render_copy', { photo_id: '914', long_edge: 64, tool: 'render_photo', develop: {} }],
+      ]);
+      expect(envelopeOf(response)).toMatchObject({
+        outcome: 'done',
+        warnings: [DEFAULT_FILL],
+        data: {
+          route: 'temporary_copy',
+          left_on_photo: [],
+          width: 48,
+          height: 32,
+        },
+      });
+      expect(existsSync(dirname(path))).toBe(false);
+    },
+  );
+
+  it('renders a saved-settings photo the private route still misses through a temporary copy, never exporting the original', async () => {
     const file = await jpegOf(48, 32);
     const path = renderedFile(file);
-    const { handler, calls } = handlerFor(async (action) => (action === 'render_saved' ? invalid(file) : source(path)));
-    const response = await handler('render_photo', { photo_ids: ['/p/a.arw'], size: 64 });
+    const { handler, calls } = handlerFor(async (action) =>
+      action === 'render_saved'
+        ? {
+            id: 'r',
+            result: {
+              data: { photo_id: '914', needs_copy: true },
+              warnings: [DEFAULT_FILL],
+            },
+          }
+        : source(path),
+    );
+    const response = await handler('render_photo', {
+      photo_ids: ['/p/a.arw'],
+      size: 64,
+    });
     expect(calls).toEqual([
       ['render_saved', { photo_id: '/p/a.arw', long_edge: 64, tool: 'render_photo' }],
-      ['render_source', { photo_id: '914', long_edge: 64, tool: 'render_photo' }],
+      ['render_copy', { photo_id: '914', long_edge: 64, tool: 'render_photo', develop: {} }],
     ]);
     expect(envelopeOf(response)).toMatchObject({
       outcome: 'done',
       warnings: [DEFAULT_FILL],
-      data: { route: 'export', left_on_photo: LEFT_ON_PHOTO, width: 48, height: 32 },
+      data: { photo_id: '914', route: 'temporary_copy', left_on_photo: [] },
     });
-    expect(existsSync(dirname(path))).toBe(false);
   });
 
   it("takes the rendition's size from its JPEG header without decoding it", async () => {
     const file = await jpegOf(48, 32);
-    const { handler } = handlerFor(async () => source(renderedFile(file)));
+    const { handler } = handlerFor(copied(renderedFile(file)));
     vi.mocked(runWasiCommand).mockClear();
 
-    const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
+    const response = await handler('render_photo', {
+      photo_ids: [914],
+      size: 'review',
+    });
 
     expect(runWasiCommand).not.toHaveBeenCalled();
-    expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { width: 48, height: 32 } });
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'done',
+      data: { width: 48, height: 32 },
+    });
   });
 
-  it('answers a rendition cut inside its image data as its decoder does, naming what the render left', async () => {
-    const whole = await jpegOf(48, 32);
-    const { handler } = handlerFor(async () => source(renderedFile(whole.subarray(0, whole.length - 30))));
+  it("keeps the plug-in's warnings beside the temporary copy's render", async () => {
+    const checked = 'Could not check whether the AI settings of photo 7 are out of date: the query failed';
+    const { handler } = handlerFor(copied(renderedFile(await jpegOf(48, 32)), { warnings: [checked] }));
 
-    const response = await handler('render_photo', { photo_ids: [914], size: 'review' });
+    const envelope = envelopeOf(await handler('render_photo', { photo_ids: [914] }));
+
+    expect(envelope).toMatchObject({
+      outcome: 'done',
+      data: { route: 'temporary_copy' },
+    });
+    expect(envelope.warnings).toEqual([DEFAULT_FILL, checked]);
+  });
+
+  it('fails a rendition cut inside its image data as its decoder does, with nothing left on the photo', async () => {
+    const whole = await jpegOf(48, 32);
+    const { handler } = handlerFor(copied(renderedFile(whole.subarray(0, whole.length - 30))));
+
+    const response = await handler('render_photo', {
+      photo_ids: [914],
+      size: 'review',
+    });
 
     expect(envelopeOf(response)).toMatchObject({
-      outcome: 'unknown',
-      error: `The JPEG image data cannot be decoded: failed to fill whole buffer.${LEFT}`,
+      outcome: 'failed',
+      failed: [
+        {
+          photo_id: '914',
+          reason: 'The JPEG image data cannot be decoded: failed to fill whole buffer.',
+        },
+      ],
     });
   });
 
   it("returns Lightroom's JPEG byte for byte with the canonical photo id and what the render left, and removes the folder", async () => {
     const file = await jpegOf(48, 32);
     const path = renderedFile(file);
-    const { handler } = handlerFor(async () => source(path));
+    const { handler } = handlerFor(copied(path));
 
-    const response = await handler('render_photo', { photo_ids: ['/p/a.arw'], size: 'review' });
+    const response = await handler('render_photo', {
+      photo_ids: ['/p/a.arw'],
+      size: 'review',
+    });
 
     const envelope = envelopeOf(response);
     expect(envelope).toEqual({
@@ -1192,8 +1565,8 @@ describe('render_photo', () => {
         height: 32,
         bytes: file.length,
         jpeg_quality: 80,
-        route: 'export',
-        left_on_photo: LEFT_ON_PHOTO,
+        route: 'temporary_copy',
+        left_on_photo: [],
       },
     });
     const image = response.content[1];
@@ -1210,19 +1583,19 @@ describe('render_photo', () => {
     ],
     [
       'an error with no effect',
-      { id: 'r', error: 'Unknown action: render_source', effect: 'none' },
+      { id: 'r', error: 'Unknown action: render_copy', effect: 'none' },
       'failed',
-      { error: 'Unknown action: render_source' },
+      { error: 'Unknown action: render_copy' },
     ],
     [
-      'the photo unknown after its export started',
+      'the photo unknown after the export of its temporary copy started',
       {
         id: 'r',
         result: {
           unknown: [
             {
               photo_id: '914',
-              reason: 'AI Updates Recommended: Cancel; written before this stopped: Export photo 914',
+              reason: 'AI Updates Recommended: Cancel; written before this stopped: Export photo 9',
             },
           ],
         },
@@ -1230,40 +1603,62 @@ describe('render_photo', () => {
       'unknown',
       {
         unknown: [
-          { photo_id: '914', reason: 'AI Updates Recommended: Cancel; written before this stopped: Export photo 914' },
+          {
+            photo_id: '914',
+            reason: 'AI Updates Recommended: Cancel; written before this stopped: Export photo 9',
+          },
         ],
       },
     ],
     [
       'the refusal while another export runs',
-      { id: 'r', error: 'export_photos is already running; wait for it to finish, then call again', effect: 'none' },
+      {
+        id: 'r',
+        error: 'export_photos is already running; wait for it to finish, then call again',
+        effect: 'none',
+      },
       'failed',
-      { error: 'export_photos is already running; wait for it to finish, then call again' },
+      {
+        error: 'export_photos is already running; wait for it to finish, then call again',
+      },
     ],
     [
       'the photo failed when its render left nothing',
-      { id: 'r', result: { failed: [{ photo_id: '914', reason: 'Lightroom rendered no file' }] } },
+      {
+        id: 'r',
+        result: {
+          failed: [{ photo_id: '914', reason: 'Lightroom rendered no file' }],
+        },
+      },
       'failed',
       { failed: [{ photo_id: '914', reason: 'Lightroom rendered no file' }] },
     ],
   ])('answers %s as the plug-in classed it', async (_what, reply, outcome, expected) => {
-    const { handler } = handlerFor(async () => reply);
+    const { handler } = handlerFor(async (action) => (action === 'render_saved' ? NEEDS_COPY : reply));
     const envelope = envelopeOf(await handler('render_photo', { photo_ids: [914] }));
     expect(envelope.outcome).toBe(outcome);
     expect(envelope).toMatchObject(expected);
   });
 
-  it('answers a rendition over the 3.5 MiB image limit as unknown, naming what the render left, without re-encoding it', async () => {
+  it('fails a rendition over the 3.5 MiB image limit, with nothing left on the photo, without re-encoding it', async () => {
     const file = paddedJpeg(await jpegOf(16, 16), 3.5 * 1024 * 1024 + 1);
     expect(file.length).toBeGreaterThan(3.5 * 1024 * 1024);
     const path = renderedFile(file);
-    const { handler } = handlerFor(async () => source(path));
-    const response = await handler('render_photo', { photo_ids: [914], size: 2048 });
+    const { handler } = handlerFor(copied(path));
+    const response = await handler('render_photo', {
+      photo_ids: [914],
+      size: 2048,
+    });
     const envelope = envelopeOf(response);
-    expect(envelope.outcome).toBe('unknown');
-    expect(envelope.error).toBe(
-      `Lightroom's rendition is ${file.length} bytes, over the 3.5 MiB image limit; ask for a smaller size${LEFT}`,
-    );
+    expect(envelope).toMatchObject({
+      outcome: 'failed',
+      failed: [
+        {
+          photo_id: '914',
+          reason: `Lightroom's rendition is ${file.length} bytes, over the 3.5 MiB image limit; ask for a smaller size`,
+        },
+      ],
+    });
     expect(response.content).toHaveLength(1);
   });
 
@@ -1274,8 +1669,11 @@ describe('render_photo', () => {
       action === 'render_saved' ? privateReply(oversized) : source(renderedFile(file)),
     );
     const response = await handler('render_photo', { photo_ids: [914] });
-    expect(calls.map(([action]) => action)).toEqual(['render_saved', 'render_source']);
-    expect(envelopeOf(response)).toMatchObject({ outcome: 'done', data: { route: 'export' } });
+    expect(calls.map(([action]) => action)).toEqual(['render_saved', 'render_copy']);
+    expect(envelopeOf(response)).toMatchObject({
+      outcome: 'done',
+      data: { route: 'temporary_copy' },
+    });
   });
 
   it('keeps rendered images when a later failure has an oversized diagnostic', async () => {
@@ -1286,17 +1684,22 @@ describe('render_photo', () => {
     const response = await withinReplyLimit(handler, isReadOnlyTool)('render_photo', { photo_ids: [914, 2] });
     expect(envelopeOf(response)).toMatchObject({
       outcome: 'partial',
-      failed: [{ photo_id: '2', reason: expect.stringContaining('truncated') as unknown }],
+      failed: [
+        {
+          photo_id: '2',
+          reason: expect.stringContaining('truncated') as unknown,
+        },
+      ],
     });
     expect(response.content).toHaveLength(2);
   });
 
   it('uses a reply that arrives after the call was cancelled', async () => {
-    const path = renderedFile(await jpegOf(48, 32));
+    const file = await jpegOf(48, 32);
     const controller = new AbortController();
     const { handler } = handlerFor(async () => {
       controller.abort();
-      return source(path);
+      return privateReply(file);
     });
     const response = await handler('render_photo', { photo_ids: [914] }, { signal: controller.signal });
     expect(envelopeOf(response).outcome).toBe('done');
@@ -1324,7 +1727,11 @@ describe('render_photo', () => {
     const { handler } = handlerFor(async () => raise());
     const expected =
       outcome === 'failed'
-        ? { outcome, error: '1 still to process (resend remaining); ' + error, remaining: [914] }
+        ? {
+            outcome,
+            error: '1 still to process (resend remaining); ' + error,
+            remaining: [914],
+          }
         : { outcome, error };
     expect(envelopeOf(await handler('render_photo', { photo_ids: [914] }))).toEqual(expected);
   });

@@ -135,7 +135,7 @@ function contractTable(): { readonly [key: string]: LuaValue } {
     DISPATCH: dispatchMap(),
     FRAME_CHANGED,
     REFUSED_WHILE_CROPPING: DISPATCHED_ACTIONS.filter(
-      ({ develop, closesCropTool }) => develop === "drives" && !closesCropTool,
+      ({ develop, checksCropTool }) => develop === "drives" && !checksCropTool,
     )
       .map(({ name }) => name)
       .sort(),

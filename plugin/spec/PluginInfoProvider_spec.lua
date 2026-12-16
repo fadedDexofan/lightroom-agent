@@ -980,6 +980,7 @@ describe("PluginInfoProvider server task", function()
             }
             package.loaded["develop/HandlerDevelop"] = { applyDenoise = handler("apply_denoise") }
             package.loaded["catalog/HandlerOrganization"] = { setRatingAndFlag = handler("set_rating_and_flag") }
+            package.loaded["export/HandlerExport"] = { renderSaved = handler("render_saved") }
             package.loaded["masks/HandlerRangeMasks"] = nil
             local ranges = require "masks/HandlerRangeMasks"
             ranges.createRangeMask = handler("create_range_mask")
@@ -1068,6 +1069,15 @@ describe("PluginInfoProvider server task", function()
                 assert.are.same({ ran = "create_range_mask" }, answer.result.data)
             end)
         end
+
+        it("leaves a saved-settings render to its handler, which renders a warm photo while cropping", function()
+            local call = calling({})
+
+            local answer, events = call("render_saved", { photo_id = "2", long_edge = 864, tool = "render_photo" })
+
+            assert.are.same({ "commit true", "render_saved" }, events)
+            assert.are.same({ ran = "render_saved" }, answer.result.data)
+        end)
 
         it("refuses a Develop tool it cannot read as one that may be the crop tool", function()
             local call = calling({ tool = "unreadable" })

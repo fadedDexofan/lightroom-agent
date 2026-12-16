@@ -92,8 +92,24 @@ for (const problem of ["wrong refusal", "one refusal", "changed original", "job 
   });
 }
 
-for (const problem of ["no warning", "cold miss not exercised", "transport error", "wrong subject refusal", null]) {
-  test(`Smart Preview restores its disposable original with ${problem ?? "all steps passing"}`, async (t) => {
+const SAVED_RENDER_FAULTS = new Set([
+  "the original exported",
+  "an export route listing no effects",
+  "no warning on the copy",
+  "an effect left on the photo",
+]);
+
+for (const [saved, problem] of [
+  ["private", null],
+  ["temporary_copy", null],
+  ["export", "the original exported"],
+  ["export", "an export route listing no effects"],
+  ["temporary_copy", "no warning on the copy"],
+  ["private", "an effect left on the photo"],
+  ["private", "transport error"],
+  ["private", "wrong subject refusal"],
+]) {
+  test(`Smart Preview restores its disposable original with a ${saved} saved render and ${problem ?? "all steps passing"}`, async (t) => {
     const directory = scratch(t);
     const root = fs.mkdtempSync(path.join(directory, "lragent-preview-"));
     const original = path.join(root, "portrait.jpg");
@@ -125,8 +141,18 @@ for (const problem of ["no warning", "cold miss not exercised", "transport error
         }
         const id = args.photo_ids[0];
         const data = { photo_id: id };
-        if (tool === "render_photo")
-          data.route = args.develop ? "temporary_copy" : problem === "cold miss not exercised" ? "private" : "export";
+        let warnings = [`Photo ${id}: Smart Preview 2560`];
+        if (tool === "render_photo") {
+          const savedRender = !args.develop;
+          data.route = savedRender ? saved : "temporary_copy";
+          data.left_on_photo =
+            data.route === "export" && problem !== "an export route listing no effects"
+              ? ["one Export history step", "the exported mark"]
+              : savedRender && problem === "an effect left on the photo"
+                ? ["the exported mark"]
+                : [];
+          if (data.route === "private" || (savedRender && problem === "no warning on the copy")) warnings = [];
+        }
         if (tool === "export_photos") {
           const file = path.join(args.destination, "portrait.jpg");
           fs.writeFileSync(file, "jpeg");
@@ -136,13 +162,15 @@ for (const problem of ["no warning", "cold miss not exercised", "transport error
           outcome: "done",
           data,
           image: {},
-          envelope: { warnings: problem === "no warning" ? [] : [`Photo ${id}: Smart Preview 2560`] },
+          envelope: { warnings },
         };
       },
     };
     const run = checkPreview(session, directory, "7", directory);
-    if (problem) await assert.rejects(run);
-    else {
+    if (problem) {
+      await assert.rejects(run);
+      if (SAVED_RENDER_FAULTS.has(problem)) assert.deepEqual(seen, ["render_photo"]);
+    } else {
       await run;
       assert.deepEqual(seen, [
         "render_photo",

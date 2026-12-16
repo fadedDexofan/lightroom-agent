@@ -19,16 +19,16 @@ export function publishedDescription({
   description,
   rules,
   develop,
-  closesCropTool,
+  checksCropTool,
   annotations,
-}: Pick<ToolContract, "description" | "rules" | "develop" | "closesCropTool" | "annotations">): string {
+}: Pick<ToolContract, "description" | "rules" | "develop" | "checksCropTool" | "annotations">): string {
   const developNote =
     develop === "reads"
       ? ` ${DEVELOP_STATE_READ_SENTENCE}`
       : develop === "drives" && isReadOnlyContract({ annotations })
         ? ` ${DEVELOP_READ_SENTENCE}`
         : "";
-  const cropNote = develop === "drives" && !closesCropTool ? ` ${CROPPING_SENTENCE}` : "";
+  const cropNote = develop === "drives" && !checksCropTool ? ` ${CROPPING_SENTENCE}` : "";
   const ruleNote = rules?.length ? ` Rules: ${rules.map((rule) => rule.text).join("; ")}.` : "";
   return `${description}${developNote}${cropNote}${ruleNote}`;
 }

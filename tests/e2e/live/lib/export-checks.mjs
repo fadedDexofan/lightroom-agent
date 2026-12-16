@@ -152,10 +152,13 @@ export async function checkPreview(session, directory, master, destination) {
     assert.ok(warning, "Missing Smart Preview warning for " + id);
     return warning;
   }
-  function rendered(answer, route) {
-    warned(answer, master);
+  function rendered(answer, routes) {
+    console.log(answer.envelope);
+    assert.equal(answer.outcome, "done");
     assert.equal(answer.data.photo_id, master);
-    assert.equal(answer.data.route, route);
+    assert.ok(routes.includes(answer.data.route), "Unexpected route " + answer.data.route);
+    assert.deepEqual(answer.data.left_on_photo, []);
+    if (answer.data.route === "temporary_copy") warned(answer, master);
     assert.ok(answer.image);
   }
   function refused({ outcome, envelope }, id, reason) {
@@ -168,7 +171,7 @@ export async function checkPreview(session, directory, master, destination) {
   console.log("Smart Preview evidence", { original, away, destination, master, subject, upright });
   fs.renameSync(original, away);
   try {
-    rendered(await session.tool("render_photo", ids, options), "export");
+    rendered(await session.tool("render_photo", ids, options), ["private", "temporary_copy"]);
     const exported = await session.tool("export_photos", { ...ids, destination }, options);
     assert.match(warned(exported, master), /2560/);
     assert.equal(exported.data.files[0].photo_id, master);
@@ -182,7 +185,7 @@ export async function checkPreview(session, directory, master, destination) {
       options,
     );
     refused(detail, master, /Smart Preview/);
-    rendered(await session.tool("render_photo", { ...ids, develop: { auto_tone: true } }, options), "temporary_copy");
+    rendered(await session.tool("render_photo", { ...ids, develop: { auto_tone: true } }, options), ["temporary_copy"]);
     const guided = await session.tool(
       "apply_guided_upright",
       {

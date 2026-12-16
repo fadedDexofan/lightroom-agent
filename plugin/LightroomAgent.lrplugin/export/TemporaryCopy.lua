@@ -60,6 +60,7 @@ function TemporaryCopy.develop(context, catalog, copy, createdAt, development, s
         createdAt,
         reserve
     )
+    context:requireRunning("developing the new copy")
     development.apply(copy, state, held)
 end
 

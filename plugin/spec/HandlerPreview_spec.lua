@@ -697,6 +697,7 @@ describe("a thumbnail Lightroom kept from Develop", function()
 end)
 
 describe("rendering a photo with its saved settings", function()
+    local view
     local function render(case, module, locked, unit)
         local calls, released, settings = {}, {}, { Exposure2012 = 1.25 }
         local raw = { __index = function(_, key) error("Bad key for raw parameters: " .. key, 0) end }
@@ -723,11 +724,17 @@ describe("rendering a photo with its saved settings", function()
                 return blob, case == "oversize" and 865 or 864, 531
             end,
         }, raw)
+        local photo
         local request = {
             cancel = function() released[#released + 1] = "request" end,
             requestSet = {
                 loadNegativeInfo = function(_, w, h)
                     calls[#calls + 1] = { "load", w, h }
+                    if unit and unit.loadSeconds then helper.clock = helper.clock + unit.loadSeconds end
+                    if case == "cold" then
+                        if view.module ~= "develop" or view.active ~= photo then return nil end
+                        calls.warmedIn = { view.module, view.active.localIdentifier }
+                    end
                     if case ~= "miss" then return { negative = negative } end
                 end,
             },
@@ -746,14 +753,25 @@ describe("rendering a photo with its saved settings", function()
         if case == "AI check raises" then
             meta.__aiSettings = { answer = function() error("the query failed", 0) end }
         end
-        local photo = helper.fakePhoto(meta)
+        photo = helper.fakePhoto(meta)
         photo.requestJpegThumbnail = function(_, w, h)
             calls[#calls + 1] = { "request", w, h }
             if case == "request raises" then error("unavailable") end
             return request
         end
-        local catalog = helper.fakeCatalog({ photos = { photo } })
-        catalog.getTargetPhoto = function() return photo end
+        local other = helper.fakePhoto({ id = "8" })
+        local catalog = helper.fakeCatalog({ photos = { photo, other } })
+        view = { module = module, active = photo, selected = { photo }, sources = { "collection" } }
+        if case == "cold" or case == "miss" then
+            view.active, view.selected = other, { other }
+        end
+        catalog.getTargetPhoto = function() return view.active end
+        catalog.getTargetPhotos = function() return view.selected end
+        catalog.setSelectedPhotos = function(_, active, list)
+            view.active, view.selected = active, list
+        end
+        catalog.getActiveSources = function() return view.sources end
+        catalog.setActiveSources = function(_, sources) view.sources = sources end
         local files = { ["/tmp"] = "directory", ["/p/a.arw"] = "file" }
         local function exists(path) return files[path] end
         local exports = helper.fakeExports({ exists = exists, write = function(path) files[path] = "file" end })
@@ -772,7 +790,19 @@ describe("rendering a photo with its saved settings", function()
                     return presets
                 end,
             },
-            LrApplicationView = { getCurrentModuleName = function() return module end },
+            LrApplicationView = {
+                getCurrentModuleName = function() return view.module end,
+                switchToModule = function(name)
+                    view.module = name
+                    calls.modules = calls.modules or {}
+                    table.insert(calls.modules, name)
+                end,
+            },
+            LrDevelopController = {
+                stopTracking = function() end,
+                getSelectedTool = function() return unit and unit.tool or "loupe" end,
+            },
+            LrTasks = { pcall = pcall, sleep = function() end },
             LrStringUtils = { lower = string.lower, encodeBase64 = function(s) return "b64(" .. s .. ")" end },
             LrPathUtils = {
                 getStandardFilePath = function() return "/tmp" end,
@@ -791,6 +821,8 @@ describe("rendering a photo with its saved settings", function()
         package.loaded["export/HandlerPreview"] = nil
         package.loaded["export/HandlerExport"] = nil
         package.loaded["develop/HandlerDevelop"] = nil
+        package.loaded["develop/DevelopSession"] = nil
+        package.loaded["catalog/PhotoSources"] = nil
         local handler = require "export/HandlerExport"
         local context = helper.requestContext(unit and unit.seconds)
         local function saved()
@@ -883,13 +915,76 @@ describe("rendering a photo with its saved settings", function()
         end)
     end
 
-    it("routes unavailable saved settings to export with the key named", function()
+    it("routes unavailable saved settings to the temporary copy after a Develop open, with the key named", function()
         local data, calls, _, sessions, context = render("unavailable", "library")
-        assert.are.equal("export", data.route)
+        assert.are.same({ photo_id = "7", needs_copy = true }, data)
         assert.is_nil(calls.settings)
-        assert.are.equal(1, #sessions)
+        assert.are.equal(0, #sessions)
+        assert.are.same({ "develop", "library" }, calls.modules)
         assert.matches("IncrementalTint", table.concat(context.warnings))
     end)
+
+    it("opens a cold photo in Develop, renders it privately at once and restores the view", function()
+        local data, calls, _, sessions, context = render("cold", "library")
+        assert.are.equal("private", data.route)
+        assert.are.same({}, data.left_on_photo)
+        assert.are.same({ "develop", "7" }, calls.warmedIn)
+        assert.are.equal(0, #sessions)
+        assert.are.same({ "develop", "library" }, calls.modules)
+        assert.are.equal("library", view.module)
+        assert.are.equal("8", view.active.localIdentifier)
+        assert.are.same({}, context.ledger:live())
+    end)
+
+    it("sends a photo still cold after its Develop open to the temporary copy without exporting it", function()
+        local data, calls, _, sessions, context = render("miss", "library")
+        assert.are.same({ photo_id = "7", needs_copy = true }, data)
+        assert.are.equal(0, #sessions)
+        assert.are.same({ "develop", "library" }, calls.modules)
+        assert.are.equal("8", view.active.localIdentifier)
+        assert.are.same({}, context.ledger:live())
+        assert.are.same(
+            { "Lightroom may fill in default settings on this photo shortly after the call." },
+            context.warnings
+        )
+    end)
+
+    it(
+        "leaves a cold photo remaining, unopened, when the temporary copy that may follow the open cannot start",
+        function()
+            local reply, calls = render("miss", "library", false, { photo_id = 7, seconds = 150 })
+            assert.are.same({ 7 }, reply.remaining)
+            assert.is_nil(calls.modules)
+        end
+    )
+
+    it("renders a warm photo while Develop shows the crop tool", function()
+        local reply, calls, class = render("hit", "develop", false, { photo_id = 7, tool = "crop" })
+        assert.are.equal("answered", class)
+        assert.are.equal("private", reply.data.route)
+        assert.is_nil(calls.modules)
+    end)
+
+    it("refuses a cold photo it would have to open while Develop shows the crop tool", function()
+        local reply, calls, class = render("cold", "develop", false, { photo_id = 7, tool = "crop" })
+        assert.are.equal("failed", class)
+        assert.are.equal(
+            "the crop tool is open in Develop: finish or cancel the crop in Lightroom, then call again"
+                .. " Warnings: Lightroom may fill in default settings on this photo shortly after the call.",
+            reply
+        )
+        assert.is_nil(calls.warmedIn)
+        assert.are.equal("8", view.active.localIdentifier)
+    end)
+
+    it(
+        "leaves a cold photo remaining when the time left after the first attempt cannot cover a Develop open",
+        function()
+            local reply, calls = render("miss", "library", false, { photo_id = 7, seconds = 50, loadSeconds = 10 })
+            assert.are.same({ 7 }, reply.remaining)
+            assert.is_nil(calls.modules)
+        end
+    )
 
     it("requires a copy for an incomplete development overlay", function()
         local reply, calls, _, warnings = render(
@@ -1238,7 +1333,7 @@ describe("rendering a photo with its saved settings", function()
     end)
 
     it("leaves a unit remaining if queue time consumed its render reserve", function()
-        local reply, calls = render("hit", "library", false, { photo_id = 7, seconds = 59 })
+        local reply, calls = render("hit", "library", false, { photo_id = 7, seconds = 42 })
         assert.are.same({}, calls)
         assert.are.same({ 7 }, reply.remaining)
     end)
@@ -1577,15 +1672,21 @@ describe("rendering a photo with its saved settings", function()
         )
     end)
 
-    it("serves a private hit but refuses the fallback while export_photos holds the lock", function()
+    it("needs no export lock: a hit renders and a miss goes to the copy route while export_photos holds it", function()
         local hit, _, _, hitSessions = render("hit", "library", true)
         assert.are.equal("answered", hit.class)
         assert.are.equal("private", hit.reply.data.route)
         assert.are.equal(0, #hitSessions)
         local miss, calls, _, missSessions = render("miss", "library", true)
-        assert.are.equal("failed", miss.class)
-        assert.matches("export_photos is already running; wait for it to finish, then call again", miss.reply, 1, true)
-        assert.are.same({ { "request", 864, 864 }, { "load", 864, 864 } }, calls)
+        assert.are.equal("answered", miss.class)
+        assert.are.same({ photo_id = "7", needs_copy = true }, miss.reply.data)
+        assert.are.same({
+            { "request", 864, 864 },
+            { "load", 864, 864 },
+            { "request", 864, 864 },
+            { "load", 864, 864 },
+            modules = { "develop", "library" },
+        }, calls)
         assert.are.equal(0, #missSessions)
     end)
 
@@ -1601,19 +1702,27 @@ describe("rendering a photo with its saved settings", function()
         { "over byte limit", { "negative", "request" } },
         { "oversize", { "negative", "request" } },
     }) do
-        it("exports once and releases everything acquired in Develop when " .. case[1], function()
-            local data, calls, released, sessions, context = render(case[1], "develop")
-            assert.are.equal("export", data.route)
-            assert.are.same(case[2], released)
-            assert.are.equal(case[1] == "request raises" and 1 or 2, #calls)
-            assert.are.equal(1, #sessions)
-            assert.are.equal(864, sessions[1].exportSettings.LR_size_maxWidth)
-            assert.matches("/a.jpg$", data.path)
-            assert.are.same({ "one Export history step", "the exported mark" }, data.left_on_photo)
-            assert.are.same(
-                { "Lightroom may fill in default settings on this photo shortly after the call." },
-                context.warnings
-            )
-        end)
+        it(
+            "releases everything both attempts acquired in Develop and sends the photo to the copy route when "
+                .. case[1],
+            function()
+                local data, calls, released, sessions, context = render(case[1], "develop")
+                assert.are.same({ photo_id = "7", needs_copy = true }, data)
+                local twice = {}
+                for _ = 1, 2 do
+                    for _, item in ipairs(case[2]) do
+                        twice[#twice + 1] = item
+                    end
+                end
+                assert.are.same(twice, released)
+                assert.are.equal(case[1] == "request raises" and 2 or 4, #calls)
+                assert.are.equal(0, #sessions)
+                assert.are.same({}, context.ledger:live())
+                assert.are.same(
+                    { "Lightroom may fill in default settings on this photo shortly after the call." },
+                    context.warnings
+                )
+            end
+        )
     end
 end)

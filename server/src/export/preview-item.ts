@@ -1,7 +1,6 @@
 import type { CallOptions, Dispatcher } from "../bridge/dispatcher.js";
 import { batchItemOf, inputBatch, type Accept, type BatchItem, type InputBatch } from "../tools/input-batch.js";
 import type { Input, ItemFailure, PluginReply } from "../tools/tool-result.js";
-import { LEFT_BY_EXPORT_TEXT } from "./export-settings.js";
 
 export interface RenderedPreview {
   photo_id: string;
@@ -20,8 +19,8 @@ export interface PreviewRequest {
 }
 
 const RENDER_INSTEAD =
-  " To see the photo now, call render_photo, which tries a private render first." +
-  ` Its export fallback leaves ${LEFT_BY_EXPORT_TEXT} on the photo (not available in read-only mode).`;
+  " To see the photo now, call render_photo, which renders privately or on a temporary copy" +
+  " and adds no Export history step or exported mark to the photo (not available in read-only mode).";
 
 const WAY_OUT_BY_CAUSE = new Map([
   [

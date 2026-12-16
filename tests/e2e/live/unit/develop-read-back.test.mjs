@@ -191,7 +191,7 @@ async function simulate(fault, calls = [], wait = {}) {
           if (args.develop && fault === "unknown render")
             return { outcome: "unknown", envelope: { outcome: "unknown", error: "removal not confirmed" } };
           const cold = fault?.startsWith("cold control") && label === "Guided" && !(photo.base in inputs);
-          const route = args.develop && fault !== "private" ? "temporary_copy" : cold ? "export" : "private";
+          const route = (args.develop && fault !== "private") || cold ? "temporary_copy" : "private";
           const data =
             fault === "same pixels"
               ? normal
@@ -292,12 +292,12 @@ test("the snapshot rows leave Lightroom in Library when they end", async () => {
   }
 });
 
-test("accepts a control copy rendered on the export route within the measured tolerance", async () => {
+test("accepts a cold control copy rendered on a temporary copy within the measured tolerance", async () => {
   const { rows } = await simulate("cold control");
   const guided = rows.get("Guided");
   assert.equal(guided.passed, true, guided.error);
   const routes = guided.calls.filter(({ tool }) => tool === "render_photo").map(({ reply }) => reply.data.route);
-  assert.deepEqual(routes.slice(0, 2), ["private", "export"]);
+  assert.deepEqual(routes.slice(0, 2), ["private", "temporary_copy"]);
   const [control, switchedOff] = guided.comparisons;
   assert.equal(control.label, "control copy");
   assert.ok(control.mean_level_difference > 0 && control.mean_level_difference <= 1, control.mean_level_difference);

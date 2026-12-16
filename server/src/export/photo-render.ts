@@ -38,7 +38,11 @@ interface Development {
 
 export type RenderPhotoArgs = { size?: PreviewSize; sheet?: boolean } & (
   | { photo_ids: readonly Input[]; develop?: Development; variants?: never }
-  | { photo_ids: OnePhoto; variants: (Development & { label: string })[]; develop?: never }
+  | {
+      photo_ids: OnePhoto;
+      variants: (Development & { label: string })[];
+      develop?: never;
+    }
 );
 
 interface Selection {
@@ -89,18 +93,27 @@ function renderUnits(args: RenderPhotoArgs): { units: PlannedRender[]; developme
     if (broken.length) return { error: broken.map(ruleOnPhotoText).join("; "), effect: "none" };
     if (keys.length) selection.keys = keys;
     developments.push(selection);
-    const develop = { ...(settings && { settings: rounded.settings }), ...(auto_tone && { auto_tone }) };
+    const develop = {
+      ...(settings && { settings: rounded.settings }),
+      ...(auto_tone && { auto_tone }),
+    };
     for (const photo_id of args.photo_ids) {
       const request: RenderUnit = { photo_id };
       if (label !== undefined) request.label = label;
       if (settings || auto_tone || preset || profile) request.develop = develop;
-      units.push({ request, selection, warnings: roundingNote(rounded.rounded) });
+      units.push({
+        request,
+        selection,
+        warnings: roundingNote(rounded.rounded),
+      });
     }
   }
   return { units, developments };
 }
 
-const failedUnit = (photo_id: string, reason: string): PluginReply => ({ result: { failed: [{ photo_id, reason }] } });
+const failedUnit = (photo_id: string, reason: string): PluginReply => ({
+  result: { failed: [{ photo_id, reason }] },
+});
 
 async function prepare(
   args: RenderPhotoArgs,
@@ -158,14 +171,31 @@ interface PrivateRender extends RenderedPreview {
 }
 
 async function rendition(file: Buffer, source: PrivateRender | RenderSource, sheetSide?: number) {
-  const provenance = { photo_id: String(source.photo_id), route: source.route, left_on_photo: source.left_on_photo };
+  const provenance = {
+    photo_id: String(source.photo_id),
+    route: source.route,
+    left_on_photo: source.left_on_photo,
+  };
   if (sheetSide) {
-    const { width, height, grid } = await decodedGrid(file, { edge: sheetSide });
-    return { width, height, data: { grid, cell: { ...provenance, file_name: source.file_name } } };
+    const { width, height, grid } = await decodedGrid(file, {
+      edge: sheetSide,
+    });
+    return {
+      width,
+      height,
+      data: { grid, cell: { ...provenance, file_name: source.file_name } },
+    };
   }
   const header = source.route !== "private" ? readJpegHeader(file) : undefined;
   const { width, height } = header?.whole && header.frame ? header.frame : await decodedSize(file);
-  return { width, height, data: { ...provenance, ...jpegFields(file, width, height, RENDITION_JPEG_QUALITY) } };
+  return {
+    width,
+    height,
+    data: {
+      ...provenance,
+      ...jpegFields(file, width, height, RENDITION_JPEG_QUALITY),
+    },
+  };
 }
 
 function jpegFields(file: Buffer, width: number, height: number, jpeg_quality: number) {
@@ -213,11 +243,21 @@ async function renderUnit(
     }
     return (await rendition(file, source, sheetSide)).data;
   });
-  const callOptions: CallOptions = {
+  const resolved = (reply: PluginReply) => {
+    const source = reply.result?.data as { photo_id: Input } | undefined;
+    if (source) unit.photo_id = source.photo_id;
+  };
+  const savedOptions: CallOptions = {
+    ...options,
+    consume: async (reply) => {
+      resolved(reply);
+      return { answer: reply };
+    },
+  };
+  const copyOptions: CallOptions = {
     ...options,
     consume: (reply) => {
-      const source = reply.result?.data as { photo_id: Input } | undefined;
-      if (source) unit.photo_id = source.photo_id;
+      resolved(reply);
       return readRender(reply);
     },
   };
@@ -236,38 +276,35 @@ async function renderUnit(
         },
       },
       deadline - performance.now(),
-      callOptions,
+      copyOptions,
     );
   let reply: PluginReply;
   let earlier: string[] = [];
   if (unit.develop?.auto_tone || unit.develop?.copy) {
     reply = await copy();
   } else {
-    reply = await dispatcher.call("render_saved", request, budgetMs, callOptions);
+    reply = await dispatcher.call("render_saved", request, budgetMs, savedOptions);
     const data = reply.result?.data as
       | PrivateRender
-      | { route?: "export"; photo_id: string; needs_copy?: true }
+      | { route?: undefined; photo_id: string; needs_copy: true }
       | undefined;
     if (data?.route === "private") {
       const checked = await checkedPrivateRender(data, sheetSide);
       if (checked) return { result: { ...reply.result, data: checked } };
     }
-    if (data && (data.route === "private" || data.needs_copy)) {
+    if (data) {
       earlier = [...(reply.result?.warnings ?? [])];
       if (data.route === "private") earlier.push(DEFAULT_FILL_WARNING);
       try {
-        reply = unit.develop
-          ? await copy()
-          : await dispatcher.call(
-              "render_source",
-              { ...request, photo_id: data.photo_id },
-              deadline - performance.now(),
-              callOptions,
-            );
+        reply = await copy();
       } catch (error) {
         reply =
           error instanceof PluginNotSentError
-            ? { result: { failed: [{ photo_id: data.photo_id, reason: reasonOf(error) }] } }
+            ? {
+                result: {
+                  failed: [{ photo_id: data.photo_id, reason: reasonOf(error) }],
+                },
+              }
             : { error: reasonOf(error), effect: "unknown" };
       }
     }
@@ -298,7 +335,9 @@ export async function renderPhoto(
     const refusal = await prepare(args, units, developments, dispatcher, deadline - performance.now(), options);
     if (refusal) return refusal;
   } catch (error) {
-    return { result: { remaining, problem: renderDiagnostic(reasonOf(error)) } };
+    return {
+      result: { remaining, problem: renderDiagnostic(reasonOf(error)) },
+    };
   }
   for (const planned of units) {
     const { request: unit, warnings, held } = planned;
@@ -357,11 +396,18 @@ export async function renderPhoto(
     }
     for (const key of ["failed", "unknown"] as const) {
       for (const row of result[key] ?? [])
-        (parts[key] ??= []).push({ ...row, ...label, reason: renderDiagnostic(row.reason) });
+        (parts[key] ??= []).push({
+          ...row,
+          ...label,
+          reason: renderDiagnostic(row.reason),
+        });
     }
     if (!result.not_found?.length && !result.failed?.length && !result.unknown?.length) {
       const key = result.outcome === "unknown" ? "unknown" : "failed";
-      (parts[key] ??= []).push({ ...inputFailure(unit.photo_id, renderDiagnostic(result.error)), ...label });
+      (parts[key] ??= []).push({
+        ...inputFailure(unit.photo_id, renderDiagnostic(result.error)),
+        ...label,
+      });
     } else if (reply.result?.written?.length) {
       (parts.written ??= []).push(...reply.result.written);
     }
