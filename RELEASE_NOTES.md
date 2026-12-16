@@ -1,3 +1,24 @@
+# lightroom-agent 0.9.2
+
+`get_photo_detail`, `get_subject_box` and `apply_guided_upright` no longer export the original to check it, so they leave it no Export history step and no exported mark (#194).
+
+## Install
+
+- For Claude Code, run `claude plugin marketplace update lightroom-agent`, then `claude plugin update lightroom-agent@lightroom-agent`.
+- For Codex CLI, run `codex plugin marketplace upgrade lightroom-agent` and start a new session.
+- For Claude Desktop, open the `.mcpb` attached to this release.
+- For any MCP client, run `npx -y lightroom-agent@0.9.2` over stdio.
+- If you use `assess_focus`, run `npx -y lightroom-agent@0.9.2 install-focus`: the worker must match the server version.
+
+After updating, restart every client, then restart Lightroom Classic. Run the mask certification again (`docs/reference.md`).
+
+## Changed contracts
+
+- **`get_photo_detail`** renders the photo's cropped frame at full size from the negative Lightroom holds in memory, opening a cold photo in Develop for a moment, and otherwise renders a temporary virtual copy. `render.source` is `private` or `temporary_copy` and `left_on_photo` is empty. The call now holds one turn in the Develop queue from reading the frame through the render, and a photo that needs the Develop open is refused while the crop tool is open (#194). A region over `max_edge` is measured against the frame the render will have, so on a Super Resolution photo it is refused before the render, not after it.
+- **`get_subject_box`** reads the mask size from an export of a temporary virtual copy, about 4.5 s longer, and its reply has no `left_on_photo`. It now has the long time budget. A missing original or outdated AI settings refuse the call instead of failing the photo (#194).
+- **`apply_guided_upright`** confirms the result with renders taken in its own Develop session: no export, no export lock and no `left_on_photo`. A photo whose saved settings cannot be read fails before the guides are written (#194).
+- **`summarize_develop_settings`**: `exported_only` counts photos marked by an export of the photo itself; none of these tools sets the mark.
+
 # lightroom-agent 0.9.1
 
 Two fixes for `render_photo`. A render of saved settings no longer exports the original, so it leaves no Export history step and no exported mark (#192). A render with a temporary development no longer fails on a virtual copy Lightroom is still setting up (#191).
