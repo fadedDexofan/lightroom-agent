@@ -27,6 +27,7 @@ local PreviewHandler = PluginLoader.load "export/HandlerPreview"
 local PrivateNegative = PluginLoader.load "develop/PrivateNegative"
 local PhotoRecord = PluginLoader.load "catalog/PhotoRecord"
 local Reply = PluginLoader.load "shared/Reply"
+local TemporaryCopy = PluginLoader.load "export/TemporaryCopy"
 local WhiteBalance = PluginLoader.load "develop/WhiteBalance"
 
 local ExportHandler = {}
@@ -799,17 +800,18 @@ end
 local CLEANUP_RESERVE = Removal.CLEANUP_SECONDS + DevelopSession.VIEW_RESTORE.timeoutSeconds
 local COPY_EXPORT_RESERVE = CLEANUP_RESERVE + ExportHandler.PHOTO_RESERVE_SECONDS
 
-local function temporaryRender(context, catalog, state, photo, args, run, apply, reserve)
+local function temporaryRender(context, catalog, state, photo, args, run, development, reserve)
     local ledger = context.ledger
     local fileName = sheetFileName(args, photo)
     local beforeCopy = ledger:mark()
     local identity, copy =
         VirtualCopies.createOne(context, catalog, photo, state, "Lightroom Agent temporary render", reserve)
     if not copy then return Reply.parts({ remaining = { args.label or args.photo_id } }) end
+    local createdAt = LrDate.currentTime()
     local photoId = PhotoRecord.idOf(photo)
     local beforeFolder, afterFolder
     local ok, value = LrTasks.pcall(function()
-        apply(copy, state, COPY_EXPORT_RESERVE)
+        TemporaryCopy.develop(context, catalog, copy, createdAt, development, state, COPY_EXPORT_RESERVE)
         beforeFolder = ledger:mark()
         local render, problem, _, _, folderEnd = ExportHandler.render(
             context,
@@ -856,7 +858,8 @@ function ExportHandler.renderCopy(args, context)
     local photo = PhotoLookup.requireOne(catalog, args.photo_id)
     local apply, longestStep =
         DevelopHandler.temporaryDevelopment(context, catalog, args.develop, PhotoRecord.idOf(photo))
-    local reserve = longestStep + COPY_EXPORT_RESERVE
+    local development = { apply = apply, longest = longestStep }
+    local reserve = longestStep + COPY_EXPORT_RESERVE + TemporaryCopy.SETTLE_SECONDS
     if context:stopping(reserve + VirtualCopies.RESERVE_SECONDS) then
         return Reply.parts({ remaining = { args.label or args.photo_id } })
     end
@@ -869,7 +872,7 @@ function ExportHandler.renderCopy(args, context)
             context,
             catalog,
             DevelopSession.VIEW_RESTORE,
-            function(state) return temporaryRender(context, catalog, state, photo, args, run, apply, reserve) end
+            function(state) return temporaryRender(context, catalog, state, photo, args, run, development, reserve) end
         )
     end)
 end

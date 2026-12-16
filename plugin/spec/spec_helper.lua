@@ -1189,11 +1189,45 @@ function M.temporaryRender(develop, opts)
             masterPhoto = view.active,
             aiUpdate = "ok",
             developSettings = copiedValue(source.developSettings),
+            applyAlso = opts.copyApplyAlso,
             __aiSettings = {},
         }
         trial.copy = meta
         local copy = M.fakePhoto(meta)
         copy.requestJpegThumbnail = opts.copyThumbnail
+        local initial, lateAt, replacing, overWrite = copiedValue(meta.developSettings), nil, false, 0
+        if opts.lateWriteAt then lateAt = M.clock + opts.lateWriteAt end
+        local changingUntil = opts.changingUntil and M.clock + opts.changingUntil
+        local createdAt = M.clock
+        trial.lateWrites = 0
+        local function writeInitial()
+            meta.developSettings = copiedValue(initial)
+            for key, value in pairs(opts.lateFill or {}) do
+                meta.developSettings[key] = value
+            end
+            trial.lateWrites = trial.lateWrites + 1
+        end
+        local readCopy, applyCopy = copy.getDevelopSettings, copy.applyDevelopSettings
+        copy.getDevelopSettings = function(self)
+            if lateAt and M.clock >= lateAt then
+                lateAt = nil
+                writeInitial()
+            end
+            if replacing then
+                replacing = false
+                writeInitial()
+            end
+            if opts.cancelAt and M.clock >= createdAt + opts.cancelAt then context.cancelled = true end
+            if changingUntil and M.clock < changingUntil then
+                meta.developSettings.Exposure2012 = (meta.developSettings.Exposure2012 or 0) + 0.01
+            end
+            return readCopy(self)
+        end
+        copy.applyDevelopSettings = function(self, ...)
+            applyCopy(self, ...)
+            overWrite = overWrite + 1
+            if overWrite <= (opts.writesReplaced or 0) then replacing = true end
+        end
         local applyPreset = copy.applyDevelopPreset
         copy.applyDevelopPreset = function(self, ...)
             trial.beforePreset = copiedValue(self:getDevelopSettings())
@@ -1338,9 +1372,12 @@ function M.temporaryRender(develop, opts)
         "catalog/HandlerRemoveFromCatalog",
         "develop/DevelopSession",
         "develop/DevelopReadBack",
+        "develop/GuardedSettingsWrite",
+        "develop/WhiteBalance",
         "develop/HandlerDevelop",
         "export/HandlerPreview",
         "export/HandlerExport",
+        "export/TemporaryCopy",
         "masks/PresetMasks",
         "masks/AIMaskCompute",
     }) do
