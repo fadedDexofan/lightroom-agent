@@ -5,7 +5,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "lightroom-agent@0.9.1"
+        "lightroom-agent@0.9.2"
       ],
       "env": {
         "LIGHTROOM_AGENT_TOOLSETS": "all",
