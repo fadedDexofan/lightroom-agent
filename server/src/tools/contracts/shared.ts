@@ -163,7 +163,9 @@ export const searchFilterProperties = {
   },
 };
 
-export const OUTDATED_AI_SETTINGS = `A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the call continues with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos ("Updating may visibly change the photos.") or to export with the existing settings. When exporting the requested photo itself, Cancel is unknown and names ${LEFT_BY_EXPORT_TEXT}, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS); a timeout while the dialog is open is unknown.`;
+export const OUTDATED_AI_SETTINGS = `A photo whose AI settings Lightroom reports as out of date is failed with nothing exported: run update_ai_settings on it, then call again. If that check raises an error, the call continues with a warning. Lightroom's AI Updates Recommended dialog can still appear, for example when the settings go out of date after the check, and blocks the call until it is answered; it offers to update the photos ("Updating may visibly change the photos.") or to export with the existing settings. A timeout while the dialog is open is unknown.`;
+
+export const OUTDATED_AI_SETTINGS_ON_ORIGINAL = `${OUTDATED_AI_SETTINGS} When exporting the requested photo itself, Cancel is unknown and names ${LEFT_BY_EXPORT_TEXT}, though neither was added in the two cases seen (Lightroom Classic 16.0.1 on macOS).`;
 
 export const PLUGIN_ENCODED_BYTES =
   "bytes of UTF-8 JSON as the plug-in encodes it, which writes some small numbers shorter than the reply does (1e-05 for 0.00001)";

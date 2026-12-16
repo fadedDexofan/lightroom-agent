@@ -512,7 +512,7 @@ describe("HandlerExport.exportPhotos", function()
         it("admits a render at the lock allowance for " .. case.size .. " photos", function()
             local photos, now = numbered(case.size), 1000
             local _, Handler, before, at
-            local function render() return Handler.renderSource({ tool = "render_photo", photo_id = "404" }) end
+            local function render() return Handler.renderSource({ tool = "get_photo_detail", photo_id = "404" }) end
             _, Handler = setup({
                 photos = photos,
                 clock = function() return now end,
@@ -3441,18 +3441,6 @@ describe("HandlerExport.renderSource", function()
         assert.are.same({}, run.files)
     end)
 
-    it("names the Smart Preview in a cold export render", function()
-        local run = renderWith(RENDER, preview)
-        assert.are.equal("export", run.reply.data.route)
-        assert.is_true(run.files[run.reply.data.path])
-        assert.matches("Photo 7: rendered from a Smart Preview", table.concat(run.reply.warnings or {}, " "), 1, true)
-    end)
-
-    it("names the original photo rather than the exported JPEG for a sheet cell", function()
-        local run = renderWith({ photo_id = 7, long_edge = 864, tool = "render_photo", sheet = true })
-        assert.are.equal("a.arw", run.reply.data.file_name)
-    end)
-
     local function assertRefusedRender(args)
         for _, opts in ipairs({ {}, { deleteFails = true }, { noBase = true, deleteFails = true } }) do
             opts.ai = { stale = true }
@@ -3478,7 +3466,7 @@ describe("HandlerExport.renderSource", function()
         function() assertRefusedRender(RENDER) end
     )
 
-    for _, args in ipairs({ DETAIL, RENDER }) do
+    for _, args in ipairs({ DETAIL }) do
         for _, case in ipairs({
             { what = "reads false", ai = { stale = false } },
             { what = "cannot be read in this Lightroom", ai = { methodMissing = true } },
@@ -3668,7 +3656,7 @@ describe("HandlerExport.renderSource", function()
             reason = "AI Updates Recommended: Cancel",
         },
     }) do
-        for _, args in ipairs({ DETAIL, { photo_id = 7, long_edge = 1728, tool = "render_photo" } }) do
+        for _, args in ipairs({ DETAIL }) do
             it(
                 "reports "
                     .. case.name
@@ -3714,7 +3702,7 @@ describe("HandlerExport.renderSource", function()
         assert.are.same({ 404 }, Handler.renderSource({ photo_id = 404, tool = "get_photo_detail" }).not_found)
     end)
 
-    for _, args in ipairs({ DETAIL, { photo_id = 7, long_edge = 864, tool = "render_photo" } }) do
+    for _, args in ipairs({ DETAIL }) do
         it(
             "refuses a " .. args.tool .. " render while export_photos holds the lock, naming it and exporting nothing",
             function()
@@ -3734,7 +3722,7 @@ describe("HandlerExport.renderSource", function()
         )
     end
 
-    for _, tool in ipairs({ "get_photo_detail", "render_photo" }) do
+    for _, tool in ipairs({ "get_photo_detail" }) do
         it(
             "names " .. tool .. ", the tool the call gives, not its internal action, when its render holds the lock",
             function()
@@ -3753,7 +3741,7 @@ describe("HandlerExport.renderSource", function()
                     end,
                 })
                 Handler.renderSource(
-                    { photo_id = 7, long_edge = 864, tool = tool },
+                    { photo_id = 7, tool = tool },
                     helper.requestContext(nil, { title = "render_source" })
                 )
                 assert.are.equal(tool .. " is already running; wait for it to finish, then call again", inner)
@@ -3761,39 +3749,14 @@ describe("HandlerExport.renderSource", function()
         )
     end
 
-    it(
-        "renders at the given long edge at quality 0.8, never enlarged and unsharpened, into a folder of its own",
-        function()
-            local Handler, sessions = detailSetup()
-
-            local context = helper.requestContext()
-            local r = Handler.renderSource({ photo_id = "/p/a.arw", long_edge = 864, tool = "render_photo" }, context)
-            assert.are.same({}, context.warnings)
-
-            local s = sessions[1].exportSettings
-            local folder = s.LR_export_destinationPathPrefix
-            assert.matches("^/tmp/lightroom%-agent%-detail/[^/]+$", folder)
-            assert.are.same({ "JPEG", 0.8, "sRGB", true, "longEdge", "pixels", 864, 864, true, false, false }, {
-                s.LR_format,
-                s.LR_jpeg_quality,
-                s.LR_export_colorSpace,
-                s.LR_size_doConstrain,
-                s.LR_size_resizeType,
-                s.LR_size_units,
-                s.LR_size_maxWidth,
-                s.LR_size_maxHeight,
-                s.LR_size_doNotEnlarge,
-                s.LR_outputSharpeningOn,
-                s.LR_reimportExportedPhoto,
-            })
-            assert.are.same({
-                photo_id = "7",
-                path = folder .. "/a.jpg",
-                route = "export",
-                left_on_photo = { "one Export history step", "the exported mark" },
-            }, r)
-        end
-    )
+    it("exports the original only at full resolution, whatever long edge the request names", function()
+        local Handler, sessions = detailSetup()
+        Handler.renderSource(DETAIL)
+        local Sized, sizedSessions = detailSetup()
+        Sized.renderSource({ photo_id = 7, long_edge = 864, tool = "get_photo_detail" })
+        assert.is_false(sizedSessions[1].exportSettings.LR_size_doConstrain)
+        assert.are.same(plainSessions(sessions), plainSessions(sizedSessions))
+    end)
 end)
 
 describe("HandlerExport.exportPhotos HDR output", function()
@@ -4342,6 +4305,72 @@ s = {
     end)
 end)
 
+describe("HandlerExport.renderCopy of saved settings", function()
+    it("exports the temporary copy at the given long edge at quality 0.8, never enlarged and unsharpened", function()
+        local trial = helper.temporaryRender({})
+        assert.are.equal("answered", trial.class, tostring(trial.answer))
+        assert.are.equal("9", trial.exported)
+        local s = trial.sessions[1].exportSettings
+        assert.matches("^/tmp/lightroom%-agent%-detail/[^/]+$", s.LR_export_destinationPathPrefix)
+        assert.are.same({ "JPEG", 0.8, "sRGB", true, "longEdge", "pixels", 864, 864, true, false, false }, {
+            s.LR_format,
+            s.LR_jpeg_quality,
+            s.LR_export_colorSpace,
+            s.LR_size_doConstrain,
+            s.LR_size_resizeType,
+            s.LR_size_units,
+            s.LR_size_maxWidth,
+            s.LR_size_maxHeight,
+            s.LR_size_doNotEnlarge,
+            s.LR_outputSharpeningOn,
+            s.LR_reimportExportedPhoto,
+        })
+        assert.are.same({ "temporary_copy", {} }, { trial.answer.data.route, trial.answer.data.left_on_photo })
+        assert.are.same({ "9" }, trial.removed)
+    end)
+
+    for _, case in ipairs({
+        { name = "an export error", opts = { renderError = true }, reason = "render failed" },
+        {
+            name = "a refused render",
+            opts = { renderMessage = "AI Updates Recommended: Cancel" },
+            reason = "AI Updates Recommended: Cancel",
+        },
+    }) do
+        it("fails " .. case.name .. " of the temporary copy and removes the copy", function()
+            local trial = helper.temporaryRender({}, case.opts)
+            assert.are.equal("failed", trial.class)
+            assert.matches("Temporary copy 9 was removed. Render failed: " .. case.reason, trial.answer, 1, true)
+            assert.are.equal("9", trial.exported)
+            assert.are.same({ "9" }, trial.removed)
+            assert.are.same({}, trial.written)
+        end)
+    end
+
+    it("refuses while export_photos holds the lock, creating no copy", function()
+        local trial = helper.temporaryRender({}, { locked = true })
+        assert.are.equal("failed", trial.class)
+        assert.are.equal("export_photos is already running; wait for it to finish, then call again", trial.answer)
+        assert.are.equal(0, trial.created)
+    end)
+
+    it("names render_photo, the tool the call gives, while its copy's export holds the lock", function()
+        local trial = helper.temporaryRender({}, {
+            duringExport = function(running)
+                running.inner = helper.failedOf(
+                    function()
+                        running.handler.exportPhotos(
+                            { photo_ids = { "7" }, destination = "/tmp/out" },
+                            helper.requestContext(nil, { title = "export_photos" })
+                        )
+                    end
+                )
+            end,
+        })
+        assert.are.equal("render_photo is already running; wait for it to finish, then call again", trial.inner)
+    end)
+end)
+
 describe("HandlerExport.renderCopy on a copy Lightroom is still settling", function()
     local SAVED = {
         CameraProfile = "Adobe Standard",
@@ -4463,6 +4492,28 @@ describe("HandlerExport.renderCopy on a copy Lightroom is still settling", funct
             assert.are.same({}, trial.written)
         end)
     end
+
+    it("removes a settled copy without opening it when the call is cancelled on the last settle read", function()
+        local phases = helper.capturePhases(finally)
+        package.loaded["bridge/RequestContext"] = nil
+        local trial = helper.temporaryRender({ auto_tone = true }, { cancelAt = 1 })
+        local opened = {}
+        for _, phase in ipairs(phases) do
+            if phase:match("^photo_open") then opened[#opened + 1] = phase end
+        end
+        assert.are.equal("failed", trial.class)
+        assert.matches(
+            "Temporary copy 9 was removed. Render failed: the call was cancelled before developing the new copy",
+            trial.answer,
+            1,
+            true
+        )
+        assert.truthy(phases[1], "no phase was captured")
+        assert.are.same({}, opened)
+        assert.are.same({ "9" }, trial.removed)
+        assert.is_nil(trial.exported)
+        assert.are.same({}, trial.written)
+    end)
 
     it("removes a new copy whose settings never settle within the call's time", function()
         local trial = render(DEVELOPMENTS[1][2], { changingUntil = math.huge })

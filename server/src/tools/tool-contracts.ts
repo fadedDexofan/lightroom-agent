@@ -23,7 +23,7 @@ export const PLUGIN_ACTIONS: readonly PluginAction[] = [
   { name: "render_preview", plugin: "export/HandlerPreview.renderPreview" },
   { name: "render_duplicate_preview", plugin: "export/HandlerPreview.renderDuplicatePreview" },
   { name: "prepare_renders", plugin: "export/HandlerPreview.prepareRenders", develop: "reads" },
-  { name: "render_saved", plugin: "export/HandlerExport.renderSaved", develop: "reads" },
+  { name: "render_saved", plugin: "export/HandlerExport.renderSaved", develop: "drives", checksCropTool: true },
   { name: "render_copy", plugin: "export/HandlerExport.renderCopy", develop: "drives" },
   { name: "render_source", plugin: "export/HandlerExport.renderSource" },
   { name: "read_export_folders", plugin: "export/HandlerExport.readExportFolders" },
@@ -64,8 +64,8 @@ export function toolsetsOf({ name, toolset }: Pick<ToolContract, "name" | "tools
 }
 
 export const DISPATCHED_ACTIONS: readonly PluginAction[] = [
-  ...TOOL_CONTRACTS.flatMap(({ name, run, develop, closesCropTool }) =>
-    "plugin" in run ? [{ name, plugin: run.plugin, develop, closesCropTool }] : [],
+  ...TOOL_CONTRACTS.flatMap(({ name, run, develop, checksCropTool }) =>
+    "plugin" in run ? [{ name, plugin: run.plugin, develop, checksCropTool }] : [],
   ),
   ...PLUGIN_ACTIONS,
 ];

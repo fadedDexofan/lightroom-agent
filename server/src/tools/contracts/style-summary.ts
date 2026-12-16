@@ -38,7 +38,7 @@ export const STYLE_SUMMARY_TOOLS: readonly ToolContract[] = [
           type: "boolean",
           default: false,
           description:
-            "Require an exported photo as well as the minimum rating; get_photo_detail, get_subject_box, apply_guided_upright and the export route of render_photo mark their photos exported too",
+            "Require an exported photo as well as the minimum rating; get_photo_detail, get_subject_box and apply_guided_upright mark their photos exported too; render_photo does not",
         },
         max_photos: {
           type: "integer",

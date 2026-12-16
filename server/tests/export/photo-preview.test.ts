@@ -89,7 +89,7 @@ function rendered(image: string, photoId: number | string = 914): PluginResponse
 const OPEN_IN_DEVELOP_REASON = (id: number | string) =>
   `This tool takes no thumbnail of photo ${id} while it is the photo open in Develop: Lightroom's thumbnail there can be stale or an enlarged low-resolution copy`;
 const WAY_OUT =
-  ' To see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode). For the photo open in Develop, take one look before editing and one after, not one per step.';
+  ' To see the photo now, call render_photo, which renders privately or on a temporary copy and adds no Export history step or exported mark to the photo (not available in read-only mode). For the photo open in Develop, take one look before editing and one after, not one per step.';
 function blockedInDevelop(id: number | string): PluginResponse {
   return {
     id: 'preview',
@@ -203,7 +203,7 @@ describe('get_photo_preview', () => {
     expect(envelope.failed).toEqual([
       {
         photo_id: '914',
-        reason: `${reason}. To see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode).`,
+        reason: `${reason}. To see the photo now, call render_photo, which renders privately or on a temporary copy and adds no Export history step or exported mark to the photo (not available in read-only mode).`,
       },
     ]);
     expect(call).toHaveBeenCalledTimes(1);
@@ -925,7 +925,7 @@ describe('the batch preview tools', () => {
         expect(first.failed).toEqual([
           {
             photo_id: '914',
-            reason: `${reason}. To see the photo now, call render_photo, which tries a private render first. Its export fallback leaves one Export history step and the exported mark on the photo (not available in read-only mode).`,
+            reason: `${reason}. To see the photo now, call render_photo, which renders privately or on a temporary copy and adds no Export history step or exported mark to the photo (not available in read-only mode).`,
           },
         ]);
         expect(first.remaining).toEqual([915]);

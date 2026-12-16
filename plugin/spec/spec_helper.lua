@@ -1278,6 +1278,7 @@ function M.temporaryRender(develop, opts)
         onExport = function(photo)
             trial.exported = photo.localIdentifier
             trial.rendered = copiedValue(photo:getDevelopSettings())
+            if opts.duringExport then opts.duringExport(trial) end
             if opts.gone then
                 photos[3] = nil
                 source.virtualCopies = {}
@@ -1386,15 +1387,20 @@ function M.temporaryRender(develop, opts)
     M.admitMaskWrites(opts.admission)
     context = M.requestContext(opts.seconds or 300)
     local handler = require "export/HandlerExport"
-    trial.class, trial.answer, trial.createdFolders = M.outcomeOf(
-        function()
-            return handler.renderCopy(
-                { photo_id = "7", long_edge = 864, tool = "render_photo", sheet = opts.sheet, develop = develop },
-                context
-            )
-        end,
-        context
-    )
+    trial.handler, trial.sessions = handler, exports.sessions
+    local function renderCopy()
+        return handler.renderCopy(
+            { photo_id = "7", long_edge = 864, tool = "render_photo", sheet = opts.sheet, develop = develop },
+            context
+        )
+    end
+    local function render()
+        if not opts.locked then return M.outcomeOf(renderCopy, context) end
+        local outcome
+        handler.withExportLock("export_photos", function() outcome = { M.outcomeOf(renderCopy, context) } end)
+        return unpack(outcome)
+    end
+    trial.class, trial.answer, trial.createdFolders = render()
     trial.written = context.ledger:live()
     return trial
 end
