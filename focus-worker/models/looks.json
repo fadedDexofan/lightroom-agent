@@ -1,0 +1,61 @@
+{
+  "published": {
+    "tag": "weights-looks-1"
+  },
+  "licences": [
+    "MIT",
+    "Apache-2.0"
+  ],
+  "files": [
+    {
+      "asset": "looks-int8.onnx",
+      "bytes": 309959364,
+      "sha256": "012c406333cda3e6551fd1fce0359c827f38c9c0fc1cce519106271837fe31cf"
+    },
+    {
+      "asset": "looks-clip-LICENSE-MIT.txt",
+      "bytes": 1064,
+      "sha256": "987e63b32f6c89ff5160e429458a872ff048e6860b590a3912e938f9da8f14db",
+      "text": "LICENSE-CLIP-MIT.txt"
+    },
+    {
+      "asset": "looks-LICENSE-APACHE-2.0.txt",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "text": "LICENSE-APACHE-2.0.txt"
+    },
+    {
+      "asset": "looks-SOURCE.md",
+      "bytes": 1669,
+      "sha256": "3b40b2a0efef59755ad9cc0bb23a0b759949fd7a10249de9abdc417e7463a62d",
+      "text": "looks-SOURCE.md"
+    }
+  ],
+  "sources": [
+    {
+      "file": "open_clip_config.json",
+      "url": "https://huggingface.co/timm/vit_large_patch14_clip_224.openai/resolve/18d0535469bb561bf468d76c1d73aa35156c922b/open_clip_config.json",
+      "sha256": "226d0493cefd57fb28eec2b9c5c19e0e9a1899cebab80998646b5c3076ecabf5"
+    },
+    {
+      "file": "open_clip_model.safetensors",
+      "url": "https://huggingface.co/timm/vit_large_patch14_clip_224.openai/resolve/18d0535469bb561bf468d76c1d73aa35156c922b/open_clip_model.safetensors",
+      "sha256": "9ce2e8a8ebfff3793d7d375ad6d3c35cb9aebf3de7ace0fc7308accab7cd207e"
+    },
+    {
+      "file": "sac+logos+ava1-l14-linearMSE.pth",
+      "url": "https://raw.githubusercontent.com/christophschuhmann/improved-aesthetic-predictor/6934dd81792f086e613a121dbce43082cb8be85e/sac%2Blogos%2Bava1-l14-linearMSE.pth",
+      "sha256": "21dd590f3ccdc646f0d53120778b296013b096a035a2718c9cb0d511bff0f1e0"
+    }
+  ],
+  "output_samples": [
+    3.58961820602417,
+    3.8752245903015137,
+    4.133733749389648,
+    3.9937596321105957,
+    4.105286121368408,
+    4.253548622131348,
+    4.112473011016846,
+    4.292315483093262
+  ]
+}
